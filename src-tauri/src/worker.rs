@@ -37,6 +37,7 @@ pub enum Task {
     },
     Stop,
     Library,
+    Vision,
     Interval(u64),
 }
 
@@ -131,6 +132,8 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
     let mut next: Option<Instant> = None;
     let mut current = 0;
     let mut pace = Schedule::default();
+    let mut last_match = None;
+    let mut model_pending = false;
     loop {
         let task = if let Some(at) = next {
             match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
@@ -154,7 +157,16 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 }
                 continue;
             }
+            Task::Vision => {
+                model_pending = state.playing.load(Ordering::Relaxed);
+                if !model_pending {
+                    reader = None;
+                }
+                continue;
+            }
             Task::Stop => {
+                last_match = None;
+                state.playing.store(false, Ordering::Relaxed);
                 pace = Schedule::default();
                 state.hud.reset();
                 capture = None;
@@ -219,6 +231,8 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                         pace = Schedule::default();
                         state.hud.reset();
                         state.live.store(false, Ordering::SeqCst);
+                        last_match = None;
+                        state.playing.store(false, Ordering::Relaxed);
                         capture = None;
                         reader = None;
                         next = None;
@@ -361,6 +375,27 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             }
             Ok(Some(frame))
         })();
+        if epoch == state.epoch.load(Ordering::SeqCst) {
+            match &result {
+                _ if !live => last_match = None,
+                Ok(Some(frame)) if frame.finished => last_match = None,
+                Ok(Some(frame)) if frame.matched || frame.draft || frame.combat || frame.scout => {
+                    last_match = Some(begin)
+                }
+                Ok(Some(_)) | Err(_)
+                    if last_match
+                        .is_some_and(|t| begin.duration_since(t) > Duration::from_secs(40)) =>
+                {
+                    last_match = None
+                }
+                _ => {}
+            }
+            state.playing.store(last_match.is_some(), Ordering::Relaxed);
+            if model_pending && last_match.is_none() {
+                reader = None;
+                model_pending = false;
+            }
+        }
         if !live || result.is_err() {
             capture = None;
             reader = None;

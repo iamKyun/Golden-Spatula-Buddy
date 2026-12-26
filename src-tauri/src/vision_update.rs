@@ -1,0 +1,818 @@
+//! Versioned model installs live beside the portable executable. Never replace a loaded DLL.
+use crate::{data, post, reader::vision, worker::Task, StateRef};
+use anyhow::{ensure, Context, Result};
+use reqwest::blocking::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{Read, Seek, Write},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::Ordering,
+        mpsc::{Receiver, RecvTimeoutError},
+        Arc,
+    },
+    time::Duration,
+};
+use tauri::AppHandle;
+use zip::ZipArchive;
+
+const INDEX_URL: &str =
+    "https://raw.githubusercontent.com/iamKyun/Golden-Spatula-Buddy/main/tools/vision/index.json";
+const SEED: &str = include_str!("../../tools/vision/index.json");
+const MAX_ZIP: u64 = 80 * 1024 * 1024;
+const MAX_INDEX: u64 = 128 * 1024;
+const FILES: &[&str] = &[
+    "manifest.json",
+    "names.json",
+    "names.onnx",
+    "board.onnx",
+    "rec.onnx",
+    "onnxruntime.dll",
+    "Apache-2.0.txt",
+    "MIT.txt",
+    "Ultralytics-AGPL-3.0.txt",
+    "ORT-LICENSE.txt",
+    "ORT-Privacy.md",
+    "ORT-ThirdPartyNotices.txt",
+    "README.md",
+];
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct Release {
+    format: u32,
+    set: u64,
+    roster: String,
+    revision: u32,
+    tag: String,
+    size: u64,
+    sha256: String,
+    manifest: String,
+}
+
+fn hash_ok(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+impl Release {
+    fn compatible(&self, set: u64, roster: &str) -> bool {
+        let Some(ver) = self.tag.strip_prefix('v') else {
+            return false;
+        };
+        self.format == 1
+            && self.set == set
+            && self.roster == roster
+            && self.revision > 0
+            && (1..=MAX_ZIP).contains(&self.size)
+            && hash_ok(&self.sha256)
+            && hash_ok(&self.manifest)
+            && ver.split('.').count() == 3
+            && ver
+                .split('.')
+                .all(|p| (1..=6).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+    }
+    fn url(&self) -> String {
+        format!("https://github.com/iamKyun/Golden-Spatula-Buddy/releases/download/{0}/GoldenSpatulaBuddy-Vision-{0}-S{1}.zip", self.tag, self.set)
+    }
+}
+
+fn key(db: &Value) -> Result<(u64, String)> {
+    let names = vision::labels(db)?;
+    Ok((
+        db["set"].as_u64().context("赛季")?,
+        vision::digest(&serde_json::to_vec(&names)?),
+    ))
+}
+
+fn select(bytes: &[u8], set: u64, roster: &str) -> Result<Option<Release>> {
+    ensure!(bytes.len() as u64 <= MAX_INDEX);
+    let index: Value = serde_json::from_slice(bytes)?;
+    let mut best: Option<Release> = None;
+    for row in index["packs"].as_array().context("模型清单")? {
+        let Ok(item) = serde_json::from_value::<Release>(row.clone()) else {
+            continue;
+        };
+        if item.compatible(set, roster) {
+            if let Some(current) = &best {
+                ensure!(
+                    item.revision != current.revision || item == *current,
+                    "模型版本冲突"
+                );
+                if item.revision <= current.revision {
+                    continue;
+                }
+            }
+            best = Some(item);
+        }
+    }
+    Ok(best)
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct Installed {
+    dir: String,
+    release: Release,
+}
+
+fn installed(root: &Path) -> Vec<Installed> {
+    let Ok(raw) = fs::read(root.join("active.json")) else {
+        return vec![];
+    };
+    let mut rows = serde_json::from_slice::<Vec<Installed>>(&raw).unwrap_or_default();
+    rows.retain(|i| managed_name(&i.dir));
+    rows.truncate(2);
+    rows
+}
+
+fn manifest_at(path: &Path, release: &Release) -> Result<Value> {
+    let file = path.join("manifest.json");
+    ensure!(fs::metadata(&file)?.len() <= MAX_INDEX);
+    let bytes = fs::read(file)?;
+    ensure!(vision::digest(&bytes) == release.manifest);
+    let m: Value = serde_json::from_slice(&bytes)?;
+    ensure!(m["onnxruntime.dll"] == vision::RUNTIME);
+    Ok(m)
+}
+
+// Reader setup only. The fast shop and capture loops never touch the catalog.
+pub(crate) fn candidates(models: &Path, db: &Value) -> Vec<PathBuf> {
+    let root = models.join("vision-auto");
+    let mut paths = Vec::new();
+    if let Ok((set, roster)) = key(db) {
+        for item in installed(&root) {
+            let dir = root.join(item.dir);
+            if item.release.compatible(set, &roster)
+                && manifest_at(&dir, &item.release).is_ok()
+                && FILES[1..6].iter().all(|name| dir.join(name).is_file())
+            {
+                paths.push(dir);
+            }
+        }
+    }
+    paths.push(models.join("vision"));
+    paths
+}
+
+fn limit(name: &str) -> u64 {
+    if name == "manifest.json" || name == "names.json" {
+        MAX_INDEX
+    } else if name.ends_with(".dll") || name.ends_with(".onnx") {
+        32 * 1024 * 1024 - 1
+    } else {
+        2 * 1024 * 1024
+    }
+}
+
+fn validate(dir: &Path, pack: &Release, db: &Value) -> Result<()> {
+    let manifest = manifest_at(dir, pack)?;
+    for name in &FILES[1..] {
+        let path = dir.join(name);
+        ensure!((1..=limit(name)).contains(&fs::metadata(&path)?.len()));
+        ensure!(manifest[*name] == vision::digest(&fs::read(path)?));
+    }
+    vision::check_labels(&fs::read(dir.join("names.json"))?, db)?;
+    Ok(())
+}
+
+// Only write literal application filenames. Never extract scripts, symlinks, paths or a full tree.
+fn unpack<R: Read + Seek>(
+    archive: R,
+    dir: &Path,
+    pack: &Release,
+    db: &Value,
+    idle: &impl Fn() -> bool,
+) -> Result<()> {
+    let mut zip = ZipArchive::new(archive)?;
+    ensure!(zip.len() <= 96);
+    for &name in FILES {
+        ensure!(idle(), "推迟安装");
+        let mut item = zip.by_name(&format!("models/vision/{name}"))?;
+        let size = item.size();
+        ensure!(item.is_file() && (1..=limit(name)).contains(&size));
+        let mut out = fs::File::create_new(dir.join(name))?;
+        let n = std::io::copy(&mut (&mut item).take(size + 1), &mut out)?;
+        ensure!(n == size);
+        out.sync_all()?;
+    }
+    validate(dir, pack, db)
+}
+
+fn download(
+    mut input: impl Read,
+    out: &mut (impl Write + Seek),
+    pack: &Release,
+    idle: &impl Fn() -> bool,
+    progress: impl Fn(u8),
+) -> Result<()> {
+    let mut buffer = vec![0; 128 * 1024];
+    let mut hasher = Sha256::new();
+    let mut count = 0;
+    let mut last = 0;
+    loop {
+        ensure!(idle(), "推迟下载");
+        let n = input.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        count += n as u64;
+        ensure!(count <= pack.size && count <= MAX_ZIP);
+        hasher.update(&buffer[..n]);
+        out.write_all(&buffer[..n])?;
+        let percent = (count * 100 / pack.size) as u8;
+        if percent >= last + 2 || percent == 100 {
+            last = percent;
+            progress(percent);
+        }
+    }
+    ensure!(
+        count == pack.size && vision::hex_digest(&hasher.finalize()) == pack.sha256,
+        "增强包校验失败"
+    );
+    out.rewind()?;
+    Ok(())
+}
+
+fn client() -> Result<Client> {
+    Ok(Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::custom(|r| {
+            let host = r.url().host_str().unwrap_or("");
+            if r.previous().len() < 5
+                && r.url().scheme() == "https"
+                && matches!(
+                    host,
+                    "github.com"
+                        | "release-assets.githubusercontent.com"
+                        | "objects.githubusercontent.com"
+                        | "raw.githubusercontent.com"
+                )
+            {
+                r.follow()
+            } else {
+                r.stop()
+            }
+        }))
+        .user_agent(concat!("Golden-Spatula-Buddy/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(240))
+        .build()?)
+}
+fn fetch(client: &Client, url: &str) -> Result<Box<dyn Read>> {
+    let mut req = client.get(url);
+    if url == INDEX_URL {
+        req = req.timeout(Duration::from_secs(15));
+    }
+    let response = req.send()?.error_for_status()?;
+    ensure!(response.status().is_success());
+    Ok(Box::new(response))
+}
+
+fn activate(
+    root: &Path,
+    stage: tempfile::TempDir,
+    release: &Release,
+    previous: Option<Installed>,
+) -> Result<()> {
+    let dir = stage
+        .path()
+        .file_name()
+        .context("模型目录")?
+        .to_string_lossy()
+        .into_owned();
+    let mut entries = vec![Installed {
+        dir,
+        release: release.clone(),
+    }];
+    entries.extend(previous);
+    // The pointer is the only mutable file. The old pack stays usable by in-flight readers.
+    data::atomic(&root.join("active.json"), &serde_json::to_vec(&entries)?)?;
+    let _ = stage.keep();
+    Ok(())
+}
+
+// Only reclaim files that belong to the installer. Never follow an unknown directory or remove a user's files.
+fn prune(root: &Path) {
+    let keep = installed(root);
+    if keep.is_empty() {
+        return;
+    }
+    let Ok(children) = fs::read_dir(root) else {
+        return;
+    };
+    for child in children.flatten() {
+        let file = child.file_name();
+        let Some(name) = file.to_str() else { continue };
+        if !managed_name(name)
+            || keep.iter().any(|p| p.dir == name)
+            || !child
+                .file_type()
+                .is_ok_and(|f| f.is_dir() && !f.is_symlink())
+        {
+            continue;
+        }
+        let path = child.path();
+        if fs::read(path.join(".buddy")).as_deref().ok() != Some(b"vision-1".as_slice()) {
+            continue;
+        }
+        // A previous DLL can still be mapped on Windows. Retry after the next launch.
+        let dll = path.join("onnxruntime.dll");
+        if dll.exists() && fs::remove_file(dll).is_err() {
+            continue;
+        }
+        for &file in FILES {
+            let _ = fs::remove_file(path.join(file));
+        }
+        let _ = fs::remove_file(path.join(".buddy"));
+        let _ = fs::remove_dir(path);
+    }
+}
+
+fn managed_name(name: &str) -> bool {
+    name.strip_prefix("pack-")
+        .is_some_and(|tail| tail.len() == 16 && tail.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+fn newest(
+    seed: Option<Release>,
+    online: Option<Release>,
+    current: Option<Release>,
+) -> Option<Release> {
+    // Prefer published-in-binary or installed metadata on ties. Never downgrade a known-good install.
+    online
+        .into_iter()
+        .chain(seed)
+        .chain(current)
+        .max_by_key(|p| p.revision)
+}
+
+const NORMAL: Duration = Duration::from_secs(6 * 3600);
+const RETRY: Duration = Duration::from_secs(15 * 60);
+const DEFER: Duration = Duration::from_secs(3);
+
+fn update(
+    state: &StateRef,
+    db: &Arc<Value>,
+    get: impl Fn(&str) -> Result<Box<dyn Read>>,
+    show: impl Fn(&str, &str, Option<u8>),
+) -> Result<Duration> {
+    let (set, roster) = key(db)?;
+    let models = state.dir.parent().context("安装路径")?.join("models");
+    let root = models.join("vision-auto");
+    let idle =
+        || !state.playing.load(Ordering::Relaxed) && Arc::ptr_eq(&*state.lib.read().unwrap(), db);
+    if !idle() {
+        return Ok(DEFER);
+    }
+    show("checking", "检查模型", None);
+    let rows = installed(&root);
+    let existing = rows
+        .iter()
+        .find(|i| {
+            i.release.compatible(set, &roster)
+                && validate(&root.join(&i.dir), &i.release, db).is_ok()
+        })
+        .cloned();
+    // If a previously selected directory was damaged between launches, put the
+    // verified backup first before trying the network. Keep the old files until repair succeeds.
+    if let (Some(active), Some(good)) = (rows.first(), existing.as_ref()) {
+        if active.dir != good.dir && active.release.compatible(set, &roster) {
+            let now = state.lib.read().unwrap();
+            ensure!(Arc::ptr_eq(&*now, db) && !state.playing.load(Ordering::Relaxed));
+            data::atomic(
+                &root.join("active.json"),
+                &serde_json::to_vec(&[good, active])?,
+            )?;
+            let _ = state.tx.send(Task::Vision);
+        }
+    }
+    ensure!(idle());
+    let result = get(INDEX_URL).and_then(|response| {
+        let mut bytes = Vec::new();
+        response.take(MAX_INDEX + 1).read_to_end(&mut bytes)?;
+        select(&bytes, set, &roster)
+    });
+    let online = result.is_ok();
+    let seed = select(SEED.as_bytes(), set, &roster)?;
+    let target = newest(
+        seed,
+        result.unwrap_or_default(),
+        existing.as_ref().map(|i| i.release.clone()),
+    );
+    let Some(pack) = target else {
+        if !online {
+            anyhow::bail!("暂时无法检查更新")
+        }
+        show("waiting", "暂无匹配模型 · 使用本地识别", None);
+        return Ok(NORMAL);
+    };
+    let ready = || {
+        let label = if online {
+            "已安装"
+        } else {
+            "已安装 · 稍后检查更新"
+        };
+        show("ready", &format!("第 {} 版 · {label}", pack.revision), None);
+        if online {
+            NORMAL
+        } else {
+            RETRY
+        }
+    };
+    ensure!(idle());
+    if existing.as_ref().is_some_and(|i| i.release == pack) {
+        prune(&root);
+        return Ok(ready());
+    }
+    // A matching hand-installed archive is already usable. Leave it untouched.
+    if existing.is_none() && validate(&models.join("vision"), &pack, db).is_ok() {
+        return Ok(ready());
+    }
+    show("downloading", "下载增强包", Some(0));
+    fs::create_dir_all(&root).context("无法创建模型目录")?;
+    let mut zip = tempfile::tempfile_in(&root).context("无法写入模型目录")?;
+    let response = get(&pack.url())?;
+    download(response, &mut zip, &pack, &idle, |p| {
+        show("downloading", "下载增强包", Some(p))
+    })?;
+    show("installing", "校验并安装", None);
+    let stage = tempfile::Builder::new()
+        .prefix("pack-")
+        .rand_bytes(16)
+        .tempdir_in(&root)?;
+    fs::write(stage.path().join(".buddy"), b"vision-1")?;
+    unpack(zip, stage.path(), &pack, db, &idle)?;
+    ensure!(idle());
+    vision::check_models(stage.path(), db)?;
+    let previous = existing.or_else(|| {
+        rows.into_iter()
+            .find(|i| i.release.set != set || i.release.roster != roster)
+    });
+    {
+        let now = state.lib.read().unwrap();
+        ensure!(Arc::ptr_eq(&*now, db) && !state.playing.load(Ordering::Relaxed));
+        activate(&root, stage, &pack, previous)?;
+    }
+    let _ = state.tx.send(Task::Vision);
+    prune(&root);
+    Ok(ready())
+}
+
+pub(crate) fn launch(app: AppHandle, state: StateRef, rx: Receiver<()>) {
+    // Smoke and explicit screenshot replay must stay offline and leave the user's models alone.
+    if cfg!(feature = "smoke") || std::env::args_os().any(|s| s == "--preview-stdin") {
+        return;
+    }
+    std::thread::spawn(move || {
+        crate::low_priority();
+        if rx.recv().is_err() {
+            return;
+        }
+        let mut deferred = None;
+        loop {
+            while rx.try_recv().is_ok() {}
+            let db = state.lib.read().unwrap().clone();
+            let set = db["set"].as_u64().unwrap_or(0);
+            let mut delay = NORMAL;
+            if set != 0 {
+                let result = if state.playing.load(Ordering::Relaxed) {
+                    Ok(DEFER)
+                } else {
+                    client().and_then(|http|update(&state,&db, |url| fetch(&http,url),|phase,detail,percent|{
+                        post(&app,"visionUpdate",json!({"set":set,"phase":phase,"detail":detail,"percent":percent}))
+                    }))
+                };
+                if !Arc::ptr_eq(&*state.lib.read().unwrap(), &db) {
+                    continue;
+                }
+                delay = match result {
+                    _ if state.playing.load(Ordering::Relaxed) => DEFER,
+                    Ok(wait) => wait,
+                    Err(_) => {
+                        post(
+                            &app,
+                            "visionUpdate",
+                            json!({"set":set,"phase":"error","detail":"更新未完成 · 保留本地识别，稍后重试"}),
+                        );
+                        RETRY
+                    }
+                };
+                if delay == DEFER {
+                    if deferred != Some(set) {
+                        post(
+                            &app,
+                            "visionUpdate",
+                            json!({"set":set,"phase":"deferred","detail":"对局结束后自动更新"}),
+                        );
+                        deferred = Some(set);
+                    }
+                } else {
+                    deferred = None
+                }
+            }
+            match rx.recv_timeout(delay) {
+                Err(RecvTimeoutError::Disconnected) => break,
+                Ok(()) => deferred = None,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::RefCell, io::Cursor, sync::mpsc};
+    fn fixture() -> Value {
+        json!({"set":20,"heroes":(0..40).map(|i|json!({"id":i.to_string(),"name":format!("测试{i}")})).collect::<Vec<_>>()})
+    }
+    fn sample() -> Release {
+        let index: Value = serde_json::from_str(SEED).unwrap();
+        serde_json::from_value(index["packs"][0].clone()).unwrap()
+    }
+    fn test_state(dir: &Path, db: Arc<Value>) -> (StateRef, Receiver<Task>) {
+        let (tx, rx) = mpsc::channel();
+        let (model_checks, _) = mpsc::sync_channel(1);
+        let state = crate::Shared {
+            dir: dir.join("data"),
+            lib: db.into(),
+            tx,
+            model_checks,
+            layout: Default::default(),
+            voice: Default::default(),
+            hud: Default::default(),
+            epoch: Default::default(),
+            live: Default::default(),
+            busy: Default::default(),
+            playing: Default::default(),
+        };
+        (Arc::new(state), rx)
+    }
+    #[test]
+    fn roster_and_revision_must_match() -> Result<()> {
+        let mut db = fixture();
+        let (set, roster) = key(&db)?;
+        db["heroes"].as_array_mut().unwrap().reverse();
+        assert_eq!(key(&db)?.1, roster);
+        let first = Release {
+            set,
+            roster: roster.clone(),
+            ..sample()
+        };
+        let second = Release {
+            revision: first.revision + 1,
+            tag: "v1.3.0".into(),
+            ..first.clone()
+        };
+        let other = Release {
+            format: 2,
+            revision: 10,
+            ..first.clone()
+        };
+        let list = serde_json::to_vec(&json!({"packs":[second,other,first]}))?;
+        assert_eq!(select(&list, set, &roster)?, Some(second.clone()));
+        assert!(select(&list, set + 1, &roster)?.is_none());
+        assert_eq!(
+            newest(None, Some(first.clone()), Some(second.clone())),
+            Some(second)
+        );
+        db["heroes"][0]["name"] = json!("新名字");
+        assert!(select(&list, set, &key(&db)?.1)?.is_none());
+        db["heroes"][0]["id"] = db["heroes"][1]["id"].clone();
+        assert!(key(&db).is_err());
+        assert!(!Release {
+            tag: "../../other".into(),
+            ..first.clone()
+        }
+        .compatible(set, &roster));
+        assert!(!Release {
+            size: MAX_ZIP + 1,
+            ..first
+        }
+        .compatible(set, &roster));
+        Ok(())
+    }
+
+    #[test]
+    fn stream_checks_size_digest_and_game_state() -> Result<()> {
+        let raw = vec![47u8; 300000];
+        let good = Release {
+            size: raw.len() as u64,
+            sha256: vision::digest(&raw),
+            ..sample()
+        };
+        let mut out = Cursor::new(Vec::new());
+        let pct = RefCell::new(Vec::new());
+        download(&raw[..], &mut out, &good, &|| true, |p| {
+            pct.borrow_mut().push(p)
+        })?;
+        assert_eq!(out.position(), 0);
+        assert_eq!(pct.borrow().last(), Some(&100));
+        assert!(download(&raw[1..], &mut out, &good, &|| true, |_| {}).is_err());
+        assert!(download(&raw[..], &mut out, &good, &|| false, |_| {}).is_err());
+        assert!(download(
+            &raw[..],
+            &mut out,
+            &Release {
+                size: 20,
+                ..good.clone()
+            },
+            &|| true,
+            |_| {}
+        )
+        .is_err());
+        assert!(download(
+            &raw[..],
+            &mut out,
+            &Release {
+                sha256: "0".repeat(64),
+                ..good
+            },
+            &|| true,
+            |_| {}
+        )
+        .is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn idle_only_and_no_cross_season_install() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Arc::new(fixture());
+        let (state, _) = test_state(dir.path(), db.clone());
+        state.playing.store(true, Ordering::SeqCst);
+        assert_eq!(
+            update(&state, &db, |_| panic!("network during play"), |_, _, _| {})?,
+            DEFER
+        );
+        state.playing.store(false, Ordering::SeqCst);
+        let end = update(
+            &state,
+            &db,
+            |url| {
+                assert_eq!(url, INDEX_URL);
+                Ok(Box::new(Cursor::new(br#"{"packs":[]}"#)))
+            },
+            |_, _, _| {},
+        )?;
+        assert_eq!(end, NORMAL);
+        assert_eq!(candidates(dir.path(), &db), [dir.path().join("vision")]);
+        assert!(!dir.path().join("models/vision-auto").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_archive_never_replaces_previous_or_extracts_paths() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Arc::new(fixture());
+        let (set, roster) = key(&db)?;
+        let (state, rx) = test_state(dir.path(), db.clone());
+        let root = dir.path().join("models/vision-auto");
+        fs::create_dir_all(&root)?;
+        fs::write(root.join("active.json"), "[]")?;
+        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        w.start_file("../escaped", zip::write::SimpleFileOptions::default())?;
+        w.write_all(b"ignored")?;
+        let raw = w.finish()?.into_inner();
+        let item = Release {
+            set,
+            roster,
+            size: raw.len() as u64,
+            sha256: vision::digest(&raw),
+            ..sample()
+        };
+        let index = serde_json::to_vec(&json!({"packs":[item]}))?;
+        assert!(update(
+            &state,
+            &db,
+            |url| Ok(Box::new(Cursor::new(if url == INDEX_URL {
+                index.clone()
+            } else {
+                raw.clone()
+            }))),
+            |_, _, _| {}
+        )
+        .is_err());
+        assert_eq!(fs::read(root.join("active.json"))?, b"[]");
+        assert_eq!(fs::read_dir(root)?.count(), 1);
+        assert!(rx.try_recv().is_err());
+        assert!(!managed_name("../vision"));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "downloads the published GitHub model for a synchronized library"]
+    fn online_install() -> Result<()> {
+        let work = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join(".work");
+        let db = Arc::new(data::load(&work.join("sync-test")).context("library")?);
+        let dir = tempfile::tempdir_in(&work)?;
+        let (state, rx) = test_state(dir.path(), db.clone());
+        let http = client()?;
+        let calls = RefCell::new(Vec::new());
+        let request = |url: &str| {
+            calls.borrow_mut().push(url.to_owned());
+            fetch(&http, url)
+        };
+        let trace = |phase: &str, detail: &str, pct: Option<u8>| {
+            if pct.is_none_or(|n| n % 20 == 0) {
+                println!("{phase} {detail} {pct:?}");
+            }
+        };
+        assert_eq!(update(&state, &db, request, trace)?, NORMAL);
+        assert!(matches!(rx.try_recv(), Ok(Task::Vision)));
+        assert_eq!(update(&state, &db, request, trace)?, NORMAL);
+        assert!(rx.try_recv().is_err());
+        let urls = calls.borrow();
+        assert_eq!(urls.len(), 3);
+        assert_eq!(urls[0], INDEX_URL);
+        assert_eq!(urls[2], INDEX_URL);
+        assert!(urls[1]
+            .starts_with("https://github.com/iamKyun/Golden-Spatula-Buddy/releases/download/"));
+        println!("One install, cached on second check: {}", urls[1]);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "uses the official S19 release archive and a local season library"]
+    fn install_real_archive() -> Result<()> {
+        let work = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join(".work");
+        let db = Arc::new(data::load(&work.join("sync-test")).context("library")?);
+        let (set, roster) = key(&db)?;
+        let first = select(SEED.as_bytes(), set, &roster)?.context("matching published archive")?;
+        let zip = work
+            .join("download-v110")
+            .join(first.url().rsplit('/').next().unwrap());
+        let dir = tempfile::tempdir_in(&work)?;
+        let (state, rx) = test_state(dir.path(), db.clone());
+        let models = dir.path().join("models");
+        let root = models.join("vision-auto");
+        fs::create_dir_all(models.join("vision"))?;
+        fs::write(models.join("vision/own"), "unchanged")?;
+        fs::write(models.join("vision/manifest.json"), b"{}")?;
+        fs::write(models.join("vision/onnxruntime.dll"), b"broken legacy file")?;
+        assert!(vision::check_models(&models.join("vision"), &db).is_err());
+        let run = |release: &Release, allow_file: bool| {
+            update(
+                &state,
+                &db,
+                |url| {
+                    if url == INDEX_URL {
+                        return Ok(Box::new(Cursor::new(serde_json::to_vec(
+                            &json!({"packs":[release]}),
+                        )?)));
+                    }
+                    ensure!(allow_file && url == release.url());
+                    Ok(Box::new(fs::File::open(&zip)?))
+                },
+                |_, _, _| {},
+            )
+        };
+        assert_eq!(run(&first, true)?, NORMAL);
+        assert!(matches!(rx.try_recv(), Ok(Task::Vision)));
+        let original = candidates(&models, &db);
+        assert_eq!(original.len(), 2);
+        validate(&original[0], &first, &db)?;
+        assert!(!original[0].join("source").exists());
+        assert_eq!(run(&first, false)?, NORMAL);
+        assert!(rx.try_recv().is_err());
+        let next = Release {
+            revision: first.revision + 1,
+            tag: "v1.5.0".into(),
+            ..first.clone()
+        };
+        let bad = Release {
+            manifest: "1".repeat(64),
+            ..next.clone()
+        };
+        assert!(run(&bad, true).is_err());
+        assert_eq!(candidates(&models, &db), original);
+        assert_eq!(run(&next, true)?, NORMAL);
+        let current = candidates(&models, &db);
+        assert_eq!(&current[1..], &original);
+        assert_eq!(run(&first, false)?, NORMAL);
+        assert_eq!(installed(&root)[0].release, next);
+        let mut future = (*db).clone();
+        future["set"] = json!(set + 1);
+        assert_eq!(candidates(&models, &future), [models.join("vision")]);
+        fs::write(current[0].join("names.onnx"), b"damaged")?;
+        assert!(run(&next, false).is_err());
+        assert_eq!(candidates(&models, &db)[0], original[0]);
+        fs::remove_file(current[0].join("names.onnx"))?;
+        assert_eq!(candidates(&models, &db), original);
+        assert_eq!(run(&next, true)?, NORMAL);
+        validate(&candidates(&models, &db)[0], &next, &db)?;
+        assert_eq!(fs::read(models.join("vision/own"))?, b"unchanged");
+        println!("S{set} verified: install, no-op, corrupt update, upgrade, no downgrade, roster isolation, repair");
+        Ok(())
+    }
+}

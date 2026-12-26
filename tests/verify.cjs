@@ -24,7 +24,7 @@ assert.equal(smoke.kayleStats[0],live.heroStats['4558'].top4Rate.toFixed(2)+'%')
 for(const name of ['versionGear','pickHero','jumpBuild','wideGuideFits'])assert.equal(smoke[name],true,name);
 assert.ok(live.heroes.every(h=>live.heroStats[h.id]?.recommendedEquips.some(e=>live.items.some(i=>i.id===e.equipId))));
 assert.equal(smoke.themeRestored,true);
-for(const field of ['unified','prefRestored','draft','discarded','syncPending','restoreLibrary','tooltip','miniTooltip','smallTooltip','staySettings','saveUI','focusTip','confirmReset','liveIcon']){
+for(const field of ['unified','prefRestored','draft','discarded','syncPending','visionDownload','visionDeferred','visionRetry','visionReady','restoreLibrary','tooltip','miniTooltip','smallTooltip','staySettings','saveUI','focusTip','confirmReset','liveIcon']){
   assert.equal(smoke[field],true,field);
 }
 assert.ok(smoke.buttonChecks>=12);

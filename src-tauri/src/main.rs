@@ -13,6 +13,7 @@ mod reader;
 #[cfg(feature = "smoke")]
 mod smoke;
 mod symbols;
+mod vision_update;
 mod voice;
 mod worker;
 
@@ -28,6 +29,8 @@ struct Shared {
     epoch: AtomicU64,
     live: AtomicBool,
     busy: AtomicBool,
+    playing: AtomicBool,
+    model_checks: mpsc::SyncSender<()>,
     layout: panel::Layout,
     hud: overlay::Hub,
     voice: voice::Voice,

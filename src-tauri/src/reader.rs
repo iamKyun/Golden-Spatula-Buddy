@@ -28,7 +28,7 @@ pub mod shop;
 #[path = "tracking.rs"]
 mod tracking;
 #[path = "vision.rs"]
-mod vision;
+pub(crate) mod vision;
 
 #[derive(Clone, Default, Debug, Serialize, PartialEq)]
 pub struct Frame {

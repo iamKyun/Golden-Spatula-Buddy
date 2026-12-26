@@ -432,7 +432,7 @@ document.addEventListener('click',e=>{
       Actions.set(el,'wait','识别中…');
       native.core.invoke('dispatch',{msg:{type:'paste'}}).catch(error=>{endImport();toast(String(error));});
       break;
-    case 'copy':case 'sync':case 'source':case 'heroSource':send(action,{id});break;
+    case 'copy':case 'sync':case 'syncVision':case 'source':case 'heroSource':send(action,{id});break;
   }
 });
 document.addEventListener('change',e=>{
@@ -500,6 +500,7 @@ function receive(msg){
       if(db && (db.set!==data.set||db.version!==data.version)){Journal.finish();clearBoard();}
       if(dialog.open)closeModal(true);
       db=data;
+      Settings.vision({set:db.set,phase:'idle',detail:'自动匹配赛季模型'});
       Journal.library(db);
       heroes=Object.fromEntries(db.heroes.map(h=>[h.id,h]));
       traitMap=Object.fromEntries(db.traits.map(h=>[h.name,h]));
@@ -516,6 +517,7 @@ function receive(msg){
       }
       break;
     case 'art':artRev++;lastHUD='';render();break;
+    case 'visionUpdate':Settings.vision(data);break;
     case 'progress':progress=!!data;$('#progress').textContent=data;$('#sync').disabled=progress;break;
     case 'error':
       if(live&&data==='等待金铲铲 PC 版启动'&&(Coach.hasSession()||Journal.active())){

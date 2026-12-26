@@ -43,6 +43,15 @@ rustc --version
 
 参阅[模型训练、部署与验证](VISION.md)。训练工具在 `tools/vision/`，使用已有 CUDA 环境和数据盘上的隔离目录。常规编译不需要这些工具。装有 `.work/models/vision` 时，本地读盘和桌面测试会使用增强包。若同时存在 `.work/ml/board/split.json` 和固定测试素材，`-Test` 还会跑 `local_models_2k`。无增强包时测试回退路径。
 
+### 视觉增强包更新测试
+
+普通 `-CheckOnly` 覆盖名单变化、修订号比较、损坏下载、解压失败和对局暂缓。以下两项单独运行，使用 `.work/sync-test/library.json` 与临时安装目录。第一项还需将已发布的 S19 ZIP 放入 `.work/download-v110/`，验证安装、升级、故障恢复、复用和换季。第二项直接访问 GitHub，验证当前名单对应的正式附件及二次检查，无需运行桌面程序。桌面冒烟测试仅模拟更新消息。
+
+```powershell
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update::tests::install_real_archive -- --ignored --nocapture
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update::tests::online_install -- --ignored --nocapture
+```
+
 ## 测试范围
 
 `node tests/coach.cjs` 使用合成棋盘验证 S19 的场上弈子去重、星级、备战席、互斥任务、强化来源、任务读数过期、纠错及下一步建议。Rust 测试另行验证同版本旧库替换、工具上下文和刷新限制。联网测试核对任务与数据完整性。

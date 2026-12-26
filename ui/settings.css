@@ -25,6 +25,15 @@ label.prefRow {cursor:pointer}
 .prefRow select {min-width:106px;font-weight:400}
 .settingsBody .prefRow button[data-glyph] {width:37px;min-width:37px}
 .prefRow>span small {display:block;margin-top:3px}
+#visionRow>span {flex:1;min-width:0}
+#visionProgress {display:block;margin-top:7px;height:4px;width:min(100%,240px);border:0;border-radius:4px;overflow:hidden;accent-color:var(--primary)}
+#visionProgress[hidden] {display:none}
+#visionProgress::-webkit-progress-bar {background:var(--line)}
+#visionProgress::-webkit-progress-value {background:var(--primary)}
+#visionRow[data-phase=ready] small {color:var(--gold)}
+@media(prefers-reduced-motion:no-preference){
+  #visionRow:is([data-phase=checking],[data-phase=downloading],[data-phase=installing]) svg {animation:refresh 1.5s linear infinite}
+}
 .prefSwitch {appearance:none;position:relative;width:37px;height:21px;border:none;border-radius:20px;background:var(--edge);margin:0;flex-shrink:0;cursor:pointer}
 .prefSwitch:before {content:"";position:absolute;top:3px;left:3px;width:15px;height:15px;border-radius:50%;background:white;box-shadow:0 1px 3px #162e4928}
 .prefSwitch:checked {background:var(--primary)}

@@ -153,6 +153,16 @@
     check.toolPages=all('.coachTabs button').map(b=>b.dataset.coach);
     toggleSettings();pane('data');
     q('#lookup').value='凯尔';q('#lookup').dispatchEvent(new Event('input',{bubbles:true}));await pause(370);
+    const model=(phase,detail,percent,set=db.set)=>receive({type:'visionUpdate',data:{set,phase,detail,percent}});
+    model('downloading','下载增强包',42);
+    model('ready','过期赛季',null,db.set+1);
+    check.visionDownload=q('#syncVision').disabled&&!q('#visionProgress').hidden&&q('#visionProgress').value===42&&q('#visionStatus').textContent.includes('42%');
+    model('deferred','对局结束后自动更新');
+    check.visionDeferred=q('#visionProgress').hidden&&q('#syncVision').disabled;
+    model('error','更新未完成 · 保留本地识别，稍后重试');
+    check.visionRetry=!q('#syncVision').disabled&&name(q('#syncVision')).includes('重试');
+    model('ready','第 1 版 · 已安装');
+    check.visionReady=q('#visionProgress').hidden&&!q('#syncVision').disabled&&q('#visionStatus').textContent.includes('已安装')&&q('#lookup').value==='凯尔';
     audit();check.lookups=all('#lookupHits .sourceRow').length;await snap('knowledge');
     receive({type:'progress',data:'更新中'});
     check.syncPending=q('#sync').disabled&&!q('#dataPane').hidden;

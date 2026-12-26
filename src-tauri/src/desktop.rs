@@ -57,6 +57,7 @@ fn sync(app: AppHandle) {
                 *state.lib.write().unwrap() = db.clone();
                 let _ = state.tx.send(Task::Library);
                 post(&app, "library", db.as_ref());
+                let _ = state.model_checks.try_send(());
                 #[cfg(not(feature = "smoke"))]
                 worker::startup_preview(&app, &state);
                 post(&app, "art", true);
@@ -70,7 +71,10 @@ fn sync(app: AppHandle) {
                 }
                 post(&app, "toast", note);
             }
-            Err(e) => post(&app, "toast", format!("同步失败，保留本地数据 · {e}")),
+            Err(e) => {
+                let _ = state.model_checks.try_send(());
+                post(&app, "toast", format!("同步失败，保留本地数据 · {e}"));
+            }
         }
         state.busy.store(false, Ordering::SeqCst);
         post(&app, "progress", "");
@@ -129,11 +133,16 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
             }
             if !cfg!(feature = "smoke") && data::stale(&lib) {
                 sync(app.clone());
+            } else if !lib.is_null() {
+                let _ = state.model_checks.try_send(());
             }
             #[cfg(feature = "smoke")]
             crate::smoke::ready(&app);
         }
         "sync" => sync(app.clone()),
+        "syncVision" => {
+            let _ = state.model_checks.try_send(());
+        }
         "config" | "saveCoach" | "testCoach" | "disableCoach" | "resetCoach" | "ask"
         | "cancelCoach" => crate::coach::dispatch(&app, &state.dir, &msg)?,
         "lookup" => {
@@ -299,6 +308,7 @@ pub fn run(base: PathBuf) {
     let dir = cache.clone();
     let db = data::load(&cache).unwrap_or(Value::Null);
     let (tx, rx) = mpsc::channel();
+    let (model_checks, requests) = mpsc::sync_channel(1);
     let state = Arc::new(Shared {
         dir: cache,
         tx,
@@ -309,6 +319,8 @@ pub fn run(base: PathBuf) {
         epoch: AtomicU64::new(0),
         live: AtomicBool::new(false),
         busy: AtomicBool::new(false),
+        playing: AtomicBool::new(false),
+        model_checks,
     });
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -364,6 +376,7 @@ pub fn run(base: PathBuf) {
                 })
                 .build()?;
             state.hud.launch();
+            crate::vision_update::launch(handle.clone(), state.clone(), requests);
             worker::launch(handle, state, rx);
             Ok(())
         })

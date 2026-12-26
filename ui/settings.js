@@ -85,6 +85,17 @@ const Settings=(()=>{
   function refreshAI(){
     if(visible())$('#aiForm').innerHTML=Coach.settings();
   }
+  function vision({set,phase,detail,percent}){
+    if(!db||db.set!==set)return;
+    const row=$('#visionRow'),bar=$('#visionProgress'),button=$('#syncVision');
+    const downloading=phase==='downloading'&&Number.isFinite(percent);
+    row.dataset.phase=phase;
+    bar.hidden=!downloading;
+    if(downloading)bar.value=percent;
+    $('#visionStatus').textContent='S'+set+' · '+detail+(downloading?' '+bar.value+'%':'');
+    button.disabled=['checking','downloading','installing','deferred'].includes(phase);
+    Actions.set(button,'refresh',phase==='error'?'重试更新视觉增强包':'检查视觉增强包更新');
+  }
   function refreshData(){
     if(!visible())return;
     $('#forgetSamples').disabled=!db;
@@ -119,5 +130,5 @@ const Settings=(()=>{
     if(document.activeElement===document.body&&document.body.matches(':focus-visible'))button.focus({preventScroll:true});
     Timeline.resized();
   }
-  return {init,syncOverlay,open,close,visible,refreshAI,refreshData,resetConfirmation,get goal(){return goal;}};
+  return {init,syncOverlay,open,close,visible,refreshAI,refreshData,vision,resetConfirmation,get goal(){return goal;}};
 })();

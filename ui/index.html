@@ -180,9 +180,17 @@
     </section>
     <section id="dataPane" aria-labelledby="dataTitle" hidden>
       <h2 id="dataTitle">数据与知识库</h2>
-      <div class="prefBlock prefRow">
-        <span>阵容数据<small id="dataStatus"></small></span>
-        <button id="sync" class="outline" data-do="sync" data-glyph="refresh" aria-label="更新阵容数据和知识库"></button>
+      <div class="prefBlock">
+        <div class="prefRow">
+          <span>阵容数据<small id="dataStatus"></small></span>
+          <button id="sync" class="outline" data-do="sync" data-glyph="refresh" aria-label="更新阵容数据和知识库"></button>
+        </div>
+        <div class="prefRow" id="visionRow">
+          <span>视觉增强包<small id="visionStatus" role="status">等待赛季数据</small>
+            <progress id="visionProgress" max="100" aria-label="视觉增强包下载进度" hidden></progress>
+          </span>
+          <button id="syncVision" class="outline" data-do="syncVision" data-glyph="refresh" aria-label="检查视觉增强包更新" disabled></button>
+        </div>
       </div>
       <div class="prefHeading"><h3>本地知识库</h3><small id="bookCount"></small></div>
       <p class="prefNote">教练自动查阅，资料随阵容同步。</p>

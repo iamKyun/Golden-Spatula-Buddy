@@ -13,17 +13,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-const RUNTIME: &str = "c7151fd9844ad7c7d18525f1177e9ef62d91e4a6ac3583d0be700554a2b2b1d6";
+pub(crate) const RUNTIME: &str = "c7151fd9844ad7c7d18525f1177e9ef62d91e4a6ac3583d0be700554a2b2b1d6";
 static RUNTIME_OK: OnceLock<bool> = OnceLock::new();
 
-fn digest(bytes: &[u8]) -> String {
+pub(crate) fn digest(bytes: &[u8]) -> String {
+    hex_digest(&Sha256::digest(bytes))
+}
+pub(crate) fn hex_digest(hash: &[u8]) -> String {
     use std::fmt::Write;
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::with_capacity(64), |mut s, b| {
-            let _ = write!(s, "{b:02x}");
-            s
-        })
+    hash.iter().fold(String::with_capacity(64), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
 }
 
 fn runtime(root: &Path) -> bool {
@@ -31,17 +32,19 @@ fn runtime(root: &Path) -> bool {
     if !path.is_file() {
         return false;
     }
+    if let Some(ok) = RUNTIME_OK.get() {
+        return *ok;
+    }
+    // Do not cache a damaged file as a process-wide failure: a new pack can repair it.
+    if !fs::metadata(&path).is_ok_and(|m| m.len() < 32 * 1024 * 1024)
+        || !fs::read(&path).is_ok_and(|bytes| digest(&bytes) == RUNTIME)
+    {
+        return false;
+    }
+    let Ok(path) = path.canonicalize() else {
+        return false;
+    };
     *RUNTIME_OK.get_or_init(|| {
-        // An editable model manifest must never authorize loading an arbitrary DLL.
-        let Ok(bytes) = fs::read(&path) else {
-            return false;
-        };
-        if digest(&bytes) != RUNTIME {
-            return false;
-        }
-        let Ok(path) = path.canonicalize() else {
-            return false;
-        };
         std::panic::catch_unwind(|| ort::init_from(path.to_string_lossy()).commit().is_ok())
             .unwrap_or(false)
     })
@@ -72,21 +75,60 @@ impl Pack {
     }
 }
 #[derive(Deserialize)]
-struct Roster {
+pub(crate) struct Roster {
     set: u64,
     labels: Vec<(String, String)>,
 }
-fn roster(pack: &Pack, db: &Value) -> Result<Roster> {
-    let r: Roster = serde_json::from_slice(&pack.bytes("names.json")?)?;
-    let mut expected: Vec<_> = db["heroes"]
-        .as_array()
-        .context("弈子")?
-        .iter()
-        .filter_map(|v| Some((v["id"].as_str()?.to_owned(), v["name"].as_str()?.to_owned())))
-        .collect();
+pub(crate) fn labels(db: &Value) -> Result<Vec<(String, String)>> {
+    let mut expected = Vec::new();
+    for hero in db["heroes"].as_array().context("弈子")? {
+        let id = hero["id"].as_str().context("编号")?;
+        let name = hero["name"].as_str().context("名称")?;
+        ensure!(crate::data::valid_id(id) && !name.trim().is_empty());
+        expected.push((id.to_owned(), name.to_owned()));
+    }
     expected.sort();
-    ensure!(Some(r.set) == db["set"].as_u64() && expected.len() > 30 && expected == r.labels);
+    ensure!(expected.len() > 30 && !expected.windows(2).any(|p| p[0].0 == p[1].0));
+    Ok(expected)
+}
+pub(crate) fn check_labels(bytes: &[u8], db: &Value) -> Result<Roster> {
+    let r: Roster = serde_json::from_slice(bytes)?;
+    ensure!(Some(r.set) == db["set"].as_u64() && labels(db)? == r.labels);
     Ok(r)
+}
+fn roster(pack: &Pack, db: &Value) -> Result<Roster> {
+    check_labels(&pack.bytes("names.json")?, db)
+}
+
+pub(crate) fn check_models(dir: &Path, db: &Value) -> Result<()> {
+    let manifest = serde_json::from_slice(&fs::read(dir.join("manifest.json"))?)?;
+    ensure!(runtime(dir), "运行库不可用");
+    let pack = Pack {
+        dir: dir.to_owned(),
+        manifest,
+    };
+    let labels = roster(&pack, db)?;
+    let mut names = pack.load("names.onnx")?;
+    let logits = names.run(ort::inputs![Tensor::from_array((
+        [1, 1, 32, 128],
+        vec![0f32; 4096]
+    ))?])?;
+    ensure!(logits[0].try_extract_tensor::<f32>()?.1.len() == labels.labels.len() + 1);
+    let mut board = pack.load("board.onnx")?;
+    let boxes = board.run(ort::inputs![Tensor::from_array((
+        [1, 3, 288, 512],
+        vec![0f32; 3 * 288 * 512]
+    ))?])?;
+    ensure!(**boxes[0].try_extract_tensor::<f32>()?.0 == [1, 5, 3024]);
+    let mut ocr = Ocr::new(&pack)?;
+    let result = ocr.net.run(ort::inputs![Tensor::from_array((
+        [1, 3, 48, 128],
+        vec![0f32; 3 * 48 * 128]
+    ))?])?;
+    ensure!(
+        result[0].try_extract_tensor::<f32>()?.0.last().copied() == Some(ocr.chars.len() as i64)
+    );
+    Ok(())
 }
 struct Ocr {
     net: Session,
@@ -240,27 +282,30 @@ pub(super) struct Local {
 }
 impl Local {
     pub(super) fn open(icons: &Path, db: &Value) -> Self {
-        let dir = icons
+        let models = icons
             .parent()
             .and_then(Path::parent)
             .unwrap_or(icons)
-            .join("models/vision");
-        let Ok(raw) = fs::read(dir.join("manifest.json")) else {
-            return Self::default();
-        };
-        let Ok(manifest) = serde_json::from_slice(&raw) else {
-            return Self::default();
-        };
-        if !runtime(&dir) {
-            return Self::default();
+            .join("models");
+        for dir in crate::vision_update::candidates(&models, db) {
+            let Ok(raw) = fs::read(dir.join("manifest.json")) else {
+                continue;
+            };
+            let Ok(manifest) = serde_json::from_slice(&raw) else {
+                continue;
+            };
+            let pack = Pack { dir, manifest };
+            let roster = roster(&pack, db).ok();
+            if (roster.is_none() && !pack.dir.ends_with("vision")) || !runtime(&pack.dir) {
+                continue;
+            }
+            return Self {
+                pack: Some(pack),
+                roster,
+                ..Self::default()
+            };
         }
-        let pack = Pack { dir, manifest };
-        let roster = roster(&pack, db).ok();
-        Self {
-            pack: Some(pack),
-            roster,
-            ..Self::default()
-        }
+        Self::default()
     }
     pub(super) fn status(&self, text: &mut String) {
         for (ok, label) in [
@@ -449,7 +494,7 @@ mod tests {
         assert!(v.roster.is_none());
     }
     #[test]
-    #[ignore = "requires private model pack, season data and public and simulated 2K fixtures"]
+    #[ignore = "requires installed model pack, season data and public and simulated 2K fixtures"]
     fn local_models_2k() -> Result<()> {
         let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let data = project.join(".work/sync-test");

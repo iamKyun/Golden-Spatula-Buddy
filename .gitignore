@@ -38,6 +38,7 @@ __pycache__/
 *.onnx
 !/models/mobilenet.onnx
 /models/vision/
+/models/vision-auto/
 *.zip
 *.dll
 *.exe
