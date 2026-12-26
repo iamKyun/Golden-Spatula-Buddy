@@ -1,0 +1,469 @@
+use crate::{data::list, knowledge};
+use anyhow::{ensure, Context, Result};
+use rig_agent::tool::{DynamicTool, ToolOutput};
+use rig_core::message::ToolName;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+
+#[derive(Deserialize)]
+struct Candidate {
+    id: String,
+    score: f64,
+    rivals: u8,
+    needs: u8,
+}
+
+// Deliberately exclude image crops, vectors, nicknames, window and profile data.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Board {
+    version: String,
+    round: String,
+    gold: Option<u16>,
+    level: Option<u8>,
+    hp: Option<u16>,
+    xp: Option<[u16; 2]>,
+    units: Vec<String>,
+    pieces: Vec<(String, bool, Option<u8>)>,
+    shop: Vec<String>,
+    traits: BTreeMap<String, u8>,
+    items: Vec<String>,
+    augments: Vec<String>,
+    choices: Vec<String>,
+    lock: String,
+    goal: String,
+    candidates: Vec<Candidate>,
+    local: String,
+}
+struct Snapshot {
+    dir: PathBuf,
+    db: Arc<Value>,
+    b: Board,
+}
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+fn clip(value: &str, limit: usize) -> String {
+    value.chars().take(limit).collect()
+}
+
+impl Snapshot {
+    fn by_id(&self, table: &str, id: &str) -> &Value {
+        let key = if table == "comps" { "compId" } else { "id" };
+        list(&self.db[table])
+            .iter()
+            .find(|v| v[key] == id)
+            .unwrap_or(&Value::Null)
+    }
+    fn name(&self, id: &str) -> &str {
+        text(&self.by_id("heroes", id)["name"])
+    }
+    fn shop_card(&self, name: &str) -> Option<&Value> {
+        self.b
+            .shop
+            .iter()
+            .map(|id| self.by_id("heroes", id))
+            .find(|h| !name.is_empty() && h["name"] == name)
+    }
+    fn state(&self) -> Value {
+        let b = &self.b;
+        let shop: Vec<_> = b
+            .shop
+            .iter()
+            .filter_map(|id| {
+                let hero = self.by_id("heroes", id);
+                Some((hero["name"].as_str()?, hero["price"].as_u64()?))
+            })
+            .collect();
+        let held: Vec<_> = b
+            .units
+            .iter()
+            .map(|id| self.name(id))
+            .filter(|name| !name.is_empty())
+            .collect();
+        let pieces: Vec<_> = b
+            .pieces
+            .iter()
+            .filter(|(id, _, _)| b.units.contains(id))
+            .map(|(id, bench, stars)| (self.name(id), if *bench { "备战" } else { "场上" }, stars))
+            .collect();
+        let offers: Vec<_> = b
+            .choices
+            .iter()
+            .enumerate()
+            .filter_map(|(i, id)| Some((i + 1, self.db["hex"][id].as_str()?)))
+            .collect();
+        let items: Vec<_> = b
+            .items
+            .iter()
+            .filter_map(|id| self.by_id("items", id)["name"].as_str())
+            .collect();
+        let chosen: Vec<_> = b
+            .augments
+            .iter()
+            .filter_map(|id| self.db["hex"][id].as_str())
+            .collect();
+        let traits: BTreeMap<_, _> = b
+            .traits
+            .iter()
+            .filter(|(k, _)| {
+                list(&self.db["traits"])
+                    .iter()
+                    .any(|t| t["name"] == k.as_str())
+            })
+            .collect();
+        json!({"版本":b.version,"回合":clip(&b.round,10),"等级":b.level,"金币":b.gold,"血量":b.hp,"经验":b.xp,
+            "持有":held,"已确认位置":pieces,"羁绊":traits,"商店和费用":shop,"装备":items,"已选强化":chosen,
+            "三选一":offers,"锁定":self.by_id("comps",&b.lock)["name"],"偏好":clip(&b.goal,10),"本地建议":clip(&b.local,220)})
+    }
+    // Start from the same version-specific fit as the UI, then compare alternate objectives.
+    fn rank(&self, goal: &str) -> Value {
+        let mut rows:Vec<_>=self.b.candidates.iter().take(5).filter_map(|r|{
+            let c=self.by_id("comps",&r.id);
+            let name=c["name"].as_str()?;
+            let units:Vec<_>=list(&c["heroes"]).iter().filter(|h|h["heroType"].as_u64().unwrap_or(0)==0).collect();
+            let core=units.iter().find(|h|h["isCarry"]==true).map(|h|text(&h["heroName"]));
+            let matched=units.iter().filter(|h|self.b.units.iter().any(|id| h["heroId"]==*id)).count();
+            let buys:Vec<_>=units.iter().filter(|h|self.b.shop.iter().any(|id|h["heroId"]==*id))
+                .map(|h|text(&h["heroName"])).collect();
+            let bonus=match goal {
+                "safe"=>c["top4Rate"].as_f64().unwrap_or(0.)/200.,
+                "win"=>c["topRate"].as_f64().unwrap_or(0.)/150.,
+                "uncontested"=>-(r.rivals as f64)*0.2,
+                _=>0.
+            };
+            let score=r.score+bonus+if r.id==self.b.lock {10.} else {0.};
+            Some((score,json!({"阵容":name,"主力":core,"已持有数":matched,"可买":buys,"前四率":c["top4Rate"],
+                "登顶率":c["topRate"],"样本":c["sampleCount"],"记录同行":r.rivals,"还缺强化数":r.needs})))
+        }).collect();
+        rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+        Value::Array(rows.into_iter().take(3).map(|(_, v)| v).collect())
+    }
+    fn reserve(&self, gold: u16) -> u16 {
+        (gold / 10 * 10).min(if self.b.hp.is_some_and(|hp| hp <= 35) {
+            10
+        } else {
+            50
+        })
+    }
+    fn level_cost(&self) -> Option<u16> {
+        let [now, end] = self.b.xp?;
+        let diff = end.checked_sub(now)?;
+        (diff > 0 && end <= 200).then(|| diff.div_ceil(4) * 4)
+    }
+    fn economy(&self, buy: &str) -> Value {
+        let Some(gold) = self.b.gold else {
+            return json!({"提示":"金币未知，无法计算预算"});
+        };
+        let price = if buy.is_empty() {
+            0
+        } else {
+            let Some(p) = self
+                .shop_card(buy)
+                .and_then(|h| h["price"].as_u64())
+                .filter(|p| *p <= 99)
+            else {
+                return json!({"错误":"当前商店没有该弈子或费用未知"});
+            };
+            p as u16
+        };
+        let Some(left) = gold.checked_sub(price) else {
+            return json!({"错误":"金币不足"});
+        };
+        let floor = self.reserve(gold);
+        json!({"买入":buy,"花费":price,"剩余":left,"常规利息":(left/10).min(5),"建议保留":floor,
+          "保留预算后最多刷新次数":left.saturating_sub(floor)/2,"升下一级预计费用":self.level_cost(),
+          "估算规则":"每次刷新2金，4金买4经验，特殊效果另计"})
+    }
+    fn lookup(&self, query: &str) -> Value {
+        let default = self
+            .b
+            .candidates
+            .first()
+            .map(|c| text(&self.by_id("comps", &c.id)["name"]))
+            .unwrap_or("");
+        let term = clip(
+            if query.trim().is_empty() {
+                default
+            } else {
+                query.trim()
+            },
+            32,
+        );
+        if term.is_empty() {
+            return json!([]);
+        }
+        let Ok(found) = knowledge::search(&self.dir, &self.b.version, &term) else {
+            return json!([]);
+        };
+        Value::Array(list(&found).iter().take(2).map(|row|json!({
+            "来源":row["source"],"标题":clip(text(&row["title"]),44),"摘要":clip(text(&row["body"]),140)
+        })).collect())
+    }
+    fn validate(&self, args: Value) -> Result<String> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Action {
+            action: String,
+            target: Option<String>,
+            amount: Option<u16>,
+            reason: String,
+        }
+        let a: Action = serde_json::from_value(args).context("动作格式有误")?;
+        let reason = a.reason.trim();
+        ensure!(
+            !reason.is_empty()
+                && reason.chars().count() <= 130
+                && !reason.contains(['\n', '\r', '{', '}', '<', '>']),
+            "建议说明格式有误"
+        );
+        let target = a.target.as_deref().unwrap_or_default().trim();
+        let count = a.amount.unwrap_or(1);
+        let b = &self.b;
+        ensure!(
+            b.choices.iter().all(|id| id.is_empty())
+                || matches!(a.action.as_str(), "augment" | "hold"),
+            "先处理强化选项"
+        );
+        let title = match a.action.as_str() {
+            "buy" => {
+                let card = self.shop_card(target).context("商店里没有这张牌")?;
+                let cost = card["price"].as_u64().context("费用未知")?;
+                ensure!(
+                    count == 1 && b.gold.is_some_and(|gold| u64::from(gold) >= cost),
+                    "买牌数量或预算不符"
+                );
+                format!("拿下{target} · {cost} 金")
+            }
+            "roll" => {
+                let gold = b.gold.context("金币未知")?;
+                ensure!(
+                    target.is_empty() && count > 0 && count <= (gold - self.reserve(gold)) / 2,
+                    "刷新超出预算"
+                );
+                format!("最多刷新 {count} 次 · 留 {} 金", self.reserve(gold))
+            }
+            "level" => {
+                let lvl = b.level.context("等级未知")?;
+                let cost = self.level_cost().context("无法确认升级费用")?;
+                ensure!(
+                    (1..10).contains(&lvl)
+                        && count == 1
+                        && target.is_empty()
+                        && b.gold.is_some_and(|gold| gold >= cost),
+                    "升级条件不符"
+                );
+                format!("升到 {} 级 · 约 {cost} 金", lvl + 1)
+            }
+            "pivot" => {
+                ensure!(
+                    count == 1
+                        && b.lock.is_empty()
+                        && !target.is_empty()
+                        && b.candidates
+                            .iter()
+                            .skip(1)
+                            .any(|r| r.needs == 0 && self.by_id("comps", &r.id)["name"] == target),
+                    "转型目标不可用"
+                );
+                format!("转向{target}")
+            }
+            "augment" => {
+                let i = b
+                    .choices
+                    .iter()
+                    .position(|id| !id.is_empty() && self.db["hex"][id] == target)
+                    .context("强化不在候选中")?;
+                ensure!(count == 1 && i < 3, "强化位置无效");
+                format!("选第 {} 项 · {target}", i + 1)
+            }
+            "hold" => {
+                ensure!(
+                    target.is_empty() && a.amount.unwrap_or(0) == 0,
+                    "留钱动作不应指定目标"
+                );
+                "先留钱，不刷新".to_owned()
+            }
+            _ => anyhow::bail!("未知动作"),
+        };
+        Ok(format!("{title}\n{reason}"))
+    }
+}
+
+#[derive(Default, Clone)]
+pub(super) struct Trace {
+    names: Arc<Mutex<Vec<&'static str>>>,
+    progress: Option<Arc<dyn Fn(&'static str, Value) + Send + Sync>>,
+}
+impl Trace {
+    pub fn observe(callback: impl Fn(&'static str, Value) + Send + Sync + 'static) -> Self {
+        Self {
+            progress: Some(Arc::new(callback)),
+            ..Default::default()
+        }
+    }
+    fn notify(&self, stage: &'static str, details: Value) {
+        if let Some(send) = &self.progress {
+            send(stage, details)
+        }
+    }
+    pub fn names(&self) -> Vec<&'static str> {
+        self.names.lock().unwrap().clone()
+    }
+    fn record(&self, name: &'static str) -> bool {
+        let mut calls = self.names.lock().unwrap();
+        if calls.len() >= 14 {
+            return false;
+        }
+        calls.push(name);
+        true
+    }
+}
+
+fn tool(
+    trace: &Trace,
+    name: &'static str,
+    desc: &str,
+    schema: Value,
+    call: impl Fn(Value) -> Value + Send + Sync + 'static,
+) -> Result<DynamicTool> {
+    let trace = trace.clone();
+    Ok(DynamicTool::new(
+        ToolName::new(name)?,
+        desc,
+        schema,
+        move |args| {
+            let result = if trace.record(name) {
+                let result = call(args);
+                // Report only the local result of a real calculation, never raw model arguments.
+                if name == "economy_plan" && result["花费"].as_u64().is_some_and(|n| n > 0) {
+                    trace.notify("purchase",json!({"name":result["买入"],"cost":result["花费"],"left":result["剩余"],"interest":result["常规利息"]}));
+                }
+                result
+            } else {
+                json!({"错误":"工具调用已达上限"})
+            };
+            Box::pin(async move { Ok(ToolOutput::json(result)) })
+        },
+    ))
+}
+
+pub(super) struct Tools {
+    pub read: DynamicTool,
+    pub rank: DynamicTool,
+    pub money: DynamicTool,
+    pub guide: DynamicTool,
+    pub check: DynamicTool,
+}
+impl Tools {
+    pub fn new(dir: PathBuf, db: Arc<Value>, input: Value, trace: &Trace) -> Result<Self> {
+        ensure!(input.to_string().len() <= 16_384, "棋盘信息过长");
+        let b: Board = serde_json::from_value(input).context("棋盘格式错误")?;
+        ensure!(
+            !b.version.is_empty() && db["version"] == b.version,
+            "阵容版本已变，请等下一帧"
+        );
+        let state = Arc::new(Snapshot { dir, db, b });
+        let s = state.clone();
+        let rank = tool(
+            trace,
+            "rank_comps",
+            "按偏好重排阵容，保留已锁定方向。",
+            json!({"type":"object","properties":{"goal":{"type":"string","enum":["balance","safe","win","uncontested"]}},"additionalProperties":false}),
+            move |a| s.rank(text(&a["goal"])),
+        )?;
+        let s = state.clone();
+        let money = tool(
+            trace,
+            "economy_plan",
+            "按当前商店模拟买一张指定牌后的利息、刷新和升级预算，省略 buy 表示不买。",
+            json!({"type":"object","properties":{"buy":{"type":"string"}},"additionalProperties":false}),
+            move |a| s.economy(text(&a["buy"])),
+        )?;
+        let s = state.clone();
+        let guide = tool(
+            trace,
+            "lookup_guide",
+            "按当前版本查询阵容、装备、强化或英雄资料。",
+            json!({"type":"object","properties":{"query":{"type":"string","maxLength":32}},"additionalProperties":false}),
+            move |a| s.lookup(text(&a["query"])),
+        )?;
+        let s = state.clone();
+        let check = tool(
+            trace,
+            "validate_action",
+            "核对动作、实际来牌、预算、锁定和候选强化。",
+            json!({"type":"object","required":["action","reason"],"additionalProperties":false,"properties":{
+                "action":{"type":"string","enum":["buy","roll","level","hold","pivot","augment"]},
+                "target":{"type":["string","null"]},"amount":{"type":["integer","null"]},"reason":{"type":"string","maxLength":130}}}),
+            move |a| match s.validate(a) {
+                Ok(line) => json!({"valid":true,"text":line}),
+                Err(e) => json!({"valid":false,"error":e.to_string()}),
+            },
+        )?;
+        // A single model turn can get all three independent observations without three network round trips.
+        let (r, m, k) = (rank.clone(), money.clone(), guide.clone());
+        let trace = trace.clone();
+        let read = DynamicTool::new(
+            ToolName::new("read_state")?,
+            "读取棋盘，同时获取推荐、预算和当季运营资料。",
+            json!({"type":"object","properties":{},"additionalProperties":false}),
+            move |_| {
+                let (r, m, k, s) = (r.clone(), m.clone(), k.clone(), state.clone());
+                let allowed = trace.record("read_state");
+                let step = trace.clone();
+                Box::pin(async move {
+                    if !allowed {
+                        return Ok(ToolOutput::json(json!({"错误":"停止重复读取"})));
+                    }
+                    let ranked = r.run(json!({})).await?;
+                    let budget = m.run(json!({})).await?;
+                    let facts = k.run(json!({})).await?;
+                    let ranks = ranked.as_json().and_then(Value::as_array);
+                    let first = ranks.and_then(|rows| rows.first());
+                    step.notify(
+                        "compared",
+                        json!({
+                            "count":ranks.map_or(0,Vec::len),
+                            "name":first.map(|c|&c["阵容"]),
+                            "matched":first.map(|c|&c["已持有数"]),
+                            "contested":first.map(|c|&c["记录同行"]),
+                            "reserve":budget.as_json().map(|b|&b["建议保留"]),
+                            "facts":facts.as_json().and_then(Value::as_array).map_or(0,Vec::len)
+                        }),
+                    );
+                    Ok(ToolOutput::json(
+                        json!({"棋盘":s.state(),"阵容":ranked.as_json(),"经济":budget.as_json(),"知识库":facts.as_json()}),
+                    ))
+                })
+            },
+        );
+        Ok(Self {
+            read,
+            rank,
+            money,
+            guide,
+            check,
+        })
+    }
+    pub async fn finish(&self, answer: &str) -> Result<String> {
+        let raw = answer
+            .trim()
+            .trim_start_matches("\u{feff}")
+            .trim_start_matches("```json")
+            .trim_matches('`')
+            .trim();
+        let args = serde_json::from_str(raw).context("模型未返回规范动作，沿用本地建议")?;
+        let checked = self.check.run(args).await?;
+        let response = checked.as_json().context("动作校验失败")?;
+        response["text"]
+            .as_str()
+            .map(str::to_owned)
+            .context("动作与当前棋盘不符，沿用本地建议")
+    }
+}

@@ -1,0 +1,274 @@
+'use strict';
+// The same DOM is reused when the rail is pinned. No transcript is saved or sent back to the model.
+const Timeline=(()=>{
+  const byId=id=>document.getElementById(id);
+  const log=byId('railLog'),latest=byId('railLatest'),empty=byId('railEmpty');
+  const progress=byId('railProgress'),activity=byId('railActivity'),badge=byId('railState');
+  const vitals=byId('railVitals'),meter=byId('callCount'),steps=[...progress.querySelectorAll('li')];
+  let current=null,signature='',previous=null,follow=true,kind='',lastLiveRound='';
+  function node(tag,cls,text){
+    const el=document.createElement(tag);
+    el.className=cls;
+    if(text!=null)el.textContent=text;
+    return el;
+  }
+  function jump(){
+    log.scrollTop=0;
+    latest.hidden=true;
+    follow=true;
+  }
+  latest.onclick=jump;
+  log.addEventListener('scroll',()=>{
+    if(!log.clientHeight)return;
+    follow=log.scrollTop<24;
+    if(follow)latest.hidden=true;
+  });
+  byId('coachRail').querySelector('.railHead').addEventListener('mousedown',ev=>{
+    if(ev.button===0&&document.body.classList.contains('docked')&&!ev.target.closest('button')){
+      ev.preventDefault();send('drag');
+    }
+  });
+  function clear(resetSession=false){
+    if(resetSession)lastLiveRound='';
+    current=null;signature='';previous=null;kind='';
+    log.replaceChildren();log.hidden=true;
+    latest.hidden=true;follow=true;progress.hidden=true;empty.hidden=false;
+    meter.hidden=true;vitals.hidden=true;
+  }
+  function newGame(frame){
+    const prior=Number(lastLiveRound.split('-')[0]);
+    return prior>=2 && /^1-\d+$/.test(frame.round||'') ||
+      prior>=4 && frame.round==='2-1' && frame.economy?.level!=null && frame.economy.level<=4;
+  }
+  function status(label,mode=''){
+    badge.textContent=label;
+    badge.dataset.mode=mode;
+  }
+  function showStep(done,text){
+    progress.hidden=false;
+    progress.querySelector('ol').hidden=done<0;
+    steps.forEach((el,i)=>{
+      el.classList.toggle('done',i<done);
+      el.classList.toggle('next',i===done);
+      if(i===done)el.setAttribute('aria-current','step');else el.removeAttribute('aria-current');
+    });
+    activity.textContent=text;
+  }
+  function usage(config,calls,info){
+    meter.hidden=!config.enabled||!log.childElementCount||kind!=='live';
+    const label=calls+' / '+config.budget+' 次';
+    if(meter.textContent!==label)meter.textContent=label;
+    meter.title=info||'本局模型请求次数';
+  }
+  function idle(mode,enabled){
+    Actions.set(byId('dockStart'),live?'pause':'play',live?'暂停识别':'开始识别');
+    progress.hidden=true;
+    const paused=mode==='paused',hold=mode==='hold';
+    vitals.hidden=true;
+    const showPast=kind==='live'&&log.childElementCount&&(paused||hold);
+    if(!showPast&&log.childElementCount)clear();
+    if(showPast){
+      status(paused?'已暂停':'画面中断');
+      archive();
+      if(!enabled)meter.hidden=true;
+      showStep(-1,paused?'识别已暂停，以下为本局记录。':'等待棋盘恢复，以下为上次读盘记录。');
+      return;
+    }
+    empty.hidden=false;log.hidden=true;meter.hidden=true;
+    status(live?'识别中':paused?'已暂停':enabled?'待机':'未启用',live?'on':'');
+    byId('emptyTitle').textContent=live?'等待备战棋盘':'等待对局';
+    byId('emptyHint').textContent=live?'请展开左侧羁绊栏':enabled?'读盘后自动分析':'当前仅提供本地建议';
+  }
+  function append(type,title,body='',hint=''){
+    if(!current)return;
+    const key=[type,title,body].join('\n');
+    if([...current.querySelectorAll('.railMessage')].some(el=>el._key===key))return;
+    const message=node('div','railMessage '+type);
+    message._key=key;
+    const meta=node('div','messageMeta');
+    const iconName={local:'scan',compare:'grid',purchase:'coins',ai:'spark'}[type];
+    const symbol=node('span','messageSymbol');
+    symbol.innerHTML=icon(iconName);
+    const caption={local:'本地读盘',compare:'阵容对比',purchase:'预算试算',ai:'本回合建议'}[type];
+    meta.append(symbol,node('span','',caption));
+    if(hint)meta.append(node('small','',hint));
+    message.append(meta,node('strong','',title));
+    if(body)message.append(node('p','',body));
+    if(type==='ai'){
+      // Match the Rust-validated action title only. The free-form explanation never selects a card.
+      const target=previous.shop.map(id=>heroes[id]).find(h=>h&&title==='拿下'+h.name+' · '+h.price+' 金');
+      if(target){
+        const portrait=node('button','actionPortrait');
+        portrait.dataset.do='hero';
+        portrait.dataset.id=target.id;
+        portrait.setAttribute('aria-label',target.name+' · 查看出装');
+        portrait.innerHTML=image('h',target.id);
+        message.prepend(portrait);
+        const gold=previous.economy.gold,remaining=gold-target.price;
+        if(Number.isInteger(gold)&&remaining>=0){
+          const interest=n=>Math.min(5,Math.floor(n/10));
+          const spend=node('div','spendSummary');
+          const before=interest(gold),after=interest(remaining);
+          spend.append(node('span','','买后 '+gold+' → '+remaining+' 金'),
+            node('span',before>after?'lostInterest':'',before===after?'利息不变':'利息 '+before+' → '+after+' 金'));
+          spend.title='按常规利息估算，特殊模式或强化可能改变结果';
+          message.append(spend);
+          const detail=current.querySelector('.local .shopTargets + p');
+          if(detail)detail.hidden=true;
+          for(const candidate of current.querySelectorAll('.shopTarget')){
+            if(candidate.dataset.unit===target.id)candidate.classList.add('recommended');
+          }
+        }
+      }
+      current.querySelector('.ai')?.remove();
+      current.querySelector('.roundStamp').after(message);
+    }else{
+      current.querySelector('.railEvidence').append(message);
+    }
+    if(follow)jump();else latest.hidden=false;
+    return message;
+  }
+  function archive(){
+    if(!current||!current.classList.contains('isCurrent'))return;
+    current.classList.remove('isCurrent');
+    const summary=current.querySelector('.roundStamp');
+    const takeaway=current.querySelector('.ai strong')?.textContent||current.querySelector('.compare strong,.local strong')?.textContent;
+    summary.querySelector('span').textContent=takeaway||current.dataset.note;
+    current.open=false;
+  }
+  function readings(b){
+    const e=b.economy;
+    vitals.hidden=false;
+    byId('railRound').textContent=b.round||'–';
+    byId('railLevel').textContent=e.level==null?'–':e.level+' 级';
+    byId('railGold').textContent=e.gold==null?'–':e.gold+' 金';
+    byId('railHp').textContent=e.hp==null?'–':e.hp+' 血';
+    byId('railHp').parentElement.classList.toggle('lowHp',e.hp!=null&&e.hp<=35);
+  }
+  function change(b,prev){
+    if(!prev||prev.round!==b.round)return '备战';
+    const differs=k=>b[k].join()!==prev[k].join();
+    if(differs('choices')||differs('augments'))return '强化变化';
+    if(differs('units'))return '持有变化';
+    if(differs('shop'))return '商店变化';
+    if(prev.economy.level!==b.economy.level)return '等级变化';
+    if(differs('items'))return '装备变化';
+    if(prev.lock!==b.lock)return '目标变化';
+    if(prev.economy.gold!==b.economy.gold)return '金币变化';
+    return '局势更新';
+  }
+  function observe(plan,mode){
+    const {b,r,primary,floor,item,picks}=plan;
+    Actions.set(byId('dockStart'),live?'pause':'play',live?'暂停识别':'开始识别');
+    if(mode!==kind)clear();
+    readings(b);
+    if(plan.signature===signature&&current){current.classList.add('isCurrent');current.open=true;return;}
+    kind=mode;signature=plan.signature;
+    empty.hidden=true;log.hidden=false;
+    archive();
+    const round=b.round;
+    const note=mode==='live'?change(b,previous):mode==='clipboard'?'剪贴板截图':'单帧识别';
+    if(mode==='live'&&b.round)lastLiveRound=b.round;
+    const facts=[b.economy.level!=null?b.economy.level+' 级':'',b.economy.gold!=null?b.economy.gold+' 金':'',
+      b.economy.hp!=null?b.economy.hp+' 血':''].filter(Boolean);
+    const changed=previous&&previous.round===b.round;
+    current=node('details','roundGroup isCurrent');
+    current.dataset.note=note;
+    current.dataset.comp=r.c.compId;
+    current.open=true;
+    const head=node('summary','roundStamp');
+    head.append(node('b','',round||'本轮'),node('span','',note),node('i',''));
+    head.title=facts.join(' · ');
+    const evidence=node('div','railEvidence');
+    const heading=node('div','railCaption',note==='备战'?'本轮分析':note);
+    if(facts.length)heading.append(node('small','pastFacts',facts.join(' · ')));
+    evidence.append(heading);
+    current.append(head,evidence);
+    log.prepend(current);
+    while(log.children.length>20)log.lastElementChild.remove();
+    const relevant=r.matched.length||r.overlap.length||r.gears.length||r.common.length||b.lock||r.buying.length;
+    const targets=r.buying.slice(0,3);
+    let title=picks.length?primary:targets.length?'商店可拿':relevant?primary:
+      b.shop.length?'已识别 '+b.shop.length+' 张商店牌':'已读取棋盘';
+    const detail=picks.length?picks[0].why:!relevant?'等待更多弈子或羁绊信息。':
+      targets.length&&floor!=null?'建议留 '+floor+' 金，可用 '+(b.economy.gold-floor)+' 金。':item||plan.operate;
+    if(changed&&note==='持有变化'){
+      const newly=b.units.filter(id=>!previous.units.includes(id)).map(id=>short(heroes[id]?.name||'')).filter(Boolean);
+      if(newly.length)title='新增 '+newly.slice(0,3).join('、');
+    }
+    previous=b;
+    const msg=append('local',title,detail);
+    if(targets.length&&!picks.length){
+      const row=node('div','shopTargets');
+      for(const h of targets){
+        const chip=node('span','shopTarget');
+        chip.style.setProperty('--price',accent[h.price]);
+        chip.dataset.unit=h.heroId;
+        chip.innerHTML=heroButton(h.heroId,image('h',h.heroId));
+        chip.dataset.do='hero';
+        chip.dataset.id=h.heroId;
+        chip.append(node('span','',short(h.heroName)),node('b','',h.price+'金'));
+        row.append(chip);
+      }
+      const label=msg.querySelector('strong');
+      if(title==='商店可拿'){
+        msg.querySelector('.messageMeta span:nth-child(2)').textContent='商店可拿';
+        label.replaceWith(row);
+      }else label.after(row);
+    }
+    showStep(1,'已读到棋盘');
+  }
+  function local(label,text){
+    status(label);
+    if(!current)return;
+    progress.hidden=true;
+    if(text){showStep(-1,text);}
+  }
+  function waiting(){
+    status('等待分析');
+    if(current)showStep(1,'已读到新局势，等待分析');
+  }
+  function begin(){
+    status('分析中','on');
+    if(current)showStep(1,'正在核对阵容与经济…');
+  }
+  function update(event){
+    if(!current)return;
+    const d=event.details;
+    if(event.stage==='compared'){
+      const comp=db.comps.find(c=>c.name===d.name);
+      const traits=Object.entries(previous.traits).filter(([name,n])=>n>0&&comp?.traits.some(t=>t.name===name)).sort((a,b)=>b[1]-a[1]).slice(0,2).map(([name,n])=>n+' '+name);
+      const evidence=[...traits,d.matched?'已持有 '+d.matched+' 名':'',d.contested?d.contested+' 家同行':''].filter(Boolean);
+      const caption=d.count&&d.name?(previous?.lock?'已锁定 ':'优先考虑 ')+d.name:'暂无合适的阵容';
+      const message=append('compare',caption,evidence.join(' · '),d.facts?d.facts+' 条参考资料':'');
+      if(message&&comp&&d.count){
+        current.dataset.comp=comp.compId;
+        const title=message.querySelector('strong');
+        title.dataset.do='detail';title.dataset.id=comp.compId;title.tabIndex=0;
+        title.insertAdjacentHTML('beforeend',icon('arrow'));
+        title.setAttribute('aria-label','查看 '+comp.name+' 玩法');
+        Guide.recommend(comp.compId);
+      }
+      showStep(2,'正在生成并核对行动建议…');
+    }else if(event.stage==='purchase'&&d.name){
+      append('purchase','买入'+d.name+' 后剩 '+d.left+' 金','花费 '+d.cost+' 金，预计保留 '+d.interest+' 金利息。');
+    }
+  }
+  function finish(text,ms){
+    if(!current||(current.querySelector('.ai')&&badge.dataset.mode==='done'))return;
+    const [title,...rest]=text.split('\n');
+    status('已更新','done');
+    showStep(3,'');
+    append('ai',title,rest.join('\n'),ms?(ms/1000).toFixed(1)+' 秒':'');
+  }
+  function failure(reason){
+    if(!current)return;
+    status('本地建议');
+    showStep(-1,reason);
+  }
+  function resized(){
+    if(follow)requestAnimationFrame(jump);
+  }
+  window.addEventListener('resize',resized);
+  return {clear,newGame,hasSession:()=>kind==='live'&&!!current,idle,observe,local,waiting,begin,update,finish,failure,usage,resized};
+})();

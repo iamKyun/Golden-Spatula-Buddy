@@ -1,0 +1,53 @@
+[package]
+name = "yike"
+version = "2.5.0"
+license = "MIT"
+repository = "https://github.com/iamKyun/jcchelper"
+publish = false
+edition = "2021"
+build = "build.rs"
+default-run = "Yike"
+
+[[bin]]
+name = "Yike"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+smoke = []
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[dependencies]
+base64 = "0.22"
+rusqlite = { version = "0.37", features = ["bundled"] }
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking","native-tls", "json","gzip"] }
+rig-core = { version = "=0.48.0-rc.3", default-features = false }
+rig-agent = { version = "=0.48.0-rc.3", default-features = false }
+rig-reqwest = { version = "=0.48.0-rc.3", default-features = false, features = ["native-tls"] }
+tokio = { version = "1", features = ["rt", "time"] }
+futures = "0.3"
+arboard = { version = "3" }
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+windows = { version = "0.61.3", features = [
+ "AI_MachineLearning", "Win32_Security_Cryptography",
+ "Foundation", "Foundation_Metadata", "Globalization", "Graphics_Capture",
+ "Graphics_DirectX_Direct3D11", "Graphics_Imaging", "Media_Ocr", "Storage_Streams",
+ "Win32_Foundation", "Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D", "Win32_Graphics_Dwm",
+ "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_System_Threading",
+ "Win32_System_WinRT", "Win32_System_WinRT_Graphics_Capture", "Win32_System_WinRT_Direct3D11",
+ "Win32_UI_WindowsAndMessaging", "Win32_System_Diagnostics_ToolHelp", "Win32_Storage_FileSystem", "Win32_System_Com"
+] }
+
+[profile.release]
+opt-level = 2
+strip = "debuginfo"

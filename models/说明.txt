@@ -1,0 +1,6 @@
+弈刻使用 MobileNetV3-Small 提取本机外观向量。原始权重由 Ross Wightman 的 timm 项目提供，ONNX 导出由 t9749 发布，使用 Apache License 2.0，许可全文同目录。模型文件仅重命名。
+https://huggingface.co/t9749/mobilenetv3-small-features-onnx
+https://huggingface.co/timm/mobilenetv3_small_100.lamb_in1k
+文件名 mnv3s_feat_fp16.onnx
+SHA256 6808afe3c911792569f84cd40e958ab2d2e4f2c87cbd0bbefd0315a410c2ea8e
+模型输出通用图像特征，英雄名称由同赛季已核对的样本匹配。未训练完成的外形需人工确认。

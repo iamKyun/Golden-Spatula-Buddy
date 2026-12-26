@@ -1,0 +1,166 @@
+/* Middle column only. The board and the coach stay interactive. */
+#guide {flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+#guideBar,#guideScroll {padding-inline:clamp(14px,3cqw,30px)}
+#guideBar {display:flex;align-items:center;gap:8px;padding-block:15px 13px;min-width:0}
+#guideBar h1 {font-size:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:auto}
+#guideBar .tier {width:26px;height:28px;line-height:28px}
+#guideBar small {color:var(--gold);white-space:nowrap}
+#guideBar [data-do=guideBack] {margin-left:-5px}
+#guideBar [aria-pressed=true] {color:var(--gold);background:var(--tint);border-color:var(--accent-line)}
+#guideBar .primary {width:40px}
+#guideScroll {min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;padding-right:clamp(8px,calc(3cqw - 6px),24px);padding-bottom:25px;outline-offset:-2px}
+#guideScroll>* {max-width:1220px;margin-inline:auto}
+.guideSummary,.guidePlay,.guideBuild {background:var(--s);border-radius:14px;border:1px solid var(--line);padding:15px 17px;min-width:0}
+.guideSummary {background:linear-gradient(115deg,var(--lead),var(--s) 84%);border-color:color-mix(in srgb,var(--accent-line) 65%,var(--line))}
+.guideSummary .row {min-height:22px;margin-bottom:13px}
+.guideSummary .traits {margin:12px 0 0;gap:5px 13px}
+.guideSummary .lineup,.guidePlay .lineup {max-width:100%;grid-template-columns:repeat(10,minmax(0,1fr));gap:clamp(5px,1.1cqw,12px)}
+.guideSummary .face {max-width:64px}
+.guideSummary .hero .name,.guidePlay .hero .name {width:106%;font-size:12px}
+.guideFlag {color:var(--gold);font-size:12px;margin-top:8px}
+.guideColumns {display:grid;gap:13px;margin-top:13px;align-items:start}
+.guideColumns .subTitle {margin:21px 0 12px;font-size:15px;gap:9px}
+.guideColumns .subTitle:first-child {margin-top:0}
+.guideColumns .strategy {padding:0;background:transparent;border:0;user-select:text}
+.guideColumns .strategy>div {line-height:1.7;align-items:baseline;gap:10px}
+.guideColumns .strategy>div+div {margin-top:9px}
+.guideColumns .strategy b {padding:2px 7px;border-radius:6px;background:var(--tint);font-size:12px;font-weight:600;line-height:1.5}
+.guideColumns .reason {margin-left:1px}
+.guideColumns .quick {gap:6px;margin-bottom:10px}
+#stage .filter {padding:0 8px;gap:5px;min-width:48px;height:30px}
+#stage .filter svg {width:15px;height:15px}
+#stage .filter.active {color:var(--gold)}
+#stage .routeBox {padding:12px 13px}
+#stage .routeBox p {font-size:12.5px;line-height:1.7}
+#stage .routeBox p,#guideScroll .describe {user-select:text}
+#guide .battle {padding:13px 12px;background:var(--s2);container-type:inline-size}
+#guide .brow {gap:min(.95cqw,5px);--size:min(12.1cqw,61px)}
+#guide .brow+.brow {margin-top:max(-1.2cqw,-6px)}
+#guide .brow:nth-child(odd) {transform:translateX(calc(-.25 * var(--size)))}
+#guide .brow:nth-child(even) {transform:translateX(calc(.25 * var(--size)))}
+#guide .hex {width:var(--size);height:calc(var(--size) * 1.106)}
+#guide .hex .heroHit {clip-path:inherit;width:94%;height:94%}
+#guide .hex img {clip-path:none;width:100%;height:100%}
+#guide .hex:has(button:hover),#guide .hex:has(button:focus-visible) {filter:brightness(1.18)}
+#guide .hex small {font-size:clamp(9px,2cqw,11px);bottom:10%;pointer-events:none;white-space:nowrap;max-width:95%;overflow:hidden;text-overflow:ellipsis}
+#guide .equipment {grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr))}
+#guide .equipline {cursor:pointer;gap:6px;border:1px solid var(--line)}
+#guide .equipline strong {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#guide .equipline .heroHit img {width:32px;height:32px;border-radius:6px}
+#guide .equipline .item {border-radius:5px}
+#guide .equipline:hover {background:var(--lead);border-color:var(--accent-line)}
+#guide .guideCode {color:var(--muted);font-size:12px;margin-top:15px}
+#guide .guideCode summary {cursor:pointer}
+#guide code {white-space:normal;overflow-wrap:anywhere;user-select:text}
+@container (min-width:970px){
+  #guideBar {box-sizing:border-box;width:100%;max-width:1280px;margin-inline:auto}
+  .guideColumns {grid-template-columns:minmax(0,1.18fr) minmax(0,1fr)}
+  .guideSummary .lineup {grid-template-columns:repeat(10,minmax(0,88px));gap:clamp(10px,1.15cqw,20px)}
+  .guideSummary .row {margin-bottom:9px}
+  .guideSummary .face {max-width:70px}
+  .guideSummary .hero .name,.guideColumns .strategy>div,.guideSummary .traits {font-size:14px}
+  .guideBuild .battle {padding-block:17px}
+}
+@container (max-width:560px){
+  #guideBar {gap:5px;padding-block:10px}
+  #guideBar h1 {font-size:17px}
+  #guideBar small {display:none}
+  #guideBar button {min-width:30px;width:30px;height:31px}
+  .guideSummary,.guidePlay,.guideBuild {padding:12px 13px}
+  .guideSummary .stats {gap:12px}
+  .guideSummary .stat {gap:4px}
+  .guideSummary .stat strong {font-size:14px}
+  .guideSummary .stat:nth-child(2),.guideSummary .stat:last-child {display:flex}
+  .guideSummary .face {max-width:48px}
+  .guideColumns .subTitle {margin-top:16px}
+  .guideColumns .strategy>div {font-size:12.5px}
+  #stage .filter {min-width:44px;padding-inline:6px}
+}
+/* A portrait button owns the click instead of its parent lineup or card. */
+.heroHit {border-radius:9px;min-width:0}
+.hero[data-do=hero],.shopTarget,.miniRow,[data-do=detail] {cursor:pointer}
+.hero .heroHit {width:100%}
+.heroHit:hover .face,.heroHit:focus-visible .face,.heroHit:hover>img {box-shadow:0 0 0 2px var(--gold)}
+.hero[data-do=hero]:hover .name,.miniRow:hover b,.compare strong[data-do=detail]:hover {color:var(--gold)}
+.compare strong[data-do=detail] svg,.coachLabel[data-do=detail] svg {width:14px;height:14px;margin-left:4px;color:var(--gold)}
+#miniList .heroHit {grid-row:span 2}
+#miniList .miniRow:hover {background:var(--lead);border-radius:6px}
+.shopTarget .heroHit {max-width:100%}
+.boardPiece {display:grid;place-items:center;width:37px;height:37px}
+.boardPiece .heroHit {width:100%;height:100%;border-radius:6px}
+.boardPiece .pieceChange {position:absolute;bottom:-5px;right:-5px;width:17px;min-width:17px;height:17px;padding:0;background:var(--s);border:1px solid var(--line);border-radius:6px;box-shadow:var(--shadow);color:var(--text)}
+.boardPiece .pieceChange svg {width:12px;height:12px;stroke-width:2.4}
+.boardPiece.store .pieceChange {color:var(--buy)}
+.boardPiece .pieceChange:hover:not(:disabled) {color:var(--warning);background:var(--warning-bg)}
+.boardPiece.store .pieceChange:hover:not(:disabled) {background:var(--mint-bg);color:var(--mint)}
+.boardPiece .pieceHave {pointer-events:none}
+.board .chipwrap:has(.boardPiece) {gap:10px 7px}
+@media(max-width:1100px){.boardPiece {height:33px;width:33px}}
+/* Champion sheet. Patch stats and the selected comp have distinct labels. */
+#dialog:has(.heroProfile) {width:min(596px,92vw);scrollbar-gutter:auto}
+#dialog:has(.heroProfile) #modal {padding:0 21px 18px}
+#dialog .heroProfile .popupTitle {padding:13px 0;gap:13px}
+.heroIdentity {flex:1}
+.heroIdentity h2 {display:flex;align-items:baseline;gap:9px;outline:none;font-size:20px}
+.heroIdentity h2 span {font-size:13px;color:var(--gold);font-weight:600}
+#dialog .heroProfile .traits {margin:4px 0 0;gap:5px 11px}
+.heroPhoto {padding:2px;border:2px solid var(--price);border-radius:13px}
+.heroPhoto img {display:block;width:58px;height:58px;border-radius:9px;object-fit:cover}
+.heroProfile .popupTitle .icon {margin-left:0}
+.heroMeta,.heroTitle {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.heroMeta {font-size:13px;color:var(--gold);font-weight:600;margin:3px 0 11px}
+.heroProfile small {font-size:12px;color:var(--muted);font-weight:400}
+.heroStats {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:11px 0;border:1px solid var(--line);border-radius:10px;background:var(--s2)}
+.heroStats div {display:flex;flex-direction:column;align-items:center;gap:2px}
+.heroStats div+div {border-left:1px solid var(--line)}
+.heroStats b {font:600 17px/1.4 "Segoe UI",sans-serif}
+.heroStats div:first-child b {color:var(--mint)}
+.heroTitle {margin:17px 0 9px}
+.heroTitle h3 {font-size:15px}
+.heroItems {border-radius:11px;border:1px solid var(--line);padding:0 12px}
+.heroItem {display:grid;grid-template-columns:39px 1fr auto;gap:4px 11px;align-items:center;padding:9px 0}
+.heroItem+.heroItem {border-top:1px solid var(--line)}
+.heroItem>img {width:39px;height:39px;border-radius:7px}
+.heroItem strong {font-size:14px}
+.heroItem small {display:block;font-size:11.5px;margin-top:3px}
+.heroItem em {font-style:normal;color:var(--mint);background:var(--mint-bg);padding:2px 5px;margin-left:7px;border-radius:4px;font-size:11px}
+.heroItem details {grid-column:2/-1;font-size:12px;color:var(--text);user-select:text}
+.heroItem summary {color:var(--muted);cursor:pointer;width:fit-content}
+.heroItem details p {margin:5px 0;line-height:1.7}
+.recipe,.recipe span {display:flex;align-items:center;gap:5px}
+.recipe span {font-size:11px;color:var(--text)}
+.recipe img {width:23px;height:23px;border-radius:4px}
+.recipe i {display:inline;font-style:normal;color:var(--dim);width:auto}
+.heroPopular {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.heroPopular>div {display:flex;flex-direction:column;align-items:center;gap:3px;padding:10px 2px 7px;background:var(--s2);border:1px solid var(--line);border-radius:8px}
+.heroPopular img {width:33px;height:33px;border-radius:6px}
+.heroPopular span {font-size:12px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.heroPopular small {font-size:11px}
+.heroUnlock {display:flex;align-items:baseline;gap:8px;padding:9px 12px;border-radius:8px;margin-top:14px;background:var(--lead);color:var(--text);font-size:12px;line-height:1.6}
+.heroUnlock b {color:var(--gold);white-space:nowrap}
+@media(max-height:710px){
+  .heroItem {padding-block:8px}
+  .heroTitle {margin:12px 0 7px}
+  #dialog .heroProfile .popupTitle {padding-block:9px}
+  .heroPhoto img {width:42px;height:42px}
+}
+
+.face .badge:before {content:"C"}
+#modalHeading[tabindex="-1"] {outline:none}
+#dialog .pickWrap .hero .pickChange {position:absolute;top:-3px;right:-1px;width:21px;height:21px;min-width:21px;border:1px solid var(--line);color:var(--gold);background:var(--s);border-radius:7px;box-shadow:0 2px 4px #13223a29}
+#dialog .pickWrap .hero .pickChange svg {width:15px;height:15px}
+#dialog .pickWrap .hero .pickChange:hover {background:var(--tint);border-color:var(--accent-line)}
+#dialog .pickWrap .hero .pickChange[data-glyph=close] {color:var(--mint);background:var(--mint-bg)}
+#dialog .pickWrap .hero .tick {display:none}
+.guideBuild {scroll-margin-top:10px}
+.heroMeta {margin-bottom:9px}
+@container (max-width:560px){
+  .guideSummary .lineup,.guidePlay .lineup {grid-template-columns:repeat(10,minmax(0,1fr));gap:4px}
+  .guideSummary .hero .name,.guidePlay .hero .name {font-size:10.5px}
+  .guideSummary .lineup .face .tick,.guidePlay .lineup .face .tick {width:15px;height:15px;font-size:10px}
+}
+@container (max-width:420px){
+  .guideSummary .row {flex-wrap:wrap}
+  .guideSummary .stat:last-child {display:none}
+  .guideSummary .lineup,.guidePlay .lineup {grid-template-columns:repeat(5,minmax(0,1fr));row-gap:7px}
+}

@@ -1,0 +1,122 @@
+'use strict';
+const fs=require('node:fs');
+const path=require('node:path');
+const assert=require('node:assert/strict');
+const engine=require('../ui/engine');
+const root=path.resolve(__dirname,'..');
+const read=f=>JSON.parse(fs.readFileSync(path.join(root,f),'utf8'));
+const db=fs.existsSync(path.join(root,'app/library.json'))?read('app/library.json'):null;
+const live=read('.work/sync-test/library.json');
+const smoke=read('.work/smoke/smoke.json');
+assert.equal(smoke.error,undefined,smoke.error);
+for(const field of ['fromList','guideOpen','stageHero','hexHero','keepGuide','equipHero','lockGuide','listTop','miniGuide','libraryGuide','noCodeGuide','manualGuide','sideHero','sideRemove','liveGuide','coachHero','stayList','coachGuide','guideFits','heroFits']){
+  assert.equal(smoke[field],true,field);
+}
+const kayle=live.comps.find(c=>c.name==='五杀摇滚');
+assert.deepEqual(smoke.kayleItems,kayle.equips.filter(e=>e.heroId==='4558').map(e=>e.equipId));
+assert.equal(smoke.recipes,6);
+assert.equal(smoke.popular,5);
+assert.equal(smoke.kayleStats[0],live.heroStats['4558'].top4Rate.toFixed(2)+'%');
+for(const name of ['versionGear','pickHero','jumpBuild','wideGuideFits'])assert.equal(smoke[name],true,name);
+assert.ok(live.heroes.every(h=>live.heroStats[h.id]?.recommendedEquips.some(e=>live.items.some(i=>i.id===e.equipId))));
+assert.equal(smoke.themeRestored,true);
+for(const field of ['unified','prefRestored','draft','discarded','syncPending','restoreLibrary','tooltip','miniTooltip','smallTooltip','staySettings','saveUI','focusTip','confirmReset','liveIcon']){
+  assert.equal(smoke[field],true,field);
+}
+assert.ok(smoke.buttonChecks>=12);
+assert.deepEqual(smoke.toolPages,['overview','board','gear','hex','rivals']);
+assert.deepEqual(smoke.settingsFit,[true,true,true,true]);
+assert.equal(new Set(smoke.palettes).size,4);
+assert.equal(smoke.miniTheme,smoke.palettes[1]);
+assert.equal(smoke.retainedTheme,'violet');
+assert.deepEqual(smoke.rig.steps,[true,true,true,true,true]);
+assert.equal(smoke.rig.calls,5);
+assert.deepEqual(smoke.rig.replies.map(m=>m.calls),[3,2]);
+for(const r of smoke.rig.replies){
+  assert.equal(r.managed,false);
+  for(const t of ['read_state','rank_comps','economy_plan','lookup_guide','validate_action'])assert.ok(r.tools.includes(t));
+}
+assert.match(smoke.rig.meter,/5 \/ 5/);
+assert.match(smoke.rig.detail,/买完剩 48 金/);
+assert.deepEqual(smoke.rig.progressSteps,['compared','purchase','compared']);
+assert.deepEqual(smoke.rounds,['4-3','4-2']);
+assert.ok(smoke.shopThumbs>=1);
+assert.match(smoke.spend,/52 → 48 金.*利息 5 → 4 金/);
+assert.equal(smoke.preferred,'4558');
+assert.deepEqual(smoke.vitals,['4-3','52 金','73 血']);
+for (const key of ['actionFits','dockFits','actionFirst','recap'])assert.equal(smoke[key],true,key);
+assert.equal(smoke.heldHistory,true);
+assert.equal(smoke.resumed,true);
+assert.equal(smoke.directSettings,true);
+assert.equal(smoke.newGame,true);
+assert.equal(smoke.gameExit,true);
+assert.equal(smoke.capped,true);
+assert.match(smoke.budget,/凯尔.*48/);
+assert.deepEqual(smoke.dockSize,[324,464,true,true]);
+assert.deepEqual(smoke.fits,[true,true,true,true,true]);
+for(const key of ['idle','noPrematch','previewLocal','readFirst','comparing','done','miniFromDock','dockRestored','paused','cleared'])assert.equal(smoke[key],true,key);
+assert.equal(smoke.demoRemoved,true);
+assert.equal(smoke.gearPlus,smoke.gear+1);assert.equal(smoke.rivalCount,1);
+assert.equal(smoke.hex,3);assert.equal(smoke.gold,37);
+assert.ok(smoke.lookups>=4);assert.ok(smoke.configVisible);
+for(const key of ['scoutSeparated','autoMini','automatic','deduped','noStale','second'])assert.equal(smoke[key],true,key);
+assert.equal(smoke.previewCount,3);
+assert.equal(smoke.board.frame.pc,true);
+assert.deepEqual(smoke.board.frame.economy,{gold:52,hp:73,level:7,xp:[24,48],timer:19});
+assert.equal(smoke.board.frame.round,'4-2');
+assert.equal(smoke.started,true);assert.equal(smoke.stopped,true);
+assert.equal(smoke.noHints,true);
+assert.equal(smoke.noHelpHints,true);
+assert.equal(smoke.pasteButton,true);
+assert.match(smoke.emptyMessage,/剪贴板里没有图片/);
+assert.match(smoke.badImageMessage,/未识别到棋盘/);
+assert.match(smoke.goodMessage,/已从剪贴板导入/);
+assert.equal(smoke.keptLive,true);
+assert.equal(smoke.imported.source,'clipboard');
+assert.equal(smoke.miniCopy,'复制首选阵容码');
+assert.equal(smoke.miniMinimized,'true');
+assert.equal(smoke.miniRestored,true);
+assert.doesNotMatch(fs.readFileSync(path.join(root,'src-tauri/Cargo.lock'),'utf8'),/name = "(tauri-plugin-global-shortcut|global-hotkey)"/);
+assert.equal(smoke.caption,3);
+assert.equal(smoke.draggable,'deep');
+assert.equal(smoke.captionVisible,true);
+assert.equal(smoke.captionAfterMini,true);
+assert.equal(smoke.decoration,'false');
+assert.equal(smoke.minimized,'true');
+assert.deepEqual(smoke.maximized.slice(0,2),[true,'还原']);
+assert.deepEqual(smoke.restoredSize,[...smoke.initial,'最大化']);
+assert.equal(smoke.escape,true);
+assert.equal(smoke.reason,true);
+assert.deepEqual(smoke.origins.slice(0,2),['弈刻推算','DataJ 对局样本']);
+if(smoke.initial[0]>=1032&&smoke.initial[1]===815)assert.ok(smoke.visibleRows>=2);
+assert.deepEqual(smoke.initial,smoke.expanded.slice(0,2));
+assert.deepEqual(smoke.compact,[310,244,'compact',3]);
+assert.equal(smoke.board.width,2560);assert.equal(smoke.board.height,1440);
+assert.equal(smoke.board.frame.match,true);assert.equal(smoke.recommendation,'五杀摇滚');
+assert.equal(smoke.imported.title,smoke.recommendation);assert.equal(smoke.six,6);
+assert.equal(smoke.loaded,live.comps.filter(c=>c.gameCode).length);
+assert.equal(smoke.library,live.comps.length);assert.equal(smoke.noCode,live.comps.length-smoke.loaded);
+assert.ok(smoke.portraits>0 && smoke.choices>0 && smoke.steps>0);
+assert.equal(smoke.search,1);assert.equal(smoke.manual,'五杀摇滚');
+const ids=new Set(live.heroes.map(h=>h.id));
+for(const c of live.comps){
+  const old=db?.comps.find(p=>p.compId===c.compId);
+  if(old && live.version===db.version) assert.equal(old.gameCode,c.gameCode);
+  for(const h of engine.playable(c))assert.ok(ids.has(h.heroId));
+  for(const stage of c.steps)for(const plan of stage.builds)
+    for(const h of plan.heroes)assert.ok(ids.has(h.heroBaseId));
+}
+const expected=['6护卫','五杀摇滚','高能流行'];
+for(const width of [1280,1920,2560])for(let i=0;i<4;i++){
+  const frame=read('.work/rust-'+width+'-'+i+'.json');
+  if(i===3){assert.equal(frame.match,false);continue;}
+  const picks=engine.rank(live,frame,{codesOnly:true});
+  assert.equal(picks[0].c.name,expected[i]);
+  assert.ok(picks.every(r=>r.c.gameCode));
+  assert.ok(picks[0].matched.every(h=>frame.units.includes(h.heroId)));
+  assert.ok(picks[0].buying.every(h=>!frame.units.includes(h.heroId)&&frame.shop.includes(h.heroId)));
+  const state=engine.stabilize(null,frame,10000);
+  assert.equal(engine.stabilize(state,null,10100).held,true);
+  assert.equal(engine.stabilize(state,null,17500),null);
+}
+console.log('PASS • 4 palettes + reload, 5 Rig tools, 3+2 requests, 9 matches, 3 non-matches, 2K capture, clipboard, overlay, no global shortcuts');

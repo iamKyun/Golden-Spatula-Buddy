@@ -1,0 +1,241 @@
+use super::{readouts::rgb, Pixels};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::Serialize;
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct Piece {
+    pub x: u16,
+    pub y: u16,
+    pub slot: Option<usize>,
+    pub star: u8,
+    // A transient preview for verification, never written to disk.
+    pub preview: String,
+    pub feature: Vec<u8>,
+    pub name: Option<String>,
+    pub confidence: u8,
+}
+fn green([r, g, b]: [u8; 3]) -> bool {
+    g > 175 && g.saturating_sub(r) > 40 && g.saturating_sub(b) > 50
+}
+fn crop(b: &Pixels, cx: usize, cy: usize, bench: bool) -> (String, Vec<u8>) {
+    let mut buf = [0u8; 40 * 48 * 3];
+    let side = b.width * 56 / 1000;
+    let height = if bench {
+        b.height * 116 / 1000
+    } else {
+        b.height * 121 / 1000
+    };
+    let top = cy + b.height * 10 / 1000;
+    for iy in 0..48 {
+        for ix in 0..40 {
+            let x = (cx - side / 2 + side * (ix * 2 + 1) / 80).min(b.width - 1);
+            let y = (top + height * (iy * 2 + 1) / 96).min(b.height - 1);
+            let start = (iy * 40 + ix) * 3;
+            buf[start..start + 3].copy_from_slice(&rgb(b, x, y));
+        }
+    }
+    // Local color and texture moments at 6x8 positions. Ignore the outside
+    // tiles and the upper strip which may contain equipment and the star badge.
+    let mut feature = Vec::with_capacity(192);
+    for row in 0..8 {
+        for col in 0..6 {
+            let mut sums = [0u32; 4];
+            for dy in 0..5 {
+                for dx in 0..5 {
+                    let i = ((5 + 5 * row + dy) * 40 + 5 + 5 * col + dx) * 3;
+                    for k in 0..3 {
+                        sums[k] += buf[i + k] as u32;
+                    }
+                    sums[3] += buf[i + 1].abs_diff(buf[i + 4]) as u32
+                        + buf[i + 1].abs_diff(buf[i + 121]) as u32;
+                }
+            }
+            feature.extend(sums.iter().map(|s| (s / 25).min(255) as u8));
+        }
+    }
+    (STANDARD.encode(buf), feature)
+}
+fn badge(b: &Pixels, x: usize, y: usize) -> Option<u8> {
+    let a = b.width * 10 / 1000;
+    let mut count = [0usize; 4];
+    for v in y - a / 3..=y + a / 3 {
+        for u in x - a..x - (a / 7) {
+            let [r, g, z] = rgb(b, u, v);
+            if r > 145 && g >= 152 && z < 114 {
+                count[3] += 1
+            } else if r > 111 && r.saturating_sub(g) > 26 && g.saturating_sub(z) > 12 {
+                count[1] += 1
+            } else if z > 142 && z.saturating_sub(r) > 26 && g > 95 {
+                count[2] += 1
+            } else if z.saturating_sub(r) > 18 && z < 149 && z > g {
+                count[0] += 1
+            }
+        }
+    }
+    if count[0] > a * a / 5 && count[2] < a * a / 13 {
+        return None;
+    }
+    let star = (1..4).max_by_key(|i| count[*i])?;
+    (count[star] * 36 > a * a).then_some(star as u8)
+}
+pub fn detect(b: &Pixels, pc: bool) -> Vec<Piece> {
+    let w = b.width;
+    let h = b.height;
+    let dx = (w / 1250).max(1);
+    let dy = (h / 650).max(1);
+    let (left, right) = (w * 20 / 100, w * 80 / 100);
+    let mut bars: Vec<(usize, usize, u8)> = vec![];
+    for y in (h * 114 / 1000..h * 70 / 100).step_by(dy) {
+        let mut x = left;
+        while x < right {
+            if !green(rgb(b, x, y)) {
+                x += dx;
+                continue;
+            }
+            let start = x;
+            let mut end = start;
+            let mut hits = 0;
+            while x < right && x - end <= w * 2 / 1000 + dx {
+                if green(rgb(b, x, y)) {
+                    hits += 1;
+                    end = x;
+                }
+                x += dx;
+            }
+            let width = end - start + dx;
+            if !(w * 28 / 1000..=w * 51 / 1000).contains(&width) || hits * dx * 4 < width * 3 {
+                continue;
+            }
+            let cx = (start + end) / 2;
+            if bars
+                .iter()
+                .any(|&(a, b, _)| a.abs_diff(cx) < w / 50 && b.abs_diff(y) < h / 54)
+            {
+                continue;
+            }
+            let border = h * 8 / 1000;
+            let dark = (1..10)
+                .filter(|i| {
+                    let u = start + width * i / 10;
+                    b.gray(u, y + border) < 112 || b.gray(u, y + border * 2 / 3) < 85
+                })
+                .count();
+            if dark < 7 {
+                continue;
+            }
+            let star = if let Some(n) = badge(b, start, y) {
+                n
+            } else {
+                if !pc {
+                    continue;
+                }
+                if width * 1000 > w * 36 || width * 1000 < w * 30 || dark < 8 {
+                    continue;
+                }
+                let above = (1..10)
+                    .filter(|i| b.gray(start + width * i / 10, y - border / 2) < 104)
+                    .count();
+                if above < 7 {
+                    continue;
+                }
+                0
+            };
+            bars.push((cx, y, star));
+            if bars.len() >= 24 {
+                return vec![];
+            }
+        }
+    }
+    let mut pieces = Vec::new();
+    let mut used = [false; 9];
+    for (x, y, star) in bars {
+        let slot = if y >= h * 605 / 1000 {
+            let j = ((x as f32 / w as f32 - 0.261) / 0.0588).round();
+            if !(0.0..=8.0).contains(&j) || used[j as usize] {
+                continue;
+            }
+            used[j as usize] = true;
+            Some(j as usize)
+        } else {
+            None
+        };
+        let (preview, feature) = crop(b, x, y, slot.is_some());
+        pieces.push(Piece {
+            x: (x * 1000 / w) as u16,
+            y: (y * 1000 / h) as u16,
+            slot,
+            star,
+            preview,
+            feature,
+            name: None,
+            confidence: 0,
+        });
+    }
+    pieces.sort_by_key(|p| (p.slot.map(|i| i + 1).unwrap_or(0), p.x));
+    pieces
+}
+
+// Count high-contrast strokes before invoking OCR on a moving playfield.
+pub fn has_labels(b: &Pixels) -> bool {
+    let step = (b.width / 1100).max(1);
+    for y in (b.height / 4..b.height * 79 / 100).step_by(step * 2) {
+        let mut transitions = 0;
+        let mut last = 0;
+        for x in (b.width / 5..b.width * 4 / 5).step_by(step) {
+            let g = b.gray(x, y);
+            if g > 195 && last < 88 {
+                transitions += 1;
+            }
+            if x % (step * 50) < step {
+                transitions = 0;
+            }
+            if transitions > 5 {
+                return true;
+            }
+            last = g;
+        }
+    }
+    false
+}
+// Three titles share a common baseline. One may be long or dim.
+pub fn titles_visible(b: &Pixels) -> bool {
+    [237, 500, 763]
+        .into_iter()
+        .filter(|&cx| {
+            let mut bright = 0;
+            for y in (b.height * 345 / 1000..b.height * 374 / 1000).step_by((b.height / 440).max(1))
+            {
+                for x in (b.width * (cx - 58) / 1000..b.width * (cx + 58) / 1000)
+                    .step_by((b.width / 800).max(1))
+                {
+                    let [r, g, z] = rgb(b, x, y);
+                    if r > 205 && g > 200 && z > 158 {
+                        bright += 1;
+                    }
+                }
+            }
+            (8..435).contains(&bright)
+        })
+        .count()
+        >= 2
+}
+
+pub fn pc_titles(b: &Pixels) -> bool {
+    // Text on all cards occupies the same horizontal band, even when the
+    // shop or a dimmed wallet remains visible behind an augment panel.
+    let step = (b.width / 850).max(1);
+    (b.height * 32 / 100..b.height * 63 / 100)
+        .step_by(step * 2)
+        .any(|y| {
+            [277, 500, 723].into_iter().all(|x| {
+                let left = b.width * (x - 81) / 1000;
+                let right = b.width * (x + 81) / 1000;
+                (left..right)
+                    .step_by(step)
+                    .filter(|&u| b.gray(u, y) > 192)
+                    .take(6)
+                    .count()
+                    >= 6
+            })
+        })
+}

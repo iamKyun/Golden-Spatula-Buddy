@@ -1,0 +1,334 @@
+use crate::{
+    data, low_priority, panel,
+    worker::{self, Task},
+    Shared, StateRef,
+};
+use anyhow::{anyhow, Context, Result};
+use serde_json::{json, Value};
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc, Arc, Mutex, RwLock,
+    },
+    thread,
+    time::Duration,
+};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+
+pub fn post(app: &AppHandle, kind: &str, data: impl serde::Serialize) {
+    let _ = app.emit_to("main", "yike-message", json!({"type":kind,"data":data}));
+}
+fn read(app: &AppHandle, mode: &str) {
+    let state = app.state::<StateRef>();
+    let live = mode == "start" || (mode == "once" && state.live.load(Ordering::SeqCst));
+    let epoch = state.epoch.fetch_add(1, Ordering::SeqCst) + 1;
+    let old = state.live.swap(live, Ordering::SeqCst);
+    if old != live {
+        post(app, "live", live);
+    }
+    let _ = state.tx.send(if mode == "stop" {
+        Task::Stop
+    } else {
+        Task::Read { epoch, force: true }
+    });
+}
+fn sync(app: AppHandle) {
+    let state = app.state::<StateRef>().inner().clone();
+    if state.busy.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    thread::spawn(move || {
+        low_priority();
+        let old = state.lib.read().unwrap().clone();
+        match data::sync(&state.dir, &old, |s| post(&app, "progress", s)) {
+            Ok(db) => {
+                let n = data::list(&db["comps"])
+                    .iter()
+                    .filter(|c| data::code(c).is_some())
+                    .count();
+                let note = format!(
+                    "已更新至 {} · {n} 套有码阵容",
+                    db["version"].as_str().unwrap_or("")
+                );
+                let db = Arc::new(db);
+                *state.lib.write().unwrap() = db.clone();
+                let _ = state.tx.send(Task::Library);
+                post(&app, "library", db.as_ref());
+                post(&app, "art", true);
+                post(&app, "progress", "更新攻略与对局知识库…");
+                if crate::knowledge::sync(&state.dir, &db).is_ok() {
+                    if let Ok(info) = crate::knowledge::summary(&state.dir, &db) {
+                        post(&app, "knowledge", info);
+                    }
+                } else {
+                    post(&app, "toast", "知识库更新失败，保留本地资料");
+                }
+                post(&app, "toast", note);
+            }
+            Err(e) => post(&app, "toast", format!("同步失败，保留本地数据 · {e}")),
+        }
+        state.busy.store(false, Ordering::SeqCst);
+        post(&app, "progress", "");
+    });
+}
+fn copy(app: &AppHandle, id: Option<&str>) -> Result<()> {
+    let state = app.state::<StateRef>();
+    let id = id.context("当前没有可复制的推荐码")?;
+    let db = state.lib.read().unwrap().clone();
+    let comp = data::list(&db["comps"])
+        .iter()
+        .find(|c| c["compId"] == id)
+        .context("未找到阵容")?;
+    let code = data::code(comp)
+        .context("当前没有可复制的推荐码")?
+        .to_owned();
+    let name = comp["name"].as_str().unwrap_or("").to_owned();
+    let id = id.to_owned();
+    let app = app.clone();
+    thread::spawn(move || {
+        for _ in 0..5 {
+            if let Ok(mut clip) = arboard::Clipboard::new() {
+                if clip.set_text(&code).is_ok() && clip.get_text().ok().as_ref() == Some(&code) {
+                    post(&app, "copied", &id);
+                    post(&app, "toast", format!("已复制  {name}"));
+                    return;
+                }
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+        post(&app, "toast", "剪贴板正忙，请再复制一次");
+    });
+    Ok(())
+}
+fn route(app: AppHandle, msg: Value) -> Result<()> {
+    let state = app.state::<StateRef>();
+    let id = msg["id"].as_str();
+    let kind = msg["type"].as_str().unwrap_or("");
+    match kind {
+        "ready" => {
+            let lib = state.lib.read().unwrap().clone();
+            if !lib.is_null() {
+                post(&app, "library", lib.as_ref());
+                let client = app.clone();
+                let dir = state.dir.clone();
+                let data = lib.clone();
+                thread::spawn(move || {
+                    low_priority();
+                    if let Ok(info) = crate::knowledge::summary(&dir, &data) {
+                        post(&client, "knowledge", info);
+                    }
+                });
+            }
+            if !cfg!(feature = "smoke") && data::stale(&lib) {
+                sync(app.clone());
+            }
+            #[cfg(feature = "smoke")]
+            crate::smoke::ready(&app);
+        }
+        "sync" => sync(app.clone()),
+        "config" | "saveCoach" | "testCoach" | "disableCoach" | "resetCoach" | "ask"
+        | "cancelCoach" => crate::coach::dispatch(&app, &state.dir, &msg)?,
+        "lookup" => {
+            let db = state.lib.read().unwrap().clone();
+            let q = msg["query"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(42)
+                .collect::<String>();
+            let rows =
+                crate::knowledge::search(&state.dir, db["version"].as_str().unwrap_or(""), &q)?;
+            post(&app, "results", json!({"query":q,"rows":rows}));
+        }
+        "reference" => {
+            let url = msg["url"].as_str().unwrap_or("");
+            let db = state.lib.read().unwrap().clone();
+            let set = db["set"].as_u64().unwrap_or(0);
+            if url=="https://www.taptap.cn/moment/885107342218104714" ||
+               url=="https://community-cn.honor.com/cngm/game/topicdetail/topicid-3770883055648769" ||
+               url==format!("https://github.com/sereinibex/jcc-lab/blob/main/public/data/s{set}-meta.json"){
+                std::process::Command::new("explorer.exe").arg(url).spawn()?;
+            }
+        }
+        "learn" | "forget" => {
+            let tx = state.tx.clone();
+            let db = state.lib.read().unwrap().clone();
+            let root = state.dir.clone();
+            let reset = kind == "forget";
+            thread::spawn(move || {
+                low_priority();
+                let outcome =
+                    crate::appearance::learn(&root, &db, if reset { None } else { Some(&msg) });
+                let _ = tx.send(Task::Library);
+                match outcome {
+                    Ok(count) => post(&app, "learned", count),
+                    Err(e) => post(&app, "toast", format!("校准未保存 · {e}")),
+                }
+            });
+        }
+        "start" | "stop" | "once" => read(&app, kind),
+        "clearSession" => {
+            let _ = state.tx.send(Task::Library);
+        }
+        "scout" => {
+            read(&app, "stop");
+            let epoch = state.epoch.load(Ordering::SeqCst);
+            state
+                .tx
+                .send(Task::Opponent {
+                    epoch,
+                    paste: msg["paste"] == true,
+                })
+                .map_err(|_| anyhow!("识别服务不可用"))?;
+        }
+        "paste" => {
+            let epoch = state.epoch.load(Ordering::SeqCst);
+            state
+                .tx
+                .send(Task::Clipboard { epoch })
+                .map_err(|_| anyhow!("识别服务不可用，请重新启动弈刻"))?;
+        }
+        "interval" => {
+            if let Some(ms @ (1000 | 2000 | 3000 | 5000)) = msg["value"].as_u64() {
+                let _ = state.tx.send(Task::Interval(ms));
+            }
+        }
+        "copy" => copy(&app, id)?,
+        "heroSource" => {
+            if let Some(n) = id.filter(|n| data::valid_id(n)) {
+                std::process::Command::new("explorer.exe")
+                    .arg(format!("https://www.dataj.cc/hero/{n}"))
+                    .spawn()?;
+            }
+        }
+        "source" => {
+            let link = match id.filter(|x| data::valid_id(x)) {
+                Some(n) => format!("https://www.dataj.cc/comp/{n}"),
+                None => "https://www.dataj.cc/comp".to_owned(),
+            };
+            std::process::Command::new("explorer.exe")
+                .arg(link)
+                .spawn()?;
+        }
+        "mini" | "dock" | "expand" | "toggle" | "drag" => panel::switch(&app, kind)?,
+        #[cfg(feature = "smoke")]
+        "smoke" => crate::smoke::report(&app, &msg)?,
+        #[cfg(feature = "smoke")]
+        "smokeApi" => crate::smoke::mock_server(&app)?,
+        #[cfg(feature = "smoke")]
+        "smokeDecorations" => {
+            let window = app.get_webview_window("main").unwrap();
+            window.eval(format!(
+                "document.body.dataset.decorated='{}'",
+                window.is_decorated()?
+            ))?;
+        }
+        #[cfg(feature = "smoke")]
+        "smokeRestore" => {
+            let window = app.get_webview_window("main").unwrap();
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(230));
+                let minimized = window.is_minimized().unwrap_or(false);
+                let _ = window.unminimize();
+                let _ = window.eval(format!("document.body.dataset.minimized='{minimized}'"));
+            });
+        }
+        #[cfg(feature = "smoke")]
+        "smokeResize" => {
+            let w = app.get_webview_window("main").unwrap();
+            let width = msg["width"].as_f64().unwrap_or(1336.).clamp(800., 1336.);
+            w.set_size(tauri::LogicalSize::new(
+                width,
+                if width < 900. { 590. } else { 815. },
+            ))?;
+        }
+        #[cfg(feature = "smoke")]
+        "smokeBoard" => {
+            let w = app.get_webview_window("main").unwrap();
+            w.set_decorations(false)?;
+            w.set_position(tauri::PhysicalPosition::new(0, 0))?;
+            w.set_size(tauri::PhysicalSize::new(2560u32, 1440u32))?;
+        }
+        _ => return Err(anyhow!("未知操作")),
+    }
+    Ok(())
+}
+#[tauri::command]
+pub fn dispatch(app: AppHandle, msg: Value) -> std::result::Result<(), String> {
+    route(app, msg).map_err(|e| e.to_string())
+}
+pub fn run(base: PathBuf) {
+    let cache = base.join("data");
+    let dir = cache.clone();
+    let db = data::load(&cache).unwrap_or(Value::Null);
+    let (tx, rx) = mpsc::channel();
+    let state = Arc::new(Shared {
+        dir: cache,
+        tx,
+        lib: RwLock::new(Arc::new(db)),
+        layout: Mutex::default(),
+        epoch: AtomicU64::new(0),
+        live: AtomicBool::new(false),
+        busy: AtomicBool::new(false),
+    });
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            let app2 = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                let _ = panel::switch(&app2, "expand");
+            });
+        }))
+        .manage(state.clone())
+        .invoke_handler(tauri::generate_handler![dispatch])
+        .register_uri_scheme_protocol("portrait", move |_, req| {
+            let key = req.uri().path().trim_start_matches('/');
+            let response = tauri::http::Response::builder()
+                .header("Content-Type", "image/png")
+                .header("Cache-Control", "private, max-age=3600");
+            #[cfg(feature = "smoke")]
+            if key == "fixture.png" {
+                return response
+                    .body(std::fs::read(dir.join("fixture.png")).unwrap())
+                    .unwrap();
+            }
+            if data::is_icon(key) {
+                if let Ok(bytes) = std::fs::read(dir.join("img").join(key)) {
+                    return response.body(bytes).unwrap();
+                }
+            }
+            response.status(404).body(Vec::new()).unwrap()
+        })
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let work = app
+                .primary_monitor()?
+                .map(|m| {
+                    let area = m.work_area();
+                    (
+                        (area.size.width as f64 / m.scale_factor() - 48.).clamp(600., 1336.),
+                        (area.size.height as f64 / m.scale_factor() - 86.).clamp(500., 815.),
+                    )
+                })
+                .unwrap_or((1336., 815.));
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .title("弈刻   ·   金铲铲阵容助手")
+                .decorations(false)
+                .shadow(true)
+                .theme(Some(tauri::Theme::Light))
+                .background_color(tauri::window::Color(247, 247, 245, 255))
+                .data_directory(base.join("webview"))
+                .inner_size(work.0, work.1)
+                .min_inner_size(work.0.min(800.), work.1.min(590.))
+                .center()
+                .on_navigation(|uri| {
+                    uri.host_str() == Some("tauri.localhost") || uri.scheme() == "tauri"
+                })
+                .build()?;
+            worker::launch(handle, state, rx);
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("弈刻启动失败");
+}

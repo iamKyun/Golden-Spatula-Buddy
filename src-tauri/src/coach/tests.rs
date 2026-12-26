@@ -1,0 +1,280 @@
+use super::*;
+use std::sync::Arc;
+
+fn board() -> Value {
+    json!({"version":"test","round":"4-2","level":7,"gold":44,"hp":73,"xp":[24,48],"shop":["k"],
+        "units":["s"],"traits":{"五杀乐队":4},"candidates":[
+         {"id":"A","score":0.6,"rivals":2,"needs":0},{"id":"B","score":0.5,"rivals":0,"needs":0}],
+         "preview":"NEVER_SEND","feature":[1234],"nickname":"NEVER_SEND"})
+}
+fn library() -> Arc<Value> {
+    Arc::new(
+        json!({"version":"test","heroes":[{"id":"k","name":"凯尔","price":4},{"id":"s","name":"斯维因","price":2}],
+        "traits":[{"name":"五杀乐队"}],"hex":{"1":"飞升","2":"冲进舞池"},
+        "comps":[{"compId":"A","name":"五杀摇滚","top4Rate":52,"heroes":[{"heroId":"k","heroName":"凯尔","isCarry":true}]},
+        {"compId":"B","name":"护卫","top4Rate":60}]}),
+    )
+}
+
+#[test]
+fn cancelled_snapshot_never_calls_model() {
+    let (tx, rx) = futures::channel::oneshot::channel();
+    let mut meter = agent::Meter {
+        cancel: Some(rx),
+        ..Default::default()
+    };
+    tx.send(()).unwrap();
+    let error = agent::run(
+        &Config::default(),
+        PathBuf::new(),
+        library(),
+        board(),
+        3,
+        false,
+        &mut meter,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("取消"));
+    assert_eq!(meter.used(), 0);
+    assert!(meter.trace.names().is_empty());
+}
+
+#[test]
+fn locked_routes_and_augment_slots() -> Result<()> {
+    let mut input = board();
+    input["lock"] = json!("A");
+    input["choices"] = json!(["", "2", "1"]);
+    let tools = tools::Tools::new(
+        PathBuf::new(),
+        library(),
+        input.clone(),
+        &tools::Trace::default(),
+    )?;
+    tokio::runtime::Builder::new_current_thread()
+        .build()?
+        .block_on(async {
+            let alt = tools.rank.run(json!({"goal":"uncontested"})).await?;
+            assert_eq!(alt.as_json().unwrap()[0]["阵容"], "五杀摇滚");
+            let answer = tools
+                .finish(r#"{"action":"augment","target":"飞升","reason":"补战力"}"#)
+                .await?;
+            assert!(answer.starts_with("选第 3 项 · 飞升"));
+            assert!(tools
+                .finish(r#"{"action":"buy","target":"凯尔","reason":"等强化结束"}"#)
+                .await
+                .is_err());
+            input["choices"] = json!([]);
+            let locked = tools::Tools::new(
+                PathBuf::new(),
+                library(),
+                input.clone(),
+                &tools::Trace::default(),
+            )?;
+            assert!(locked
+                .finish(r#"{"action":"pivot","target":"护卫","reason":"已锁定"}"#)
+                .await
+                .is_err());
+            input["version"] = json!("other");
+            assert!(
+                tools::Tools::new(PathBuf::new(), library(), input, &tools::Trace::default())
+                    .is_err()
+            );
+            Ok(())
+        })
+}
+
+#[test]
+fn local_tool_results_and_validation() -> Result<()> {
+    let dir = PathBuf::from("../.work/temp").join(format!("coach-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let db = rusqlite::Connection::open(dir.join("knowledge.sqlite3"))?;
+    db.execute_batch("DROP TABLE IF EXISTS facts; CREATE TABLE facts(version TEXT, comp TEXT, kind TEXT, heading TEXT, body TEXT,url TEXT,stamp TEXT);
+      INSERT INTO facts VALUES ('old','A','DataJ','五杀摇滚','旧攻略','',''),('test','A','DataJ','五杀摇滚','本赛季','','');")?;
+    drop(db);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let out = events.clone();
+    let trace =
+        tools::Trace::observe(move |stage, details| out.lock().unwrap().push((stage, details)));
+    let tools = tools::Tools::new(dir.clone(), library(), board(), &trace)?;
+    tokio::runtime::Builder::new_current_thread()
+        .build()?
+        .block_on(async {
+            let read = tools.read.run(json!({})).await?;
+            let snapshot = read.as_json().unwrap();
+            assert_eq!(snapshot["知识库"][0]["摘要"], "本赛季");
+            assert_eq!(snapshot["知识库"].as_array().unwrap().len(), 1);
+            assert!(!snapshot.to_string().contains("NEVER_SEND"));
+            assert_eq!(snapshot["阵容"][0]["阵容"], "五杀摇滚");
+            let alt = tools.rank.run(json!({"goal":"uncontested"})).await?;
+            assert_eq!(alt.as_json().unwrap()[0]["阵容"], "护卫");
+            let spent = tools.money.run(json!({"buy":"凯尔"})).await?;
+            assert_eq!(spent.as_json().unwrap()["剩余"], 40);
+            {
+                let records = events.lock().unwrap();
+                assert_eq!(records.len(), 2);
+                assert_eq!(records[0].0, "compared");
+                assert_eq!(records[0].1["count"], 2);
+                assert_eq!(records[0].1["facts"], 1);
+                assert_eq!(records[1].0, "purchase");
+                assert_eq!(records[1].1["left"], 40);
+                assert!(!json!(&*records).to_string().contains("NEVER_SEND"));
+            }
+            assert_eq!(spent.as_json().unwrap()["保留预算后最多刷新次数"], 0);
+            assert!(tools
+                .finish(r#"{"action":"buy","target":"凯尔","reason":"买后留40金"}"#)
+                .await?
+                .starts_with("拿下凯尔"));
+            for bad in [
+                r#"{"action":"buy","target":"斯维因","reason":"商店没有这张"}"#,
+                r#"{"action":"roll","amount":3,"reason":"超支"}"#,
+                r#"{"action":"click","reason":"禁止"}"#,
+                r#"{"action":"augment","target":"飞升","reason":"无三选一"}"#,
+                r#"{"action":"level","target":"7","reason":"同级"}"#,
+                "先不刷新，等下回合再升8",
+            ] {
+                assert!(tools.finish(bad).await.is_err());
+            }
+            Ok::<_, anyhow::Error>(())
+        })?;
+    std::fs::remove_file(dir.join("knowledge.sqlite3"))?;
+    std::fs::remove_dir(dir)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "explicitly run with the user's existing AI configuration and synthetic board"]
+fn provider_probe() -> Result<()> {
+    ensure!(
+        std::env::var("YIKE_LIVE_PROVIDER_TEST").as_deref() == Ok("1"),
+        "Set YIKE_LIVE_PROVIDER_TEST=1 to run a billable provider test"
+    );
+    let dir = Path::new("../Yike/data");
+    let config = load(dir);
+    ensure!(config.enabled, "请先配置");
+    let db = Arc::new(data::load(dir).context("缺少数据")?);
+    let comp = data::list(&db["comps"])
+        .iter()
+        .find(|c| c["name"] == "五杀摇滚")
+        .context("缺少测试阵容")?;
+    let input = json!({"version":db["version"],"round":"4-2","level":7,"gold":44,"hp":73,"xp":[24,48],
+        "units":["2557","2550"],"shop":["4558","4569"],"traits":{"五杀乐队":4},
+        "candidates":[{"id":comp["compId"],"score":0.82,"rivals":0,"needs":0}],
+        "local":"商店可拿凯尔，保留40金币，不刷新。"});
+    let mut meter = agent::Meter::default();
+    let t = Instant::now();
+    let result = agent::run(&config, dir.into(), db, input, 3, false, &mut meter);
+    println!(
+        "provider ms={} requests={} managed={} tools={:?}",
+        t.elapsed().as_millis(),
+        meter.used(),
+        meter.managed,
+        meter.trace.names()
+    );
+    let answer = result?;
+    println!("action={}", answer.lines().next().unwrap_or_default());
+    ensure!(meter.trace.names().contains(&"validate_action"), "缺少校验");
+    Ok(())
+}
+
+#[test]
+fn rig_rounds_and_compatibility() -> Result<()> {
+    use std::{net::TcpListener, time::Duration};
+    for (limit, mode, expected) in [
+        (3, "native", 3),
+        (2, "native", 2),
+        (3, "unsupported", 2),
+        (1, "managed", 1),
+        (3, "unauthorized", 1),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let base = format!("http://{}/v1/chat/completions", listener.local_addr()?);
+        listener.set_nonblocking(true)?;
+        let server = thread::spawn(move || -> Result<Vec<Value>> {
+            let mut seen = vec![];
+            let wait = Instant::now();
+            while seen.len() < expected {
+                let Ok((socket, _)) = listener.accept() else {
+                    ensure!(
+                        wait.elapsed() < Duration::from_secs(4),
+                        "incomplete request flow"
+                    );
+                    thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
+                socket.set_nonblocking(false)?;
+                let p = mock::request(&socket)?;
+                let i = seen.len();
+                seen.push(p);
+                if mode == "unauthorized" || i == 0 && mode == "unsupported" {
+                    mock::respond(
+                        &socket,
+                        if mode == "unauthorized" { 401 } else { 400 },
+                        &json!({"error":{"message":"MOCK_ONLY","type":"invalid_request_error"}}),
+                    )?;
+                    continue;
+                }
+                let call = |id: &str, name: &str, args: Value| json!({"type":"function","id":id,"function":{"name":name,"arguments":args.to_string()}});
+                let message = if mode == "native" && i == 0 {
+                    json!({"role":"assistant","content":null,"tool_calls":[call("state","read_state",json!({}))]})
+                } else if mode == "native" && i == 1 && limit == 3 {
+                    json!({"role":"assistant","content":null,"tool_calls":[call("cost","economy_plan",json!({"buy":"凯尔"})),call("alt","rank_comps",json!({"goal":"safe"})),call("check","validate_action",json!({"action":"hold","reason":"等来牌"}))]})
+                } else {
+                    json!({"role":"assistant","content":json!({"action":"hold","reason":"等来牌"}).to_string()})
+                };
+                let finish = if message["tool_calls"].is_array() {
+                    "tool_calls"
+                } else {
+                    "stop"
+                };
+                mock::respond(
+                    &socket,
+                    200,
+                    &json!({"id":"test","model":"test","choices":[{"index":0,"message":message,"finish_reason":finish}]}),
+                )?;
+            }
+            Ok(seen)
+        });
+        let c = Config {
+            base,
+            model: "test".into(),
+            ..Default::default()
+        };
+        let mut meter = agent::Meter::default();
+        let answer = agent::run(
+            &c,
+            PathBuf::from("../.work/no_test_data/missing"),
+            library(),
+            board(),
+            limit,
+            false,
+            &mut meter,
+        );
+        let requests = server.join().unwrap()?;
+        assert_eq!(meter.used(), expected, "{mode}");
+        if mode == "unauthorized" {
+            assert!(!answer.unwrap_err().to_string().contains("MOCK_ONLY"));
+            continue;
+        }
+        assert_eq!(answer?, "先留钱，不刷新\n等来牌");
+        let last = requests.last().unwrap();
+        if mode == "native" {
+            assert_eq!(requests[0]["tool_choice"], "required");
+            assert_eq!(last["tool_choice"], "none");
+            let ids = data::list(&last["messages"])
+                .iter()
+                .filter(|m| m["role"] == "tool")
+                .filter_map(|m| m["tool_call_id"].as_str())
+                .collect::<Vec<_>>();
+            if limit == 3 {
+                assert_eq!(ids, ["state", "cost", "alt", "check"])
+            } else {
+                assert_eq!(ids, ["state"])
+            }
+        } else {
+            assert!(data::list(&last["tools"]).is_empty());
+        }
+        assert_eq!(meter.managed, mode != "native");
+        assert!(last["messages"].to_string().contains("凯尔"));
+    }
+    Ok(())
+}

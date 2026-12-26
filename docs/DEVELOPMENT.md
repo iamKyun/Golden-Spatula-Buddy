@@ -1,0 +1,64 @@
+# 开发与测试
+
+## 环境
+
+目标是 Windows x64。前端是原生 HTML、CSS 和 JavaScript，由 Tauri 编译时嵌入，无需前端开发服务器。
+
+- PowerShell 7 和 Node.js 22。常规构建、单元测试和打包无需执行 npm install。
+- Rust 稳定版，目标为 `x86_64-pc-windows-msvc`。使用仓库的 Cargo.lock。2.5.0 在 Rust 1.101.0 上验证。
+- MSVC C++ 生成工具、Windows SDK。启动程序需要 WebView2，识别需要简体中文 OCR。外观特征测试还会用到 Windows ML。
+- 源码目录需要可写。依赖首次编译和在线数据同步分别需要访问 crates.io 和数据源。
+
+### 使用 D 盘存放工具链
+
+已有可用 Rust 环境时直接使用。若需要独立安装，先进入项目根目录，在同一个 PowerShell 窗口设置以下变量，再运行从 [Rust 官网](https://rustup.rs/)取得的 Windows x64 安装器。
+
+```powershell
+$work = Join-Path $PWD '.work'
+$env:RUSTUP_HOME = Join-Path $work 'rustup'
+$env:CARGO_HOME = Join-Path $work 'cargo'
+$env:TEMP = Join-Path $work 'temp'
+$env:TMP = $env:TEMP
+New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
+./.work/rustup-init.exe -y --no-modify-path --profile minimal --default-host x86_64-pc-windows-msvc
+$env:PATH = "$env:CARGO_HOME\bin;$env:PATH"
+rustc --version
+```
+
+构建脚本优先使用项目内的 `.work/cargo/bin/cargo.exe`，否则查找 PATH 上的 Cargo。临时目录默认为 `.work/temp`，目标目录默认为 `.work/target`，可提前设置 `CARGO_TARGET_DIR` 复用缓存。
+
+## 常用命令
+
+| 命令 | 结果 |
+| --- | --- |
+| `./build-rust.ps1 -CheckOnly` | JavaScript 语法检查、合成棋盘推荐测试和 Rust 常规测试，不覆盖运行目录 |
+| `./build-rust.ps1` | 构建正式版到 Yike。启动时按需获取数据 |
+| `./build-rust.ps1 -Test -Package` | 运行测试、构建正式版、生成干净便携包和 SHA-256 |
+| `./build-rust.ps1 -SyncData -CheckOnly` | 主动联网验证数据与知识库，并将测试数据写入 .work/sync-test |
+| `./build-rust.ps1 -Test -Smoke` | 使用额外画面和交互桌面跑完整回归，详见下节 |
+
+关闭正在占用输出文件的弈刻后再覆盖构建。仅检查代码时可保留主程序。脚本不自动下载或安装 Rust。如果你日常使用的是另一份助手，注意单实例机制可能激活已经运行的窗口。
+
+## 测试范围
+
+**常规检查**只用合成输入、本地回环模拟服务和仓库自带的模型。不会使用个人接口。CI 在 Windows 上运行 `-Test -Package`。本地可快速单独执行 `node tests/coach.cjs`。
+
+**联网测试**会访问最新赛季。数据源只在有样本时返回过渡和出装。断言失败时，先核对网站当前版本、结构与样本量，再判断是否需要调整解析器。知识库集成断言有 S19 数据假设。
+
+**图形与 OCR 测试**需要交互桌面及额外数据。为避免发布游戏图像和本机数据，仓库不包含这些输入。完整回归使用 S19 的固定基线，换赛季要同时更新样本、预期值与脚本。
+
+1. 在 `.work/sync-test` 准备匹配版本的 library.json、knowledge.sqlite3 与 img 目录。
+2. 提供 12 张基线图，文件名格式为 `.work/test-{宽度}-{序号}.png`。宽度为 1280、1920、2560，每组序号 0 到 3 依次验证护卫、五杀摇滚、高能流行和非棋盘画面。另需提供 `.work/full-sim.png`。
+3. 如需生成 2K 模拟图，在 `.work/research/jinchan-tft-assistant/tests/images` 放入有权使用的 board_ingame、reward_balls、bench_forge、augment_choose 四个 PNG。开发辅助脚本通过 `npm install --prefix .work sharp@0.35.6` 安装图像处理依赖。运行 `node tools/game-2k.cjs`。
+4. 关闭助手，在可用的 2560 × 1440 桌面运行 `./build-rust.ps1 -Test -Smoke`。测试程序使用独立的 .work/smoke 目录。查看 smoke.json、各阶段窗口抓图和控制台断言。
+
+仅在明确要用本机真实接口联调且接受费用时，才设置 `YIKE_LIVE_PROVIDER_TEST=1` 并单独运行被忽略的 provider_probe。日常检查不要批量运行全部被忽略的测试。
+
+## 发布
+
+1. 同步修改 [Cargo.toml](../src-tauri/Cargo.toml)、[tauri.conf.json](../src-tauri/tauri.conf.json)、[使用说明](../使用说明.md) 和 [更新记录](../CHANGELOG.md)。执行 `cargo check --manifest-path src-tauri/Cargo.toml`，检查并提交 Cargo.lock。
+2. 从干净工作树执行 `./build-rust.ps1 -Test -Package`。发布脚本检查程序版本、模型哈希和 ZIP 每项内容。额外核对 Git 状态与更新记录。
+3. 解压到一个空目录，确认首次联网能加载阵容与英雄，进入设置检查数据版本，再断网确认能使用缓存。不要使用含个人配置的目录生成发布包。
+4. 对已验证的 main 提交创建 `vX.Y.Z` 标签。创建 GitHub Release，只上传 `dist/Yike-vX.Y.Z-Windows-x64.zip` 和同名 `.sha256` 文件。下载后用 `Get-FileHash -Algorithm SHA256` 复核。
+
+[返回首页](../README.md) · [维护指南](MAINTENANCE.md)

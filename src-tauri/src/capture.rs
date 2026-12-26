@@ -1,0 +1,295 @@
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use std::{
+    mem::size_of,
+    thread,
+    time::{Duration, Instant},
+};
+use windows::{
+    core::{factory, Interface, BOOL},
+    Foundation::TimeSpan,
+    Graphics::{
+        Capture::*,
+        DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat},
+        SizeInt32,
+    },
+    Win32::{
+        Foundation::{CloseHandle, HMODULE, HWND, LPARAM, RECT},
+        Graphics::{Direct3D::D3D_DRIVER_TYPE_HARDWARE, Direct3D11::*, Dxgi::IDXGIDevice},
+        System::{
+            Diagnostics::ToolHelp::*,
+            WinRT::{Direct3D11::*, Graphics::Capture::IGraphicsCaptureItemInterop},
+        },
+        UI::WindowsAndMessaging::*,
+    },
+};
+
+/// BGRA from WGC or RGBA from a user-provided screenshot. Pixels are never serialized.
+pub struct Pixels<'a> {
+    pub data: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+    pub stride: usize,
+    pub bgra: bool,
+}
+
+impl Pixels<'_> {
+    pub fn gray(&self, x: usize, y: usize) -> u8 {
+        let p = &self.data[y * self.stride + x * 4..][..4];
+        let (r, b) = if self.bgra {
+            (p[2], p[0])
+        } else {
+            (p[0], p[2])
+        };
+        ((r as u16 * 3 + p[1] as u16 * 4 + b as u16) / 8) as u8
+    }
+}
+
+struct Candidate {
+    hwnd: HWND,
+    pids: Vec<u32>,
+}
+unsafe extern "system" fn check_title(hwnd: HWND, arg: LPARAM) -> BOOL {
+    let c = &mut *(arg.0 as *mut Candidate);
+    let mut pid = 0;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if !c.pids.contains(&pid) || !IsWindowVisible(hwnd).as_bool() {
+        return BOOL(1);
+    }
+    let mut name = [0u16; 128];
+    let n = GetWindowTextW(hwnd, &mut name);
+    if n > 0 && String::from_utf16_lossy(&name[..n as usize]).starts_with("金铲铲之战") {
+        c.hwnd = hwnd;
+        if !IsIconic(hwnd).as_bool() {
+            return BOOL(0);
+        }
+    }
+    BOOL(1)
+}
+
+fn find_game() -> Result<HWND> {
+    // Match the game executable before inspecting a window title. The launcher
+    // has almost the same title and can remain in front of the client.
+    let mut c = Candidate {
+        hwnd: HWND::default(),
+        pids: Vec::new(),
+    };
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)?;
+        let mut row = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut ok = Process32FirstW(snap, &mut row).is_ok();
+        let target: Vec<_> = "jkchess_hd.exe".encode_utf16().collect();
+        while ok {
+            if row.szExeFile[target.len()] == 0
+                && row.szExeFile[..target.len()]
+                    .iter()
+                    .zip(&target)
+                    .all(|(&a, &b)| a < 128 && (a as u8).to_ascii_lowercase() == b as u8)
+            {
+                c.pids.push(row.th32ProcessID);
+            }
+            ok = Process32NextW(snap, &mut row).is_ok();
+        }
+        let _ = CloseHandle(snap);
+        ensure!(!c.pids.is_empty(), "等待金铲铲 PC 版启动");
+        let _ = EnumWindows(Some(check_title), LPARAM(&mut c as *mut Candidate as isize));
+        ensure!(!c.hwnd.0.is_null(), "等待金铲铲 PC 版游戏窗口");
+        ensure!(!IsIconic(c.hwnd).as_bool(), "游戏已最小化，还原窗口后继续");
+    }
+    Ok(c.hwnd)
+}
+pub struct Capture {
+    window: HWND,
+    pid: u32,
+    item: GraphicsCaptureItem,
+    size: SizeInt32,
+    pool: Direct3D11CaptureFramePool,
+    session: GraphicsCaptureSession,
+    _device: IDirect3DDevice,
+    cpu: ID3D11Texture2D,
+    context: ID3D11DeviceContext,
+    interval: u64,
+}
+impl Drop for Capture {
+    fn drop(&mut self) {
+        let _ = self.session.Close();
+        let _ = self.pool.Close();
+        let _ = self._device.Close();
+    }
+}
+impl Capture {
+    pub fn refresh(slot: &mut Option<Self>, interval: u64) -> Result<&Self> {
+        let existing = slot.as_ref().filter(|s| unsafe {
+            let mut pid = 0;
+            GetWindowThreadProcessId(s.window, Some(&mut pid));
+            pid == s.pid && IsWindowVisible(s.window).as_bool()
+        });
+        let hwnd = if let Some(active) = existing {
+            ensure!(
+                !unsafe { IsIconic(active.window) }.as_bool(),
+                "游戏已最小化，还原窗口后继续"
+            );
+            active.window
+        } else {
+            find_game()?
+        };
+        if !slot
+            .as_ref()
+            .is_some_and(|s| s.window == hwnd && s.item.Size().ok() == Some(s.size))
+        {
+            *slot = None;
+            *slot = Some(Self::open(hwnd, interval)?);
+        }
+        let this = slot.as_mut().unwrap();
+        if this.interval != interval {
+            this.set_interval(interval);
+        }
+        Ok(this)
+    }
+    fn set_interval(&mut self, ms: u64) {
+        // Use a slightly faster capture cadence than the OCR timer so fresh frames are available.
+        // Older systems lacking MinUpdateInterval keep their default cadence.
+        let delay = (ms / 2).clamp(400, 950);
+        let _ = self.session.SetMinUpdateInterval(TimeSpan {
+            Duration: delay as i64 * 10_000,
+        });
+        self.interval = ms;
+    }
+    pub fn open(hwnd: HWND, interval: u64) -> Result<Self> {
+        ensure!(
+            GraphicsCaptureSession::IsSupported()?,
+            "系统不支持窗口捕获，可导入截图"
+        );
+        unsafe {
+            let interop = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+            let item: GraphicsCaptureItem = interop
+                .CreateForWindow(hwnd)
+                .context("无法捕获窗口，可改用无边框模式")?;
+            let size = item.Size()?;
+            ensure!(size.Width > 0 && size.Height > 0, "游戏窗口尚未就绪");
+            let (mut dev, mut ctx) = (None, None);
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut dev),
+                None,
+                Some(&mut ctx),
+            )?;
+            let dev = dev.context("无法创建图形设备")?;
+            let context = ctx.context("无法建立图形上下文")?;
+            let dxgi: IDXGIDevice = dev.cast()?;
+            let d3d: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&dxgi)?.cast()?;
+            let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
+                &d3d,
+                DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                2,
+                size,
+            )?;
+            let session = pool.CreateCaptureSession(&item)?;
+            let _ = session.SetIsCursorCaptureEnabled(false);
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: size.Width as u32,
+                Height: size.Height as u32,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_STAGING,
+                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                ..Default::default()
+            };
+            let mut stage = None;
+            dev.CreateTexture2D(&desc, None, Some(&mut stage))?;
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            let mut this = Self {
+                pid,
+                window: hwnd,
+                item,
+                size,
+                pool,
+                session,
+                _device: d3d,
+                context,
+                cpu: stage.context("无法分配读回纹理")?,
+                interval,
+            };
+            this.set_interval(interval);
+            this.session.StartCapture()?;
+            Ok(this)
+        }
+    }
+    pub fn read<T>(&self, process: impl FnOnce(Pixels<'_>) -> Result<T>) -> Result<T> {
+        let deadline = Instant::now() + Duration::from_millis(1450);
+        let mut frame = loop {
+            if let Ok(frame) = self.pool.TryGetNextFrame() {
+                break frame;
+            }
+            if Instant::now() >= deadline {
+                bail!("暂时没有画面，请检查全屏模式或窗口状态");
+            }
+            thread::sleep(Duration::from_millis(24));
+        };
+        if let Ok(newer) = self.pool.TryGetNextFrame() {
+            let _ = frame.Close();
+            frame = newer;
+        }
+        ensure!(
+            frame.ContentSize()? == self.size,
+            "窗口分辨率已改变，正在重新适配"
+        );
+        let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
+        let (w, h) = (self.size.Width as usize, self.size.Height as usize);
+        let mut rect = RECT::default();
+        unsafe {
+            let texture: ID3D11Texture2D = access.GetInterface()?;
+            self.context.CopyResource(&self.cpu, &texture);
+            frame.Close()?;
+            GetClientRect(self.window, &mut rect)?;
+        }
+        let (cw, ch) = (rect.right as usize, rect.bottom as usize);
+        let (left, top, width, height) =
+            if cw > 0 && ch > 0 && cw <= w && ch <= h && w - cw <= 64 && h - ch <= 154 {
+                let pad = (w - cw) / 2;
+                (pad, (h - ch).saturating_sub(pad), cw, ch)
+            } else {
+                (0, 0, w, h)
+            };
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        unsafe {
+            self.context
+                .Map(&self.cpu, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+        }
+        struct Guard<'a>(&'a Capture);
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) {
+                unsafe {
+                    self.0.context.Unmap(&self.0.cpu, 0);
+                }
+            }
+        }
+        let _guard = Guard(self);
+        let stride = mapped.RowPitch as usize;
+        if mapped.pData.is_null() || stride < w * 4 {
+            return Err(anyhow!("无法取得窗口像素"));
+        }
+        // All borrowed pixels expire before Unmap. No second desktop-sized CPU buffer.
+        let data = unsafe { std::slice::from_raw_parts(mapped.pData as *const u8, stride * h) };
+        process(Pixels {
+            data: &data[top * stride + left * 4..],
+            width,
+            height,
+            stride,
+            bgra: true,
+        })
+    }
+}

@@ -1,0 +1,740 @@
+use crate::{capture::Pixels, symbols::Bank};
+use anyhow::{ensure, Context, Result};
+use regex::Regex;
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    time::{Duration, Instant},
+};
+use windows::{
+    core::{h, Interface},
+    Globalization::Language,
+    Graphics::Imaging::*,
+    Media::Ocr::OcrEngine,
+    Win32::System::WinRT::IMemoryBufferByteAccess,
+};
+#[path = "pieces.rs"]
+pub mod pieces;
+#[path = "readouts.rs"]
+mod readouts;
+
+#[derive(Clone, Default, Debug, Serialize, PartialEq)]
+pub struct Frame {
+    pub width: usize,
+    pub height: usize,
+    round: Option<String>,
+    pub traits: BTreeMap<String, u8>,
+    pub shop: Vec<String>,
+    pub units: Vec<String>,
+    pub economy: readouts::Economy,
+    pub pieces: Vec<pieces::Piece>,
+    pub items: Vec<String>,
+    pub choices: Vec<String>,
+    pub learned: usize,
+    pub inferred: usize,
+    pub vision: String,
+    pub pc: bool,
+    #[serde(rename = "match")]
+    pub matched: bool,
+}
+#[derive(Clone)]
+struct Line {
+    s: String,
+    x: f32,
+    y: f32,
+    h: f32,
+}
+#[derive(Clone, Copy)]
+struct Region(u16, u16, u16, u16);
+const HEAD: Region = Region(0, 0, 464, 94);
+const LEFT: Region = Region(0, 75, 207, 794);
+const SHOP: Region = Region(95, 931, 963, 1000);
+const BOARD: Region = Region(165, 255, 833, 798);
+
+impl Region {
+    fn bounds(self, b: &Pixels) -> (usize, usize, usize, usize) {
+        (
+            b.width * self.0 as usize / 1000,
+            b.height * self.1 as usize / 1000,
+            b.width * (self.2 - self.0) as usize / 1000,
+            b.height * (self.3 - self.1) as usize / 1000,
+        )
+    }
+    // Detect changed text and icons separately for each rail. Compare against
+    // the last *recognized* frame, not against a continuously drifting baseline.
+    fn key(self, b: &Pixels) -> Vec<u8> {
+        let (x, y, w, h) = self.bounds(b);
+        let mut out = Vec::with_capacity((w / 4 + 1) * (h / 4 + 1));
+        for py in (y..y + h).step_by(4) {
+            for px in (x..x + w).step_by(4) {
+                out.push(b.gray(px, py));
+            }
+        }
+        out
+    }
+}
+#[derive(Default)]
+struct Cache {
+    data: Frame,
+    stamps: [Option<(Instant, Vec<u8>)>; 8],
+    pc_wallet: readouts::Economy,
+    classic_wallet: readouts::Economy,
+    menu: bool,
+    panels: bool,
+}
+impl Cache {
+    fn changed(&mut self, index: usize, region: Region, b: &Pixels, force: bool) -> bool {
+        let key = region.key(b);
+        if !force {
+            if let Some((last, old)) = &self.stamps[index] {
+                if old.len() == key.len() && last.elapsed() < Duration::from_secs(12) {
+                    let changed = key
+                        .iter()
+                        .zip(old)
+                        .filter(|(a, b)| a.abs_diff(**b) > 22)
+                        .take(7)
+                        .count();
+                    if changed < 7 {
+                        return false;
+                    }
+                }
+            }
+        }
+        self.stamps[index] = Some((Instant::now(), key));
+        true
+    }
+}
+fn normalize(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_whitespace() && !"·•.-:：|丨,，".contains(*c))
+        .map(|c| c.to_ascii_uppercase())
+        .collect::<String>()
+        .replace('／', "/")
+        .replace('＆', "&")
+        .replace("羁绊", "")
+        .replace("护衞", "护卫")
+}
+#[derive(Default)]
+struct Observation {
+    at: Option<Instant>,
+    round: Option<String>,
+    gold: Option<u16>,
+    level: Option<u16>,
+    shop: Vec<String>,
+    slots: Vec<usize>,
+    field: usize,
+}
+impl Observation {
+    fn from_frame(f: &Frame) -> Self {
+        let slots = f.pieces.iter().filter_map(|p| p.slot).collect::<Vec<_>>();
+        Self {
+            at: Some(Instant::now()),
+            round: f.round.clone(),
+            gold: f.economy.gold,
+            level: f.economy.level,
+            shop: f.shop.clone(),
+            field: f.pieces.len() - slots.len(),
+            slots,
+        }
+    }
+    fn purchase(&self, now: &Self, costs: &BTreeMap<String, u16>) -> Option<(usize, String)> {
+        if self.at?.elapsed() > Duration::from_secs(7)
+            || self.round.is_none()
+            || self.round != now.round
+            || self.level != now.level
+            || self.field != now.field
+            || self.field == 0
+            || self.slots.len() + 1 != now.slots.len()
+            || !self.slots.iter().all(|i| now.slots.contains(i))
+            || self.shop.len() < 3
+            || self.shop.len() != now.shop.len() + 1
+        {
+            return None;
+        }
+        let mut remaining = self.shop.clone();
+        for s in &now.shop {
+            let i = remaining.iter().position(|x| x == s)?;
+            remaining.remove(i);
+        }
+        let id = remaining.pop()?;
+        let price = *costs.get(&id)?;
+        if price == 0 || self.gold?.checked_sub(now.gold?)? != price {
+            return None;
+        }
+        let slot = *now.slots.iter().find(|i| !self.slots.contains(i))?;
+        Some((slot, id))
+    }
+}
+#[test]
+fn wrong_delta_does_not_teach_a_purchase() {
+    let prev = Observation {
+        round: Some("3-2".into()),
+        at: Some(Instant::now()),
+        gold: Some(40),
+        level: Some(6),
+        shop: vec!["1".into(), "2".into(), "3".into()],
+        slots: vec![1],
+        field: 6,
+    };
+    let mut after = Observation {
+        round: Some("3-2".into()),
+        at: Some(Instant::now()),
+        gold: Some(39),
+        level: Some(6),
+        shop: vec!["1".into(), "2".into()],
+        slots: vec![1, 2],
+        field: 6,
+    };
+    let costs = BTreeMap::from([("3".to_string(), 2)]);
+    assert_eq!(prev.purchase(&after, &costs), None);
+    after.gold = Some(38);
+    assert_eq!(prev.purchase(&after, &costs), Some((2, "3".into())));
+    after.round = Some("3-3".into());
+    assert_eq!(prev.purchase(&after, &costs), None);
+    after.round = Some("3-2".into());
+    after.slots = vec![0, 2];
+    assert_eq!(prev.purchase(&after, &costs), None);
+}
+pub struct Reader {
+    engine: OcrEngine,
+    symbols: Bank,
+    items: readouts::Items,
+    recognizer: crate::appearance::Index,
+    previous: Observation,
+    costs: BTreeMap<String, u16>,
+    augments: Vec<(String, String)>,
+    cache: Cache,
+    trait_keys: Vec<(String, String)>,
+    hero_keys: Vec<(String, String)>,
+    count: Regex,
+    round: Regex,
+    menu: Regex,
+    panels: Regex,
+    pub calls: usize,
+}
+impl Reader {
+    pub fn new(db: &Value, icons: &Path) -> Result<Self> {
+        let lang = Language::CreateLanguage(h!("zh-Hans-CN"))?;
+        let engine = OcrEngine::TryCreateFromLanguage(&lang)
+            .context("缺少简体中文 OCR，请安装 Windows 中文文字识别")?;
+        let mut trait_keys = Vec::new();
+        let mut hero_keys = Vec::new();
+        for t in db["traits"].as_array().context("缺少羁绊")? {
+            let name = t["name"].as_str().context("羁绊名称缺失")?;
+            trait_keys.push((normalize(name), name.to_owned()));
+            let alias = match name {
+                "8比特音乐" => "8比特",
+                "K/DA" => "KDA",
+                "爵士乐" => "爵士",
+                _ => continue,
+            };
+            trait_keys.push((alias.to_owned(), name.to_owned()));
+        }
+        for h in db["heroes"].as_array().context("缺少英雄")? {
+            let name = normalize(h["name"].as_str().context("英雄名称缺失")?);
+            let id = h["id"].as_str().context("英雄编号缺失")?;
+            if name.chars().count() > 5 {
+                hero_keys.push((name.chars().take(3).collect(), id.to_owned()));
+            }
+            hero_keys.push((name, id.to_owned()));
+        }
+        trait_keys.sort_by_key(|(k, _)| std::cmp::Reverse(k.len()));
+        hero_keys.sort_by_key(|(k, _)| std::cmp::Reverse(k.len()));
+        Ok(Self {
+            engine,
+            trait_keys,
+            hero_keys,
+            cache: Cache::default(),
+            symbols: Bank::load(db, icons),
+            items: readouts::Items::load(db, icons),
+            recognizer: crate::appearance::Index::open(db, icons),
+            previous: Observation::default(),
+            costs: crate::data::list(&db["heroes"])
+                .iter()
+                .filter_map(|h| Some((h["id"].as_str()?.to_owned(), h["price"].as_u64()? as u16)))
+                .collect(),
+            augments: db["hex"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(id, s)| Some((normalize(s.as_str()?), id.clone())))
+                .collect(),
+            calls: 0,
+            count: Regex::new(r"(?:^|[^0-9])([1-9]|1[0-5])[/\\][0-9]{1,2}")?,
+            round: Regex::new(r"(?:^|\D)([1-9])[—一~–]?([1-7])(?:\D|$)")?,
+            menu: Regex::new("设置|基础战斗|商城|藏品|排位赛|阵容推荐|战绩详情|对局结算|快捷键")?,
+            panels: Regex::new("阵容编辑|模拟器|英雄图鉴|阵容详情|赛季图鉴")?,
+        })
+    }
+    fn read_text(
+        &mut self,
+        src: &Pixels,
+        region: Region,
+        target: usize,
+        boost: bool,
+    ) -> Result<Vec<Line>> {
+        let (x, y, w, h) = region.bounds(src);
+        let scale = (target as f64 / src.width as f64)
+            .min(3600. / h as f64)
+            .min(3500. / w as f64);
+        let (tw, th) = ((w as f64 * scale) as usize, (h as f64 * scale) as usize);
+        ensure!(tw >= 8 && th >= 8, "识别区域太小");
+        // Write directly into WinRT's 8-bit bitmap, without creating BGRA crop copies.
+        let bit = SoftwareBitmap::Create(BitmapPixelFormat::Gray8, tw as i32, th as i32)?;
+        {
+            let bytes = bit.LockBuffer(BitmapBufferAccessMode::Write)?;
+            let plane = bytes.GetPlaneDescription(0)?;
+            let reference = bytes.CreateReference()?;
+            let access: IMemoryBufferByteAccess = reference.cast()?;
+            let (mut ptr, mut len) = (std::ptr::null_mut(), 0u32);
+            unsafe {
+                access.GetBuffer(&mut ptr, &mut len)?;
+            }
+            ensure!(
+                !ptr.is_null()
+                    && plane.StartIndex >= 0
+                    && plane.Stride >= tw as i32
+                    && plane.StartIndex as usize + (th - 1) * plane.Stride as usize + tw
+                        <= len as usize,
+                "无效图像缓冲"
+            );
+            let out = unsafe { std::slice::from_raw_parts_mut(ptr, len as usize) };
+            let coords = |n: usize, max: usize| -> (usize, usize, u32) {
+                let v =
+                    (((n as f64 + 0.5) / scale - 0.5).clamp(0., (max - 1) as f64) * 256.) as usize;
+                (v >> 8, ((v >> 8) + 1).min(max - 1), (v & 255) as u32)
+            };
+            let xs: Vec<_> = (0..tw).map(|j| coords(j, w)).collect();
+            let mut row0 = vec![0u32; tw];
+            let mut row1 = vec![0u32; tw];
+            let mut last = usize::MAX;
+            let interpolate = |row: &mut [u32], py| {
+                for (k, &(a, b, fx)) in xs.iter().enumerate() {
+                    row[k] = src.gray(x + a, y + py) as u32 * (256 - fx)
+                        + src.gray(x + b, y + py) as u32 * fx;
+                }
+            };
+            for i in 0..th {
+                let (a, b, fy) = coords(i, h);
+                if a != last {
+                    if last != usize::MAX && a == last + 1 {
+                        std::mem::swap(&mut row0, &mut row1);
+                    } else {
+                        interpolate(&mut row0, a);
+                    }
+                    interpolate(&mut row1, b);
+                    last = a;
+                }
+                let start = plane.StartIndex as usize + i * plane.Stride as usize;
+                let row = &mut out[start..start + tw];
+                for j in 0..tw {
+                    let l = ((row0[j] * (256 - fy) + row1[j] * fy + 32768) >> 16) as i32;
+                    row[j] = if boost {
+                        ((174 - l) * 3).clamp(0, 255) as u8
+                    } else {
+                        l as u8
+                    };
+                }
+            }
+            drop(access);
+            reference.Close()?;
+            bytes.Close()?;
+        }
+        self.calls += 1;
+        let result = self.engine.RecognizeAsync(&bit)?.get()?;
+        bit.Close()?;
+        let mut lines = Vec::new();
+        for line in result.Lines()? {
+            let words = line.Words()?;
+            if words.Size()? == 0 {
+                continue;
+            }
+            let mut rect = words.GetAt(0)?.BoundingRect()?;
+            if words.Size()? > 1 {
+                let n = words.Size()? as f32;
+                rect.Y = 0.;
+                rect.Height = 0.;
+                for word in words {
+                    let r = word.BoundingRect()?;
+                    rect.Y += r.Y / n;
+                    rect.Height += r.Height / n;
+                }
+            }
+            lines.push(Line {
+                s: normalize(&line.Text()?.to_string()),
+                x: rect.X,
+                y: rect.Y,
+                h: rect.Height,
+            });
+        }
+        Ok(lines)
+    }
+    fn number(&self, s: &str) -> Option<u8> {
+        let t = s.replace('I', "1").replace('O', "0");
+        self.count.captures(&t).and_then(|cap| cap[1].parse().ok())
+    }
+    fn find_traits(&self, lines: &[Line], out: &mut BTreeMap<String, u8>) {
+        for line in lines {
+            if line.s.chars().count() > 18 {
+                continue;
+            }
+            let Some((key, name)) = self.trait_keys.iter().find(|(k, _)| line.s.contains(k)) else {
+                continue;
+            };
+            let rest = line.s.replace(key, "");
+            let n = self
+                .number(&rest)
+                .or_else(|| rest.parse::<u8>().ok().filter(|n| *n > 0 && *n <= 15))
+                .or_else(|| {
+                    lines
+                        .iter()
+                        .filter(|a| {
+                            a.y > line.y + line.h * 0.45
+                                && a.y < line.y + line.h * 2.15
+                                && (a.x - line.x).abs() < line.h * 3.
+                        })
+                        .find_map(|a| self.number(&a.s))
+                })
+                .unwrap_or(0);
+            if rest.chars().count() > 7 && n == 0 {
+                continue;
+            }
+            let cell = out.entry(name.clone()).or_default();
+            if *cell == 0 {
+                *cell = n;
+            }
+        }
+    }
+    fn find_heroes(&self, mut lines: Vec<Line>, out: &mut Vec<String>, shop: bool) {
+        lines.sort_by(|a, b| a.x.total_cmp(&b.x));
+        for line in lines {
+            let mut text = line
+                .s
+                .replace(|c: char| c.is_ascii_digit() || "★☆币￥$".contains(c), "");
+            if !shop {
+                text = text
+                    .trim_start_matches("英雄")
+                    .trim_start_matches("弈子")
+                    .trim_end_matches(['星', '级'])
+                    .to_string();
+            }
+            for (key, id) in &self.hero_keys {
+                if text == *key || (shop && key.chars().count() >= 2 && text.contains(key)) {
+                    if !out.contains(id) {
+                        out.push(id.clone());
+                    }
+                    text = text.replace(key, "");
+                }
+            }
+        }
+    }
+    fn pc_health(&mut self, src: &Pixels) -> Result<Option<u16>> {
+        let rows = self.read_text(src, Region(853, 85, 966, 710), 2650, true)?;
+        if rows.iter().any(|l| l.s.contains("伤害")) {
+            return Ok(None);
+        }
+        let mut numbers = rows
+            .iter()
+            .filter_map(|l| {
+                let n = l.s.parse::<u16>().ok()?;
+                if n > 100 || l.h < 12. {
+                    return None;
+                }
+                Some((l, n))
+            })
+            .collect::<Vec<_>>();
+        if numbers.len() == 1
+            && rows.len() >= 4
+            && numbers[0].0.h > 28.
+            && rows.iter().filter(|l| l.h * 1.22 < numbers[0].0.h).count() >= 3
+        {
+            return Ok(Some(numbers[0].1));
+        }
+        if numbers.len() < 2 {
+            return Ok(None);
+        }
+        numbers.sort_by(|a, b| b.0.h.total_cmp(&a.0.h));
+        if numbers[0].0.h > numbers[1].0.h * 1.16 {
+            return Ok(Some(numbers[0].1));
+        }
+        numbers.retain(|(l, _)| {
+            !rows.iter().any(|name| {
+                name.s.parse::<u32>().is_err() && name.y < l.y && l.y - name.y < l.h * 2.35
+            })
+        });
+        Ok(if numbers.len() == 1 {
+            Some(numbers[0].1)
+        } else {
+            None
+        })
+    }
+    fn choices(&mut self, src: &Pixels) -> Result<Vec<String>> {
+        let pc = !pieces::titles_visible(src);
+        if pc && !pieces::pc_titles(src) {
+            return Ok(vec![]);
+        }
+        let mut result = vec![];
+        for x in if pc { [277, 500, 723] } else { [237, 500, 763] } {
+            let area = if pc {
+                Region(x - 108, 318, x + 108, 637)
+            } else {
+                Region(x - 106, 329, x + 106, 389)
+            };
+            let mut found = String::new();
+            for (scale, boost) in [(2800, true), (3400, false)] {
+                let text = self
+                    .read_text(src, area, scale, boost)?
+                    .into_iter()
+                    .filter(|l| !pc || l.s.chars().count() <= 16)
+                    .map(|l| l.s)
+                    .collect::<String>();
+                if let Some((_, id)) = self
+                    .augments
+                    .iter()
+                    .filter(|(n, _)| {
+                        !n.is_empty()
+                            && (text == *n || (n.chars().count() >= 2 && text.contains(n)))
+                    })
+                    .max_by_key(|(n, _)| n.len())
+                {
+                    found = id.clone();
+                    break;
+                }
+            }
+            result.push(found);
+        }
+        if result.iter().filter(|v| !v.is_empty()).count() >= 2 {
+            Ok(result)
+        } else {
+            Ok(vec![])
+        }
+    }
+    pub fn scan(&mut self, src: Pixels, force: bool) -> Result<Frame> {
+        let (w, h) = (src.width, src.height);
+        ensure!(
+            w >= 480 && h >= 270 && w >= h && w <= 16384 && h <= 8192,
+            "请选择完整横屏对局截图"
+        );
+        if force || self.cache.data.width != w || self.cache.data.height != h {
+            self.cache = Cache::default();
+            self.previous = Observation::default();
+        }
+        let mut output = Frame {
+            width: w,
+            height: h,
+            ..Default::default()
+        };
+        self.cache.data.width = w;
+        self.cache.data.height = h;
+        if self.cache.changed(0, HEAD, &src, force) {
+            let lines = self.read_text(&src, HEAD, 2800, false)?;
+            self.cache.menu = lines.iter().any(|l| self.menu.is_match(&l.s));
+            self.cache.data.round = readouts::stage(&src)
+                .or_else(|| readouts::pc_stage(&src))
+                .or_else(|| {
+                    lines
+                        .iter()
+                        .filter(|l| l.x > 660. && l.x < 1410.)
+                        .find_map(|l| {
+                            self.round
+                                .captures(&l.s)
+                                .map(|c| format!("{}-{}", &c[1], &c[2]))
+                        })
+                });
+        }
+        if self.cache.menu {
+            self.previous = Observation::default();
+            self.recognizer.clear_transient();
+            return Ok(output);
+        }
+        if self
+            .cache
+            .changed(4, Region(136, 746, 572, 847), &src, force)
+        {
+            readouts::wallet(&src, &mut self.cache.classic_wallet);
+            self.cache.pc_wallet = readouts::pc_wallet(&src);
+            let a = &self.cache.classic_wallet;
+            let p = &self.cache.pc_wallet;
+            let pc = (p.level.is_some() && p.gold.is_some())
+                && (a.level.is_none() || a.gold.is_none() || p.xp.is_some() && a.xp.is_none());
+            if pc != self.cache.data.pc {
+                self.cache.stamps[5] = None;
+                self.cache.stamps[1] = None;
+            }
+            self.cache.data.pc = pc;
+            let hp = self.cache.data.economy.hp;
+            self.cache.data.economy = if pc { p.clone() } else { a.clone() };
+            self.cache.data.economy.hp = hp;
+        }
+        let pc = self.cache.data.pc;
+        if self
+            .cache
+            .changed(5, Region(853, 81, 995, 823), &src, force)
+        {
+            self.cache.data.economy.hp = if pc {
+                self.pc_health(&src)?
+            } else {
+                readouts::health(&src)
+            };
+        }
+        self.cache.data.economy.timer = if pc {
+            readouts::pc_timer(&src)
+        } else {
+            readouts::timer(&src)
+        };
+        if self
+            .cache
+            .changed(6, Region(125, 318, 875, 637), &src, force)
+        {
+            self.cache.data.choices = self.choices(&src)?;
+        }
+        if !self.cache.data.choices.is_empty() {
+            self.previous = Observation::default();
+            output.choices = self.cache.data.choices.clone();
+            output.round = self.cache.data.round.clone();
+            output.matched = true;
+            return Ok(output);
+        }
+        if self.cache.changed(1, LEFT, &src, force) {
+            let bar = if pc {
+                Region(58, 126, 210, 773)
+            } else {
+                Region(0, 75, 166, 794)
+            };
+            let left = self.read_text(&src, bar, 4300, true)?;
+            self.cache.panels = left.iter().any(|l| self.panels.is_match(&l.s));
+            let mut traits = BTreeMap::new();
+            self.find_traits(&left, &mut traits);
+            if traits.len() < 3 || traits.values().any(|v| *v == 0) {
+                let raw = self.read_text(
+                    &src,
+                    if pc { bar } else { Region(0, 75, 148, 794) },
+                    3650,
+                    false,
+                )?;
+                self.find_traits(&raw, &mut traits);
+            }
+            for t in self.symbols.matches(&src) {
+                traits.entry(t).or_default();
+            }
+            self.cache.data.traits = traits;
+        }
+        if self.cache.changed(2, SHOP, &src, force) {
+            let mut shop = Vec::new();
+            let boosted = self.read_text(&src, Region(95, 940, 963, 1000), 3750, true)?;
+            self.find_heroes(boosted, &mut shop, true);
+            if shop.len() < 5 {
+                let lines = self.read_text(&src, SHOP, 3600, false)?;
+                self.find_heroes(lines, &mut shop, true);
+            }
+            shop.truncate(5);
+            self.cache.data.shop = shop;
+        }
+        let changed = self
+            .cache
+            .changed(3, Region(165, 110, 833, 798), &src, force);
+        if changed {
+            self.cache.data.pieces = pieces::detect(&src, pc);
+        }
+        let c = &self.cache.data;
+        output.matched = !self.cache.panels
+            && (c.traits.len() >= 2
+                || (c.traits.len() == 1
+                    && (c.round.is_some()
+                        || !c.shop.is_empty()
+                        || c.traits.values().any(|&n| n > 0)))
+                || c.shop.len() >= 2
+                || (c.economy.level.is_some()
+                    && c.economy.gold.is_some()
+                    && (c.round.is_some() || c.pieces.len() >= 2 || c.economy.hp.is_some())));
+        if !output.matched {
+            self.previous = Observation::default();
+            self.cache.data.units.clear();
+            self.cache.stamps[3] = None;
+            return Ok(output);
+        }
+        if self.cache.changed(7, Region(0, 95, 58, 782), &src, force) {
+            self.cache.data.items = self.items.read(&src);
+        }
+        let observation = Observation::from_frame(&self.cache.data);
+        let purchase = self.previous.purchase(&observation, &self.costs);
+        if self
+            .previous
+            .round
+            .as_deref()
+            .is_some_and(|r| !r.starts_with('1'))
+            && observation
+                .round
+                .as_deref()
+                .is_some_and(|r| r.starts_with('1'))
+        {
+            self.recognizer.clear_transient();
+        }
+        self.previous = observation;
+        if changed {
+            let mut units = Vec::new();
+            let scales = if w < 1600 {
+                [(2180, true), (2700, false)]
+            } else {
+                [(2336, true), (2180, false)]
+            };
+            // Avoid scanning the animated center if only models are visible.
+            let labels = self.cache.data.pieces.is_empty() || pieces::has_labels(&src);
+            for (t, b) in scales.into_iter().take(if labels { 2 } else { 0 }) {
+                let lines = self.read_text(&src, BOARD, t, b)?;
+                for line in &lines {
+                    if let Some((_, id)) = self
+                        .hero_keys
+                        .iter()
+                        .find(|(k, _)| k == &line.s && k.chars().count() >= 2)
+                    {
+                        let x = BOARD.0 as f32 + 1000. * (line.x + line.h) / t as f32;
+                        let y = BOARD.1 as f32 + 1000. * line.y * w as f32 / (t * h) as f32;
+                        let mut candidates = self.cache.data.pieces.iter_mut().filter(|p| {
+                            (p.x as f32 - x).abs() < 34.
+                                && (-36.0..=145.).contains(&(y - p.y as f32))
+                        });
+                        if let Some(one) = candidates.next() {
+                            if candidates.next().is_none() {
+                                one.name = Some(id.clone());
+                            }
+                        }
+                    }
+                }
+                self.find_heroes(lines, &mut units, false);
+                if !units.is_empty() {
+                    break;
+                }
+            }
+            if units.len() > 12 {
+                units.clear();
+            }
+            let board = &mut self.cache.data;
+            if let Some((slot, id)) = purchase {
+                if let Some(p) = board
+                    .pieces
+                    .iter_mut()
+                    .find(|p| p.slot == Some(slot) && p.star == 1)
+                {
+                    self.recognizer.remember(p, &id);
+                }
+            }
+            self.recognizer.classify(&mut board.pieces);
+            board.learned = self.recognizer.initial;
+            board.inferred = self.recognizer.entries.len() - self.recognizer.initial;
+            board.vision = self.recognizer.status();
+            for p in &board.pieces {
+                if let Some(id) = &p.name {
+                    if !units.contains(id) {
+                        units.push(id.clone());
+                    }
+                }
+            }
+            board.units = units;
+        }
+        self.cache.data.matched = true;
+        Ok(self.cache.data.clone())
+    }
+}

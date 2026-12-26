@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: http://portrait.localhost; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'">
+<title>弈刻 · 金铲铲阵容助手</title>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="coach.css">
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="timeline.css">
+<link rel="stylesheet" href="settings.css">
+<link rel="stylesheet" href="actions.css">
+<link rel="stylesheet" href="guide.css">
+<script src="actions.js" defer></script>
+<script src="engine.js" defer></script>
+<script src="timeline.js" defer></script>
+<script src="coach.js" defer></script>
+<script src="settings.js" defer></script>
+<script src="guide.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<header data-tauri-drag-region="deep">
+  <div class="brand"><img src="mark.svg" width="34" height="34" draggable="false" alt=""><b>弈刻</b><span class="tag" id="version">S19</span></div>
+  <nav aria-label="功能导航"><button class="on" data-do="tab" data-id="live" aria-current="page" data-glyph="swords" aria-label="对局推荐"></button><button data-do="tab" data-id="library" data-glyph="library" aria-label="阵容库"></button></nav>
+  <div class="tools">
+    <button class="assistantBtn" data-coach="overview" data-glyph="grid" aria-label="对局工具"></button>
+    <button class="toolMini" data-do="mini" data-glyph="panel" aria-label="阵容小窗"></button>
+    <button id="settingsButton" data-do="settings" aria-controls="settingsPage" aria-expanded="false" data-glyph="cog" aria-label="设置"></button>
+  </div>
+  <div class="windowButtons" hidden data-tauri-drag-region="false">
+    <button id="minWindow" aria-label="最小化"><svg viewBox="0 0 16 16"><path d="M2 8.5H14"/></svg></button>
+    <button id="maxWindow" aria-label="最大化"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="1"/></svg></button>
+    <button id="closeWindow" aria-label="关闭应用"><svg viewBox="0 0 16 16"><path d="M2.5 2.5 13.5 13.5M13.5 2.5 2.5 13.5"/></svg></button>
+  </div>
+</header>
+<main>
+  <aside>
+    <section class="track">
+      <div class="eyebrow"><span id="light"></span><span id="mode">本地识别</span><span id="resolution"></span></div>
+      <h2 id="signal">等待读盘</h2>
+      <div class="intro" id="explain" hidden></div>
+      <div class="capture-row">
+        <button class="primary" data-do="live" id="start" data-glyph="play" aria-label="开始实时识别"></button>
+        <button class="outline" data-do="paste" id="importShot" data-glyph="paste" aria-label="从剪贴板导入截图"></button>
+        <button class="outline" data-do="once" data-glyph="camera" aria-label="识别一帧"></button>
+      </div>
+    </section>
+    <div class="board-head"><h3><i data-icon="board"></i>我的棋盘</h3><button class="editBoard" data-coach="board" data-glyph="calibrate" aria-label="校准棋盘"></button><button data-do="clear" data-glyph="trash" aria-label="清空本局棋盘和记录"></button></div>
+    <div id="board" class="board"></div>
+  </aside>
+  <div id="content">
+    <div id="heading">
+      <div><h1 id="title">版本推荐</h1><div id="sub"></div></div>
+      <div id="filters">
+        <div id="searchBox" hidden><i data-icon="search"></i><input id="search" maxlength="36" placeholder="搜阵容、英雄、羁绊"></div>
+        <select id="sort" aria-label="排序方式"><option value="fit">综合排序</option><option value="top4">前四率</option><option value="win">登顶率</option><option value="sample">样本数</option></select>
+      </div>
+    </div>
+    <div id="list"></div>
+    <section id="guide" aria-labelledby="guideName" hidden>
+      <div id="guideBar"></div>
+      <div id="guideScroll" tabindex="0" aria-label="阵容玩法"></div>
+    </section>
+  </div>
+  <section id="coachRail" aria-labelledby="railTitle">
+    <div class="railHead">
+      <h2 id="railTitle"><span class="railBadge"><i data-icon="spark"></i></span>AI 教练</h2>
+      <span id="railState">待机</span>
+      <button class="railPin" data-do="dock" data-glyph="pin" aria-label="置顶教练"></button>
+      <button class="dockOnly" data-do="expand" data-glyph="expand" aria-label="返回主界面"></button>
+      <button class="dockOnly" data-do="toggle" data-glyph="minus" aria-label="最小化教练"></button>
+    </div>
+    <div id="railVitals" data-coach="board" hidden>
+      <span class="stagePill" title="当前回合"><i data-icon="flag"></i><b id="railRound"></b></span>
+      <span title="等级"><i data-icon="level"></i><b id="railLevel"></b></span>
+      <span title="金币"><i data-icon="coins"></i><b id="railGold"></b></span>
+      <span title="血量"><i data-icon="heart"></i><b id="railHp"></b></span>
+      <button data-coach="board" data-glyph="edit" aria-label="核对回合、等级、金币和血量"></button>
+    </div>
+    <div id="railProgress" role="status" hidden>
+      <ol><li><i></i>读盘</li><li><i></i>阵容分析</li><li><i></i>行动建议</li></ol>
+      <div id="railActivity"></div>
+    </div>
+    <div id="railEmpty">
+      <div class="railArt"><img src="coach-mark.svg" width="206" height="151" alt="" draggable="false"></div>
+      <strong id="emptyTitle">等待对局</strong>
+      <p id="emptyHint">读盘后自动分析</p>
+    </div>
+    <div id="railLog" role="log" aria-live="polite" aria-label="本局教练消息" tabindex="0" hidden></div>
+    <button id="railLatest" data-glyph="arrowUp" aria-label="回到最新建议" hidden></button>
+    <div class="railFoot">
+      <button class="dockOnly" data-do="mini" data-glyph="panel" aria-label="阵容小窗"></button>
+      <button class="dockOnly" id="dockStart" data-do="live" data-glyph="play" aria-label="开始识别"></button>
+      <small id="callCount" hidden></small>
+    </div>
+  </section>
+</main>
+<section id="settingsPage" aria-labelledby="settingsTitle" hidden>
+  <div class="settingsSide">
+    <h1 id="settingsTitle">设置</h1>
+    <div role="navigation" aria-label="设置分类">
+      <button data-pane="general" aria-current="page" data-glyph="settings" aria-label="通用"></button>
+      <button data-pane="ai" data-glyph="spark" aria-label="AI 教练"></button>
+      <button data-pane="data" data-glyph="book" aria-label="数据与知识库"></button>
+      <button data-pane="help" data-glyph="help" aria-label="使用说明"></button>
+    </div>
+  </div>
+  <div class="settingsBody">
+    <section id="generalPane" aria-labelledby="generalTitle">
+      <h2 id="generalTitle">通用</h2>
+      <div class="prefBlock">
+        <h3 id="themeHeading">主题色 <small id="themeName"></small></h3>
+        <div id="themeChoices" role="radiogroup" aria-labelledby="themeHeading"></div>
+      </div>
+      <h3 class="prefHeading">对局偏好</h3>
+      <div class="prefBlock">
+        <div class="prefRow">
+          <span id="goalLabel">运营目标 <small id="goalName"></small></span>
+          <div id="goals" role="radiogroup" aria-labelledby="goalLabel">
+            <label data-tip="均衡"><input type="radio" name="goal" value="balance" aria-label="均衡" checked><i data-icon="balance"></i></label>
+            <label data-tip="保前四"><input type="radio" name="goal" value="safe" aria-label="保前四"><i data-icon="shield"></i></label>
+            <label data-tip="冲第一"><input type="radio" name="goal" value="win" aria-label="冲第一"><i data-icon="medal"></i></label>
+          </div>
+        </div>
+        <label class="prefRow" for="interval">
+          <span>识别间隔<small>间隔越长，开销越低</small></span>
+          <select id="interval" aria-label="识别间隔"><option value="1000">每 1 秒</option><option value="2000" selected>每 2 秒</option><option value="3000">每 3 秒</option><option value="5000">每 5 秒</option></select>
+        </label>
+        <label class="prefRow" for="autoMini">
+          <span>自动进入阵容小窗<small>首次读到棋盘时切换</small></span>
+          <input id="autoMini" class="prefSwitch" type="checkbox" role="switch">
+        </label>
+        <div class="prefRow">
+          <span>弈子外观校准<small>本赛季的本机样本</small></span>
+          <button class="outline" data-coach="forget" id="forgetSamples" data-glyph="erase" aria-label="清除本季校准样本"></button>
+        </div>
+      </div>
+    </section>
+    <section id="aiPane" aria-labelledby="aiTitle" hidden>
+      <h2 id="aiTitle">AI 教练</h2>
+      <div id="aiForm" class="prefForm"></div>
+    </section>
+    <section id="dataPane" aria-labelledby="dataTitle" hidden>
+      <h2 id="dataTitle">数据与知识库</h2>
+      <div class="prefBlock prefRow">
+        <span>阵容数据<small id="dataStatus"></small></span>
+        <button id="sync" class="outline" data-do="sync" data-glyph="refresh" aria-label="更新阵容数据和知识库"></button>
+      </div>
+      <div class="prefHeading"><h3>本地知识库</h3><small id="bookCount"></small></div>
+      <p class="prefNote">教练自动查阅，资料随阵容同步。</p>
+      <div class="prefForm">
+        <div class="lookupBox"><i data-icon="search"></i><input type="search" id="lookup" aria-label="搜索知识库" placeholder="搜索阵容、弈子、装备、强化或运营节奏" maxlength="42" autocomplete="off"></div>
+        <div id="lookupHits" aria-live="polite"></div>
+      </div>
+    </section>
+    <section id="helpPane" aria-labelledby="helpTitle" hidden>
+      <h2 id="helpTitle">使用说明</h2>
+      <div class="prefBlock how" id="helpContent">
+        <h3>识别棋盘</h3>
+        <p>备战时展开羁绊栏。<i data-icon="play"></i> 实时识别，<i data-icon="camera"></i> 读取一帧，<i data-icon="paste"></i> 导入剪贴板截图。截图导入成功后暂停实时识别。</p>
+        <h3>查看建议</h3>
+        <p>教练按回合更新。<i data-icon="pin"></i> 置顶教练，<i data-icon="panel"></i> 切换阵容小窗，<i data-icon="expand"></i> 返回主界面。独占全屏遮挡时可切换到无边框全屏。</p>
+        <h3>阵容与校准</h3>
+        <p><i data-icon="route"></i> 在主窗口查看运营和站位。点英雄头像查看出装，点头像角标增删弈子。<i data-icon="copy"></i> 复制阵容码。用 <i data-icon="calibrate"></i> 校准读数，<i data-icon="plus"></i> 补充弈子或羁绊。新局点 <i data-icon="trash"></i> 清空上局记录。</p>
+        <h3>设置与隐私</h3>
+        <p><i data-icon="settings"></i> 调整识别间隔和主题。<i data-icon="spark"></i> 配置教练，<i data-icon="plug"></i> 测试连接，<i data-icon="save"></i> 保存。测试和实时分析可能产生接口费用，截图保留在本机。</p>
+        <p><i data-icon="book"></i> 查阅知识库，<i data-icon="refresh"></i> 更新资料。阵容与过渡数据来自 DataJ，相近打法来自铲研所。</p>
+        <p class="prefNote">悬停或用 Tab 聚焦图标即可查看名称。</p>
+      </div>
+    </section>
+  </div>
+</section>
+<footer><span id="source"></span><span id="progress"></span></footer>
+<section id="mini" aria-label="弈刻对局小窗" hidden>
+  <div class="miniTop">
+    <img src="mark.svg" width="22" height="22" draggable="false" alt="">
+    <b>弈刻</b><span id="miniLabel"></span>
+    <button data-do="dock" data-glyph="spark" aria-label="切换到教练"></button>
+    <button data-do="expand" data-glyph="expand" aria-label="返回主界面"></button>
+    <button data-do="toggle" data-glyph="minus" aria-label="最小化小窗"></button>
+  </div>
+  <div id="miniList"></div>
+  <button data-do="copyFirst" id="miniCopy" class="primary" data-glyph="copy" aria-label="复制首选阵容码"></button>
+</section>
+<div id="shade" hidden></div>
+<dialog id="dialog" aria-labelledby="modalHeading"><div id="modal"></div></dialog>
+<div id="buttonTip" role="tooltip" hidden></div>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

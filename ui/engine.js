@@ -1,0 +1,146 @@
+// Shared by the Windows app and deterministic offline tests.
+(function (root) {
+  'use strict';
+  const unique = a => [...new Set(a)];
+  const playable = c => c.heroes.filter(h=>!h.heroType);
+  const core = h => h.isCarry || h.isCore || h.isSubCarry;
+  const clamp = x => Math.min(1, Math.max(0,x));
+  function gear(c,inventory,items) {
+    const pool=inventory.slice(),pairs=[];
+    for(const e of c.equips||[]){
+      const item=items[e.equipId];if(!item)continue;
+      const i=pool.indexOf(item.id);
+      if(i>=0){pool.splice(i,1);pairs.push({...e,type:'owned'});continue;}
+      const recipe=[item.synthesis1,item.synthesis2];
+      if(recipe.some(v=>!v||v==='0'))continue;
+      const temp=pool.slice();
+      const need=recipe.filter(k=>{const i=temp.indexOf(k);if(i<0)return true;temp.splice(i,1);return false;});
+      if(!need.length){pool.splice(0,pool.length,...temp);pairs.push({...e,type:'craft',recipe});}
+      else if(need.length===1)pairs.push({...e,type:'part',recipe,need:need[0]});
+    }
+    return pairs;
+  }
+  function competition(c,opponents){
+    const carry=playable(c).find(h=>h.isCarry);
+    const priority=playable(c).filter(core).map(h=>h.heroId);
+    return (opponents||[]).filter(Boolean).filter(r=>r.id===c.compId||
+      (carry&&r.units?.includes(carry.heroId)&&priority.filter(id=>r.units.includes(id)).length>=2));
+  }
+
+  // Do not equate having a trait with owning every champion that provides it.
+  // The roster's printed thresholds also distinguish "6 护卫" from splash traits.
+  function rank(db,board,options={}) {
+    const have = new Set(board.units || []);
+    const shop = new Set(board.shop || []);
+    const observed = Object.entries(board.traits || {});
+    const hasBoard = !!(have.size || observed.length);
+    const pool = db.comps.filter(c => !options.codesOnly || c.gameCode);
+    const items = board.items?.length?Object.fromEntries(db.items.map(i=>[i.id,i])):{};
+    const count = (f) => Math.max(1,db.comps.filter(f).length);
+    const frequency = Object.fromEntries(observed.map(([name])=>[name,count(c=>c.traits.some(t=>t.name===name))]));
+    const results = pool.map(c=>{
+      const units=playable(c);
+      const matched=units.filter(h=>have.has(h.heroId));
+      const buying=units.filter(h=>!have.has(h.heroId) && shop.has(h.heroId));
+      const missing=units.filter(h=>!have.has(h.heroId)).sort((a,b)=>
+        Number(core(b))-Number(core(a)) || Number(shop.has(b.heroId))-Number(shop.has(a.heroId)) ||
+        Number(b.isCarry)-Number(a.isCarry) || a.price-b.price);
+      const overlap=[];
+      let traitMatch=0,traitTotal=0;
+      for (const [name,n] of observed) {
+        const trait=c.traits.find(t=>t.name===name);
+        const weight=(n===0 ? 1.45 : Math.min(n,6))*(1+Math.log(db.comps.length/frequency[name])*.46);
+        traitTotal+=weight;
+        if(!trait)continue;
+        const target=trait.num || 1;
+        const coverage=n ? Math.min(1,target/n) : 1;
+        const factor=.69+.31*Math.min(target/5,1);
+        traitMatch+=weight*factor*coverage;
+        overlap.push({name,n,target,weight:weight*factor*coverage});
+      }
+      overlap.sort((a,b)=>b.weight-a.weight);
+      const pick=matched.reduce((sum,h)=>sum+(h.isCarry?1.64:core(h)?1.36:1),0);
+      const ownedScore=have.size ? .64*matched.length/have.size+.36*clamp(pick/Math.min(have.size*1.42,units.length)) : 0;
+      const matchT=traitTotal ? traitMatch/traitTotal : 0;
+      const w=have.size && traitTotal ? Math.min(.76,.42+.085*have.size) : (have.size ? 1 : 0);
+      const fit=ownedScore*w+matchT*(1-w);
+      const reliability=c.sampleCount/(c.sampleCount+120);
+      const stats=clamp(.5+reliability*((c.top4Rate-50)/42+(4.5-c.avgPlacement)*.24));
+      const shopScore=Math.min(1,buying.reduce((s,h)=>s+(core(h)?.53:.25),0));
+      const contested=competition(c,board.rivals);
+      const gears=board.items?.length?gear(c,board.items,items):[];
+      const good=gears.filter(e=>e.type!=='part').length;
+      const selected=board.augments||[];
+      const required=c.conditions.filter(t=>!selected.includes(String(t.value)));
+      const common=selected.filter(id=>c.augments?.includes(db.hex[id]));
+      const discount=(c.sampleCount<50?.05:0)+(required.length?.085:0);
+      let score=hasBoard ? fit*.76+stats*.16+shopScore*.08-discount : stats-discount;
+      if(hasBoard && !overlap.length && !matched.length)score-=.3;
+      score+=Math.min(.21,good*.079+(gears.length>good?.021:0))+
+        .072*common.length+.17*(c.conditions.length-required.length)-Math.min(.28,.09*contested.length);
+      if(board.goal==='win')score+=clamp(c.topRate/35)*.105;
+      if(board.goal==='safe')score+=clamp((c.top4Rate-40)/25)*.09+Math.min(.06,pick*.014);
+      if(board.lock===c.compId)score+=4;
+      return {c,matched,buying,missing,overlap,score,hasBoard,fit,gears,contested,common,required};
+    });
+    return results.sort((a,b)=>{
+      if(options.sort==='top4') return b.c.top4Rate-a.c.top4Rate || b.c.sampleCount-a.c.sampleCount;
+      if(options.sort==='win') return b.c.topRate-a.c.topRate || b.c.sampleCount-a.c.sampleCount;
+      if(options.sort==='sample') return b.c.sampleCount-a.c.sampleCount;
+      return b.score-a.score || b.c.sampleCount-a.c.sampleCount;
+    });
+  }
+
+  // Suppress a short missing-frame flicker. Expire the board after sustained loss.
+  function stabilize(state,frame,now) {
+    if(!frame?.match) return state && now-state.time<6800 ? {...state,held:true} : null;
+    const board={...frame,units:unique(frame.units || []),shop:unique(frame.shop || []),traits:{...frame.traits}};
+    if(state && now-state.time<5000) {
+      for(const t of Object.keys(board.traits)) {
+        if(!board.traits[t] && state.board.traits[t] && now-(state.countTime[t]||0)<4300) board.traits[t]=state.board.traits[t];
+      }
+    }
+    const countTime={};
+    for(const [t,n] of Object.entries(frame.traits)) countTime[t]=n?now:state?.countTime[t]||0;
+    return {board,time:now,countTime,held:false};
+  }
+  function choose(db,b,r,ids){
+    return ids.map((id,i)=>{
+      const a=db.augments?.find(h=>h.id===id),name=db.hex[id];
+      if(!name||!r)return null;
+      const why=[],d=a?.descText||'',hp=b.economy?.hp,lvl=b.economy?.level;
+      let score=0;
+      if(r.c.conditions.some(t=>String(t.value)===id)){score+=100;why.push('目标阵容需要');}
+      if(r.c.augments?.includes(name)){score+=33;why.push('该阵容常用');}
+      const members=playable(r.c).map(h=>h.heroName);
+      const trait=r.c.traits.find(t=>name.includes(t.name)||d.includes('【'+t.name+'】'));
+      if(trait){score+=24;why.push('契合'+trait.name);}
+      if(members.some(n=>n.length>=2&&name.includes(n))){score+=22;why.push('核心弈子相关');}
+      if(/金币|经验值|免费.*刷新|利息/.test(d)){
+        const early=(lvl??6)<7&&(hp??70)>40;
+        score+=early?15:4;why.push(early?'前期补经济':'提供经济');
+      }
+      if(/装备|散件|神器/.test(d)){score+=b.items?.length>=4?5:13;why.push('补充装备');}
+      if(/伤害|攻速|攻击|护盾|生命值|法术|治疗/.test(d)){
+        const low=hp!=null&&hp<42;score+=low?23:10;why.push(low?'低血量优先战力':'补战力');
+      }
+      return {id,i,name,score,why:why.join(' · ')||'暂无明显关联',desc:d};
+    }).filter(Boolean).sort((a,b)=>b.score-a.score||a.i-b.i);
+  }
+  function transition(db,b,r){
+    const n=b.economy?.level;
+    if(!n||!r)return null;
+    const stage=r.c.steps?.find(s=>s.peopleNum===n);
+    const matches=(stage?.builds||[]).map(p=>{
+      const ids=p.heroes.map(h=>h.heroBaseId);
+      const have=ids.filter(id=>b.units.includes(id));
+      const need=ids.filter(id=>!have.includes(id)).sort((a,c)=>Number(b.shop.includes(c))-Number(b.shop.includes(a)));
+      const value=have.length*2+need.filter(id=>b.shop.includes(id)).length*.6+Math.log(1+Number(p.sampleCount||0))*.1;
+      return {value,need,have,ids,n,sample:p.sampleCount};
+    });
+    return matches.sort((a,b)=>b.value-a.value)[0]||null;
+  }
+  const api={rank,stabilize,playable,core,unique,gear,choose,transition,competition};
+  if(typeof module!=='undefined' && module.exports) module.exports=api;
+  else root.Engine=api;
+})(globalThis);
