@@ -93,6 +93,7 @@ for(const label of ['弈刻推算','DataJ 对局样本'])assert.ok(smoke.origins
 if(live.set===19){
   assert.ok(live.heroes.filter(h=>h.unlock).length>=32);
   assert.equal(smoke.heroGate,true);assert.equal(smoke.guideRules,true);
+  for(const key of ['panelRead','panelHidden','panelFull','panelDone','panelUndo'])assert.equal(smoke[key],true,key);
 }
 if(smoke.initial[0]>=1032&&smoke.initial[1]===815)assert.ok(smoke.visibleRows>=2);
 assert.deepEqual(smoke.initial,smoke.expanded.slice(0,2));

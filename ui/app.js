@@ -136,9 +136,18 @@ function renderBoard(b){
   const unitChips=b.units.map(id=>boardPiece(heroes[id])).join('');
   const shop=b.shop.filter(id=>heroes[id]).map(id=>boardPiece(heroes[id],true,b.units.includes(id))).join('');
   const suggest=possible(b);
+  const readings=Object.values(b.readings).filter(r=>r.source==='panel'&&(!r.done||r.fresh));
+  const panel=readings.map(r=>{
+    const title=short(heroes[r.id].name);
+    const value=r.done?'已解锁':r.current+'/'+r.total;
+    return '<div class="observedTask'+(r.stale?' stale':'')+'" data-do="hero" data-id="'+r.id+'">'+
+      heroButton(r.id,image('h',r.id),'heroHit',title+' · '+value)+'<span>'+esc(title)+'</span>'+
+      (r.stale?'<small>上次</small>':'')+'<b>'+value+'</b></div>';
+  }).join('');
   $('#board').innerHTML=block('持有弈子'+(b.units.length?' · '+b.units.length:''),'hero',unitChips,'添加场上或备战席弈子')+
     block('棋盘羁绊','trait',traitChips,'添加羁绊和人数')+
     (shop?'<div class="block"><div class="label">商店来牌</div><div class="chipwrap">'+shop+'</div></div>':'')+
+    (panel?'<div class="block observedTasks"><div class="label">任务栏'+icon('scan')+'</div>'+panel+'</div>':'')+
     (suggest?'<details class="maybe"><summary>羁绊推测</summary><div class="chipwrap">'+suggest+'</div></details>':'');
 }
 function possible(b){
@@ -368,7 +377,7 @@ function showTab(id){
 function start(){
   if(!db)return;
   miniOnMatch=$('#autoMini').checked;
-  auto=empty();state=null;signal='';source='';res='';
+  auto=empty();state=null;signal='';res='';
   send('start');
   if(tab!=='live')showTab('live');else render(true);
 }
@@ -426,9 +435,9 @@ function endImport(){
 }
 function frame(data){
   const f=data.frame;
-  Coach.advance(data);
   if(!live&&source==='clipboard'&&data.source!=='clipboard')clearBoard();
   if(live&&data.source==='live'&&f.match&&Coach.newGame(f))clearBoard();
+  Coach.advance(data);
   if(f.choices?.length)Coach.overlay(f,auto);
   if(data.source==='clipboard') {state=null;live=false;}
   source=data.source;res=f.width+' × '+f.height;

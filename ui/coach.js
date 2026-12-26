@@ -5,6 +5,7 @@ const Coach=(()=>{
   let runInfo='',cancelled=0;
   let chosenHero=-1,slot=0,category='基础装备',sample=[],totalLearned=null;
   let custom,lock,inventory,augments,choices,rivals,confirmed;
+  const taskLog=Season.tracker();
   function cancelPending(){
     if(!busy||!inflight||cancelled===inflight)return;
     cancelled=inflight;
@@ -13,6 +14,7 @@ const Coach=(()=>{
   function reset(){
     cancelPending();
     Timeline.clear(true);
+    taskLog.clear();
     custom={};lock='';inventory=null;augments=[];choices=null;rivals=Array(7).fill(null);confirmed=new Set();
     runInfo='';calls=0;clock=0;errCount=0;answer='';last=null;report='';answerFor='';lastSent='';sample=[];chosenHero=-1;
     clearTimeout(scheduled);clearTimeout(scoutTimer);scout=0;inflight=0;
@@ -42,7 +44,7 @@ const Coach=(()=>{
     const economy={...auto.economy,...custom};
     const pieces=(auto.pieces||[]).map(p=>[p.name||'',p.slot,p.star,p.x,p.y,p.confidence]);
     const choice=choices??auto.choices??[];
-    Object.assign(b,{round:auto.round,economy,pieces,lock,goal:Settings.goal,items:(inventory??auto.items??[]).filter(id=>items[id]),augments,choices:choice,rivals,confirmed:[...confirmed]});
+    Object.assign(b,{round:auto.round,economy,pieces,lock,goal:Settings.goal,items:(inventory??auto.items??[]).filter(id=>items[id]),augments,choices:choice,rivals,confirmed:[...confirmed],readings:taskLog.get()});
     return Object.assign(b,Season.inspect(db,b));
   }
   function overlay(f,board){
@@ -50,6 +52,7 @@ const Coach=(()=>{
     if(auto.choices?.join()!=f.choices.join())choices=null;
   }
   function advance(data){
+    taskLog.observe(db,data.frame,data.source);
     if(data.source==='clipboard')confirmed.clear();
     if(!data.frame.choices?.length&&auto.choices?.length)choices=null;
   }
@@ -67,15 +70,19 @@ const Coach=(()=>{
     const contested=r.contested.length,alts=rows.slice(1).filter(k=>!k.contested.length).sort((a,b)=>b.gears.length-a.gears.length||b.score-a.score);
     const picks=E.choose(db,b,r,b.choices);
     const lead=picks[0];
-    const mission=Season.priority(r.c,b);
+    const mission=Season.focus(r.c,b);
+    const goals=Season.forComp(r.c,b);
+    const outside=!!mission&&!goals.includes(mission);
+    if(outside)goals.push(mission);
     const gate=b.tasks[carry.heroId];
-    const task=mission&&!mission.ready?mission:null;
+    const task=mission&&(!mission.ready||mission.reading?.fresh&&mission.next)?mission:null;
+    const tracked=task&&(task.fromPanel||task.reading?.fresh);
     const focus=r.buying.length?'先拿 '+names(r.buying.slice(0,2)):low?'先稳血，补两星前排':
-      gate&&!gate.ready?label(gate.id)+' · '+gate.label:levels||nextStep(r);
+      tracked?label(task.id)+' · '+task.label:gate&&!gate.ready?label(gate.id)+' · '+gate.label:levels||nextStep(r);
     const primary=lead&&lead.score>0?'优先选第 '+(lead.i+1)+' 项 · '+lead.name:focus;
     const spare=alts.find(a=>a.matched.length||a.gears.some(e=>e.type!=='part'));
     const economy=gold==null?'金币未知，可在棋盘页补录。':(low?'血量偏低，允许打破利息。':'按常规利息估算，')+'留 '+floor+' 金，可用 '+canSpend+' 金，约够刷新 '+roll+' 次，另留买牌钱。';
-    const operate=gate&&!gate.ready?gate.note+'。'+(low?'先补现有前排稳血。':gate.blocked?'考虑换阵。':'确认解锁再搜主力。'):low?'优先把前排和主力升到两星，质量够用就停搜。':level!=null&&level<target?'先用两星棋子过渡，目标 '+target+' 级再集中搜牌。':chase.length?'先补两星，'+(contested?'同行也在追牌，牌少时别硬追三。':'来牌顺再慢搜 '+names(chase.slice(0,2))+'。'):'先补前排质量，主力两星再考虑升人口。';
+    const operate=tracked?(task.ready?task.next:task.note):gate&&!gate.ready?gate.note+'。'+(low?'先补现有前排稳血。':gate.blocked?'考虑换阵。':'等解锁后再搜主力。'):low?'优先把前排和主力升到两星，质量够用就停搜。':level!=null&&level<target?'先用两星棋子过渡，目标 '+target+' 级再集中搜牌。':chase.length?'先补两星，'+(contested?'同行也在追牌，牌少时别硬追三。':'来牌顺再慢搜 '+names(chase.slice(0,2))+'。'):'先补前排质量，主力两星再考虑升人口。';
     const available=review?.need.filter(id=>b.shop.includes(id))||[];
     const step=review?(level+' 人口参考 · '+(available.length?'商店可拿 '+unitList(available):review.need.length?'还差 '+unitList(review.need.slice(0,4)):'已集齐过渡阵容')+'（'+review.sample+' 个样本）'):'';
     const competition=contested?'已记录 '+contested+' 家同行。'+(spare?'备选 '+spare.c.name+'，可以复用'+(spare.matched.length?names(spare.matched.slice(0,2)):'现有装备')+'。':'观察主力来牌，必要时先保两星。'):rivals.some(Boolean)?'已记录的对手里未发现明显同行。':'还没有记录对手。';
@@ -86,18 +93,20 @@ const Coach=(()=>{
     const context={
       round:b.round||'',level,gold,hp,xp,units:b.units,shop:b.shop,traits:b.traits,items:b.items,
       augments:b.augments,choices:b.choices,lock,goal:b.goal,version:db.version,
-      confirmed:b.confirmed,progress:Object.fromEntries(Season.forComp(r.c,b).map(t=>[t.id,
+      readings:Object.values(b.readings).filter(row=>goals.some(t=>t.id===row.id||Season.opposite(t.id)===row.id))
+        .map(({id,current,total,done,source,stale})=>({id,current,total,done,seen:source==='seen',stale:!!stale})),
+      confirmed:b.confirmed,progress:Object.fromEntries(goals.map(t=>[t.id,
         [...new Set([t.label,t.progress,t.next].filter(Boolean))].join(' · ')])),
       candidates:rows.slice(0,5).map(x=>({id:x.c.compId,score:x.score,rivals:x.contested.length,needs:x.required.length})),
       local:join([primary,operate,step,item]),pieces:b.pieces.filter(p=>p[0]&&held.includes(p[0])).map(p=>[p[0],p[1]!=null,p[2]])
     };
     // Ignore the clock and movement. Invalidate a spend recommendation if the available budget changes.
     const signature=JSON.stringify({...context,hp:hp==null?null:Math.floor(hp/10)});
-    return {b,r,rows,primary,focus,economy,operate,competition,item,step,records,picks,context,signature,floor,review,task};
+    return {b,r,rows,primary,focus,economy,operate,competition,item,step,records,picks,context,signature,floor,review,task,outside};
   }
   function hasEvidence(b){
     return !!(b.units.length||Object.keys(b.traits).length||b.items.length||b.augments.length||
-      b.lock||b.choices.some(Boolean)||b.shop.length);
+      Object.keys(b.readings).length||b.lock||b.choices.some(Boolean)||b.shop.length);
   }
   function active(){return !!(last&&hasEvidence(last.b));}
   function validFrame(){
@@ -137,7 +146,7 @@ const Coach=(()=>{
     const e=b.economy;
     if(e.gold!=null||e.level!=null||b.round)hud.label=[source==='paused'?'暂停':'',b.round,e.level!=null&&e.level+'级',e.gold!=null&&e.gold+'金',e.hp!=null&&e.hp+'血'].filter(Boolean).join(' · ');
     if(answerFor===last.signature&&answer&&realtime())hud.notes[0]='AI · '+answer.split('\n')[0];
-    else if(active())hud.notes[0]=primary;
+    else if(active())hud.notes[0]=last.task?.fromPanel&&!last.picks.length&&primary===last.focus&&!last.r.buying.length?label(last.task.id)+' · '+last.task.note:primary;
   }
   function invoke(payload){
     if(!native)return Promise.reject(Error('请用 Windows 版弈刻'));
@@ -297,6 +306,7 @@ const Coach=(()=>{
   }
   function receive(type,data){
     if(type==='live'&&data){
+      if(source==='once'||source==='clipboard'){taskLog.clear();confirmed.clear();}
       clearTimeout(scoutTimer);scout=0;
       return false;
     }
@@ -384,6 +394,13 @@ const Coach=(()=>{
     };
     try{
       switch(k){
+        case 'dismissTask':{
+          if(!b?.readings[id])return;
+          taskLog.dismiss(id);
+          render();
+          if(dialog.open&&el.closest('.heroProfile'))Guide.hero(id);
+          break;
+        }
         case 'mission':{
           if(!b?.tasks[id]||db.set!==19)return;
           if(confirmed.has(id))confirmed.delete(id);

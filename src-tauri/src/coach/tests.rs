@@ -312,6 +312,22 @@ fn unlock_gates_and_special_traits_reach_agent() -> Result<()> {
             assert_eq!(info["已选棱彩任务"][0]["强化"], "棱彩巡演");
             let roll = r#"{"action":"roll","amount":1,"reason":"搜凯尔"}"#;
             assert!(t.finish(roll).await.is_err());
+            b["readings"] = json!([{"id":"k","current":3,"total":4,"stale":true}]);
+            let panel = create(&b)?.read.run(json!({})).await?;
+            let goal = &panel.as_json().unwrap()["棋盘"]["赛季机制"]["解锁任务"][0]["任务栏"];
+            assert_eq!(goal["当前"], 3);
+            assert_eq!(goal["上次读数"], true);
+            for row in [
+                json!({"id":"k","current":4,"total":4}),
+                json!({"id":"k","current":3,"total":4,"done":true}),
+                json!({"id":"k","current":9,"total":9,"done":true}),
+            ] {
+                b["readings"] = json!([row]);
+                assert!(create(&b)?.finish(roll).await.is_err());
+            }
+            b["readings"] = json!([{"id":"k","done":true}]);
+            assert!(create(&b)?.finish(roll).await.is_ok());
+            b["readings"] = json!([]);
             b["confirmed"] = json!(["k"]);
             assert!(create(&b)?.finish(roll).await.is_ok());
             b["confirmed"] = json!([]);

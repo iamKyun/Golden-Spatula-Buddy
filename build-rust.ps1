@@ -48,6 +48,7 @@ if ($Test -or $CheckOnly) {
   if ($Test -and (Test-Path .work/research/jinchan-tft-assistant/tests/images/board_ingame.png) -and (Test-Path .work/sync-test/library.json)) {
     node tools/game-2k.cjs
     if ($LASTEXITCODE -ne 0) {throw 'Missing test images'}
+    & "$PSScriptRoot/tools/task-fixtures.ps1"
     Invoke-YikeCargo test @common bench::more '--' --ignored --nocapture
   }
 }

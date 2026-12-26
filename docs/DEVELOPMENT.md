@@ -41,7 +41,7 @@ rustc --version
 
 ## 测试范围
 
-`node tests/coach.cjs` 使用合成棋盘验证 S19 的场上弈子去重、星级、备战席、互斥任务和强化来源。Rust 测试另行验证同版本旧库替换、工具上下文和刷新限制。联网测试核对任务与数据完整性。
+`node tests/coach.cjs` 使用合成棋盘验证 S19 的场上弈子去重、星级、备战席、互斥任务、强化来源、任务读数过期、纠错及下一步建议。Rust 测试另行验证同版本旧库替换、工具上下文和刷新限制。联网测试核对任务与数据完整性。
 
 **常规检查**只用合成输入、本地回环模拟服务和仓库自带的模型。不会使用个人接口。CI 在 Windows 上运行 `-Test -Package`。本地可快速单独执行 `node tests/coach.cjs`。
 
@@ -51,7 +51,7 @@ rustc --version
 
 1. 在 `.work/sync-test` 准备匹配版本的 library.json、knowledge.sqlite3 与 img 目录。
 2. 提供 12 张基线图，文件名格式为 `.work/test-{宽度}-{序号}.png`。宽度为 1280、1920、2560，每组序号 0 到 3 依次验证护卫、五杀摇滚、高能流行和非棋盘画面。另需提供 `.work/full-sim.png`。
-3. 如需生成 2K 模拟图，在 `.work/research/jinchan-tft-assistant/tests/images` 放入有权使用的 board_ingame、reward_balls、bench_forge、augment_choose 四个 PNG。开发辅助脚本通过 `npm install --prefix .work sharp@0.35.6` 安装图像处理依赖。运行 `node tools/game-2k.cjs`。
+3. 如需生成 2K 模拟图，在 `.work/research/jinchan-tft-assistant/tests/images` 放入有权使用的 board_ingame、reward_balls、bench_forge、augment_choose 四个 PNG。开发辅助脚本通过 `npm install --prefix .work sharp@0.35.6` 安装图像处理依赖。运行 `node tools/game-2k.cjs`。再用 `./tools/task-fixtures.ps1` 在模拟图上生成左、右、中间任务栏、缩放、数字变化、遮挡和干扰图。它们用于测试 OCR 和去重，不能代替当前客户端实拍。样本齐全时 `./build-rust.ps1 -Test -CheckOnly` 会自动执行这两步并跑离线识别测试，不会覆盖正在使用的程序。
 4. 关闭助手，在可用的 2560 × 1440 桌面运行 `./build-rust.ps1 -Test -Smoke`。测试程序使用独立的 .work/smoke 目录。查看 smoke.json、各阶段窗口抓图和控制台断言。
 
 仅在明确要用本机真实接口联调且接受费用时，才设置 `YIKE_LIVE_PROVIDER_TEST=1` 并单独运行被忽略的 provider_probe。日常检查不要批量运行全部被忽略的测试。

@@ -312,6 +312,28 @@
     check.recommendation=guideName();
     await submit({type:'smokeResize',width:check.initial[0]});await pause(360);
     q('[data-do=clear]').click();
+    if(db.set===19){
+      const taskFrame=missions=>receive({type:'frame',data:{source:'live',frame:{
+        ...check.board.frame,round:'3-5',shop:[],units:[],pieces:[],choices:[],missions
+      }}});
+      const task=()=>boardNow().tasks['4558'];
+      receive({type:'live',data:true});miniOnMatch=false;
+      Guide.open(kayle.compId);q('#guide [data-coach=lock]').click();
+      taskFrame([{id:'4558',current:3,total:4}]);
+      check.panelRead=task().fromPanel&&task().progress==='3/4'&&
+        q('.isCurrent .railTask progress')?.value===3&&!q('#guide [data-task="4558"] .missionToggle');
+      audit();
+      taskFrame([]);
+      check.panelHidden=!!task().reading?.stale&&!task().ready;
+      taskFrame([{id:'4558',current:4,total:4}]);
+      check.panelFull=!!task().full&&!task().ready;
+      taskFrame([{id:'4558',done:true}]);
+      check.panelDone=task().ready&&!boardNow().units.includes('4558')&&q('.isCurrent .railTask')?.textContent.includes('留 4 金');
+      taskFrame([]);
+      q('#guide [data-coach=dismissTask]').click();
+      check.panelUndo=!task().ready;
+      receive({type:'live',data:false});clearBoard();render(true);
+    }
     await submit({type:'smokeApi'});await pause(100);
     toggleSettings();pane('ai');
     q('#aiBase').value='http://127.0.0.1:'+window.__port+'/v1/chat/completions';

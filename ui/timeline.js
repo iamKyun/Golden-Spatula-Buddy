@@ -120,6 +120,8 @@ const Timeline=(()=>{
           }
         }
       }
+      const step=current.querySelector('.railTask.tracked small');
+      if(step)step.hidden=body.includes(step.textContent);
       current.querySelector('.ai')?.remove();
       current.querySelector('.roundStamp').after(message);
     }else{
@@ -150,6 +152,11 @@ const Timeline=(()=>{
     const differs=k=>b[k].join()!==prev[k].join();
     if(differs('choices')||differs('augments'))return '强化变化';
     if(differs('confirmed'))return '解锁变化';
+    for(const [id,row] of Object.entries(b.readings)){
+      const before=prev.readings[id];
+      if(row.done&&!before?.done)return row.source==='panel'?'任务解锁':'来牌记录';
+      if(!row.done&&!row.stale&&(row.current!==before?.current||row.total!==before?.total))return row.current===row.total?'等待结算':'解锁进度';
+    }
     if(differs('units'))return '持有变化';
     if(differs('shop'))return '商店变化';
     if(prev.economy.level!==b.economy.level)return '等级变化';
@@ -189,7 +196,7 @@ const Timeline=(()=>{
     current.append(head,evidence);
     log.prepend(current);
     while(log.children.length>20)log.lastElementChild.remove();
-    const relevant=r.matched.length||r.overlap.length||r.gears.length||r.common.length||b.lock||r.buying.length;
+    const relevant=plan.task?.reading||r.matched.length||r.overlap.length||r.gears.length||r.common.length||b.lock||r.buying.length;
     const targets=r.buying.slice(0,3);
     let title=picks.length?primary:targets.length?'商店可拿':relevant?primary:
       b.shop.length?'已识别 '+b.shop.length+' 张商店牌':'已读取棋盘';
@@ -200,22 +207,36 @@ const Timeline=(()=>{
       if(newly.length)title='新增 '+newly.slice(0,3).join('、');
     }
     previous=b;
-    const msg=append('local',title,detail);
-    const task=plan.task,tour=b.tours?.[0];
+    const task=plan.task,tracked=task&&(task.fromPanel||task.reading?.fresh),tour=!tracked&&b.tours?.[0];
+    const msg=append('local',title,tracked&&detail===plan.operate?'':detail);
     if(relevant&&!picks.length&&(task||tour)){
       const btn=node('div','railTask');
-      btn.dataset.do='detail';btn.dataset.id=r.c.compId;
-      const heading=tour?tour.name:short(heroes[task.id].name)+' · '+(task.progress||task.label);
-      const body=tour?tour.goal:task.next&&!task.next.startsWith('场上已识别')?task.next:
+      btn.dataset.do=plan.outside?'hero':'detail';btn.dataset.id=plan.outside?task.id:r.c.compId;
+      const source=tracked?(task.ready?'已解锁':task.reading.stale?'上次读数':'任务栏'):'';
+      const heading=tour?tour.name:short(heroes[task.id].name)+' · '+(source||task.progress||task.label);
+      const body=tour?tour.goal:tracked?(task.ready?task.next:task.note):task.next&&!task.next.startsWith('场上已识别')?task.next:
         task.blocked?'同名形态无法同时解锁':detail.startsWith(task.note)?'解锁后留 '+heroes[task.id].price+' 金等刷新':task.note;
-      btn.innerHTML=icon(tour?'spark':'lock');
+      if(tracked&&!targets.length&&title===short(heroes[task.id].name)+' · '+task.label){
+        msg.classList.add('taskOnly');
+      }
+      btn.innerHTML=tracked?image('h',task.id):icon(tour?'spark':'lock');
+      btn.classList.toggle('tracked',!!tracked);
+      btn.classList.toggle('complete',!!task?.ready);
       const link=node('button','text');
       link.innerHTML=icon('arrow');
-      link.setAttribute('aria-label',heading+' · 查看阵容任务');
+      link.setAttribute('aria-label',heading+(plan.outside?' · 查看弈子任务':' · 查看阵容任务'));
       const copy=node('span','');
       copy.append(node('b','',heading));
-      if(!detail.startsWith(body))copy.append(node('small','',body));
+      if(tracked&&!task.ready){
+        const meter=node('progress','');
+        meter.max=task.target;meter.value=task.value;
+        meter.setAttribute('aria-label',heading+' '+task.progress);
+        const bar=node('span','taskMeter');
+        bar.append(meter,node('span','',task.progress));copy.append(bar);
+      }
+      if(!tracked&&!detail.startsWith(body))copy.append(node('small','',body));
       btn.append(copy,link);
+      if(tracked)btn.append(node('small','',body));
       msg.append(btn);
     }
     if(targets.length&&!picks.length){

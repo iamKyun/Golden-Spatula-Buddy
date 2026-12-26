@@ -31,7 +31,7 @@ const Guide=(()=>{
     const level=chase.length?Math.max(5,Math.min(...chase.map(h=>h.price))+4):8;
     let mid=chase.length?level+' 级附近留利息慢搜'+names(chase.slice(0,3))+'。同行多或血量吃紧时，先凑两星稳住，再决定是否追三。':carry.price>=4?'前期保经济，8 级先补两星前排和输出。'+(carry.price===5?'稳住后再升 9 找'+short(carry.heroName)+'。':'优先找'+short(carry.heroName)+'，成型后再升人口。'):'先补主力两星。现有卡少时别硬追三星，优先把关键羁绊开出来。';
     const gate=b.tasks[carry.heroId];
-    if(gate&&!gate.ready)mid=gate.blocked?'另一形态已出现，优先换阵。':'先完成'+short(carry.heroName)+'的解锁任务，留 '+carry.price+' 金等下次商店刷新。';
+    if(gate&&!gate.ready)mid=gate.full?'留 '+carry.price+' 金，结算后先看下次商店。':gate.blocked?'另一形态已出现，优先换阵。':'先完成'+short(carry.heroName)+'的解锁任务，留 '+carry.price+' 金等下次商店刷新。';
     const end=members.filter(h=>!b.units.includes(h.heroId)&&E.core(h));
     const late=end.length?'优先补'+names(end.slice(0,3))+'。':'核心已齐，优先补前排质量和对位。';
     const targetCost=chase.length?Math.min(...chase.map(h=>h.price)):carry.price;
@@ -84,18 +84,21 @@ const Guide=(()=>{
   function taskRow(t,b,portrait=true){
     const h=heroes[t.id];
     const canToggle=(hasBoard(b)||b.shop.length||b.round||t.marked)&&(!t.ready||t.marked)&&!t.blocked;
-    const toggle=canToggle?Actions.button('class="missionToggle" data-coach="mission" data-id="'+t.id+'" aria-pressed="'+t.marked+'"',
+    const auto=t.reading?.done&&t.label==='已解锁';
+    const toggle=auto?Actions.button('class="missionToggle" data-coach="dismissTask" data-id="'+t.id+'"','reset','读错了，本局忽略'+h.name+'的自动记录'):canToggle&&(!t.fromPanel||t.reading.stale)?Actions.button('class="missionToggle" data-coach="mission" data-id="'+t.id+'" aria-pressed="'+t.marked+'"',
       t.marked?'check':'unlock',(t.marked?'撤销本局解锁标记 · ':'本局已解锁 · ')+h.name):'';
     const token=(n,max,label)=>'<span class="taskMeter"><progress value="'+Math.min(n,max)+'" max="'+max+'" aria-label="'+esc(label)+'"></progress>'+esc(label)+'</span>';
     const meters=t.ready||t.blocked?'':(t.min&&t.level?token(t.level,t.min,t.level+'/'+t.min+' 级'):'')+
       (t.progress?token(t.value,t.target,t.progress):'');
-    const status=t.label===t.progress?'待确认':t.label;
+    const status=t.label===t.progress?(t.fromPanel?'任务栏':'棋盘估算'):t.label;
+    const origin=t.fromPanel&&!t.reading.stale&&status!=='任务栏'?'任务栏':auto?(t.reading.source==='seen'?'来牌记录':'任务栏'):'';
+    const action=t.fromPanel?t.note:t.next;
     const detail=t.blocked?t.note:Season.describe(h);
     const source=h.corrected?Actions.button('class="text" data-coach="ref" data-id="https://shouyou.3dmgame.com/gl/645250.html"','link','查看星级补充依据 · 3DM 手游'):'';
     return '<div class="taskRow '+(t.ready?'isDone':t.blocked?'isBlocked':'')+'" data-task="'+t.id+'">'+
-      (portrait?heroButton(t.id,image('h',t.id)):'')+'<div class="taskText"><div><b>'+esc(short(h.name))+'</b><small>'+esc(status)+'</small>'+source+'</div>'+
+      (portrait?heroButton(t.id,image('h',t.id)):'')+'<div class="taskText"><div><b>'+esc(short(h.name))+'</b><small>'+esc(status)+'</small>'+(origin?'<span class="taskSource">'+icon('scan')+origin+'</span>':'')+source+'</div>'+
       '<p>'+esc(detail)+'</p>'+(meters?'<div class="taskMeters">'+meters+'</div>':'')+
-      (t.next&&!t.ready&&!t.blocked&&!t.next.startsWith('场上已识别')?'<p class="taskNext">'+esc(t.next)+'</p>':'')+'</div>'+toggle+'</div>';
+      (action&&!t.blocked&&!action.startsWith('场上已识别')?'<p class="taskNext">'+icon('arrow')+esc(action)+'</p>':'')+'</div>'+toggle+'</div>';
   }
   function missions(c,b){
     const rows=Season.forComp(c,b),first=Season.priority(c,b);
@@ -103,7 +106,7 @@ const Guide=(()=>{
     const tour=b.tours.map(t=>'<div class="prismatic">'+icon('spark')+'<div><b>'+esc(t.name)+'</b><p>'+esc(t.goal)+'</p></div></div>').join('');
     if(!first)return tour;
     const rest=other.length?'<details class="taskRest"><summary>其余任务 · '+other.length+'</summary>'+other.map(t=>taskRow(t,b)).join('')+'</details>':'';
-    return section('解锁任务',rows.filter(t=>t.ready).length+' / '+rows.length+' 已确认')+
+    return section('解锁任务',rows.filter(t=>t.ready).length+' / '+rows.length+' 可用')+
       '<div class="taskDeck">'+taskRow(first,b)+rest+'</div>'+tour;
   }
   function mechanics(c,b){

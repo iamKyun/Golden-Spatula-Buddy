@@ -18,6 +18,16 @@ struct Candidate {
     needs: u8,
 }
 
+#[derive(Deserialize)]
+struct Mission {
+    #[serde(flatten)]
+    row: crate::reader::missions::Reading,
+    #[serde(default)]
+    stale: bool,
+    #[serde(default)]
+    seen: bool,
+}
+
 // Deliberately exclude image crops, vectors, nicknames, window and profile data.
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -36,6 +46,7 @@ struct Board {
     augments: Vec<String>,
     choices: Vec<String>,
     confirmed: Vec<String>,
+    readings: Vec<Mission>,
     progress: BTreeMap<String, String>,
     lock: String,
     goal: String,
@@ -80,6 +91,18 @@ impl Snapshot {
         };
         self.by_id("comps", id)
     }
+    fn mission(&self, id: &str) -> Option<&Mission> {
+        if self.db["set"] != 19 {
+            return None;
+        }
+        let mut rows = self.b.readings.iter().filter(|m| m.row.id == id);
+        let m = rows.next()?;
+        (rows.next().is_none()
+            && m.row.valid_for(self.by_id("heroes", id))
+            && (!m.seen || m.row.done)
+            && !(m.stale && m.row.done))
+            .then_some(m)
+    }
     fn available(&self, id: &str) -> bool {
         self.b
             .units
@@ -87,6 +110,7 @@ impl Snapshot {
             .chain(&self.b.shop)
             .chain(&self.b.confirmed)
             .any(|v| v == id)
+            || self.mission(id).is_some_and(|m| m.row.done)
     }
     fn exclusive(&self, id: &str) -> bool {
         self.db["set"] == 19
@@ -114,21 +138,27 @@ impl Snapshot {
                 let id = u["heroId"].as_str()?;
                 let h = self.by_id("heroes", id);
                 let rule = h["unlock"].as_str()?;
+                let mission = self.mission(id);
                 let status = if self.b.units.iter().any(|x| x == id) {
                     "已持有"
                 } else if self.b.shop.iter().any(|x| x == id) {
                     "在商店，尚未持有"
                 } else if self.exclusive(id) {
                     "另一形态已出现，互斥"
+                } else if let Some(m) = mission.filter(|m| m.row.done) {
+                    if m.seen { "本局曾出现，未持有" } else { "任务栏已解锁" }
                 } else if self.available(id) {
                     "玩家确认已解锁"
                 } else {
                     "解锁未确认"
                 };
                 let observed = self.b.progress.get(id).map(|s| clip(s, 64));
+                let panel = mission.filter(|m| !m.seen).map(|m| json!({
+                    "当前":m.row.current, "目标":m.row.total, "上次读数":m.stale, "明确解锁":m.row.done
+                }));
                 Some(
                     json!({"弈子":h["name"],"主力":u["isCarry"],"条件":clip(rule,100),
-                "状态":status,"当前估计":observed,"需战斗登场":h["deploy"]}),
+                        "状态":status,"任务栏":panel,"当前估计":observed,"需战斗登场":h["deploy"]}),
                 )
             })
             .collect::<Vec<_>>();
@@ -174,7 +204,22 @@ impl Snapshot {
                 .take(3)
                 .collect::<Vec<_>>()
         };
-        json!({"规则":"任务完成后下次刷新商店出现，留出买牌费用。当前估计仅反映可见棋盘，累计计数与结算请玩家确认。棱彩任务需选择相应强化。",
+        let extra = self
+            .b
+            .readings
+            .iter()
+            .filter(|r| !r.seen && !r.stale && self.b.lock.is_empty())
+            .filter(|r| !list(&c["heroes"]).iter().any(|u| u["heroId"] == r.row.id))
+            .filter_map(|r| self.mission(&r.row.id))
+            .take(1)
+            .map(|m| {
+                let h = self.by_id("heroes", &m.row.id);
+                json!({"弈子":h["name"],"条件":clip(text(&h["unlock"]),100),"当前":m.row.current,
+                    "目标":m.row.total,"明确解锁":m.row.done})
+            })
+            .collect::<Vec<_>>();
+        json!({"规则":"任务完成后下次刷新商店出现，留出买牌费用。优先依据任务栏，进度满不等于已解锁。上次读数和棋盘估算仅作参考，不能猜累计值。其他任务只作提醒，不代表想换阵。棱彩任务需选择相应强化。",
+            "其他可见任务":extra,
             "目标":c["name"],"解锁任务":goals,"羁绊":rules,"已选棱彩任务":tour(&self.b.augments),"候选未选":tour(&self.b.choices)})
     }
     fn state(&self) -> Value {

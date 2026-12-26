@@ -36,6 +36,7 @@ fn offline() -> anyhow::Result<()> {
                 serde_json::to_vec(&frame)?,
             )?;
             assert_eq!(frame.matched, i < 3);
+            assert!(frame.missions.is_empty(), "false mission in {w}-{i}");
         }
         if w != 2560 {
             continue;

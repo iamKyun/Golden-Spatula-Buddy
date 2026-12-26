@@ -15,6 +15,8 @@ use windows::{
     Media::Ocr::OcrEngine,
     Win32::System::WinRT::IMemoryBufferByteAccess,
 };
+#[path = "missions.rs"]
+pub mod missions;
 #[path = "pieces.rs"]
 pub mod pieces;
 #[path = "readouts.rs"]
@@ -32,6 +34,8 @@ pub struct Frame {
     pub pieces: Vec<pieces::Piece>,
     pub items: Vec<String>,
     pub choices: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missions: Vec<missions::Reading>,
     pub learned: usize,
     pub inferred: usize,
     pub vision: String,
@@ -46,7 +50,7 @@ struct Line {
     y: f32,
     h: f32,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Region(u16, u16, u16, u16);
 const HEAD: Region = Region(0, 0, 464, 94);
 const LEFT: Region = Region(0, 75, 207, 794);
@@ -83,6 +87,9 @@ struct Cache {
     classic_wallet: readouts::Economy,
     menu: bool,
     panels: bool,
+    task_scan: missions::Scan,
+    left_tasks: Vec<missions::Reading>,
+    right_tasks: Vec<missions::Reading>,
 }
 impl Cache {
     fn changed(&mut self, index: usize, region: Region, b: &Pixels, force: bool) -> bool {
@@ -199,6 +206,7 @@ fn wrong_delta_does_not_teach_a_purchase() {
 }
 pub struct Reader {
     engine: OcrEngine,
+    catalog: missions::Catalog,
     symbols: Bank,
     items: readouts::Items,
     recognizer: crate::appearance::Index,
@@ -235,7 +243,7 @@ impl Reader {
         for h in db["heroes"].as_array().context("缺少英雄")? {
             let name = normalize(h["name"].as_str().context("英雄名称缺失")?);
             let id = h["id"].as_str().context("英雄编号缺失")?;
-            if name.chars().count() > 5 {
+            if name.chars().count() > 5 && !name.starts_with("阿卡丽") {
                 hero_keys.push((name.chars().take(3).collect(), id.to_owned()));
             }
             hero_keys.push((name, id.to_owned()));
@@ -244,6 +252,7 @@ impl Reader {
         hero_keys.sort_by_key(|(k, _)| std::cmp::Reverse(k.len()));
         Ok(Self {
             engine,
+            catalog: missions::Catalog::new(db),
             trait_keys,
             hero_keys,
             cache: Cache::default(),
@@ -432,6 +441,10 @@ impl Reader {
     }
     fn pc_health(&mut self, src: &Pixels) -> Result<Option<u16>> {
         let rows = self.read_text(src, Region(853, 85, 966, 710), 2650, true)?;
+        self.cache.right_tasks = self.catalog.parse(&rows);
+        if !self.cache.right_tasks.is_empty() {
+            return Ok(None);
+        }
         if rows.iter().any(|l| l.s.contains("伤害")) {
             return Ok(None);
         }
@@ -576,6 +589,7 @@ impl Reader {
             self.cache.data.economy.hp = if pc {
                 self.pc_health(&src)?
             } else {
+                self.cache.right_tasks.clear();
                 readouts::health(&src)
             };
         }
@@ -604,9 +618,12 @@ impl Reader {
                 Region(0, 75, 166, 794)
             };
             let left = self.read_text(&src, bar, 4300, true)?;
+            self.cache.left_tasks = self.catalog.parse(&left);
             self.cache.panels = left.iter().any(|l| self.panels.is_match(&l.s));
             let mut traits = BTreeMap::new();
-            self.find_traits(&left, &mut traits);
+            if self.cache.left_tasks.is_empty() {
+                self.find_traits(&left, &mut traits);
+            }
             if traits.len() < 3 || traits.values().any(|v| *v == 0) {
                 let raw = self.read_text(
                     &src,
@@ -614,7 +631,12 @@ impl Reader {
                     3650,
                     false,
                 )?;
-                self.find_traits(&raw, &mut traits);
+                if self.cache.left_tasks.is_empty() {
+                    self.cache.left_tasks = self.catalog.parse(&raw);
+                }
+                if self.cache.left_tasks.is_empty() {
+                    self.find_traits(&raw, &mut traits);
+                }
             }
             for t in self.symbols.matches(&src) {
                 traits.entry(t).or_default();
@@ -652,9 +674,20 @@ impl Reader {
         if !output.matched {
             self.previous = Observation::default();
             self.cache.data.units.clear();
+            self.cache.task_scan = missions::Scan::default();
+            self.cache.data.missions.clear();
             self.cache.stamps[3] = None;
             return Ok(output);
         }
+        let panel_was_visible = self.cache.task_scan.panel_visible();
+        let mut tasks = self.missions(&src, force);
+        for t in self.cache.left_tasks.iter().chain(&self.cache.right_tasks) {
+            if !tasks.iter().any(|r| r.id == t.id) {
+                tasks.push(t.clone());
+            }
+        }
+        let changed = changed || panel_was_visible != self.cache.task_scan.panel_visible();
+        self.cache.data.missions = tasks;
         if self.cache.changed(7, Region(0, 95, 58, 782), &src, force) {
             self.cache.data.items = self.items.read(&src);
         }
@@ -683,7 +716,13 @@ impl Reader {
             // Avoid scanning the animated center if only models are visible.
             let labels = self.cache.data.pieces.is_empty() || pieces::has_labels(&src);
             for (t, b) in scales.into_iter().take(if labels { 2 } else { 0 }) {
-                let lines = self.read_text(&src, BOARD, t, b)?;
+                let mut lines = self.read_text(&src, BOARD, t, b)?;
+                // The quest overlay also prints card names. It is not a board piece.
+                lines.retain(|l| {
+                    !self.cache.task_scan.covers(l, t, &src)
+                        && (self.cache.task_scan.panel_visible()
+                            || !self.catalog.is_task_label(&l.s, &self.cache.data.missions))
+                });
                 for line in &lines {
                     if let Some((_, id)) = self
                         .hero_keys

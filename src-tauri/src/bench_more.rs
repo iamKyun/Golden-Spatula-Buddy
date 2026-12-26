@@ -19,6 +19,7 @@ fn scenes() -> anyhow::Result<()> {
         let t = Instant::now();
         let n = r.calls;
         let frame = r.scan(px(&img), true)?;
+        assert!(frame.missions.is_empty(), "false mission in {name}");
         let e = &frame.economy;
         match name {
             "board_ingame" => {
@@ -123,5 +124,71 @@ fn scenes() -> anyhow::Result<()> {
             assert!(resumed.choices.is_empty() && resumed.shop.len() == 5);
         }
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires tools/task-fixtures.ps1 and Windows Chinese OCR"]
+fn mission_panels() -> anyhow::Result<()> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let dir = Path::new("../.work/sync-test");
+    let db = crate::data::load(dir).unwrap();
+    let mut reader = Reader::new(&db, &dir.join("img"))?;
+    let mut frames = Vec::new();
+    for name in ["right", "left", "center", "noise", "small"] {
+        let img = image::open(format!("../.work/task-{name}.png"))?.to_rgba8();
+        let f = reader.scan(px(&img), true)?;
+        println!("{name} tasks={:?} units={:?}", f.missions, f.units);
+        assert!(f.matched);
+        let calls = reader.calls;
+        let same = reader.scan(px(&img), false)?;
+        assert_eq!(calls, reader.calls, "unchanged panel should not re-run OCR");
+        assert_eq!(f.missions, same.missions);
+        frames.push(f);
+    }
+    let row = |i: usize, id: &str| frames[i].missions.iter().find(|m| m.id == id).unwrap();
+    assert_eq!(row(0, "4558").current, Some(3));
+    assert_eq!(row(0, "7553").current, Some(12));
+    assert_eq!(row(0, "7554").current, Some(728));
+    assert!(row(1, "4558").done);
+    assert_eq!(row(1, "4557").current, Some(2));
+    assert_eq!(row(1, "5560").current, Some(78));
+    assert!(!row(2, "4558").done);
+    assert_eq!(row(2, "4558").current, Some(4));
+    assert!(row(2, "7553").done);
+    assert!(!frames[2]
+        .units
+        .iter()
+        .any(|id| id == "7553" || id == "7554"));
+    assert!(frames[3].missions.is_empty());
+    assert_eq!(row(4, "4558").current, Some(3));
+    assert_eq!(row(4, "7553").current, Some(8));
+    let read = |name: &str| image::open(format!("../.work/{name}.png")).map(|im| im.to_rgba8());
+    let covered = read("task-covered")?;
+    let mask = reader.scan(px(&covered), true)?;
+    assert!(mask.missions.is_empty());
+    assert!(!mask
+        .units
+        .iter()
+        .any(|id| matches!(id.as_str(), "4558" | "7553" | "7554")));
+    let right = read("task-right")?;
+    let next = read("task-changed")?;
+    let board = read("full-sim")?;
+    assert!(reader.scan(px(&board), true)?.missions.is_empty());
+    let first = reader.scan(px(&right), false)?;
+    assert!(first
+        .missions
+        .iter()
+        .any(|m| m.id == "4558" && m.current == Some(3)));
+    let updated = reader.scan(px(&next), false)?;
+    assert!(updated
+        .missions
+        .iter()
+        .any(|m| m.id == "4558" && m.current == Some(4) && !m.done));
+    assert!(updated
+        .missions
+        .iter()
+        .any(|m| m.id == "7553" && m.current == Some(13)));
+    assert!(reader.scan(px(&board), false)?.missions.is_empty());
     Ok(())
 }

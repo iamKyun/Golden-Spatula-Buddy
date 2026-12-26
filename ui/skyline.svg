@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 260" fill="none">
+  <defs>
+    <linearGradient id="land" x2=".1" y2="1"><stop stop-color="#79d8d1" stop-opacity=".28"/><stop offset="1" stop-color="#39a7b3" stop-opacity=".04"/></linearGradient>
+    <linearGradient id="spire" x2=".95" y2=".2"><stop stop-color="#d4f6ea" stop-opacity=".42"/><stop offset=".45" stop-color="#49a49e" stop-opacity=".44"/><stop offset=".5" stop-color="#0c475e" stop-opacity=".39"/><stop offset="1" stop-color="#64c6bf" stop-opacity=".17"/></linearGradient>
+    <radialGradient id="halo"><stop stop-color="#74e6dc" stop-opacity=".45"/><stop offset="1" stop-color="#38c1d8" stop-opacity="0"/></radialGradient>
+    <path id="star" d="M0-9Q1-1 7 0Q1 1 0 9Q-1 1-7 0Q-1-1 0-9Z" fill="#ffecb4"/>
+    <g id="tower">
+      <path d="m0 0 20 84-8 48-12 20-14-27-4-32z" fill="url(#spire)"/>
+      <path d="M0 0v97l20-13M0 60l-20 35 5 7m17-22 10-13" stroke="#ccf0da" opacity=".38"/>
+      <path d="m0-15 4 15-4 8-4-8z" fill="#ffdd93"/>
+    </g>
+  </defs>
+  <ellipse cx="807" cy="130" rx="216" ry="167" fill="url(#halo)"/>
+  <g stroke="#efd296" opacity=".38">
+    <circle cx="815" cy="136" r="119"/><circle cx="815" cy="136" r="126" stroke-dasharray="1 6"/>
+    <circle cx="815" cy="136" r="155"/><path d="m642 136 173-83 123 68 26-9M815-5v240m-30-110 30-88 30 89"/>
+    <path d="m815 7 9 10-9 11-9-11zM655 136l5-5 5 5-5 5z"/>
+  </g>
+  <path d="m250 230 240-60 53 11 67-31 54 17 32-36 38 13 43-39 40-13 39 24 17-16 41 32 46-41v169H260z" fill="url(#land)"/>
+  <use href="#tower" transform="translate(815 67) scale(1.1)"/>
+  <use href="#tower" transform="translate(780 103) scale(.73)"/>
+  <use href="#tower" transform="translate(850 92) scale(.68)"/>
+  <use href="#tower" transform="translate(880 121) scale(.41)"/>
+  <path d="m490 245 80-25 55 3 64-34 31-53 18-8 7-31 11 77 28 10 31-23 21 15 62-10 33-59 29-9v162H486Z" fill="url(#land)"/>
+  <path d="M550 250 755 180 815 203 848 187 901 204 960 153V260H520z" fill="#0d243a" opacity=".54"/>
+  <path d="M652 222 729 203 805 226 939 183M916 157l-6 4-7 23-17 6" stroke="#aad5c0" opacity=".28"/>
+  <g opacity=".8">
+    <use href="#star" transform="translate(815 17) scale(.7)"/><use href="#star" transform="translate(710 80) scale(.7)"/>
+    <use href="#star" transform="translate(891 42) scale(.6)"/><use href="#star" transform="translate(666 22) scale(.4)"/>
+    <use href="#star" transform="translate(557 81) scale(.5)"/><use href="#star" transform="translate(325 147) scale(.4)"/>
+    <use href="#star" transform="translate(938 77) scale(.4)"/><use href="#star" transform="translate(385 28) scale(.4)"/>
+  </g>
+</svg>
