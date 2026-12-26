@@ -50,6 +50,9 @@ if ($Test -or $CheckOnly) {
     if ($LASTEXITCODE -ne 0) {throw 'Missing test images'}
     & "$PSScriptRoot/tools/task-fixtures.ps1"
     Invoke-BuddyCargo test @common bench::more '--' --ignored --nocapture
+    if ((Test-Path .work/models/vision/manifest.json) -and (Test-Path .work/ml/board/split.json)) {
+      Invoke-BuddyCargo test @common local_models_2k '--' --ignored --nocapture
+    }
   }
 }
 if ($CheckOnly) {return}
@@ -66,6 +69,9 @@ if ($Smoke) {
   Copy-Item -LiteralPath .work/full-sim.png -Destination "$smokeDir\data\fixture.png" -Force
   Copy-Item -LiteralPath .work/test-2560-1.png -Destination "$smokeDir\data\clipboard.png" -Force
   Copy-Item -LiteralPath models -Destination $smokeDir -Recurse -Force
+  if (Test-Path .work/models/vision/manifest.json) {
+    Copy-Item -LiteralPath .work/models/vision -Destination "$smokeDir/models" -Recurse -Force
+  }
   Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\GoldenSpatulaBuddy.exe" -Destination "$smokeDir\GoldenSpatulaBuddyTest.exe" -Force
   $start=Get-Date
   $testApp=Start-Process -FilePath "$smokeDir\GoldenSpatulaBuddyTest.exe" -WorkingDirectory $smokeDir -PassThru

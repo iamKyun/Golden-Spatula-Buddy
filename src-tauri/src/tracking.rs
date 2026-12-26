@@ -15,11 +15,55 @@ pub struct Event {
 #[derive(Default)]
 pub struct Tracks {
     prev: Vec<Piece>,
+    motion: Vec<[Axis; 2]>,
     at: Option<Instant>,
     round: Option<String>,
     gold: Option<u16>,
     level: Option<u16>,
     shop: [Option<String>; 5],
+}
+// Constant-velocity Kalman filter, per axis, in normalized client coordinates.
+// A drag can jump across the board, so only gate weak detections by motion.
+#[derive(Clone, Copy)]
+struct Axis {
+    pos: f32,
+    vel: f32,
+    pp: f32,
+    pv: f32,
+    vv: f32,
+}
+impl Axis {
+    fn at(pos: u16) -> Self {
+        Self {
+            pos: pos.into(),
+            vel: 0.,
+            pp: 64.,
+            pv: 0.,
+            vv: 100.,
+        }
+    }
+    fn predict(&self, dt: f32) -> f32 {
+        self.pos + dt * self.vel
+    }
+    fn correct(&self, m: u16, dt: f32, weak: bool) -> Self {
+        let prediction = self.predict(dt);
+        let err = f32::from(m) - prediction;
+        if err.abs() > 65. {
+            return Self::at(m);
+        }
+        let pp = self.pp + 2. * dt * self.pv + dt * dt * self.vv + 16.;
+        let pv = self.pv + dt * self.vv;
+        let noise = if weak { 144. } else { 25. };
+        let k = pp / (pp + noise);
+        let v = pv / (pp + noise);
+        Self {
+            pos: prediction + k * err,
+            vel: self.vel + v * err,
+            pp: (1. - k) * pp,
+            pv: (1. - k) * pv,
+            vv: self.vv + 4. - v * pv,
+        }
+    }
 }
 fn dist(a: &Piece, b: &Piece) -> usize {
     if a.feature.len() != 192
@@ -81,6 +125,7 @@ impl Tracks {
                 .is_some_and(|t| t.elapsed() <= Duration::from_secs(7));
         if !current {
             self.prev.clear();
+            self.motion.clear();
         }
         let mut add = |kind, id: &str, star| {
             f.events.push(Event {
@@ -93,36 +138,72 @@ impl Tracks {
             add("buy", id, 1);
         }
         let mut next = f.pieces.clone();
-        let scores: Vec<Vec<_>> = self
-            .prev
+        let dt = self
+            .at
+            .map_or(1., |t| t.elapsed().as_secs_f32().clamp(0.1, 4.));
+        let mut motion: Vec<_> = next
             .iter()
-            .map(|a| f.pieces.iter().map(|b| dist(a, b)).collect())
+            .map(|p| [Axis::at(p.x), Axis::at(p.y)])
             .collect();
         let mut used = vec![false; self.prev.len()];
-        for (i, row) in scores.iter().enumerate() {
-            let Some(j) = closest(row.iter().copied().enumerate()) else {
-                continue;
-            };
-            if closest(scores.iter().map(|r| r[j]).enumerate()) != Some(i) {
-                continue;
-            }
-            used[i] = true;
-            let a = &self.prev[i];
-            let Some(id) = a.name.as_deref() else {
-                continue;
-            };
-            let b = &mut f.pieces[j];
-            if b.name.is_none() && a.confidence >= 88 {
-                b.name = Some(id.into());
-                b.confidence = a.confidence.min(93);
-                next[j] = b.clone();
-                next[j].feature.clone_from(&a.feature);
-            }
-            if b.name.as_deref() != Some(id) {
-                continue;
-            }
-            if moved(a, b) {
-                add("move", id, b.star);
+        // ByteTrack-style second association. A recovered detection must never
+        // steal an unambiguous match from a normal bar or chain weak tracks.
+        for weak in [false, true] {
+            let scores: Vec<Vec<_>> = self
+                .prev
+                .iter()
+                .enumerate()
+                .map(|(i, a)| {
+                    let [x, y] = self.motion[i];
+                    f.pieces
+                        .iter()
+                        .map(|b| {
+                            if used[i]
+                                || b.recovered != weak
+                                || (weak
+                                    && (a.recovered
+                                        || a.slot != b.slot
+                                        || (x.predict(dt) - b.x as f32).abs() > 32.
+                                        || (y.predict(dt) - b.y as f32).abs() > 42.))
+                            {
+                                999
+                            } else {
+                                dist(a, b)
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            for (i, row) in scores.iter().enumerate() {
+                let Some(j) = closest(row.iter().copied().enumerate()) else {
+                    continue;
+                };
+                if closest(scores.iter().map(|r| r[j]).enumerate()) != Some(i) {
+                    continue;
+                }
+                used[i] = true;
+                let target = &f.pieces[j];
+                motion[j] = [
+                    self.motion[i][0].correct(target.x, dt, weak),
+                    self.motion[i][1].correct(target.y, dt, weak),
+                ];
+                let a = &self.prev[i];
+                let Some(id) = a.name.as_deref() else {
+                    continue;
+                };
+                let b = &mut f.pieces[j];
+                if b.name.is_none() && a.confidence >= 88 {
+                    b.name = Some(id.into());
+                    b.confidence = a.confidence.min(93);
+                    next[j] = b.clone();
+                    next[j].feature.clone_from(&a.feature);
+                }
+                if b.name.as_deref() != Some(id) {
+                    continue;
+                }
+                if !weak && !a.recovered && moved(a, b) {
+                    add("move", id, b.star);
+                }
             }
         }
         for b in &f.pieces {
@@ -150,6 +231,7 @@ impl Tracks {
             }
         }
         if current
+            && !self.prev.iter().chain(&f.pieces).any(|p| p.recovered)
             && self.prev.len() == f.pieces.len() + 1
             && used.iter().filter(|x| !**x).count() == 1
             && self.shop == f.strip.ids
@@ -175,6 +257,7 @@ impl Tracks {
         }
         f.events.dedup();
         self.prev = next;
+        self.motion = motion;
         for p in &mut self.prev {
             p.preview.clear();
         }
@@ -198,9 +281,37 @@ mod tests {
             feature: vec![g; 192],
             preview: String::new(),
             confidence: 97,
+            recovered: false,
             name: Some(id.into()),
         }
     }
+    #[test]
+    fn recovery_defers_to_full_bars_and_requires_position() {
+        let mut t = Tracks::default();
+        let mut f = Frame {
+            round: Some("2-1".into()),
+            pieces: vec![piece("a", 76, 430)],
+            ..Default::default()
+        };
+        let costs = BTreeMap::new();
+        t.update(&mut f, None, &costs);
+        let mut weak = piece("a", 76, 430);
+        weak.name = None;
+        weak.recovered = true;
+        let mut strong = weak.clone();
+        strong.recovered = false;
+        f.pieces = vec![weak.clone(), strong];
+        t.update(&mut f, None, &costs);
+        assert!(f.pieces[0].name.is_none() && f.pieces[1].name.is_some());
+        f.pieces = vec![weak.clone()];
+        t.update(&mut f, None, &costs);
+        assert_eq!(f.pieces[0].name.as_deref(), Some("a"));
+        weak.x = 690;
+        f.pieces = vec![weak];
+        t.update(&mut f, None, &costs);
+        assert!(f.pieces[0].name.is_none());
+    }
+
     #[test]
     fn follows_unique_patches_and_rejects_ties_and_boundaries() {
         let mut t = Tracks::default();

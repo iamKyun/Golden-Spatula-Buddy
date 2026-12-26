@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | 桌面与窗口 | `src-tauri/src/desktop.rs`、`panel.rs` | `ui/app.js` 的 dispatch 消息、窗口恢复与单实例行为 |
 | 局内浮层 | `overlay.rs`、`shop.rs`、`worker.rs`、`voice.rs` | `ui/coach.js` 的目标与时效、`settings.js`、`smoke.rs` 的 2K 定位与穿透验证 |
-| 画面识别 | `capture.rs`、`worker.rs`、`clipboard_image.rs`、`reader.rs` | `scenes.rs`、`missions.rs`、`readouts.rs`、`pieces.rs`、`appearance.rs`、`tracking.rs`、`symbols.rs` |
-| 数据与知识库 | `data.rs`、`knowledge.rs` | `ui/season.js` 的任务判断、`ui/engine.js` 的数据结构和 `ui/guide.js` 的版本来源 |
+| 画面识别 | `capture.rs`、`worker.rs`、`clipboard_image.rs`、`reader.rs` | `scenes.rs`、`missions.rs`、`readouts.rs`、`pieces.rs`、`appearance.rs`、`tracking.rs`、`vision.rs`、`symbols.rs` |
+| 数据与知识库 | `data.rs`、`knowledge.rs`、`retrieval.rs` | `ui/season.js` 的任务判断、`ui/engine.js` 的数据结构和 `ui/guide.js` 的版本来源 |
 | 玩法与交互 | `ui/index.html`、`app.js`、`guide.js`、`match.js`、`playbook.js`、`journal.js` | `arena.css` 与对应模块 CSS、`actions.js`、`settings.js`、`theme.js` |
 | 实时 AI | `ui/coach.js`、`ui/timeline.js` | `src-tauri/src/coach.rs`、`coach/agent.rs`、`coach/tools.rs` |
 
@@ -20,6 +20,7 @@
 - **界面**　少字、图标按钮、中文悬停与键盘聚焦提示。优先复用 `Actions` 和主题变量，检查亮色与深海蓝。主题、识别偏好、AI、更新与知识库集中在设置。保持剪贴板导入，不添加示例牌局、全局快捷键或提问框。
 - **玩法**　阵容详情放在主窗口中栏。首次有效实时读盘进入对局页，返回列表后同局不抢回页面。只有玩家选择才能改变本局锁定阵容。对齐中栏、侧栏和浮层的目标与强化原始位置。保留搜索、滚动和人口方案。英雄头像打开资料，角标增删弈子。分开标明本阵容出装和版本常用装备。
 - **识别**　2K 指游戏客户区 2560 × 1440 的实际像素。只处理游戏窗口或用户主动导入的图片。剪贴板和显式 `--preview-stdin` 回放共用本地预览，视频遮挡重试仅限截图。未知弈子只显示待核对位置。沿用低优先级、分区缓存与帧去重，避免在读盘循环做网络请求、反复加载模型或全量刷新 UI。暂停、切窗和换局时检查旧帧是否会覆盖新状态。
+- **本地模型**　训练入口在 `tools/vision/train.ps1`，详见 [训练和验证](docs/VISION.md)。样本、权重和开发依赖放在 D 盘的 `.work/`。赛季、ID、名字不匹配时停用卡名分类。定位框需独立血条验证。商店快读只调用已预热的小模型，完整推理和 OCR 补读放在低优先级读盘线程。增强包只用于本地，不加入公开打包清单。
 - **局内提示**　透明窗口只跟随前台游戏客户区，不抢焦点、拦截输入或代操作。商店快读保留空位和重复牌，仅在备战按需加速，不直接触发 AI 或整盘渲染。切窗、换盘和暂停时清理浮层，商店改变要撤回旧动作。跟踪推测不得写入持久校准。
 - **局内判断**　识别到对手标识时隔离己方棋盘、校准、语音和 AI 请求。保留侦察来源与时效。备战席留卖必须核对身份、星级、任务与阵容。站位用游戏客户区归一坐标。概率表标明来源及适用版本，版本不匹配时不估卡池。
 - **复盘**　仅保存实时对局摘要，最多 40 局。未确认名次不参与前四率。复盘与长期偏好只在本机使用，不发送对手标识、历史原文或截图。设置里的语音仅用本机语音引擎。

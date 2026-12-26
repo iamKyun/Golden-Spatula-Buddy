@@ -1,0 +1,21 @@
+# Windows x64 and CPython 3.12. Install over a CUDA PyTorch and torchvision environment.
+ultralytics==8.4.260
+ultralytics-thop==2.2.7
+onnxruntime==1.22.1
+onnx==1.24.0
+opencv-python-headless==5.1.0.95
+matplotlib==3.11.2
+kiwisolver==1.5.1
+contourpy==1.4.0
+fonttools==4.69.1
+pyparsing==3.3.4
+cycler==0.12.1
+flatbuffers==26.12.11
+polars==2.2.0
+polars-runtime-32==2.2.0
+rapidocr-onnxruntime==1.4.4
+python-dateutil==4.0.0
+six==1.17.0
+ml_dtypes==0.7.0
+protobuf==7.37.1
+colorama==0.4.6

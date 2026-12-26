@@ -91,7 +91,42 @@
   // S19 19.2 reference only. Equal pool weights adjusted by observed copies, ignoring unrevealed shops.
   const rates={3:[75,25,0,0,0],4:[55,30,15,0,0],5:[45,33,20,2,0],6:[30,40,25,5,0],
     7:[16,30,43,10,1],8:[15,20,32,30,3],9:[10,17,25,33,15],10:[5,10,20,40,25]};
-  function odds(db,b,id,have,need,rolls){
+  // Sample five slots without replacement within a shop. Only bought copies
+  // remain withdrawn on the next roll. Same inputs give a stable estimate.
+  const runs=2048,simCache=new Map();
+  function finishChance(tier,price,left,pool,need,budget){
+    if(![tier,price,left,pool,need,budget].every(Number.isInteger)||budget>200||price<1||pool<left||need<1)return null;
+    if(!tier||left<need||budget<2*Math.ceil(need/5)+price*need)return 0;
+    const key=[tier,price,left,pool,need,budget].join('/');
+    if(simCache.has(key))return simCache.get(key);
+    let seed=0x5d19241,won=0;
+    function random(){
+      seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;
+      return (seed>>>0)/4294967296;
+    }
+    for(let i=0;i<runs;i++){
+      let gold=budget,bought=0;
+      while(gold>=2+price*(need-bought)){
+        gold-=2;
+        let available=pool-bought;
+        for(let j=0;j<5 && available>0;j++){
+          if(random()*100>=tier)continue;
+          if(random()*available<left-bought){
+            bought++;gold-=price;
+            if(bought===need)break;
+          }
+          available--;
+        }
+        if(bought===need){won++;break;}
+      }
+    }
+    // Zero successes out of a finite sample do not imply impossibility.
+    const result=won===0?'<0.2':Math.round(won*1000/runs)/10;
+    if(simCache.size>=96)simCache.delete(simCache.keys().next().value);
+    simCache.set(key,result);
+    return result;
+  }
+  function odds(db,b,id,have,need,rolls,budget=null){
     const level=b.economy.level,price=index(db).h[id]?.price;
     if(db.set!==19||!/^19\.2[a-z]?$/i.test(db.version)||!rates[level]||!(price>=1&&price<=5)||b.tasks[id]&&!b.tasks[id].ready)return null;
     const per=[30,25,18,10,9][price-1],size=[14,13,14,13,8][price-1];
@@ -113,7 +148,8 @@
       if(!draw){cost=null;break;}
       cost+=2/(1-(1-draw)**5)+price;
     }
-    return {one:hit(p,1),next:hit(next,1),hit:hit(p,rolls),cost:cost==null?null:Math.round(cost),others};
+    const finish=budget==null?null:finishChance(rates[level][price-1],price,left,pool,need,budget);
+    return {one:hit(p,1),next:hit(next,1),hit:hit(p,rolls),cost:cost==null?null:Math.round(cost),others,finish};
   }
   function chase(db,b,r,route,history){
     const {gold,hp,level}=b.economy,roster=E.playable(r.c),tracks=[];
@@ -131,6 +167,10 @@
         score:Number(h.isCarry)*4+Number(goal===9)*2+Number(have>0)});
     }
     tracks.sort((a,c)=>Number(!!a.locked)-Number(!!c.locked)||c.score-a.score);
+    const target=tracks[0];
+    if(target?.calc&&!target.unknown&&Number.isInteger(gold)&&Number.isInteger(route.floor)){
+      target.calc=odds(db,b,target.id,target.have,target.need,target.rolls,Math.max(0,gold-route.floor));
+    }
     const losses=[];
     const rounds=[...history.filter(t=>t.round!==b.round),{round:b.round,hp}];
     for(let i=1;i<rounds.length;i++){
@@ -223,10 +263,11 @@ function positioning(db,b,r,review,swap){
     const immediate=choice?hex+(refresh!=null?' · 可刷第 '+(refresh+1)+' 格':''):
       b.draft?(draft.length?'优先 '+draft.join(' / '):'选秀 · 等待装备信息'):
       change||sell||mission||r.offer?.focus||equip||money.advice;
-    const memory=[change,sell,equip,aim,money.advice,mission,layout.side?layout.note:'',draft.length?'选秀 '+draft.slice(0,2).join(' 或 '):'']
+    const forecast=t?.calc?.finish==null?'':'按已知卡池和本轮预算模拟，搜齐'+name(t.id)+'约'+t.calc.finish+'%';
+    const memory=[change,sell,equip,aim,forecast,money.advice,mission,layout.side?layout.note:'',draft.length?'选秀 '+draft.slice(0,2).join(' 或 '):'']
       .filter(Boolean).join('。').slice(0,205);
     return {move,gear,money,layout,refresh,change,sell,equip,aim,mission,immediate,memory,draft};
   }
-  const api={plan,odds,scout,rivalSlot,reroll,chase,positioning,equipment,swaps};
+  const api={plan,odds,finishChance,scout,rivalSlot,reroll,chase,positioning,equipment,swaps};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.Playbook=api;
 })(globalThis);

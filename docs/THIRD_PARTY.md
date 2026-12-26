@@ -12,6 +12,19 @@
 
 升级依赖后请检查未附许可文件的 crate、WebView2 Loader 的 SDK 版本与实际文件，以及生成的第三方声明。Windows 系统运行时由用户系统提供。
 
+## 本地训练与可选增强包
+
+以下资源不加入公开便携包。训练脚本与来源记录见[本地视觉模型](VISION.md)。
+
+| 用途 | 来源 |
+| --- | --- |
+| 棋子定位 | [Carey8175 的金铲铲 S13 标注集](https://huggingface.co/datasets/Carey8175/spatula_s13_yolo_detection) 的数据卡标注 Apache-2.0。游戏画面及素材仍归各权利方所有 |
+| 模型微调 | [Ultralytics YOLO11](https://docs.ultralytics.com/models/yolo11/) 和 [基础权重](https://github.com/ultralytics/assets/releases/tag/v8.4.0)。使用前核对 [Ultralytics 许可](https://www.ultralytics.com/license)，本机训练权重未随自有代码按 MIT 发布 |
+| 卡名分类 | [DataJ](https://www.dataj.cc/comp) 的赛季名单和本机 Windows 中文字体。只在本机生成训练字图 |
+| 文本识别 | [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 的 PP-OCRv4 中文识别权重，取自 [RapidOCR 的 ONNX 包](https://pypi.org/project/rapidocr-onnxruntime/1.4.4/) |
+| 推理 | [ONNX Runtime](https://github.com/microsoft/onnxruntime/tree/v1.22.1) 的 Windows x64 CPU DLL，附上游许可。Rust 端使用 [ort](https://github.com/pykeio/ort) 动态加载 |
+| 跟踪思路 | [ByteTrack](https://github.com/FoundationVision/ByteTrack) 的高低分两步关联。Rust 实现使用位置预测和双向唯一外观匹配，不依赖上游跟踪器 |
+
 ## 运行时访问
 
 - [金铲铲大数据](https://www.dataj.cc/comp) 提供阵容、阵容码、对局样本和图标。[英雄统计](https://www.dataj.cc/hero)用于英雄出装和版本表现。

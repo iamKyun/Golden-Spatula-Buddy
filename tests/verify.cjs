@@ -58,7 +58,7 @@ assert.equal(smoke.capped,true);
 assert.match(smoke.budget,/凯尔.*48/);
 assert.deepEqual(smoke.dockSize,[324,464,true,true]);
 assert.deepEqual(smoke.fits,[true,true,true,true,true]);
-for(const key of ['readOnlyHints','autoPick','autoScout','draftMode','summaries','purge','matchRefresh','oneRival','matchPivotOffer','matchSwitch','matchUnlock','matchEnter','matchLock','matchChoices','matchTaken','matchBrowse','matchReturn','matchReset','matchPaused','idle','noPrematch','previewLocal','clipThumbs','clipEdit','readFirst','comparing','done','miniFromDock','dockRestored','paused','cleared'])assert.equal(smoke[key],true,key);
+for(const key of ['readOnlyHints','budgetSimulation','autoPick','autoScout','draftMode','summaries','purge','matchRefresh','oneRival','matchPivotOffer','matchSwitch','matchUnlock','matchEnter','matchLock','matchChoices','matchTaken','matchBrowse','matchReturn','matchReset','matchPaused','idle','noPrematch','previewLocal','clipThumbs','clipEdit','readFirst','comparing','done','miniFromDock','dockRestored','paused','cleared'])assert.equal(smoke[key],true,key);
 assert.equal(smoke.demoRemoved,true);
 assert.equal(smoke.gearPlus,smoke.gear+1);assert.equal(smoke.rivalCount,1);
 assert.equal(smoke.hex,3);assert.equal(smoke.gold,37);

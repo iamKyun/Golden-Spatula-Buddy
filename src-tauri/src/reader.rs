@@ -27,6 +27,8 @@ mod scenes;
 pub mod shop;
 #[path = "tracking.rs"]
 mod tracking;
+#[path = "vision.rs"]
+mod vision;
 
 #[derive(Clone, Default, Debug, Serialize, PartialEq)]
 pub struct Frame {
@@ -291,6 +293,7 @@ fn one_purchase_after_a_roll_preserves_duplicates() {
 pub struct Reader {
     engine: OcrEngine,
     fast: shop::Shop,
+    local: vision::Local,
     catalog: missions::Catalog,
     symbols: Bank,
     items: readouts::Items,
@@ -339,6 +342,7 @@ impl Reader {
         Ok(Self {
             engine,
             fast: shop::Shop::default(),
+            local: vision::Local::open(icons, db),
             catalog: missions::Catalog::new(db),
             trait_keys,
             hero_keys,
@@ -876,6 +880,13 @@ impl Reader {
                 shop::parse(&lines, SHOP, 3600, pc, &self.hero_keys, &mut strip);
                 self.find_heroes(lines, &mut shop, true);
             }
+            let hud = self.cache.data.economy.level.is_some()
+                && self.cache.data.economy.gold.is_some()
+                && (self.cache.data.round.is_some() || !self.cache.data.traits.is_empty());
+            if !self.cache.panels && !self.cache.menu && (!shop.is_empty() || hud) {
+                self.local
+                    .fill_shop(&src, &mut strip, &self.hero_keys, false);
+            }
             for id in strip.names() {
                 if !shop.contains(&id) {
                     shop.push(id);
@@ -973,6 +984,9 @@ impl Reader {
             self.cache.data.items = self.items.read(&src);
         }
         self.cache.data.events.clear();
+        if changed && !self.cache.data.combat && !scout && !self.cache.task_scan.panel_visible() {
+            self.local.refine(&src, &mut self.cache.data.pieces, force);
+        }
         let observation = if self.cache.data.combat || scout {
             Observation::default()
         } else {
@@ -1070,6 +1084,7 @@ impl Reader {
             board.learned = self.recognizer.initial;
             board.inferred = self.recognizer.entries.len() - self.recognizer.initial;
             board.vision = self.recognizer.status();
+            self.local.status(&mut board.vision);
             for p in &board.pieces {
                 if let Some(id) = &p.name {
                     if !units.contains(id) {

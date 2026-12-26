@@ -13,6 +13,8 @@ pub struct Piece {
     pub feature: Vec<u8>,
     pub name: Option<String>,
     pub confidence: u8,
+    #[serde(skip)]
+    pub recovered: bool,
 }
 fn green([r, g, b]: [u8; 3]) -> bool {
     g > 175 && g.saturating_sub(r) > 40 && g.saturating_sub(b) > 50
@@ -175,6 +177,7 @@ pub fn detect(b: &Pixels, pc: bool) -> Vec<Piece> {
             feature,
             name: None,
             confidence: 0,
+            recovered: false,
         });
     }
     pieces.sort_by_key(|p| (p.slot.map(|i| i + 1).unwrap_or(0), p.x));
@@ -312,4 +315,79 @@ fn enemy_bars_need_two_distinct_signals() {
             x == 680
         );
     }
+}
+
+// A cross-season detector sees enemies, summons and decorations too. Require an
+// independent friendly bar with a dark base and never infer a star or identity.
+pub(super) fn recover(b: &Pixels, pieces: &mut Vec<Piece>, boxes: &[super::vision::Detection]) {
+    let (w, h) = (b.width, b.height);
+    for d in boxes {
+        if d.score < 0.62
+            || !(0.21..0.79).contains(&d.cx)
+            || !(0.25..0.76).contains(&d.cy)
+            || !(0.018..0.12).contains(&d.w)
+            || !(0.035..0.21).contains(&d.h)
+            || pieces.len() >= 18
+        {
+            continue;
+        }
+        let x = (d.cx * w as f32) as usize;
+        let mut best = None;
+        let mut rank = 0;
+        let top = ((d.cy - d.h / 2. - 0.037).max(0.15) * h as f32) as usize;
+        let bottom = ((d.cy - d.h / 2. + 0.023).min(0.695) * h as f32) as usize;
+        let step = (w / 850).max(1);
+        for y in (top..bottom).step_by((h / 850).max(1)) {
+            let mut first = w;
+            let mut last = 0;
+            let mut hits = 0;
+            for u in (x - w / 40..x + w / 40).step_by(step) {
+                if green(rgb(b, u, y)) && b.gray(u, y + h / 125) < 113 {
+                    first = first.min(u);
+                    last = u;
+                    hits += 1;
+                }
+            }
+            if hits > rank
+                && hits * step >= w / 62
+                && last - first < w / 23
+                && hits * step * 2 > last - first
+            {
+                best = Some(((first + last) / 2, y));
+                rank = hits;
+            }
+        }
+        let Some((cx, y)) = best else { continue };
+        let (nx, ny) = ((cx * 1000 / w) as u16, (y * 1000 / h) as u16);
+        if pieces
+            .iter()
+            .any(|p| p.x.abs_diff(nx) < 34 && p.y.abs_diff(ny) < 40)
+        {
+            continue;
+        }
+        let slot = if ny >= 605 {
+            let index = ((nx as f32 - 261.) / 58.8).round();
+            if !(0.0..=8.0).contains(&index)
+                || pieces.iter().any(|p| p.slot == Some(index as usize))
+            {
+                continue;
+            }
+            Some(index as usize)
+        } else {
+            None
+        };
+        let (preview, feature) = crop(b, cx, y, slot.is_some());
+        pieces.push(Piece {
+            x: nx,
+            y: ny,
+            slot,
+            star: 0,
+            preview,
+            feature,
+            name: None,
+            confidence: 0,
+            recovered: true,
+        });
+    }
+    pieces.sort_by_key(|p| (p.slot.map(|i| i + 1).unwrap_or(0), p.x));
 }

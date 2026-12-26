@@ -161,6 +161,7 @@ impl Reader {
                     strip.ids[i] = Some(id.clone());
                 }
             }
+            self.local.fill_shop(b, &mut strip, &self.hero_keys, true);
             for (area, scale, boost) in [
                 (Region(235, 804, 899, 1000), 3750, true),
                 (Region(246, 844, 886, 998), 4850, false),

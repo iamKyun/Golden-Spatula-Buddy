@@ -31,6 +31,12 @@ node_modules/
 *.log
 *.dmp
 *.pdb
+__pycache__/
+*.pyc
+*.pt
+*.onnx
+!/models/mobilenet.onnx
+/models/vision/
 *.zip
 *.dll
 *.exe

@@ -1,0 +1,605 @@
+//! Optional CPU-only inference. Models stay local and live for the duration of a reader.
+use super::{normalize, pieces, readouts::rgb, shop, Pixels, Region};
+use anyhow::{ensure, Context, Result};
+use ort::{session::Session, value::Tensor};
+use serde::Deserialize;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::VecDeque,
+    fs,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
+
+const RUNTIME: &str = "c7151fd9844ad7c7d18525f1177e9ef62d91e4a6ac3583d0be700554a2b2b1d6";
+static RUNTIME_OK: OnceLock<bool> = OnceLock::new();
+
+fn digest(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+}
+
+fn runtime(root: &Path) -> bool {
+    let path = root.join("onnxruntime.dll");
+    if !path.is_file() {
+        return false;
+    }
+    *RUNTIME_OK.get_or_init(|| {
+        // An editable model manifest must never authorize loading an arbitrary DLL.
+        let Ok(bytes) = fs::read(&path) else {
+            return false;
+        };
+        if digest(&bytes) != RUNTIME {
+            return false;
+        }
+        let Ok(path) = path.canonicalize() else {
+            return false;
+        };
+        std::panic::catch_unwind(|| ort::init_from(path.to_string_lossy()).commit().is_ok())
+            .unwrap_or(false)
+    })
+}
+
+struct Pack {
+    dir: PathBuf,
+    manifest: Value,
+}
+impl Pack {
+    fn bytes(&self, name: &str) -> Result<Vec<u8>> {
+        let path = self.dir.join(name);
+        ensure!(fs::metadata(&path)?.len() < 32 * 1024 * 1024);
+        let bytes = fs::read(path)?;
+        ensure!(self.manifest[name].as_str() == Some(digest(&bytes).as_str()));
+        Ok(bytes)
+    }
+    fn load(&self, name: &str) -> Result<Session> {
+        let data = self.bytes(name)?;
+        let session = Session::builder()?
+            .with_intra_threads(1)?
+            .with_inter_threads(1)?
+            .with_intra_op_spinning(false)?
+            .with_inter_op_spinning(false)?
+            .commit_from_memory(&data)?;
+        ensure!(session.inputs.len() == 1 && session.outputs.len() == 1);
+        Ok(session)
+    }
+}
+#[derive(Deserialize)]
+struct Roster {
+    set: u64,
+    labels: Vec<(String, String)>,
+}
+fn roster(pack: &Pack, db: &Value) -> Result<Roster> {
+    let r: Roster = serde_json::from_slice(&pack.bytes("names.json")?)?;
+    let mut expected: Vec<_> = db["heroes"]
+        .as_array()
+        .context("弈子")?
+        .iter()
+        .filter_map(|v| Some((v["id"].as_str()?.to_owned(), v["name"].as_str()?.to_owned())))
+        .collect();
+    expected.sort();
+    ensure!(Some(r.set) == db["set"].as_u64() && expected.len() > 30 && expected == r.labels);
+    Ok(r)
+}
+struct Ocr {
+    net: Session,
+    chars: Vec<String>,
+}
+impl Ocr {
+    fn new(pack: &Pack) -> Result<Self> {
+        let net = pack.load("rec.onnx")?;
+        let text = net.metadata()?.custom("character")?.context("字典")?;
+        let mut chars = vec![String::new()];
+        chars.extend(text.lines().map(String::from));
+        chars.push(" ".into());
+        ensure!(chars.len() == 6625);
+        Ok(Self { net, chars })
+    }
+    fn read(&mut self, b: &Pixels, rect: Rect) -> Result<String> {
+        let w = (rect.w * 48 / rect.h).clamp(1, 320);
+        let pitch = w.max(128).next_multiple_of(32);
+        let mut input = vec![0.0f32; 3 * 48 * pitch];
+        for j in 0..48 {
+            for i in 0..w {
+                let x = rect.x + (2 * i + 1) * rect.w / (w * 2);
+                let y = rect.y + (2 * j + 1) * rect.h / 96;
+                let [r, g, blue] = rgb(b, x, y);
+                for (k, c) in [blue, g, r].iter().enumerate() {
+                    input[(k * 48 + j) * pitch + i] = f32::from(*c) / 127.5 - 1.;
+                }
+            }
+        }
+        let out = self.net.run(ort::inputs![Tensor::from_array((
+            [1, 3, 48, pitch],
+            input
+        ))?])?;
+        let (shape, data) = out[0].try_extract_tensor::<f32>()?;
+        ensure!(shape.last().copied() == Some(self.chars.len() as i64));
+        decode(data, &self.chars)
+    }
+}
+fn decode(data: &[f32], chars: &[String]) -> Result<String> {
+    let mut prev = 0;
+    let mut text = String::new();
+    for row in data.chunks_exact(chars.len()) {
+        let (k, score) = row
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .context("CTC")?;
+        if k != 0 && k != prev {
+            ensure!(*score > 0.92 && score.is_finite());
+            text.push_str(&chars[k]);
+        }
+        prev = k;
+    }
+    Ok(normalize(&text))
+}
+
+#[derive(Clone, Copy)]
+struct Rect {
+    x: usize,
+    y: usize,
+    w: usize,
+    h: usize,
+}
+
+fn title_key(b: &Pixels, r: Rect) -> Vec<u8> {
+    let mut key = Vec::with_capacity(4 + r.w * r.h);
+    key.extend_from_slice(&(r.w as u16).to_le_bytes());
+    key.extend_from_slice(&(r.h as u16).to_le_bytes());
+    for y in r.y..r.y + r.h {
+        for x in r.x..r.x + r.w {
+            key.push(b.gray(x, y).saturating_sub(100) / 8);
+        }
+    }
+    key
+}
+
+fn title(b: &Pixels, pc: bool, i: usize, band: bool) -> Option<Rect> {
+    let pitch = if pc { 106 } else { 122 };
+    let left = shop::center(pc, i) - pitch / 2;
+    let area = Region(
+        left as u16,
+        if band { 839 } else { 957 },
+        (left + pitch * 4 / 5) as u16,
+        if band { 997 } else { 999 },
+    );
+    let (x, y, w, h) = area.bounds(b);
+    let (mut l, mut t, mut r, mut d, mut n) = (w, h, 0, 0, 0);
+    for v in 0..h {
+        for u in 0..w {
+            if b.gray(x + u, y + v) >= 175 {
+                l = l.min(u);
+                t = t.min(v);
+                r = r.max(u);
+                d = d.max(v);
+                n += 1;
+            }
+        }
+    }
+    if n < 40
+        || d - t < b.width / 210
+        || d - t > b.width / 53
+        || r - l < 10
+        || r - l > (d - t) * 9
+        || l > w / 4
+    {
+        return None;
+    }
+    Some(Rect {
+        x: x + l,
+        y: y + t,
+        w: r - l + 1,
+        h: d - t + 1,
+    })
+}
+fn name(net: &mut Session, b: &Pixels, rect: Rect, r: &Roster) -> Result<String> {
+    let mut a = vec![0.0f32; 32 * 128];
+    let w = ((rect.w * 24 + rect.h / 2) / rect.h).clamp(1, 120);
+    for j in 0..24 {
+        for i in 0..w {
+            if b.gray(rect.x + i * rect.w / w, rect.y + j * rect.h / 24) >= 175 {
+                a[(j + 4) * 128 + i + 4] = 1.;
+            }
+        }
+    }
+    let out = net.run(ort::inputs![Tensor::from_array(([1, 1, 32, 128], a))?])?;
+    let (_, logits) = out[0].try_extract_tensor::<f32>()?;
+    ensure!(logits.len() == r.labels.len() + 1);
+    let (index, top) = logits
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .context("分类")?;
+    let (id, label) = r.labels.get(index).context("未知")?;
+    let p = 1. / logits.iter().map(|x| (x - top).exp()).sum::<f32>();
+    let count = normalize(label).chars().count();
+    ensure!(p >= 0.995 && count >= 2 && (rect.w as f32 / rect.h as f32 - count as f32).abs() < 0.8);
+    Ok(id.clone())
+}
+
+#[derive(Default)]
+pub(super) struct Local {
+    pack: Option<Pack>,
+    roster: Option<Roster>,
+    board: OnceLock<Option<Session>>,
+    names: OnceLock<Option<Session>>,
+    ocr: OnceLock<Option<Ocr>>,
+    // Bounded per reader/season. Remember failed reads too, never persist input.
+    titles: VecDeque<(Vec<u8>, Option<String>)>,
+    last: Option<Instant>,
+    slow: bool,
+}
+impl Local {
+    pub(super) fn open(icons: &Path, db: &Value) -> Self {
+        let dir = icons
+            .parent()
+            .and_then(Path::parent)
+            .unwrap_or(icons)
+            .join("models/vision");
+        let Ok(raw) = fs::read(dir.join("manifest.json")) else {
+            return Self::default();
+        };
+        let Ok(manifest) = serde_json::from_slice(&raw) else {
+            return Self::default();
+        };
+        if !runtime(&dir) {
+            return Self::default();
+        }
+        let pack = Pack { dir, manifest };
+        let roster = roster(&pack, db).ok();
+        Self {
+            pack: Some(pack),
+            roster,
+            ..Self::default()
+        }
+    }
+    pub(super) fn status(&self, text: &mut String) {
+        for (ok, label) in [
+            (self.board.get().is_some_and(Option::is_some), "YOLO11n"),
+            (self.names.get().is_some_and(Option::is_some), "卡名 CNN"),
+            (self.ocr.get().is_some_and(Option::is_some), "PP-OCRv4"),
+        ] {
+            if ok {
+                text.push_str(" · ");
+                text.push_str(label)
+            }
+        }
+    }
+    pub(super) fn fill_shop(
+        &mut self,
+        b: &Pixels,
+        strip: &mut shop::Strip,
+        keys: &[(String, String)],
+        band: bool,
+    ) {
+        let Some(pack) = &self.pack else { return };
+        if b.width < 1280 || b.width > 4096 {
+            return;
+        }
+        // A fast probe may use the warm tiny classifier, but never loads a model or runs PP-OCR.
+        if !band && self.roster.is_some() {
+            self.names.get_or_init(|| pack.load("names.onnx").ok());
+        }
+        let mut budget = 2;
+        for (i, slot) in strip.ids.iter_mut().enumerate() {
+            if slot.is_some() {
+                continue;
+            }
+            let Some(rect) = title(b, strip.pc, i, band) else {
+                continue;
+            };
+            if let (Some(r), Some(Some(net))) = (&self.roster, self.names.get_mut()) {
+                if let Ok(id) = name(net, b, rect, r) {
+                    *slot = Some(id);
+                    continue;
+                }
+            }
+            if band {
+                continue;
+            }
+            let key = title_key(b, rect);
+            if let Some((_, remembered)) = self.titles.iter().find(|(k, _)| *k == key) {
+                slot.clone_from(remembered);
+                continue;
+            }
+            if budget == 0 {
+                continue;
+            }
+            self.ocr.get_or_init(|| Ocr::new(pack).ok());
+            let Some(Some(ocr)) = self.ocr.get_mut() else {
+                break;
+            };
+            budget -= 1;
+            let pad = (rect.h / 9)
+                .min(b.height - rect.y - rect.h)
+                .min(b.width - rect.x - rect.w);
+            let pad = pad.min(rect.x).min(rect.y);
+            let padded = Rect {
+                x: rect.x - pad,
+                y: rect.y - pad,
+                w: rect.w + 2 * pad,
+                h: rect.h + 2 * pad,
+            };
+            if let Ok(s) = ocr.read(b, padded) {
+                let mut hits = keys
+                    .iter()
+                    .filter(|(key, _)| *key == s && s.chars().count() >= 2);
+                if let Some((_, id)) = hits.next() {
+                    if hits.next().is_none() {
+                        *slot = Some(id.clone());
+                    }
+                }
+            }
+            if self.titles.len() >= 24 {
+                self.titles.pop_front();
+            }
+            self.titles.push_back((key, slot.clone()));
+        }
+    }
+    pub(super) fn refine(&mut self, b: &Pixels, out: &mut Vec<pieces::Piece>, force: bool) {
+        let Some(pack) = &self.pack else { return };
+        if b.width < 1280 || b.width * 9 != b.height * 16 || out.len() >= 18 {
+            return;
+        }
+        let interval = if self.slow { 4000 } else { 1700 };
+        if !force
+            && self
+                .last
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(interval))
+        {
+            return;
+        }
+        self.board.get_or_init(|| pack.load("board.onnx").ok());
+        let Some(Some(net)) = self.board.get_mut() else {
+            return;
+        };
+        let start = Instant::now();
+        if let Ok(boxes) = detect(net, b) {
+            pieces::recover(b, out, &boxes);
+        }
+        self.slow = start.elapsed() > Duration::from_millis(55);
+        self.last = Some(start);
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Detection {
+    pub cx: f32,
+    pub cy: f32,
+    pub w: f32,
+    pub h: f32,
+    pub score: f32,
+}
+impl Detection {
+    fn iou(&self, other: &Self) -> f32 {
+        let overlap = |a: f32, w: f32, b: f32, v: f32| {
+            ((a + w / 2.).min(b + v / 2.) - (a - w / 2.).max(b - v / 2.)).max(0.)
+        };
+        let area = overlap(self.cx, self.w, other.cx, other.w)
+            * overlap(self.cy, self.h, other.cy, other.h);
+        area / (self.w * self.h + other.w * other.h - area).max(0.0001)
+    }
+}
+fn detect(net: &mut Session, b: &Pixels) -> Result<Vec<Detection>> {
+    const SIZE: usize = 512 * 288;
+    let mut a = vec![0f32; SIZE * 3];
+    for y in 0..288 {
+        let v = (2 * y + 1) * b.height / 576;
+        for x in 0..512 {
+            let u = (2 * x + 1) * b.width / 1024;
+            let [r, g, blue] = rgb(b, u, v);
+            let i = y * 512 + x;
+            a[i] = f32::from(r) / 255.;
+            a[SIZE + i] = f32::from(g) / 255.;
+            a[SIZE * 2 + i] = f32::from(blue) / 255.;
+        }
+    }
+    let out = net.run(ort::inputs![Tensor::from_array(([1, 3, 288, 512], a))?])?;
+    let (shape, data) = out[0].try_extract_tensor::<f32>()?;
+    ensure!(**shape == [1, 5, 3024]);
+    let mut candidates = Vec::new();
+    for i in 0..3024 {
+        let score = data[4 * 3024 + i];
+        if !(0.48..=1.).contains(&score) {
+            continue;
+        }
+        candidates.push(Detection {
+            cx: data[i] / 512.,
+            cy: data[i + 3024] / 288.,
+            w: data[i + 6048] / 512.,
+            h: data[i + 9072] / 288.,
+            score,
+        });
+    }
+    candidates.sort_unstable_by(|a, b| b.score.total_cmp(&a.score));
+    let mut boxes = Vec::new();
+    for d in candidates.into_iter().take(250) {
+        if !boxes.iter().any(|other| d.iou(other) > 0.45) {
+            boxes.push(d)
+        }
+    }
+    Ok(boxes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ctc_collapses_repeats_and_drops_uncertain_text() {
+        let chars = ["", "提", "莫"].map(String::from);
+        assert_eq!(
+            decode(&[0., 1., 0., 0., 1., 0., 1., 0., 0., 0., 0., 1.], &chars).unwrap(),
+            "提莫"
+        );
+        assert!(decode(&[0., 0.65, 0.35], &chars).is_err());
+    }
+    #[test]
+    fn missing_pack_is_a_noop() {
+        let v = Local::open(Path::new("nonexistent/metadata/img"), &Value::Null);
+        assert!(v.pack.is_none());
+        assert!(v.roster.is_none());
+    }
+    #[test]
+    #[ignore = "requires private model pack, season data and public and simulated 2K fixtures"]
+    fn local_models_2k() -> Result<()> {
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let data = project.join(".work/sync-test");
+        let mut db: Value = serde_json::from_slice(&fs::read(data.join("library.json"))?)?;
+        let mut local = Local::open(&data.join("img"), &db);
+        let pack = local.pack.as_ref().context("模型包")?;
+        let names = local.roster.as_ref().context("赛季")?;
+        db["heroes"][0]["name"] = Value::from("改名");
+        assert!(roster(pack, &db).is_err());
+        let mut net = pack.load("names.onnx")?;
+        let mut ocr = Ocr::new(pack)?;
+        let mut board = pack.load("board.onnx")?;
+        let img = image::open(project.join(".work/full-sim.png"))?.to_rgba8();
+        let px = |im: &image::RgbaImage| {
+            assert_eq!(im.dimensions(), (2560, 1440));
+        };
+        px(&img);
+        let b = Pixels {
+            width: 2560,
+            height: 1440,
+            data: img.as_raw(),
+            stride: 10240,
+            bgra: false,
+        };
+        let mut hits = 0;
+        let mut ocr_hits = 0;
+        let expected = ["约里克", "凯尔", "卡尔萨斯", "安妮", "布隆"];
+        for (i, &label) in expected.iter().enumerate() {
+            let rect = title(&b, true, i, false).context("商店区域")?;
+            if let Ok(id) = name(&mut net, &b, rect, names) {
+                assert_eq!(
+                    names.labels.iter().find(|(v, _)| *v == id).unwrap().1,
+                    label
+                );
+                hits += 1;
+            }
+            if let Ok(s) = ocr.read(&b, rect) {
+                if s == label {
+                    ocr_hits += 1;
+                }
+            }
+        }
+        let keys = names
+            .labels
+            .iter()
+            .map(|(id, n)| (normalize(n), id.clone()))
+            .collect::<Vec<_>>();
+        let mut strip = shop::Strip {
+            pc: true,
+            ..Default::default()
+        };
+        local.fill_shop(&b, &mut strip, &keys, false);
+        let full = strip.ids.clone();
+        let mut fallback = Local::open(&data.join("img"), &db);
+        assert!(fallback.roster.is_none());
+        let mut recovered = shop::Strip {
+            pc: true,
+            ..Default::default()
+        };
+        fallback.fill_shop(&b, &mut recovered, &keys, false);
+        assert_eq!(fallback.titles.len(), 2);
+        let initial = recovered.ids.clone();
+        assert!(initial[0].is_some() && initial[1].is_some());
+        recovered.ids = Default::default();
+        fallback.fill_shop(&b, &mut recovered, &keys, false);
+        assert_eq!(initial[..2], recovered.ids[..2]);
+        assert_eq!(fallback.titles.len(), 4);
+        let top = 1440 * 730 / 1000;
+        let band = Pixels {
+            data: &b.data[top * b.stride..],
+            height: 1440 - top,
+            ..b
+        };
+        let start = Instant::now();
+        for _ in 0..30 {
+            strip.ids = Default::default();
+            local.fill_shop(&band, &mut strip, &keys, true);
+        }
+        println!(
+            "2K / five names CNN {hits} CTC {ocr_hits} combined {} fast {} avg {:?}",
+            full.iter().flatten().count(),
+            strip.ids.iter().flatten().count(),
+            start.elapsed() / 30
+        );
+        for ids in [&full, &strip.ids] {
+            for (i, id) in ids.iter().enumerate() {
+                if let Some(id) = id {
+                    assert!(keys.contains(&(expected[i].into(), id.clone())));
+                }
+            }
+        }
+        assert!(hits >= 3 && ocr_hits >= 2 && full.iter().flatten().count() >= 4);
+        let real = image::open(project.join(".work/full-board_ingame.png"))?.to_rgba8();
+        px(&real);
+        let real = Pixels {
+            data: real.as_raw(),
+            ..b
+        };
+        let boxes = detect(&mut board, &real)?;
+        let mut pieces = pieces::detect(&real, false);
+        let before = pieces.len();
+        local.refine(&real, &mut pieces, true);
+        assert!(pieces
+            .iter()
+            .filter(|p| p.recovered)
+            .all(|p| p.name.is_none() && p.star == 0));
+        let start = Instant::now();
+        for _ in 0..15 {
+            let _ = detect(&mut board, &real)?;
+        }
+        println!(
+            "2K / public frame boxes {} bars {before} fused {} avg {:?}",
+            boxes.len(),
+            pieces.len(),
+            start.elapsed() / 15
+        );
+        assert!(boxes.len() >= 3);
+        // Hide one end of every health bar to exercise the detector rescue path.
+        let mut damaged = real.data.to_vec();
+        for p in pieces.iter().filter(|p| !p.recovered) {
+            let x = p.x as usize * 2560 / 1000;
+            let y = p.y as usize * 1440 / 1000;
+            for row in y - 2..y + 14 {
+                for col in x - 57..x - 9 {
+                    let offset = row * real.stride + col * 4;
+                    damaged[offset..offset + 3].fill(40);
+                }
+            }
+        }
+        let occluded = Pixels {
+            data: &damaged,
+            ..real
+        };
+        let mut partial = pieces::detect(&occluded, false);
+        let baseline = partial.len();
+        let detections = detect(&mut board, &occluded)?;
+        pieces::recover(&occluded, &mut partial, &detections);
+        println!(
+            "2K / occluded original {before} bars {baseline} fused {}",
+            partial.len()
+        );
+        assert!(partial.len() > baseline && partial.len() <= before);
+        assert!(partial.iter().all(|p| pieces
+            .iter()
+            .any(|old| old.x.abs_diff(p.x) < 30 && old.y.abs_diff(p.y) < 30)));
+        let blank = vec![0; 1440 * 10240];
+        let empty = Pixels { data: &blank, ..b };
+        let mut p = vec![];
+        pieces::recover(&empty, &mut p, &boxes);
+        assert!(p.is_empty());
+        Ok(())
+    }
+}

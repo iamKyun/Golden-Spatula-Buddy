@@ -557,12 +557,14 @@
     Journal.clear();
     clearBoard();receive({type:'live',data:true});
     const deployed=E.playable(kayle).slice(0,4).map(u=>u.heroId);
-    const localGame={...real,round:'4-1',units:deployed,items:kayle.equips.slice(0,2).map(v=>v.equipId),
+    const localGame={...real,round:'4-1',economy:{...real.economy,gold:62,level:7},units:deployed,items:kayle.equips.slice(0,2).map(v=>v.equipId),
       pieces:deployed.map((name,i)=>({name,star:i?1:2,confidence:98,x:340+80*i,y:i===3?650:385,slot:i===3?1:null}))};
     sendMock(localGame);
     Coach.select(kayle.compId);
     check.readOnlyHints=!!q('.liveGrid')&&!!q('.chaseLine')&&!!q('.benchLine')&&!!q('.gearStep')&&!!q('[data-play=odds]');
-    q('[data-play=odds]').open=true;
+    const oddsPanel=q('[data-play=odds]');
+    oddsPanel.open=true;
+    check.budgetSimulation=oddsPanel.textContent.includes('预算内搜齐约')&&oddsPanel.textContent.includes('2,048');
     audit();await snap('decisions');
     sendMock({...localGame,round:'4-2',choices:['2021','3093','20834']});
     sendMock({...localGame,round:'4-2',picked:['3093']});

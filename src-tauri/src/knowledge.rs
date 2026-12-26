@@ -289,6 +289,7 @@ pub fn sync(dir: &Path, lib: &V) -> Result<usize> {
     }
     tx.pragma_update(None, "user_version", REVISION)?;
     tx.commit()?;
+    retrieval::invalidate(dir);
     let _ = db.execute_batch("PRAGMA optimize;");
     Ok(db.query_row("SELECT count(*) FROM facts", [], |r| r.get(0))?)
 }
@@ -311,14 +312,10 @@ pub fn summary(dir: &Path, lib: &V) -> Result<V> {
     for row in stmt.query_map([version],|r|Ok(json!({"id":r.get::<_,String>(0)?,"source":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?,"url":r.get::<_,String>(4)?,"date":r.get::<_,String>(5)?})))?{records.push(row?);}
     Ok(json!({"version":version,"count":count,"entries":records}))
 }
+#[path = "retrieval.rs"]
+mod retrieval;
 pub fn search(dir: &Path, v: &str, query: &str) -> Result<V> {
-    let db = open(dir)?;
-    let mut stmt=db.prepare("SELECT comp,kind,heading,body,url,stamp FROM facts WHERE version=?1 AND kind IN ('弈子','强化','装备','DataJ','社区攻略','版本公告','过渡样本','本地推算','羁绊机制','赛季机制','条件补充')
-         AND (instr(heading,?2)>0 OR instr(body,?2)>0) ORDER BY instr(heading,?2)>0 DESC,
-         CASE kind WHEN '弈子' THEN 0 WHEN '羁绊机制' THEN 1 WHEN '版本公告' THEN 2 WHEN '社区攻略' THEN 3 WHEN '本地推算' THEN 4 WHEN '过渡样本' THEN 6 ELSE 5 END LIMIT 48")?;
-    let mut rows = vec![];
-    for row in stmt.query_map(params![v,query],|r|Ok(json!({"id":r.get::<_,String>(0)?,"source":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?,"url":r.get::<_,String>(4)?,"date":r.get::<_,String>(5)?})))?{rows.push(row?);}
-    Ok(json!(rows))
+    retrieval::search(dir, v, query)
 }
 #[test]
 #[ignore = "public dataset integration"]

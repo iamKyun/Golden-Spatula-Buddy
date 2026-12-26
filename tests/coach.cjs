@@ -224,6 +224,13 @@ console.log('PASS • visible missions, actionable counts, shop evidence, correc
   strict.equal(P.odds({...fixtureDb,version:'19.3'},b,'a',3,6,2),null);
   strict.equal(P.odds(fixtureDb,{...b,tasks:{a:{ready:false}}},'a',3,6,2),null);
   strict.equal(P.odds(fixtureDb,b,'a',3,6,0).hit,0);
+  strict.equal(P.finishChance(100,2,5,5,5,12),100);
+  strict.equal(P.finishChance(100,2,5,5,5,11),0);
+  strict.equal(P.finishChance(100,2,4,10,5,100),0);
+  strict.equal(P.finishChance(10,2,10,100,1,201),null);
+  const estimate=P.finishChance(50,2,10,100,1,4);
+  strict.ok(estimate>19&&estimate<26);
+  strict.equal(P.finishChance(50,2,10,100,1,4),estimate);
   strict.equal(P.positioning(fixtureDb,b,row,null,move.best).positions[0].col,1);
   strict.equal(P.reroll([{score:20},{score:12},{score:4,i:1}]),1);
   strict.equal(P.reroll([{score:100},{score:12},{score:4,i:1}]),null);

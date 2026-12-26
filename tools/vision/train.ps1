@@ -1,0 +1,69 @@
+# Use a project-private work directory and an existing CUDA-enabled Python.
+[CmdletBinding()]
+param(
+  [Parameter(Mandatory)][string]$Python,
+  [string]$Work = '.work/ml',
+  [string]$Library = 'GoldenSpatulaBuddy/data/library.json',
+  [switch]$InstallDependencies,
+  [switch]$ReuseSplit,
+  [switch]$NamesOnly,
+  [switch]$VerifyOnly,
+  [switch]$Deploy
+)
+$ErrorActionPreference = 'Stop'
+$pythonPath = (Get-Item -LiteralPath $Python).FullName
+$root = (Resolve-Path "$PSScriptRoot/../..").Path
+$workDir = [IO.Path]::GetFullPath($Work, $root)
+$lib = [IO.Path]::GetFullPath($Library, $root)
+if (-not $workDir.StartsWith("$root\.work\", [StringComparison]::OrdinalIgnoreCase)) {
+  throw 'Choose a work directory inside the ignored .work folder.'
+}
+if ($env:SystemDrive -and [IO.Path]::GetPathRoot($workDir).TrimEnd('\') -eq $env:SystemDrive) {
+  throw 'Keep the training workspace on a data drive.'
+}
+$vars = @('TEMP','TMP','TMPDIR','PIP_CACHE_DIR','HF_HOME','XDG_CACHE_HOME','CUDA_CACHE_PATH',
+  'TORCH_HOME','YOLO_CONFIG_DIR','MPLCONFIGDIR','PADDLE_HOME','APPDATA','LOCALAPPDATA',
+  'NUMBA_CACHE_DIR','TORCHINDUCTOR_CACHE_DIR','USERPROFILE','HOME')
+$flags = @{
+  PYTHONPATH="$workDir\packages"; PYTHONNOUSERSITE='1'; PYTHONDONTWRITEBYTECODE='1';
+  PYTHONUTF8='1'; OMP_NUM_THREADS='3'; OPENBLAS_NUM_THREADS='2'; MKL_NUM_THREADS='2';
+  ULTRALYTICS_OFFLINE='true'; YOLO_AUTOINSTALL='False'; YOLO_VERBOSE='False'
+}
+$old = @{}
+function Invoke-VisionPython {
+  & $pythonPath -u @args
+  if ($LASTEXITCODE -ne 0) {throw "Vision step failed with exit code $LASTEXITCODE"}
+}
+Push-Location $root
+try {
+  foreach ($v in $vars) {
+    $flags[$v]=(New-Item -ItemType Directory -Force -Path "$workDir\$v").FullName
+  }
+  foreach ($key in $flags.Keys) {
+    $old[$key]=[Environment]::GetEnvironmentVariable($key,'Process')
+    [Environment]::SetEnvironmentVariable($key,$flags[$key],'Process')
+  }
+  if ($InstallDependencies) {
+    Invoke-VisionPython -m pip install --target "$workDir\packages" --only-binary=:all: --no-deps -r "$PSScriptRoot/requirements.txt"
+  }
+  if (!$VerifyOnly) {
+    if (!(Test-Path -LiteralPath $lib)) {throw 'Sync the season library before training.'}
+    Invoke-VisionPython -c 'import torch, torchvision; assert torch.cuda.is_available(), "CUDA PyTorch required"'
+    if (!$NamesOnly) {
+      $extra = if ($ReuseSplit) { @('--reuse-split') } else { @() }
+      Push-Location $workDir
+      try {
+        Invoke-VisionPython "$PSScriptRoot/train_board.py" --work $workDir @extra
+      } finally {Pop-Location}
+    }
+    Invoke-VisionPython "$PSScriptRoot/train_names.py" --work $workDir --library $lib
+  }
+  Invoke-VisionPython "$PSScriptRoot/eval_board.py" --work $workDir
+  Invoke-VisionPython "$PSScriptRoot/install_local.py" --work $workDir --target "$root/.work/models/vision"
+  if ($Deploy) {
+    Invoke-VisionPython "$PSScriptRoot/install_local.py" --work $workDir --target "$root/GoldenSpatulaBuddy/models/vision"
+  }
+} finally {
+  foreach ($key in $old.Keys) { [Environment]::SetEnvironmentVariable($key,$old[$key],'Process') }
+  Pop-Location
+}
