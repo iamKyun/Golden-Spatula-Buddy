@@ -8,6 +8,7 @@ param(
   [switch]$ReuseSplit,
   [switch]$NamesOnly,
   [switch]$VerifyOnly,
+  [switch]$PackageVision,
   [switch]$Deploy
 )
 $ErrorActionPreference = 'Stop'
@@ -60,6 +61,9 @@ try {
   }
   Invoke-VisionPython "$PSScriptRoot/eval_board.py" --work $workDir
   Invoke-VisionPython "$PSScriptRoot/install_local.py" --work $workDir --target "$root/.work/models/vision"
+  if ($PackageVision) {
+    Invoke-VisionPython "$PSScriptRoot/package.py" --work $workDir
+  }
   if ($Deploy) {
     Invoke-VisionPython "$PSScriptRoot/install_local.py" --work $workDir --target "$root/GoldenSpatulaBuddy/models/vision"
   }

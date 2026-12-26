@@ -73,6 +73,7 @@ rustc --version
 1. 同步修改 [Cargo.toml](../src-tauri/Cargo.toml)、[tauri.conf.json](../src-tauri/tauri.conf.json)、[使用说明](../使用说明.md) 和 [更新记录](../CHANGELOG.md)。执行 `cargo check --manifest-path src-tauri/Cargo.toml`，检查并提交 Cargo.lock。
 2. 从干净工作树执行 `./build-rust.ps1 -Test -Package`。发布脚本检查程序版本、模型哈希和 ZIP 每项内容。额外核对 Git 状态与更新记录。
 3. 解压到一个空目录，确认首次联网能加载阵容与英雄，进入设置检查数据版本，再断网确认能使用缓存。不要使用含个人配置的目录生成发布包。
-4. 对已验证的 main 提交创建 `vX.Y.Z` 标签。创建 GitHub Release，只上传 `dist/GoldenSpatulaBuddy-vX.Y.Z-Windows-x64.zip` 和同名 `.sha256` 文件。下载后用 `Get-FileHash -Algorithm SHA256` 复核。核对 `releases/latest` 和 README 下载链接。
+4. 对已验证的 main 提交创建 `vX.Y.Z` 标签。创建 GitHub Release，上传 `dist/GoldenSpatulaBuddy-vX.Y.Z-Windows-x64.zip` 和同名 `.sha256` 文件。下载后用 `Get-FileHash -Algorithm SHA256` 复核。核对 `releases/latest` 和 README 下载链接。
+5. 可选模型按[增强包发布流程](VISION.md#发布增强包)单独打包，追加到匹配的 Release。保留已发布的程序包、校验文件和标签。
 
 [返回首页](../README.md) · [维护指南](MAINTENANCE.md)

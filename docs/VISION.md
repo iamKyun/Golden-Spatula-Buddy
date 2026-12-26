@@ -2,6 +2,12 @@
 
 金铲铲搭子可选用独立模型包。没有模型包时仍可使用血条定位、Windows 中文 OCR、字形缓存和 MobileNetV3 外观校准。新版阵容数据能单独更新，游戏不会触发训练，也不会上传截图或校准样本。
 
+## 安装增强包
+
+1. 在 [GitHub Releases](https://github.com/iamKyun/Golden-Spatula-Buddy/releases) 找到与程序版本及游戏赛季匹配的 `Vision` ZIP 和同名 `.sha256`。初次使用还需同一版本的 `Windows-x64.zip`。增强包已经训练好，无需安装 Python、CUDA 或配置 AI。
+2. 在下载目录运行 `Get-FileHash -Algorithm SHA256 .\实际文件名.zip`，核对与校验文件中的第一段完全一致。退出搭子，将 ZIP 中的 `models` 合并到程序目录。保留原有的 `models/mobilenet.onnx`。正确路径是 `GoldenSpatulaBuddy.exe` 旁的 `models/vision/manifest.json`。
+3. 重新启动后读取备战棋盘，在外观校准页检查当前已加载的模型。模型按需加载，中文补读可能要等遇到难读的卡名才会出现。卡名模型与赛季或名单不匹配时会停用，其他识别方式仍可用。
+
 ## 三个模型各看什么
 
 | 任务 | 输入和输出 | 使用限制 |
@@ -55,6 +61,24 @@ $python = 'D:\path\to\venv\Scripts\python.exe'
 
 在一张公开画面缩放到 2K 后，单次棋子定位的 15 次平均耗时为 28.8 毫秒。正常画面识别到 8 枚棋子。在同一张图上人为遮挡部分血条后，血条路径单独检出 0 枚，结合模型恢复 6 枚，均与原位置对应。该结果只描述这组实验。
 
-## 故障与分发
+## 发布增强包
 
-模型目录损坏时退出客户端并重新安装测试通过的包，或暂时将 `models/vision` 移出程序目录恢复基础识别。运行库校验值写在 Rust 中，其他文件按包内清单校验，清单只能发现文件不一致。仅使用自己验证过的来源。不要把私人训练目录、游戏画面、DLL 或模型放进公开仓库和便携包。相关来源见[第三方说明](THIRD_PARTY.md)。
+维护者在隔离目录中验证训练结果后，核对[打包脚本](../tools/vision/package.py)中的 `REVIEWED` 输入摘要、[包内说明](../tools/vision/PACK.md)中的适用版本与赛季，以及[第三方许可](THIRD_PARTY.md)。脚本读取程序版本和卡名表赛季。重新训练后要先审核模型和对应检查点，再更新摘要。只加载来源可核验的检查点。
+
+```powershell
+./tools/vision/train.ps1 -Python $python -VerifyOnly -PackageVision
+```
+
+脚本重跑定位评估，从已核验的文件生成独立的 `dist/GoldenSpatulaBuddy-Vision-vX.Y.Z-SNN.zip` 和同名 `.sha256`。首次打包会从 PyPI 下载并校验对应版本的 Ultralytics 源码。定位模型导出说明中的本机路径会被移除。训练参数另存为 safetensors，原始检查点、训练画面和用户目录不进包。
+
+在对应标签的独立工作树中，向空的 `.work/` 先解压程序，再解压增强包。核对原文件未改变、清单与赛季匹配。按[测试范围](DEVELOPMENT.md#测试范围)准备 `.work/sync-test/library.json`、`.work/full-sim.png` 和 `.work/full-board_ingame.png`，运行下列测试。
+
+```powershell
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml local_models_2k -- --ignored --nocapture
+```
+
+照包内说明还原参数，复核推理结果。将 ZIP 和校验文件追加到对应 GitHub Release，重新下载并核对摘要。保持原标签和程序附件不变。
+
+## 排查加载问题
+
+模型目录损坏时退出客户端并重新安装测试通过的包，或暂时将 `models/vision` 移出程序目录恢复基础识别。运行库校验值写在 Rust 中，模型文件按包内清单校验。清单只能发现文件不一致，下载时请核对来源。私人训练目录、游戏画面和额外模型文件不进 Git 和基础便携包。相关来源见[第三方说明](THIRD_PARTY.md)。

@@ -34,6 +34,7 @@ node_modules/
 __pycache__/
 *.pyc
 *.pt
+*.safetensors
 *.onnx
 !/models/mobilenet.onnx
 /models/vision/
