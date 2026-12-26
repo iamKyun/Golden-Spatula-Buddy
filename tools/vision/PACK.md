@@ -1,6 +1,6 @@
 # 金铲铲搭子视觉增强包 · S19
 
-适用于金铲铲搭子 1.2.0 Windows x64。搭子会按赛季自动安装，进度见「设置 → 数据与知识库」。需要离线安装时，先退出搭子，把 ZIP 中的 `models` 文件夹合并到程序所在目录。确认 `GoldenSpatulaBuddy.exe` 旁边有 `models/vision/manifest.json`。保留原有的 `models/mobilenet.onnx`。重新启动，读到有效备战棋盘后，在外观校准页查看已加载的模型。补读模型只在需要时加载。
+适用于金铲铲搭子 1.2.1 Windows x64。搭子会按赛季自动安装，进度见「设置 → 数据与知识库」。需要离线安装时，先退出搭子，把 ZIP 中的 `models` 文件夹合并到程序所在目录。确认 `GoldenSpatulaBuddy.exe` 旁边有 `models/vision/manifest.json`。保留原有的 `models/mobilenet.onnx`。重新启动，读到有效备战棋盘后，在外观校准页查看已加载的模型。补读模型只在需要时加载。
 
 程序可在本机使用这些模型，无需安装 Python、CUDA 或配置 AI。识别会受视频遮挡、缩放和赛季变化影响。卡名模型在赛季、弈子 ID 或名字变动后自动停用。自动安装的运行文件位于 `models/vision-auto`。完整源码及可编辑权重可从 [GitHub Releases](https://github.com/iamKyun/Golden-Spatula-Buddy/releases) 获取。
 

@@ -31,6 +31,10 @@ async function run(){
     layers.push({input:item,left:34,top:162});
     await sharp(image).composite(layers).png().toFile(path.join(dir,'full-sim'+(j?j+1:'')+'.png'));
     if(j===0){
+      const rail=rect(264,175,272,500,'#1d3651')+text(305,263,'德玛西亚',34)+text(305,305,'3/5',32)+
+        text(305,403,'神盾使',34)+text(305,443,'2/4',31)+text(305,557,'约德尔人',34)+text(305,598,'2/4',32);
+      const foreign=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="2560" height="1440">'+rail+'</svg>');
+      await sharp(image).composite([...layers,{input:foreign}]).png().toFile(path.join(dir,'full-s16.png'));
       const cards=['飞升','便携锻炉','冲进舞池'].map((name,i)=>{
         const center=Math.round((.277+.223*i)*2560);
         return rect(center-228,352,456,617,'#151f2e')+text(center-name.length*18,655,name,36);

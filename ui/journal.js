@@ -83,6 +83,7 @@ const Journal=(()=>{
     }
     session=null;focus=0;turn=0;dirty=true;
   }
+  function discard(){session=null;dirty=true;}
   function clear(){
     session=null;saved=[];personal.clear();write(key,[]);focus=0;turn=0;dirty=true;
   }
@@ -115,5 +116,5 @@ const Journal=(()=>{
     pane.scrollTop=at;
   }
   function select(n){turn=n;paint(true);$('#review').scrollTop=0;}
-  return {observe,finish,library,paint,preference,clear,select,active:()=>!!session};
+  return {observe,finish,discard,library,paint,preference,clear,select,active:()=>!!session};
 })();

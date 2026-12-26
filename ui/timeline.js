@@ -75,6 +75,12 @@ const Timeline=(()=>{
       return;
     }
     empty.hidden=false;log.hidden=true;meter.hidden=true;
+    if(mismatch){
+      status('赛季不符');
+      byId('emptyTitle').textContent='已暂停分析';
+      byId('emptyHint').textContent='等待 S'+db.set+' 对局';
+      return;
+    }
     status(live?'识别中':paused?'已暂停':enabled?'待机':'未启用',live?'on':'');
     byId('emptyTitle').textContent=live?'等待备战棋盘':'等待对局';
     byId('emptyHint').textContent=live?'请展开左侧羁绊栏':enabled?'读盘后自动分析':'当前仅提供本地建议';

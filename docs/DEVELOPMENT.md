@@ -71,6 +71,8 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 **浮层测试**　`-Test` 在有完整样本时检查 2K 商店首读、重复画面 OCR 次数、买牌后空槽和金币。`-Smoke` 使用独立的 2560 × 1440 客户区验证原生窗口位置、鼠标命中、焦点和隐藏，输出 `.work/smoke/hud.png` 与 `smoke.json` 的 `board.hud`。图片只合成测试窗口与程序自己的绘制表面。若测试窗口没有获得前台，离屏检查不会验证命中游戏窗口，此时查看 `foreground` 和 `hitTest`。读图耗时不代表游戏帧率。
 
+有上述素材时，`cargo test --release --locked --manifest-path src-tauri/Cargo.toml preview_hud_2k -- --ignored` 在屏幕外创建原生分层窗口，在 `.work/` 生成 `hud-preview-sim.png` 和 `hud-preview-board_ingame.png`。`bench::more::season_boundary` 将模拟的 S19 棋盘换成 S16 羁绊，再遮挡羁绊并恢复原图，检查隔离与自动恢复。
+
 **单图回放**　在未运行金铲铲搭子时，可通过 `GoldenSpatulaBuddy.exe --preview-stdin` 从标准输入传入一张完整 PNG（原始字节，最多 40 MiB、4000 万像素，写入后关闭流）。仅首次启动时主动传入该参数才读取，复用剪贴板的本地预览，不会改写剪贴板、保存截图或调用模型。常规操作仍使用剪贴板按钮。测试图片须有使用授权，不能提交入库。
 
 仅在明确要用本机真实接口联调且接受费用时，才设置 `GOLDEN_SPATULA_BUDDY_LIVE_PROVIDER_TEST=1` 并单独运行被忽略的 provider_probe。日常检查不要批量运行全部被忽略的测试。

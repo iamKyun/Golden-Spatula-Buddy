@@ -51,13 +51,13 @@ const Coach=(()=>{
     if(!native||!last||!onBoard())return;
     const {b,r,route,task,recruits,picks,swap,play}=last,targets=[],hints=[];
     if(b.draft){
-      send('targets',{serial,title:r.c.name+' · 选秀参考',step:play.immediate,ai:'',targets});
+      send('targets',{serial,title:r.c.name,round:b.round,aim:'选秀参考',step:play.immediate,ai:'',targets});
       return;
     }
     if(b.choices.some(Boolean)||auto.choices?.length){
       const pick=picks[0];
       const step=pick?.score?'第 '+(pick.i+1)+' 项 · '+pick.name+'　'+pick.why:picks.length?'没有明显偏好，先看强化效果':'等待返回棋盘';
-      send('targets',{serial,title:r.c.name+'  ·  强化选择',step:play.refresh!=null?play.immediate:step,ai:'',targets});
+      send('targets',{serial,title:r.c.name,round:b.round,aim:'强化选择',step:play.refresh!=null?play.immediate:step,ai:'',targets});
       return;
     }
     function add(id,priority){
@@ -73,12 +73,12 @@ const Coach=(()=>{
         hints.push({x,y:361+65*p.row,label:label(p.id),key:p.carry});
       }
     }
-    const title=[b.round,r.c.name,play.aim|| (watch.size?'★ '+watch.size:'')].filter(Boolean).join('  ·  ');
+    const aim=play.aim||(watch.size?'关注 '+watch.size+' 张':'');
     const step=swap?'考虑 '+swap.name+' · '+swap.reason:task?.fromPanel&&!task.ready?label(task.id)+' · '+(task.next||task.note):
       (r.pressure>=1.5?route.later:b.combat?'下轮 · '+route.next:route.next);
-    const ai=answer&&answerFor===last.signature&&realtime()?'AI · '+answer.split('\n')[0]:'';
+    const ai=answer&&answerFor===last.signature&&realtime()?answer.split('\n')[0]:'';
     const important=swap||task?.fromPanel&&!task.ready||b.combat||b.rolling;
-    send('targets',{serial,title,step:important?step:play.immediate,ai:swap?'':ai,targets,hints});
+    send('targets',{serial,title:r.c.name,round:b.round,aim,step:important?step:play.immediate,ai:swap?'':ai,targets,hints});
   }
   function cancelPending(){
     if(!busy||!inflight||cancelled===inflight)return;

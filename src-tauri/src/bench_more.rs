@@ -1,5 +1,34 @@
 use super::*;
 #[test]
+#[ignore = "requires tools/game-2k.cjs and Windows Chinese OCR"]
+fn season_boundary() -> anyhow::Result<()> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let dir = Path::new("../.work/sync-test");
+    let db = crate::data::load(dir).unwrap();
+    let mut r = Reader::new(&db, &dir.join("img"))?;
+    let current = image::open("../.work/full-sim.png")?.to_rgba8();
+    let other = image::open("../.work/full-s16.png")?.to_rgba8();
+    assert!(r.scan(px(&current), true)?.matched);
+    for force in [false, false, true] {
+        let f = r.scan(px(&other), force)?;
+        assert_eq!(f.season_mismatch, Some(16));
+        assert!(!f.matched && f.shop.is_empty() && f.pieces.is_empty() && f.units.is_empty());
+        assert_eq!(serde_json::to_value(&f)?["seasonMismatch"], 16);
+    }
+    let cards = image::open("../.work/full-cards.png")?.to_rgba8();
+    let mut blank = cards;
+    for (x, _, p) in blank.enumerate_pixels_mut() {
+        if x < 540 {
+            *p = image::Rgba([29, 54, 81, 255])
+        }
+    }
+    let f = r.scan(px(&blank), true)?;
+    assert!(f.choices.is_empty() && !f.matched && f.season_mismatch == Some(16));
+    let f = r.scan(px(&current), false)?;
+    assert!(f.matched && f.season_mismatch.is_none() && f.shop.len() == 5);
+    Ok(())
+}
+#[test]
 #[ignore = "requires the external public game fixtures"]
 fn scenes() -> anyhow::Result<()> {
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };

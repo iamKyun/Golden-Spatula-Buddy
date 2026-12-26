@@ -23,6 +23,8 @@ pub mod pieces;
 mod readouts;
 #[path = "scenes.rs"]
 mod scenes;
+#[path = "season_guard.rs"]
+mod season_guard;
 #[path = "shop.rs"]
 pub mod shop;
 #[path = "tracking.rs"]
@@ -61,6 +63,8 @@ pub struct Frame {
     pub pc: bool,
     #[serde(rename = "match")]
     pub matched: bool,
+    #[serde(rename = "seasonMismatch", skip_serializing_if = "Option::is_none")]
+    pub season_mismatch: Option<u64>,
 }
 #[derive(Clone)]
 struct Line {
@@ -291,6 +295,8 @@ fn one_purchase_after_a_roll_preserves_duplicates() {
     );
 }
 pub struct Reader {
+    library_set: u64,
+    mismatch: Option<u64>,
     engine: OcrEngine,
     fast: shop::Shop,
     local: vision::Local,
@@ -340,6 +346,8 @@ impl Reader {
         trait_keys.sort_by_key(|(k, _)| std::cmp::Reverse(k.len()));
         hero_keys.sort_by_key(|(k, _)| std::cmp::Reverse(k.len()));
         Ok(Self {
+            library_set: db["set"].as_u64().unwrap_or_default(),
+            mismatch: None,
             engine,
             fast: shop::Shop::default(),
             local: vision::Local::open(icons, db),
@@ -745,6 +753,9 @@ impl Reader {
                 });
         }
         if self.cache.header.result || self.cache.menu {
+            if self.mismatch.take().is_some() {
+                self.cache.stamps[1] = None;
+            }
             if self.cache.header.result {
                 output.finished = true;
                 output.place = self.cache.header.place;
@@ -808,7 +819,7 @@ impl Reader {
         {
             self.cache.data.choices = self.choices(&src)?;
         }
-        if !self.cache.data.choices.is_empty() {
+        if !self.cache.data.choices.is_empty() && self.mismatch.is_none() {
             self.previous = Observation::default();
             self.tracks = tracking::Tracks::default();
             output.choices = self.cache.data.choices.clone();
@@ -823,6 +834,10 @@ impl Reader {
                 Region(0, 75, 166, 794)
             };
             let left = self.read_text(&src, bar, 4300, true)?;
+            let mut evidence = season_guard::Evidence::default();
+            if self.library_set == 19 {
+                evidence.add(&left);
+            }
             self.cache.left = scenes::Cues::read(&left, &self.augments);
             self.cache.left_tasks = self.catalog.parse(&left);
             self.cache.panels = left.iter().any(|l| self.panels.is_match(&l.s));
@@ -837,12 +852,37 @@ impl Reader {
                     3650,
                     false,
                 )?;
+                if self.library_set == 19 {
+                    evidence.add(&raw);
+                }
                 if self.cache.left_tasks.is_empty() {
                     self.cache.left_tasks = self.catalog.parse(&raw);
                 }
                 if self.cache.left_tasks.is_empty() {
                     self.find_traits(&raw, &mut traits);
                 }
+            }
+            let mismatch = evidence.suspect(self.library_set, self.mismatch, &traits);
+            if self.mismatch != mismatch {
+                self.mismatch = mismatch;
+                self.fast = shop::Shop::default();
+                self.previous = Observation::default();
+                self.tracks = tracking::Tracks::default();
+                self.recognizer.clear_transient();
+                // Reuse only the trait stamp while blocked. Never carry a matching shop or
+                // a partially learned board across the transition, even at identical resolution.
+                if mismatch.is_some() {
+                    let stamp = self.cache.stamps[1].take();
+                    self.cache = Cache::default();
+                    self.cache.stamps[1] = stamp;
+                    self.cache.data.width = w;
+                    self.cache.data.height = h;
+                    self.cache.data.pc = pc;
+                }
+            }
+            if self.mismatch.is_some() {
+                output.season_mismatch = self.mismatch;
+                return Ok(output);
             }
             self.cache.icon_rows = self.symbols.matches(&src);
             for (name, _) in &self.cache.icon_rows {
@@ -858,6 +898,10 @@ impl Reader {
                 self.compact_traits(&src, &mut traits);
             }
             self.cache.data.traits = traits;
+        }
+        if self.mismatch.is_some() {
+            output.season_mismatch = self.mismatch;
+            return Ok(output);
         }
         if self.cache.changed(2, SHOP, &src, force) || self.cache.data.strip.pc != pc {
             let mut strip = shop::Strip {

@@ -395,6 +395,10 @@
     sendMock({...real,match:false});
     await pause(200);
     check.noPrematch=!q('#matchPanel')&&!window.__calls&&!q('#railEmpty').hidden&&!q('#railLog').childElementCount&&!q('#railProgress:not([hidden])');
+    sendMock({...real,match:false,seasonMismatch:16});
+    sendMock({...real,match:false,seasonMismatch:16});
+    check.seasonGuard=!Coach.inGame()&&!Coach.current()&&!Journal.active()&&!window.__calls&&
+      !q('.miniRow')&&!q('#list .card')&&q('#list').textContent.includes('S16')&&q('#emptyTitle').textContent==='已暂停分析';
     sendMock(real);
     check.readFirst=!!q('.isCurrent .local')&&!q('.isCurrent .ai')&&all('#railProgress li.done').length===1;
     for(let n=0;n<25&&!q('.isCurrent .compare');n++)await pause(30);

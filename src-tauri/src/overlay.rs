@@ -35,6 +35,8 @@ struct Hint {
 struct Plan {
     hints: Vec<Hint>,
     title: String,
+    round: String,
+    aim: String,
     step: String,
     ai: String,
     targets: Vec<Target>,
@@ -144,6 +146,8 @@ impl Hub {
         }
         s.view.plan = Plan {
             title: short(&v["title"], 26),
+            round: short(&v["round"], 8),
+            aim: short(&v["aim"], 28),
             step: short(&v["step"], 38),
             ai: short(&v["ai"], 38),
             hints: crate::data::list(&v["hints"])
@@ -210,20 +214,28 @@ impl Hub {
     }
 }
 
-const KEY: COLORREF = COLORREF(0x010001);
-const INK: COLORREF = COLORREF(0x281b0e);
-const PALE: COLORREF = COLORREF(0xeff8ff);
-const GRAY: COLORREF = COLORREF(0xc6b6a6);
-const MINT: COLORREF = COLORREF(0xbedf5e);
-fn accent(theme: &str) -> COLORREF {
-    COLORREF(match theme {
-        "jade" => 0xb5e679,
-        "violet" => 0xf9b6d8,
-        "ocean" => 0xffcf7b,
-        _ => 0x69cfff,
-    })
+mod canvas;
+mod paint;
+use canvas::{label, Canvas, Ink};
+use paint::{paint_hint, paint_shop, paint_top, top_height};
+
+const MINT: Ink = 0x75efdb;
+fn accent(theme: &str) -> Ink {
+    match theme {
+        "jade" => 0x96f6b4,
+        "violet" => 0xdfb4ff,
+        "ocean" => 0x8ed9ff,
+        _ => 0xffd078,
+    }
 }
-fn marks(v: &View) -> Vec<(usize, String, COLORREF)> {
+struct Mark<'a> {
+    center: usize,
+    name: &'a str,
+    cost: String,
+    color: Ink,
+    priority: bool,
+}
+fn marks(v: &View) -> Vec<Mark<'_>> {
     if v.combat {
         return vec![];
     }
@@ -233,18 +245,24 @@ fn marks(v: &View) -> Vec<(usize, String, COLORREF)> {
         .enumerate()
         .filter_map(|(i, k)| {
             let t = v.plan.targets.iter().find(|t| Some(&t.id) == k.as_ref())?;
-            let (label, c) = match v.strip.gold {
-                Some(g) if g < t.price => (format!("{}  差{}金", t.name, t.price - g), GRAY),
+            let (cost, color) = match v.strip.gold {
+                Some(g) if g < t.price => (format!("差{}金", t.price - g), 0xbccbd6),
                 Some(g) if (g / 10).min(5) > ((g - t.price) / 10).min(5) => {
-                    (format!("{}  掉息", t.name), accent(&v.theme))
+                    ("掉息".into(), 0xffac71)
                 }
                 Some(_) => (
-                    format!("{}  {}金", t.name, t.price),
+                    format!("{}金", t.price),
                     if t.priority { accent(&v.theme) } else { MINT },
                 ),
-                None => (format!("{}  {}费", t.name, t.price), GRAY),
+                None => (format!("{}费", t.price), 0xbccbd6),
             };
-            Some((center(v.strip.pc, i), label, c))
+            Some(Mark {
+                center: center(v.strip.pc, i),
+                name: &t.name,
+                cost,
+                color,
+                priority: t.priority,
+            })
         })
         .collect()
 }
@@ -298,8 +316,9 @@ impl Windows {
             return Ok(());
         }
         let f = (h / 63).clamp(13, 32);
-        let tw = (w * 238 / 1000).max(f * 13);
-        let th = f * 3 + 10;
+
+        let tw = (w * 219 / 1000).max(f * 17);
+        let th = top_height(f, v);
         let prior = self
             .last
             .as_ref()
@@ -318,53 +337,41 @@ impl Windows {
         } else if !prior.is_some_and(|old| old.plan.hints == v.plan.hints) {
             let left = w * 18 / 100;
             let top = h * 30 / 100;
-            self.field.update(
-                pos.x + left,
-                pos.y + top,
-                w * 66 / 100,
-                h / 2,
-                |dc| unsafe {
+            self.field
+                .update(pos.x + left, pos.y + top, w * 66 / 100, h / 2, |canvas| {
                     for hint in &v.plan.hints {
                         let x = w * hint.x / 1000 - left;
                         let y = h * hint.y / 1000 - top;
-                        let half = (w * 26 / 1000).min(f * 3);
-                        let rect = RECT {
-                            left: x - half,
-                            right: x + half,
-                            top: y - f * 3 / 4,
-                            bottom: y + f * 3 / 4,
-                        };
-                        let color = if hint.key { accent(&v.theme) } else { MINT };
-                        panel(dc, rect, color, true, 1);
-                        text(dc, rect, &hint.label, color, (f * 4 / 5).max(11), true);
+                        paint_hint(canvas, x as f32, y as f32, f as f32, w, hint, &v.theme);
                     }
-                },
-            )?;
+                })?;
         }
         if !prior.is_some_and(|old| {
             old.plan.title == v.plan.title
+                && old.plan.round == v.plan.round
+                && old.plan.aim == v.plan.aim
                 && old.plan.ai == v.plan.ai
                 && old.plan.step == v.plan.step
         }) {
             self.top.update(
-                pos.x + w * 855 / 1000 - tw,
+                pos.x + w * 831 / 1000 - tw,
                 pos.y + h * 87 / 1000,
                 tw,
                 th,
-                |dc| unsafe { paint_top(dc, tw, th, f, v) },
+                |canvas| paint_top(canvas, f as f32, v),
             )?;
         }
-        let list = marks(v);
-        if list.is_empty() {
-            self.shop.hide();
-        } else {
-            let y = if v.strip.pc { 845 } else { 810 };
-            let y = h * y / 1000;
-            let sh = h - y;
-            self.shop
-                .update(pos.x + w / 5, pos.y + y, w * 7 / 10, sh, |dc| unsafe {
-                    paint_shop(dc, w, sh, f, v, &list)
-                })?;
+        if !prior.is_some_and(|old| old.strip == v.strip && old.plan.targets == v.plan.targets) {
+            let list = marks(v);
+            if list.is_empty() {
+                self.shop.hide();
+            } else {
+                let y = h * if v.strip.pc { 845 } else { 810 } / 1000;
+                self.shop
+                    .update(pos.x + w / 5, pos.y + y, w * 7 / 10, h - y, |canvas| {
+                        paint_shop(canvas, w, f as f32, v, &list)
+                    })?;
+            }
         }
         self.last = Some((v.clone(), pos.x, pos.y));
         Ok(())
@@ -373,7 +380,7 @@ impl Windows {
 #[derive(Default)]
 struct Layer {
     hwnd: HWND,
-    #[cfg(feature = "smoke")]
+    #[cfg(any(test, feature = "smoke"))]
     pixels: Option<image::RgbaImage>,
 }
 impl Drop for Layer {
@@ -399,7 +406,7 @@ impl Layer {
         y: i32,
         w: i32,
         h: i32,
-        draw: impl FnOnce(HDC),
+        draw: impl FnOnce(&mut Canvas),
     ) -> anyhow::Result<()> {
         unsafe {
             if self.hwnd.0.is_null() {
@@ -418,11 +425,11 @@ impl Layer {
                     None,
                 )?;
             }
-            let canvas = Canvas::new(w, h)?;
-            draw(canvas.dc);
-            #[cfg(feature = "smoke")]
+            let mut canvas = Canvas::new(w, h)?;
+            draw(&mut canvas);
+            #[cfg(any(test, feature = "smoke"))]
             {
-                self.pixels = Some(canvas.image(w, h)?);
+                self.pixels = Some(canvas.image());
             }
             UpdateLayeredWindow(
                 self.hwnd,
@@ -431,9 +438,14 @@ impl Layer {
                 Some(&SIZE { cx: w, cy: h }),
                 Some(canvas.dc),
                 Some(&POINT::default()),
-                KEY,
-                None,
-                ULW_COLORKEY,
+                COLORREF(0),
+                Some(&BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: 255,
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                }),
+                ULW_ALPHA,
             )?;
             SetWindowPos(
                 self.hwnd,
@@ -448,220 +460,7 @@ impl Layer {
         Ok(())
     }
 }
-struct Canvas {
-    dc: HDC,
-    bmp: HBITMAP,
-    old: HGDIOBJ,
-}
-impl Canvas {
-    unsafe fn new(w: i32, h: i32) -> anyhow::Result<Self> {
-        let screen = GetDC(None);
-        anyhow::ensure!(!screen.is_invalid(), "无法创建绘制表面");
-        let dc = CreateCompatibleDC(Some(screen));
-        let bmp = CreateCompatibleBitmap(screen, w, h);
-        let _ = ReleaseDC(None, screen);
-        if dc.is_invalid() || bmp.is_invalid() {
-            let _ = DeleteDC(dc);
-            let _ = DeleteObject(bmp.into());
-            anyhow::bail!("无法创建浮层");
-        }
-        let old = SelectObject(dc, bmp.into());
-        let brush = CreateSolidBrush(KEY);
-        FillRect(
-            dc,
-            &RECT {
-                left: 0,
-                top: 0,
-                right: w,
-                bottom: h,
-            },
-            brush,
-        );
-        let _ = DeleteObject(brush.into());
-        SetBkMode(dc, TRANSPARENT);
-        Ok(Self { dc, bmp, old })
-    }
-}
-impl Drop for Canvas {
-    fn drop(&mut self) {
-        unsafe {
-            SelectObject(self.dc, self.old);
-            let _ = DeleteObject(self.bmp.into());
-            let _ = DeleteDC(self.dc);
-        }
-    }
-}
-unsafe fn panel(dc: HDC, r: RECT, c: COLORREF, fill: bool, line: i32) {
-    let brush = CreateSolidBrush(if fill { INK } else { KEY });
-    let pen = CreatePen(PS_SOLID, line, c);
-    let b = SelectObject(dc, brush.into());
-    let p = SelectObject(dc, pen.into());
-    let _ = RoundRect(dc, r.left, r.top, r.right, r.bottom, 14, 14);
-    SelectObject(dc, b);
-    SelectObject(dc, p);
-    let _ = DeleteObject(brush.into());
-    let _ = DeleteObject(pen.into());
-}
-unsafe fn text(dc: HDC, mut rect: RECT, s: &str, c: COLORREF, f: i32, center: bool) {
-    let font = CreateFontW(
-        -f,
-        0,
-        0,
-        0,
-        650,
-        0,
-        0,
-        0,
-        DEFAULT_CHARSET,
-        OUT_DEFAULT_PRECIS,
-        CLIP_DEFAULT_PRECIS,
-        ANTIALIASED_QUALITY,
-        0,
-        w!("Microsoft YaHei UI"),
-    );
-    let old = SelectObject(dc, font.into());
-    SetTextColor(dc, c);
-    let format = DT_SINGLELINE
-        | DT_VCENTER
-        | DT_NOPREFIX
-        | DT_END_ELLIPSIS
-        | if center { DT_CENTER } else { DT_LEFT };
-    DrawTextW(
-        dc,
-        &mut s.encode_utf16().collect::<Vec<_>>(),
-        &mut rect,
-        format,
-    );
-    SelectObject(dc, old);
-    let _ = DeleteObject(font.into());
-}
-unsafe fn paint_top(dc: HDC, w: i32, h: i32, f: i32, v: &View) {
-    let c = accent(&v.theme);
-    panel(
-        dc,
-        RECT {
-            left: 1,
-            top: 1,
-            right: w - 1,
-            bottom: h - 1,
-        },
-        c,
-        true,
-        2,
-    );
-    let title = format!(
-        "◆  {}{}",
-        v.plan.title,
-        if v.combat { "   ·   战斗" } else { "" }
-    );
-    text(
-        dc,
-        RECT {
-            left: f * 2 / 3,
-            top: 3,
-            right: w - 8,
-            bottom: h / 2 + 2,
-        },
-        &title,
-        c,
-        f,
-        false,
-    );
-    text(
-        dc,
-        RECT {
-            left: f * 2 / 3,
-            top: h / 2,
-            right: w - 8,
-            bottom: h - 4,
-        },
-        if v.plan.ai.is_empty() {
-            &v.plan.step
-        } else {
-            &v.plan.ai
-        },
-        PALE,
-        f * 9 / 10,
-        false,
-    );
-}
-unsafe fn paint_shop(
-    dc: HDC,
-    w: i32,
-    h: i32,
-    f: i32,
-    v: &View,
-    list: &[(usize, String, COLORREF)],
-) {
-    let radius = w * if v.strip.pc { 50 } else { 58 } / 1000;
-    let cap = f + 12;
-    for (center, label, c) in list {
-        let x = w * (*center as i32) / 1000 - w / 5;
-        let r = RECT {
-            left: x - radius,
-            top: cap / 2,
-            right: x + radius,
-            bottom: h - 6,
-        };
-        panel(dc, r, *c, false, (f / 6).max(2));
-        let name = RECT {
-            top: 2,
-            bottom: cap + 2,
-            ..r
-        };
-        panel(dc, name, *c, true, 2);
-        text(
-            dc,
-            RECT {
-                left: r.left + 4,
-                right: r.right - 4,
-                ..name
-            },
-            label,
-            *c,
-            f * 9 / 10,
-            true,
-        );
-    }
-}
-
-#[cfg(feature = "smoke")]
-impl Canvas {
-    unsafe fn image(&self, w: i32, h: i32) -> anyhow::Result<image::RgbaImage> {
-        let mut raw = vec![0u8; (w * h * 4) as usize];
-        let mut spec = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        SelectObject(self.dc, self.old);
-        let rows = GetDIBits(
-            self.dc,
-            self.bmp,
-            0,
-            h as u32,
-            Some(raw.as_mut_ptr().cast()),
-            &mut spec,
-            DIB_RGB_COLORS,
-        );
-        SelectObject(self.dc, self.bmp.into());
-        anyhow::ensure!(rows == h, "无法读取浮层测试表面");
-        for p in raw.chunks_exact_mut(4) {
-            p.swap(0, 2);
-            p[3] = if p[..3] == [1, 0, 1] { 0 } else { 255 };
-        }
-        Ok(image::RgbaImage::from_raw(w as u32, h as u32, raw).unwrap())
-    }
-}
-
-// Only the smoke fixture and the two in-process drawing surfaces are saved.
+// Only the smoke fixture and the in-process drawing surfaces are saved.
 // We never request a screen DC capture or simulate any input.
 #[cfg(feature = "smoke")]
 pub fn smoke(
@@ -672,7 +471,9 @@ pub fn smoke(
 ) -> anyhow::Result<Value> {
     let mut bars = Windows::default();
     let plan = Plan {
-        title: "4-2  ·  五杀摇滚".into(),
+        title: "五杀摇滚".into(),
+        round: "4-2".into(),
+        aim: "凯尔差 1 张".into(),
         hints: vec![
             Hint {
                 x: 378,
@@ -759,6 +560,11 @@ pub fn smoke(
             (rect.top - origin.y) as i64,
         );
     }
+    let blended = bars
+        .top
+        .pixels
+        .as_ref()
+        .is_some_and(|p| p.pixels().any(|px| (8..245).contains(&px.0[3])));
     let same = before == unsafe { GetForegroundWindow() };
     bars.hide();
     let hidden = unsafe {
@@ -768,8 +574,8 @@ pub fn smoke(
     };
     b.save(dir.join("hud.png"))?;
     Ok(
-        serde_json::json!({"aligned":aligned,"mousePass":pass,"noActivate":same,"hidden":hidden,
-      "foreground":before==game,"hitTest":hits,"centers":marks(&v).iter().map(|v|v.0).collect::<Vec<_>>()}),
+        serde_json::json!({"aligned":aligned,"mousePass":pass,"noActivate":same,"hidden":hidden,"blended":blended,
+      "foreground":before==game,"hitTest":hits,"centers":marks(&v).iter().map(|v|v.center).collect::<Vec<_>>()}),
     )
 }
 
@@ -798,6 +604,133 @@ mod tests {
         assert!(!hud.fast());
     }
     #[test]
+    fn draw_during_shop_transition() -> anyhow::Result<()> {
+        let hud = Hub::default();
+        hud.configure(&serde_json::json!({"enabled":true,"fast":true}));
+        let mut strip = Strip::default();
+        let mut last = 0;
+        assert_eq!(label("  ", 22., true, 500.).width(), 0.);
+        for i in 0..100 {
+            strip.ids[1] = if i % 2 == 0 {
+                Some("4558".into())
+            } else {
+                None
+            };
+            let serial = hud.publish((1, 2), (2560, 1440), strip.clone(), false, 800);
+            if i != 0 {
+                hud.targets(&serde_json::json!({"serial":last,"title":"旧计划","step":"过期"}));
+                let pending = hud.state.lock().unwrap().view.clone();
+                assert_eq!(pending.plan.title, "五杀摇滚");
+                assert!(pending.plan.ai.is_empty() && pending.plan.step.is_empty());
+                let mut canvas = Canvas::new(560, top_height(22, &pending))?;
+                paint_top(&mut canvas, 22., &pending);
+            }
+            hud.targets(&serde_json::json!({"serial":serial,"title":"五杀摇滚","step":"补前排","ai":"拿凯尔"}));
+            last = serial;
+        }
+        Ok(())
+    }
+    #[test]
+    fn transparent_shop_does_not_cover_portraits() -> anyhow::Result<()> {
+        for (w, h) in [(640, 360), (1694, 953), (2560, 1440), (3840, 2160)] {
+            for pc in [true, false] {
+                let mut view = View::default();
+                view.strip.pc = pc;
+                view.strip.gold = Some(43);
+                view.strip.ids = std::array::from_fn(|_| Some("4".into()));
+                view.plan.targets.push(Target {
+                    id: "4".into(),
+                    name: "卡西奥佩娅".into(),
+                    price: 4,
+                    priority: true,
+                });
+                let sh = h - h * if pc { 845 } else { 810 } / 1000;
+                let mut c = Canvas::new(w * 7 / 10, sh)?;
+                let list = marks(&view);
+                paint_shop(&mut c, w, (h / 63).clamp(13, 32) as f32, &view, &list);
+                let im = c.image();
+                for m in list {
+                    let x = (w * m.center as i32 / 1000 - w / 5) as u32;
+                    assert_eq!(im.get_pixel(x, sh as u32 / 2).0[3], 0);
+                    assert!(im
+                        .rows()
+                        .any(|row| row.into_iter().nth(x as usize).unwrap().0[3] > 180));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // Draw on the existing fixtures, using real layered windows parked outside the desktop.
+    #[test]
+    #[ignore = "requires .work reference images"]
+    fn preview_hud_2k() -> anyhow::Result<()> {
+        let work = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.work");
+        for (pc, source) in [(true, "sim"), (false, "board_ingame")] {
+            let mut img = image::open(work.join(format!("full-{source}.png")))?.to_rgba8();
+            let mut view = View {
+                width: 2560,
+                height: 1440,
+                ..Default::default()
+            };
+            view.strip.pc = pc;
+            view.strip.gold = Some(if pc { 52 } else { 103 });
+            view.plan.title = if pc { "五杀摇滚" } else { "黑玫瑰" }.into();
+            view.plan.round = if pc { "4-2" } else { "3-6" }.into();
+            view.plan.aim = if pc { "凯尔差 1 张" } else { "5 人口" }.into();
+            view.plan.ai = if pc {
+                "先补两星前排，别掉利息"
+            } else {
+                "先拿沃里克，下回合升 6 补前排"
+            }
+            .into();
+            view.plan.hints.push(Hint {
+                x: 261,
+                y: 717,
+                label: "保留".into(),
+                key: false,
+            });
+            let units = if pc {
+                [(1, "凯尔", 4), (2, "卡尔萨斯", 2)]
+            } else {
+                [(1, "沃里克", 2), (2, "卡西奥佩娅", 3)]
+            };
+            for (i, name, price) in units {
+                let id = i.to_string();
+                view.strip.ids[i] = Some(id.clone());
+                view.plan.targets.push(Target {
+                    id,
+                    name: name.into(),
+                    price,
+                    priority: i < 2,
+                });
+            }
+            let mut hud = Windows::default();
+            let origin = POINT {
+                x: -30000,
+                y: -30000,
+            };
+            hud.at(&view, origin, 2560, 1440)?;
+            for layer in [&hud.top, &hud.field, &hud.shop] {
+                let mut rect = RECT::default();
+                unsafe { GetWindowRect(layer.hwnd, &mut rect)? };
+                image::imageops::overlay(
+                    &mut img,
+                    layer.pixels.as_ref().unwrap(),
+                    (rect.left - origin.x) as i64,
+                    (rect.top - origin.y) as i64,
+                );
+            }
+            view.plan.ai.clear();
+            hud.at(&view, origin, 2560, 1440)?;
+            assert!(hud.top.pixels.as_ref().unwrap().height() < 70);
+            hud.hide();
+            img.save(work.join(format!("hud-preview-{source}.png")))?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn duplicates_interest_and_combat() {
         let mut v = View::default();
         v.strip.ids[1] = Some("4".into());
@@ -810,9 +743,9 @@ mod tests {
         });
         v.strip.gold = Some(52);
         assert_eq!(marks(&v).len(), 2);
-        assert!(marks(&v)[0].1.contains("掉息"));
+        assert!(marks(&v)[0].cost.contains("掉息"));
         v.strip.gold = Some(1);
-        assert!(marks(&v)[1].1.contains("差3金"));
+        assert!(marks(&v)[1].cost.contains("差3金"));
         v.combat = true;
         assert!(marks(&v).is_empty());
     }

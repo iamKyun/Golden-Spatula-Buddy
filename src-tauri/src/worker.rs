@@ -103,6 +103,9 @@ fn import_picture(state: &Shared, image: arboard::ImageData<'_>) -> Result<Frame
         stride: width * 4,
         bgra: false,
     })?;
+    if let Some(season) = frame.season_mismatch {
+        anyhow::bail!("疑似 S{season} 截图，与当前 S{} 资料不符", db["set"]);
+    }
     ensure!(frame.matched, "未识别到棋盘，请复制完整的 PC 版备战截图");
     Ok(frame)
 }
@@ -379,7 +382,13 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             match &result {
                 _ if !live => last_match = None,
                 Ok(Some(frame)) if frame.finished => last_match = None,
-                Ok(Some(frame)) if frame.matched || frame.draft || frame.combat || frame.scout => {
+                Ok(Some(frame))
+                    if frame.matched
+                        || frame.draft
+                        || frame.combat
+                        || frame.scout
+                        || frame.season_mismatch.is_some() =>
+                {
                     last_match = Some(begin)
                 }
                 Ok(Some(_)) | Err(_)
