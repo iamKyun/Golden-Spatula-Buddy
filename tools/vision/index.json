@@ -1,0 +1,14 @@
+{
+  "packs": [
+    {
+      "format": 1,
+      "set": 19,
+      "roster": "3b7df7834104a2a60087edfbe1d35ff71ca74306f362660f332ccdb404358c5e",
+      "revision": 1,
+      "tag": "v1.1.0",
+      "size": 32876430,
+      "sha256": "848dffb9508113d93a42172b71096047713e5c81c46725d42646dcd21a853f11",
+      "manifest": "4e69b0d3b419f737bf358504530eddd736a27f706a00cd56fceb5fe204027a3a"
+    }
+  ]
+}

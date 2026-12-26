@@ -79,6 +79,16 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml local_models_
 
 照包内说明还原参数，复核推理结果。将 ZIP 和校验文件追加到对应 GitHub Release，重新下载并核对摘要。保持原标签和程序附件不变。
 
+### 登记自动更新清单
+
+将从正式发布页回下载的 ZIP 和校验文件放到同一目录。在仓库根目录运行[登记工具](../tools/vision/register.py)，把示例文件名和修订号换成实际值。
+
+```powershell
+& $python tools/vision/register.py .work/download-v110/GoldenSpatulaBuddy-Vision-v1.1.0-S19.zip --revision 1
+```
+
+检查 [index.json](../tools/vision/index.json) 的差异后再提交到 main。工具验证附件、清单、运行库和卡名表。客户端按格式、赛季和完整名单指纹选择修订号最高的记录。指纹使用按字符串 ID 排序的 `[ID, 名字]` 数组，以无空白 UTF-8 JSON 计算 SHA-256。同名单的更新递增修订号，在新标签下发布，旧附件和旧记录保持不变。换季或名单变化后可从 1 开始。模型输入输出、运行库或加载协议有不兼容变化时，使用新格式并先发布支持该格式的客户端。
+
 ## 排查加载问题
 
 模型目录损坏时退出客户端并重新安装测试通过的包，或暂时将 `models/vision` 移出程序目录恢复基础识别。运行库校验值写在 Rust 中，模型文件按包内清单校验。清单只能发现文件不一致，下载时请核对来源。私人训练目录、游戏画面和额外模型文件不进 Git 和基础便携包。相关来源见[第三方说明](THIRD_PARTY.md)。
