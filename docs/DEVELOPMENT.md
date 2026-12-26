@@ -68,6 +68,8 @@ rustc --version
 
 ## 发布
 
+将版本变化写入 [更新记录](../CHANGELOG.md) 和 GitHub Release。README 只在通用功能、安装或使用方式变化时更新，保留指向更新记录的链接。
+
 1. 同步修改 [Cargo.toml](../src-tauri/Cargo.toml)、[tauri.conf.json](../src-tauri/tauri.conf.json)、[使用说明](../使用说明.md) 和 [更新记录](../CHANGELOG.md)。执行 `cargo check --manifest-path src-tauri/Cargo.toml`，检查并提交 Cargo.lock。
 2. 从干净工作树执行 `./build-rust.ps1 -Test -Package`。发布脚本检查程序版本、模型哈希和 ZIP 每项内容。额外核对 Git 状态与更新记录。
 3. 解压到一个空目录，确认首次联网能加载阵容与英雄，进入设置检查数据版本，再断网确认能使用缓存。不要使用含个人配置的目录生成发布包。

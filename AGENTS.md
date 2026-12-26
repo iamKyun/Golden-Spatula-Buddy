@@ -47,6 +47,7 @@
 - 仓库公开。提交前运行 `git diff --cached --check`、`git diff --cached --name-only`。不提交密钥、用户配置、WebView 数据、原始截图、校准样本、游戏缓存、日志或第三方工作副本。
 - 密钥由 Windows DPAPI 管理。模型只接收必要的局势文字与资料。测试默认用合成输入和回环服务。真实接口联调会计费，仅在维护者明确要求时单独运行。
 - 使用 `tools/package.ps1` 的文件清单生成便携包。不要直接压缩运行目录。模型及第三方依赖保留原许可，见[第三方说明](docs/THIRD_PARTY.md)。
+- `README.md` 介绍项目、安装和使用方式，保留更新记录链接。逐版变更只写入 `CHANGELOG.md` 和 GitHub Releases，避免在首页重复维护。
 - 仓库名为 Golden-Spatula-Buddy，对外统一使用「金铲铲搭子」和 Golden Spatula Buddy，主程序为 `GoldenSpatulaBuddy.exe`。保持应用标识及本地偏好键稳定。版本号同步更新 `Cargo.toml`、`Cargo.lock`、`tauri.conf.json`、使用说明与更新记录。仅发布任务创建标签和 GitHub Release。已发布标签保持不变。
 
 ## 持续维护本文件

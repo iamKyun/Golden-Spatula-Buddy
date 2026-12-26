@@ -10,7 +10,7 @@
   <a href="CHANGELOG.md">更新记录</a>
 </p>
 
-## 第一次使用
+## 安装与使用
 
 1. 在 [GitHub Releases](https://github.com/iamKyun/Golden-Spatula-Buddy/releases/latest) 下载名称以 `Windows-x64.zip` 结尾的便携包，完整解压到可写目录。双击 `GoldenSpatulaBuddy.exe`，等待首次联网同步完成。
 2. 助手默认等待游戏。回到金铲铲之战 PC 版，在备战阶段展开左侧羁绊栏。也可以复制完整棋盘截图，点击剪贴板图标做一次本地分析。
@@ -20,11 +20,7 @@
 
 **运行环境**为 Windows x64、WebView2 和简体中文 OCR。针对游戏画面 2560 × 1440 适配，助手窗口不必全屏。独占全屏下如无法捕获或显示置顶窗，可尝试无边框全屏。
 
-## 1.1.0 更新
-
-追牌栏新增预算内搜齐概率，按可用金币、持有张数和已侦察到的同行估算。教练会优先查找当前版本资料，能匹配「海克斯」和「强化」等不同说法。
-
-公开便携包内置 MobileNetV3 和基础识别。仓库提供[视觉模型训练、部署和评估工具](docs/VISION.md)。增强识别所需的棋子定位、赛季卡名、PP-OCRv4 权重及 ONNX Runtime 需要在本机单独准备。升级时退出搭子，覆盖程序文件，保留原来的 `data`、`profile`、`webview` 和已有的 `models/vision`。
+**升级已有安装**　退出搭子，将便携包解压到原目录，保留 `data`、`profile`、`webview` 和已有的 `models/vision`。
 
 ## 游戏内提示
 
