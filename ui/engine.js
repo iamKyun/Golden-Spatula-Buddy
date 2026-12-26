@@ -41,11 +41,23 @@
     }
     return pairs;
   }
-  function competition(c,opponents){
+  function age(round,observed){
+    const index=s=>{const m=/^(\d+)-(\d+)$/.exec(s||'');return m?+m[1]*7+(+m[2]):null;};
+    const a=index(round),b=index(observed);
+    return a==null||b==null?0:Math.max(0,a-b);
+  }
+  function competition(c,opponents,round){
     const carry=playable(c).find(h=>h.isCarry);
     const priority=playable(c).filter(core).map(h=>h.heroId);
-    return (opponents||[]).filter(Boolean).filter(r=>r.id===c.compId||
-      (carry&&r.units?.includes(carry.heroId)&&priority.filter(id=>r.units.includes(id)).length>=2));
+    return (opponents||[]).filter(Boolean).flatMap(r=>{
+      const shared=carry&&r.units?.includes(carry.heroId);
+      const same=r.id===c.compId;
+      const overlap=priority.filter(id=>r.units?.includes(id)).length;
+      const elapsed=age(round,r.observed);
+      if(!same&&!shared||elapsed>=7)return [];
+      const confidence=!r.inferred||shared&&overlap>=2?1:shared?.65:.35;
+      return [{...r,pressure:confidence*(elapsed>=4?.4:1),shared:!!shared}];
+    });
   }
 
   // Do not equate having a trait with owning every champion that provides it.
@@ -88,7 +100,8 @@
       const reliability=c.sampleCount/(c.sampleCount+120);
       const stats=clamp(.5+reliability*((c.top4Rate-50)/42+(4.5-c.avgPlacement)*.24));
       const shopScore=Math.min(1,buying.reduce((s,h)=>s+(core(h)?.53:.25),0));
-      const contested=competition(c,board.rivals);
+      const contested=competition(c,board.rivals,board.round);
+      const pressure=contested.reduce((n,r)=>n+r.pressure,0);
       const gears=board.items?.length?gear(c,board.items,items):[];
       const good=gears.filter(e=>e.type!=='part').length;
       const selected=board.augments||[];
@@ -98,7 +111,7 @@
       let score=hasBoard ? fit*.76+stats*.16+shopScore*.08-discount : stats-discount;
       if(hasBoard && !overlap.length && !matched.length)score-=.3;
       score+=Math.min(.21,good*.079+(gears.length>good?.021:0))+
-        .072*common.length+.17*(c.conditions.length-required.length)-Math.min(.28,.09*contested.length);
+        .072*common.length+.17*(c.conditions.length-required.length)-Math.min(.32,.1*pressure+(pressure>=2?.04:0));
       if(board.goal==='win')score+=clamp(c.topRate/35)*.105;
       if(board.goal==='safe')score+=clamp((c.top4Rate-40)/25)*.09+Math.min(.06,pick*.014);
       const gate=board.tasks?.[units.find(h=>h.isCarry)?.heroId];
@@ -108,7 +121,7 @@
       }
       if(units.some(h=>board.tasks?.[h.heroId]?.blocked))score-=.35;
       if(board.lock===c.compId)score+=4;
-      return {c,matched,buying,offer:shopOffer(buying,board.economy?.gold),missing,overlap,score,hasBoard,fit,gears,contested,common,required};
+      return {c,matched,buying,offer:shopOffer(buying,board.economy?.gold),missing,overlap,score,hasBoard,fit,gears,contested,pressure,common,required};
     });
     return results.sort((a,b)=>{
       if(options.sort==='top4') return b.c.top4Rate-a.c.top4Rate || b.c.sampleCount-a.c.sampleCount;
@@ -167,7 +180,43 @@
     });
     return matches.sort((a,b)=>b.value-a.value)[0]||null;
   }
-  const api={rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer};
+  // Recompute at each observed turn. Do not assume future rolls, income or wins.
+  function route(b,r,rows){
+    const {gold,level,hp,xp}=b.economy||{};
+    const core=playable(r.c).find(h=>h.isCarry)||playable(r.c)[0];
+    const chase=playable(r.c).filter(h=>h.heroStarNum===3&&h.price<=3);
+    const target=chase.length?Math.max(5,Math.min(...chase.map(h=>h.price))+4):core.price>=5?9:8;
+    const low=hp!=null&&hp<=35,gate=b.tasks?.[core.heroId];
+    const floor=gold==null?null:Math.min(low?10:50,Math.floor(gold/10)*10);
+    const cost=xp&&xp[1]>xp[0]&&xp[1]<=200?4*Math.ceil((xp[1]-xp[0])/4):null;
+    const missing=r.missing.find(h=>h.isCarry)||r.missing[0];
+    const rolls=gold==null?null:Math.floor(Math.max(0,gold-floor-(missing?.price||0))/2);
+    const pivot=!b.lock&&r.pressure>=1.5&&rows.slice(1).find(x=>x.pressure<.6&&!x.required.length&&
+      !playable(x.c).some(h=>b.tasks?.[h.heroId]?.blocked)&&(x.matched.length||x.gears.some(g=>g.type!=='part')));
+    const next=gate&&!gate.ready?gate.blocked?'主力互斥，先用过渡牌':gate.next||gate.note:
+      low?'先补两星前排，稳血后停搜':level!=null&&level<target?
+      (cost==null?'先攒钱升人口':'升一级约 '+cost+' 金')+' · 目标 '+target+' 级':
+      rolls==null?'看金币再决定搜牌次数':rolls?'留买牌钱，最多 D '+rolls+' 次':'攒钱，先不 D';
+    const later=pivot?'仍有同行，考虑 '+pivot.c.name:r.pressure>=1.5?'主力两星就停，避免硬追三':
+      gate&&!gate.ready?'解锁后再搜主力':chase.length?'来牌顺再追三，同行多就停':'主力两星后再升人口';
+    return {target,floor,rolls,cost,next,later,pivot:pivot?.c?.compId||''};
+  }
+  // Candidate hints use remaining *field* trait counts. Bench copies never
+  // consume a trait. Do not promote an inferred hint to a held unit.
+  function possible(heroes,b){
+    const traits=b.traits||{};
+    if(Object.keys(traits).length<2)return [];
+    const active=new Set((b.pieces||[]).filter(p=>p[0]&&p[1]==null).map(p=>p[0]));
+    const remaining={...traits};
+    for(const h of heroes)if(active.has(h.id))for(const t of h.traits){
+      if(traits[t]>0)remaining[t]=Math.max(0,remaining[t]-1);
+    }
+    return heroes.filter(h=>!b.units.includes(h.id)&&!b.tasks?.[h.id]?.blocked&&h.traits.length>=2&&
+      h.traits.every(t=>t in traits&&(!traits[t]||remaining[t]>0)))
+      .map(h=>({h,score:h.traits.reduce((n,t)=>n+(remaining[t]>0?1+1/remaining[t]:.3),0)}))
+      .sort((a,b)=>b.score-a.score).slice(0,5).map(row=>row.h);
+  }
+  const api={possible,route,age,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer};
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   else root.Engine=api;
 })(globalThis);

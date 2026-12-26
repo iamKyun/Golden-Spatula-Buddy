@@ -292,6 +292,7 @@ const Guide=(()=>{
     const stamp=row&&Number.isFinite(row.sampleCount)?' · '+num(row.sampleCount)+' 局':'';
     showModal('<div class="heroProfile"><div class="popupTitle">'+
       '<div class="heroPhoto" style="--price:'+accent[h.price]+'">'+image('h',id)+'</div><div class="heroIdentity"><h2>'+esc(h.name)+' <span>'+h.price+' 费</span></h2><div class="traits">'+labels+'</div></div>'+
+      action('watch','star',Coach.watching(id)?'取消本局关注':'本局关注 · 商店亮框',id,Coach.watching(id)?'text watching':'text')+
       action('heroSource','link','在 DataJ 查看英雄',id,'text')+closeBtn+'</div>'+
       '<div class="heroMeta"><span>'+metadata+'</span><small>DataJ · '+esc(db.version)+stamp+'</small></div>'+
       (b.tasks[id]?'<div class="taskDeck">'+taskRow(b.tasks[id],b,false)+'</div>':'')+stats+

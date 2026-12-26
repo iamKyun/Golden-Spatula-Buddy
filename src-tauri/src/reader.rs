@@ -21,12 +21,21 @@ pub mod missions;
 pub mod pieces;
 #[path = "readouts.rs"]
 mod readouts;
+#[path = "shop.rs"]
+pub mod shop;
+#[path = "tracking.rs"]
+mod tracking;
 
 #[derive(Clone, Default, Debug, Serialize, PartialEq)]
 pub struct Frame {
     pub width: usize,
     pub height: usize,
-    round: Option<String>,
+    pub round: Option<String>,
+    pub combat: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<tracking::Event>,
+    #[serde(skip)]
+    pub strip: shop::Strip,
     pub traits: BTreeMap<String, u8>,
     pub shop: Vec<String>,
     pub units: Vec<String>,
@@ -85,7 +94,9 @@ struct Cache {
     stamps: [Option<(Instant, Vec<u8>)>; 8],
     pc_wallet: readouts::Economy,
     classic_wallet: readouts::Economy,
+    enemy_bars: bool,
     menu: bool,
+    combat: bool,
     panels: bool,
     icon_rows: Vec<(String, u16)>,
     task_scan: missions::Scan,
@@ -142,9 +153,34 @@ impl Observation {
             round: f.round.clone(),
             gold: f.economy.gold,
             level: f.economy.level,
-            shop: f.shop.clone(),
+            shop: if f.strip.ids.iter().flatten().count() >= f.shop.len() {
+                f.strip.ids.iter().flatten().cloned().collect()
+            } else {
+                f.shop.clone()
+            },
             field: f.pieces.len() - slots.len(),
             slots,
+        }
+    }
+    // An intervening reroll changes the purchase baseline without establishing
+    // ownership. Only accept a complete lineup and the exact roll fee.
+    fn rolled(&mut self, strip: &shop::Strip) {
+        if self.round.is_none()
+            || self
+                .at
+                .is_none_or(|at| at.elapsed() > Duration::from_secs(6))
+            || self
+                .gold
+                .zip(strip.gold)
+                .is_none_or(|(a, b)| a.checked_sub(b) != Some(2))
+            || strip.ids.iter().any(Option::is_none)
+        {
+            return;
+        }
+        let next: Vec<_> = strip.ids.iter().flatten().cloned().collect();
+        if next.iter().zip(&self.shop).filter(|(a, b)| a != b).count() >= 2 {
+            self.shop = next;
+            self.gold = strip.gold;
         }
     }
     fn purchase(&self, now: &Self, costs: &BTreeMap<String, u16>) -> Option<(usize, String)> {
@@ -205,13 +241,50 @@ fn wrong_delta_does_not_teach_a_purchase() {
     after.slots = vec![0, 2];
     assert_eq!(prev.purchase(&after, &costs), None);
 }
+#[test]
+fn one_purchase_after_a_roll_preserves_duplicates() {
+    let mut a = Observation {
+        at: Some(Instant::now()),
+        round: Some("4-2".into()),
+        level: Some(7),
+        gold: Some(52),
+        shop: vec!["1".into(), "2".into(), "3".into()],
+        field: 4,
+        ..Default::default()
+    };
+    let mut rolled = shop::Strip {
+        ids: ["3", "3", "8", "9", "5"].map(|s| Some(s.into())),
+        gold: Some(48),
+        pc: true,
+    };
+    a.rolled(&rolled);
+    assert_eq!(a.gold, Some(52));
+    rolled.gold = Some(50);
+    a.rolled(&rolled);
+    assert_eq!(a.gold, Some(50));
+    let b = Observation {
+        at: Some(Instant::now()),
+        round: a.round.clone(),
+        level: a.level,
+        gold: Some(46),
+        shop: vec!["3".into(), "8".into(), "9".into(), "5".into()],
+        slots: vec![2],
+        field: 4,
+    };
+    assert_eq!(
+        a.purchase(&b, &BTreeMap::from([("3".into(), 4)])),
+        Some((2, "3".into()))
+    );
+}
 pub struct Reader {
     engine: OcrEngine,
+    fast: shop::Shop,
     catalog: missions::Catalog,
     symbols: Bank,
     items: readouts::Items,
     recognizer: crate::appearance::Index,
     previous: Observation,
+    tracks: tracking::Tracks,
     costs: BTreeMap<String, u16>,
     augments: Vec<(String, String)>,
     cache: Cache,
@@ -253,6 +326,7 @@ impl Reader {
         hero_keys.sort_by_key(|(k, _)| std::cmp::Reverse(k.len()));
         Ok(Self {
             engine,
+            fast: shop::Shop::default(),
             catalog: missions::Catalog::new(db),
             trait_keys,
             hero_keys,
@@ -261,6 +335,7 @@ impl Reader {
             items: readouts::Items::load(db, icons),
             recognizer: crate::appearance::Index::open(db, icons),
             previous: Observation::default(),
+            tracks: tracking::Tracks::default(),
             costs: crate::data::list(&db["heroes"])
                 .iter()
                 .filter_map(|h| Some((h["id"].as_str()?.to_owned(), h["price"].as_u64()? as u16)))
@@ -608,6 +683,9 @@ impl Reader {
             }
         }
     }
+    pub fn observe_roll(&mut self, strip: &shop::Strip) {
+        self.previous.rolled(strip);
+    }
     pub fn scan(&mut self, src: Pixels, force: bool) -> Result<Frame> {
         let (w, h) = (src.width, src.height);
         ensure!(
@@ -617,6 +695,7 @@ impl Reader {
         if force || self.cache.data.width != w || self.cache.data.height != h {
             self.cache = Cache::default();
             self.previous = Observation::default();
+            self.tracks = tracking::Tracks::default();
         }
         let mut output = Frame {
             width: w,
@@ -628,8 +707,14 @@ impl Reader {
         if self.cache.changed(0, HEAD, &src, force) {
             let lines = self.read_text(&src, HEAD, 2800, false)?;
             self.cache.menu = lines.iter().any(|l| self.menu.is_match(&l.s));
+            self.cache.combat = lines.iter().any(|l| {
+                ["战斗环节", "战斗阶段", "战斗中", "对战阶段"]
+                    .iter()
+                    .any(|k| l.s.contains(k))
+            });
             self.cache.data.round = readouts::stage(&src)
                 .or_else(|| readouts::pc_stage(&src))
+                .or_else(|| readouts::compact_stage(&src))
                 .or_else(|| {
                     lines
                         .iter()
@@ -643,6 +728,7 @@ impl Reader {
         }
         if self.cache.menu {
             self.previous = Observation::default();
+            self.tracks = tracking::Tracks::default();
             self.recognizer.clear_transient();
             return Ok(output);
         }
@@ -652,6 +738,9 @@ impl Reader {
         {
             readouts::wallet(&src, &mut self.cache.classic_wallet);
             self.cache.pc_wallet = readouts::pc_wallet(&src);
+            if self.cache.pc_wallet.xp.is_none() && readouts::compact_stage(&src).is_some() {
+                readouts::compact_wallet(&src, &mut self.cache.pc_wallet);
+            }
             let a = &self.cache.classic_wallet;
             let p = &self.cache.pc_wallet;
             let pc = (p.level.is_some() && p.gold.is_some())
@@ -690,6 +779,7 @@ impl Reader {
         }
         if !self.cache.data.choices.is_empty() {
             self.previous = Observation::default();
+            self.tracks = tracking::Tracks::default();
             output.choices = self.cache.data.choices.clone();
             output.round = self.cache.data.round.clone();
             output.matched = true;
@@ -726,25 +816,57 @@ impl Reader {
             for (name, _) in &self.cache.icon_rows {
                 traits.entry(name.clone()).or_default();
             }
+            if pc
+                && traits.values().all(|&n| n == 0)
+                && !traits.is_empty()
+                && self.cache.left_tasks.is_empty()
+                && !self.cache.panels
+                && readouts::compact_stage(&src).is_some()
+            {
+                self.compact_traits(&src, &mut traits);
+            }
             self.cache.data.traits = traits;
         }
-        if self.cache.changed(2, SHOP, &src, force) {
+        if self.cache.changed(2, SHOP, &src, force) || self.cache.data.strip.pc != pc {
+            let mut strip = shop::Strip {
+                pc,
+                ..Default::default()
+            };
             let mut shop = Vec::new();
             let boosted = self.read_text(&src, Region(95, 940, 963, 1000), 3750, true)?;
+            shop::parse(
+                &boosted,
+                Region(95, 940, 963, 1000),
+                3750,
+                pc,
+                &self.hero_keys,
+                &mut strip,
+            );
             self.find_heroes(boosted, &mut shop, true);
             if shop.len() < 5 {
                 let lines = self.read_text(&src, SHOP, 3600, false)?;
+                shop::parse(&lines, SHOP, 3600, pc, &self.hero_keys, &mut strip);
                 self.find_heroes(lines, &mut shop, true);
+            }
+            for id in strip.names() {
+                if !shop.contains(&id) {
+                    shop.push(id);
+                }
             }
             shop.truncate(5);
             self.cache.data.shop = shop;
+            self.cache.data.strip = strip;
         }
         let changed = self
             .cache
             .changed(3, Region(165, 110, 833, 798), &src, force);
         if changed {
             self.cache.data.pieces = pieces::detect(&src, pc);
+            self.cache.enemy_bars = pieces::enemy_bars(&src);
         }
+        let was_combat = self.cache.data.combat;
+        self.cache.data.combat = self.cache.combat || self.cache.enemy_bars;
+        let changed = changed || was_combat != self.cache.data.combat;
         let c = &self.cache.data;
         output.matched = !self.cache.panels
             && (c.traits.len() >= 2
@@ -758,6 +880,7 @@ impl Reader {
                     && (c.round.is_some() || c.pieces.len() >= 2 || c.economy.hp.is_some())));
         if !output.matched {
             self.previous = Observation::default();
+            self.tracks = tracking::Tracks::default();
             self.cache.data.units.clear();
             self.cache.task_scan = missions::Scan::default();
             self.cache.data.missions.clear();
@@ -776,7 +899,12 @@ impl Reader {
         if self.cache.changed(7, Region(0, 95, 58, 782), &src, force) {
             self.cache.data.items = self.items.read(&src);
         }
-        let observation = Observation::from_frame(&self.cache.data);
+        self.cache.data.events.clear();
+        let observation = if self.cache.data.combat {
+            Observation::default()
+        } else {
+            Observation::from_frame(&self.cache.data)
+        };
         let purchase = self.previous.purchase(&observation, &self.costs);
         if self
             .previous
@@ -789,6 +917,7 @@ impl Reader {
                 .is_some_and(|r| r.starts_with('1'))
         {
             self.recognizer.clear_transient();
+            self.tracks = tracking::Tracks::default();
         }
         self.previous = observation;
         if changed {
@@ -799,7 +928,8 @@ impl Reader {
                 [(2336, true), (2180, false)]
             };
             // Avoid scanning the animated center if only models are visible.
-            let labels = self.cache.data.pieces.is_empty() || pieces::has_labels(&src);
+            let labels = !self.cache.data.combat
+                && (self.cache.data.pieces.is_empty() || pieces::has_labels(&src));
             for (t, b) in scales.into_iter().take(if labels { 2 } else { 0 }) {
                 let mut lines = self.read_text(&src, BOARD, t, b)?;
                 // The quest overlay also prints card names. It is not a board piece.
@@ -823,6 +953,7 @@ impl Reader {
                         if let Some(one) = candidates.next() {
                             if candidates.next().is_none() {
                                 one.name = Some(id.clone());
+                                one.confidence = 98;
                             }
                         }
                     }
@@ -836,16 +967,29 @@ impl Reader {
                 units.clear();
             }
             let board = &mut self.cache.data;
-            if let Some((slot, id)) = purchase {
+            let purchase = purchase.filter(|(slot, id)| {
+                board.pieces.iter().any(|p| {
+                    p.slot == Some(*slot) && p.star == 1 && p.name.as_ref().is_none_or(|k| k == id)
+                })
+            });
+            if let Some((slot, ref id)) = purchase {
                 if let Some(p) = board
                     .pieces
                     .iter_mut()
                     .find(|p| p.slot == Some(slot) && p.star == 1)
                 {
-                    self.recognizer.remember(p, &id);
+                    self.recognizer.remember(p, id);
                 }
             }
-            self.recognizer.classify(&mut board.pieces);
+            if !board.combat {
+                self.recognizer.observe_labels(&mut board.pieces);
+                self.recognizer.classify(&mut board.pieces);
+            }
+            self.tracks.update(
+                board,
+                purchase.as_ref().map(|(_, id)| id.as_str()),
+                &self.costs,
+            );
             board.learned = self.recognizer.initial;
             board.inferred = self.recognizer.entries.len() - self.recognizer.initial;
             board.vision = self.recognizer.status();
@@ -858,6 +1002,7 @@ impl Reader {
             }
             board.units = units;
         }
+        self.cache.data.strip.gold = self.cache.data.economy.gold;
         self.cache.data.matched = true;
         Ok(self.cache.data.clone())
     }

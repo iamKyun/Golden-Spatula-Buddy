@@ -86,6 +86,13 @@
     check.palettes=[];
     for(const id of ['jade','violet','ocean','amber'])check.palettes.push(await selectTheme(id));
     toggleSettings();
+    const overlaySwitch=q('#hudEnabled'),rapid=q('#rapidShop');
+    if(!overlaySwitch.checked)overlaySwitch.click();
+    if(!rapid.checked)rapid.click();
+    overlaySwitch.click();
+    check.overlayOff=rapid.disabled&&localStorage.getItem('hudEnabled')==='no';
+    overlaySwitch.click();rapid.click();rapid.click();
+    check.overlayOn=!rapid.disabled&&rapid.checked&&localStorage.getItem('rapidShop')==='yes';
     await snap('palette');
     toggleSettings();
     check.unified=!!q('#settingsPage #sync')&&!!q('#settingsPage #forgetSamples')&&!!q('#settingsPage #interval')&&
@@ -161,6 +168,10 @@
     const kayleCard=q('article[data-id="'+kayle.compId+'"]');
     kayleCard.querySelector('button[data-do=hero][data-id="4558"]').click();
     check.fromList=dialog.open&&!Guide.active()&&q('.heroProfile h2').textContent.includes('凯尔');
+    const watch=q('.heroProfile [data-do=watch]');
+    watch.click();
+    check.watch=Coach.watching('4558')&&watch.classList.contains('watching')&&name(watch).includes('取消');
+    watch.click();check.watch=check.watch&&!Coach.watching('4558');
     check.heroGate=!!q('.heroProfile [data-task="4558"]')&&!q('.heroProfile .missionToggle');
     check.kayleItems=all('.heroItem').map(el=>el.dataset.item);
     check.kayleStats=all('.heroStats b').map(el=>el.textContent);
@@ -417,6 +428,8 @@
     check.vitals=[q('#railRound').textContent,q('#railGold').textContent,q('#railHp').textContent];
     check.shopThumbs=all('.isCurrent .shopTarget img').filter(img=>img.naturalWidth).length;
     check.actionFirst=q('.isCurrent .railMessage').classList.contains('ai');
+    const horizon=q('.isCurrent .turnPlan');
+    check.horizon=!!horizon&&horizon.textContent.includes('再下一轮');
     check.spend=q('.isCurrent .spendSummary')?.textContent;
     check.preferred=q('.isCurrent .recommended')?.dataset.unit;
     sendMock({...real,round:'4-3',economy:{...real.economy,timer:12}});
@@ -470,6 +483,12 @@
     check.smallTooltip=await hover(q('#forgetSamples'));leave(q('#forgetSamples'));
     toggleSettings();
     await submit({type:'smokeResize',width:check.initial[0]});await pause(320);
+    receive({type:'shopDirty',data:''});
+    check.shopStale=!q('.isCurrent .ai')&&q('#railState').textContent==='商店刷新';
+    sendMock({...real,round:'4-3'});
+    sendMock({...real,round:'4-3',combat:true});
+    check.combatIdle=!q('.isCurrent .ai')&&q('#railState').textContent==='战斗中';
+    sendMock({...real,round:'4-3'});
     sendMock({...real,match:false});
     check.heldHistory=q('#railState').textContent==='画面中断'&&all('.roundGroup').length===2&&!q('.isCurrent');
     sendMock({...real,round:'4-3'});

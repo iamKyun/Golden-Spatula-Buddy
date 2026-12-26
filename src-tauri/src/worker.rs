@@ -1,7 +1,7 @@
 use crate::{
     capture::{Capture, Pixels},
     post,
-    reader::{Frame, Reader},
+    reader::{shop::Strip, Frame, Reader},
     Shared,
 };
 use anyhow::{ensure, Context, Result};
@@ -130,6 +130,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
     let mut interval = 2000;
     let mut next: Option<Instant> = None;
     let mut current = 0;
+    let mut pace = Schedule::default();
     loop {
         let task = if let Some(at) = next {
             match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
@@ -148,17 +149,22 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             Task::Interval(ms) => {
                 interval = ms;
                 if next.is_some() {
-                    next = Some(Instant::now() + Duration::from_millis(ms));
+                    pace.full = None;
+                    next = Some(Instant::now());
                 }
                 continue;
             }
             Task::Stop => {
+                pace = Schedule::default();
+                state.hud.reset();
                 capture = None;
                 reader = None;
                 next = None;
                 continue;
             }
             Task::Library => {
+                pace = Schedule::default();
+                state.hud.reset();
                 reader = None;
                 continue;
             }
@@ -210,6 +216,8 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 }
                 match result {
                     Ok(frame) => {
+                        pace = Schedule::default();
+                        state.hud.reset();
                         state.live.store(false, Ordering::SeqCst);
                         capture = None;
                         reader = None;
@@ -237,38 +245,204 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
         let live = state.live.load(Ordering::SeqCst);
         let from = if live { "live" } else { "once" };
         let begin = Instant::now();
-        let result = (|| -> Result<Frame> {
-            // Do not reload the OCR engine or icon templates when no game is running.
-            Capture::refresh(&mut capture, interval)?;
+        let mut delay = interval;
+        let mut suspended = false;
+        let mut serial = 0;
+        let mut rolling = false;
+        let result = (|| -> Result<Option<Frame>> {
+            let fast = live && state.hud.fast();
+            let c = Capture::refresh(
+                &mut capture,
+                if pace.away {
+                    2000
+                } else if fast && pace.ready {
+                    pace.poll(begin)
+                } else {
+                    interval
+                },
+            )?;
+            if live && !c.foreground() {
+                suspended = true;
+                delay = 550;
+                if !pace.away {
+                    post(app, "suspended", "");
+                }
+                pace = Schedule {
+                    away: true,
+                    ..Default::default()
+                };
+                state.hud.reset();
+                return Ok(None);
+            }
+            let game = c.target();
+            if pace.game.is_some_and(|old| old != game) {
+                reader = None;
+                state.hud.reset();
+                pace = Schedule::default();
+            }
             if reader.is_none() {
                 let db = state.lib.read().unwrap().clone();
                 reader = Some(Reader::new(&db, &state.dir.join("img"))?);
             }
             let r = reader.as_mut().unwrap();
-            capture
-                .as_ref()
-                .context("游戏窗口不可用")?
-                .read(|pixels| r.scan(pixels, force))
+            let full = force
+                || pace.away
+                || !fast
+                || !pace.ready
+                || pace.full.is_none_or(|at| begin >= at);
+            if !full {
+                if let Some(strip) = c.shop(|px| r.probe(&px, pace.strip.pc))? {
+                    if !c.foreground() || epoch != state.epoch.load(Ordering::SeqCst) {
+                        state.hud.hide();
+                        return Ok(None);
+                    }
+                    if pace.strip != strip {
+                        r.observe_roll(&strip);
+                        if !pace.dirty {
+                            post(app, "shopDirty", "");
+                            pace.dirty = true;
+                        }
+                        if pace.strip.ids != strip.ids {
+                            pace.burst = Some(begin + Duration::from_millis(1400));
+                            if removed_one(&pace.strip, &strip) {
+                                pace.full =
+                                    pace.full.map(|f| f.min(begin + Duration::from_millis(115)));
+                            }
+                        }
+                        pace.strip = strip.clone();
+                    }
+                    state.hud.publish(game, pace.size, strip, false, 600);
+                }
+                delay = pace.poll(Instant::now());
+                return Ok(None);
+            }
+            let frame = c.read(|pixels| r.scan(pixels, force || pace.away))?;
+            if epoch != state.epoch.load(Ordering::SeqCst) {
+                return Ok(None);
+            }
+            if live && !c.foreground() {
+                state.hud.hide();
+                delay = 120;
+                pace.away = true;
+                post(app, "suspended", "");
+                return Ok(None);
+            }
+            pace.away = false;
+            pace.dirty = false;
+            pace.size = (frame.width, frame.height);
+            pace.game = Some(game);
+            let show = live && frame.matched && frame.choices.is_empty();
+            pace.ready = show && !frame.combat;
+            if frame.combat {
+                delay = interval.max(3200);
+            } else if fast && pace.ready {
+                if pace.strip.ids != frame.strip.ids && pace.strip.ids.iter().any(Option::is_some) {
+                    pace.burst = Some(begin + Duration::from_millis(1400));
+                }
+                delay = pace.poll(Instant::now());
+                pace.full = Some(begin + Duration::from_millis(interval));
+            }
+            rolling = fast
+                && pace.ready
+                && pace
+                    .burst
+                    .is_some_and(|u| u > begin + Duration::from_millis(950));
+            pace.strip = frame.strip.clone();
+            if show {
+                serial = state.hud.publish(
+                    game,
+                    pace.size,
+                    frame.strip.clone(),
+                    frame.combat,
+                    if fast && pace.ready { 750 } else { delay + 600 },
+                );
+            } else {
+                state.hud.reset();
+            }
+            Ok(Some(frame))
         })();
         if !live || result.is_err() {
             capture = None;
-        }
-        if result.is_err() || !live {
             reader = None;
+            pace = Schedule::default();
+            state.hud.reset();
         }
-        next = if live {
-            Some(
-                (begin + Duration::from_millis(interval))
-                    .max(Instant::now() + Duration::from_millis(125)),
-            )
-        } else {
-            None
-        };
+        if result.is_ok() {
+            if let Some(c) = &mut capture {
+                c.set_interval(if suspended { 2000 } else { delay });
+            }
+        }
+        next = live.then(|| {
+            (begin + Duration::from_millis(delay))
+                .max(Instant::now() + Duration::from_millis(if delay < 800 { 18 } else { 125 }))
+        });
         if epoch == state.epoch.load(Ordering::SeqCst) {
             match result {
-                Ok(frame) => post(app, "frame", json!({"source":from,"frame":frame})),
+                Ok(Some(frame)) => post(
+                    app,
+                    "frame",
+                    json!({"source":from,"frame":frame,"serial":serial,"rolling":rolling}),
+                ),
+                Ok(None) => {}
                 Err(e) => post(app, "error", format!("{e}")),
             }
         }
+    }
+}
+#[derive(Default)]
+struct Schedule {
+    ready: bool,
+    away: bool,
+    dirty: bool,
+    full: Option<Instant>,
+    burst: Option<Instant>,
+    strip: Strip,
+    size: (usize, usize),
+    game: Option<(isize, u32)>,
+}
+impl Schedule {
+    fn poll(&self, now: Instant) -> u64 {
+        if self.burst.is_some_and(|t| t > now) {
+            65
+        } else {
+            165
+        }
+    }
+}
+fn removed_one(a: &Strip, b: &Strip) -> bool {
+    let mut n = 0;
+    for (old, new) in a.ids.iter().zip(&b.ids) {
+        if old != new {
+            if new.is_some() {
+                return false;
+            }
+            n += 1;
+        }
+    }
+    n == 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn burst_expires_and_holes_are_not_rerolls() {
+        let t = Instant::now();
+        let pace = Schedule {
+            burst: Some(t + Duration::from_millis(1400)),
+            ..Default::default()
+        };
+        assert_eq!(
+            (pace.poll(t), pace.poll(t + Duration::from_secs(2))),
+            (65, 165)
+        );
+        let mut a = Strip::default();
+        a.ids[0] = Some("3".into());
+        a.ids[2] = Some("3".into());
+        let mut b = a.clone();
+        b.ids[0] = None;
+        assert!(removed_one(&a, &b));
+        b.ids[2] = Some("4".into());
+        assert!(!removed_one(&a, &b));
     }
 }

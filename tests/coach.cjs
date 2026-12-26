@@ -148,3 +148,26 @@ strict.equal(Season.priority(dual,{tasks:updated}).id,'7553');
 strict.equal(Season.priority(dual,{tasks:observe([count(2),sona(5)])}).id,'7553');
 strict.equal(Season.priority(dual,{tasks:observe([count(3),sona(5)])}).id,'k');
 console.log('PASS • visible missions, actionable counts, shop evidence, corrections, expiry and isolation');
+
+{
+  const b={round:'4-3',units:[units[0],'3212'],shop:[],economy:{gold:59,hp:48,level:7,xp:[21,48]},
+    rivals:[{id:'1',units:[]},{id:'1',units:[units[0]],inferred:true,observed:'4-2'}],augments:['8888'],lock:'1'};
+  const r=E.rank(db,b);
+  strict.equal(r[0].pressure,1.65);
+  const plan=E.route(b,r[0],r);
+  strict.deepEqual([plan.cost,plan.floor,plan.rolls,plan.pivot],[28,50,3,'']);
+  strict.equal(E.route({...b,lock:''},r[0],r).pivot,'2');
+  strict.equal(E.competition(team,b.rivals,'5-3').length,1);
+  strict.equal(E.route({...b,economy:{gold:4,hp:21}},r[0],r).floor,0);
+  strict.equal(E.route({...b,economy:{}},r[0],r).rolls,null);
+  console.log('PASS • rolling plan, lock, shared carries, expiry and reserve');
+}
+
+{
+  const heroes=['1','2','3'].map(id=>({id,traits:['甲','乙']}));
+  const b={traits:{甲:1,乙:2},units:['1'],pieces:[['1',0]],tasks:{'3':{blocked:true}}};
+  strict.deepEqual(E.possible(heroes,b).map(h=>h.id),['2']);
+  b.pieces[0][1]=null;
+  strict.deepEqual(E.possible(heroes,b),[]);
+  strict.deepEqual(b.units,['1']);
+}

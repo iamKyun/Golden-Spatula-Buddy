@@ -252,6 +252,15 @@ pub fn pc_stage(b: &Pixels) -> Option<String> {
 pub fn pc_timer(b: &Pixels) -> Option<u16> {
     digit(b, Region(573, 33, 645, 83), 11, 28, 99)
 }
+// Map absolute wallet coordinates into the cropped WGC strip. Height bounds
+// in run_digits are expressed in thousandths of the *current* buffer height.
+pub(super) fn strip_gold(b: &Pixels, pc: bool) -> Option<u16> {
+    if pc {
+        digit(b, Region(508, 222, 570, 430), 36, 120, 999)
+    } else {
+        digit(b, Region(487, 81, 524, 193), 40, 83, 999)
+    }
+}
 pub fn pc_wallet(b: &Pixels) -> Economy {
     let level = digit(b, Region(198, 791, 246, 841), 10, 30, 11).filter(|n| *n > 0);
     let gold = digit(b, Region(508, 790, 570, 846), 10, 32, 999);

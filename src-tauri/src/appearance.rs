@@ -166,6 +166,8 @@ pub struct Index {
     pub entries: Vec<Ref>,
     model: Option<Model>,
     path: PathBuf,
+    available: bool,
+    labels: Vec<(String, Vec<u8>)>,
     loaded: bool,
     known: Vec<(Vec<u8>, Option<String>, u8)>,
     pub initial: usize,
@@ -178,6 +180,8 @@ impl Index {
             initial: entries.len(),
             entries,
             model: None,
+            available: net(dir).is_file(),
+            labels: Vec::new(),
             path: net(dir),
             loaded: false,
             known: vec![],
@@ -185,6 +189,7 @@ impl Index {
     }
     pub fn clear_transient(&mut self) {
         self.entries.truncate(self.initial);
+        self.labels.clear();
         self.known.clear();
     }
     // Inferred identities are scoped to this capture session. Only explicit
@@ -228,13 +233,37 @@ impl Index {
         });
         self.known.clear();
     }
+    // A single OCR hit is insufficient. Use a name only when a second board
+    // observation independently agrees on the name and the same local patch.
+    pub fn observe_labels(&mut self, pieces: &mut [Piece]) {
+        let mut next = Vec::new();
+        let mut trained = false;
+        for p in pieces.iter_mut().filter(|p| p.confidence == 98) {
+            let Some(id) = p.name.clone() else { continue };
+            if !trained
+                && self
+                    .labels
+                    .iter()
+                    .any(|(name, patch)| name == &id && distance(patch, &p.feature) < 12.)
+                && !self
+                    .entries
+                    .iter()
+                    .any(|r| distance(&p.feature, &r.patch) < 9.)
+            {
+                self.remember(p, &id);
+                trained = true;
+            }
+            next.push((id, p.feature.clone()));
+        }
+        self.labels = next;
+    }
     pub fn status(&self) -> String {
-        if self.loaded && self.model.is_none() || !self.path.is_file() {
+        if self.loaded && self.model.is_none() || !self.available {
             "外观特征".into()
         } else if self.model.is_some() {
             "MobileNetV3".into()
         } else {
-            "待校准".into()
+            "等待样本".into()
         }
     }
     pub fn classify(&mut self, pieces: &mut [Piece]) {

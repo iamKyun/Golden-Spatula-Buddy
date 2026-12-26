@@ -55,6 +55,7 @@ fn locked_routes_and_augment_slots() -> Result<()> {
         .block_on(async {
             let alt = tools.rank.run(json!({"goal":"uncontested"})).await?;
             assert_eq!(alt.as_json().unwrap()[0]["阵容"], "五杀摇滚");
+            assert!(tools.route.run(json!({})).await?.as_json().unwrap()["未锁定时备选"].is_null());
             let answer = tools
                 .finish(r#"{"action":"augment","target":"飞升","reason":"补战力"}"#)
                 .await?;
@@ -101,6 +102,12 @@ fn local_tool_results_and_validation() -> Result<()> {
         .block_on(async {
             let read = tools.read.run(json!({})).await?;
             let snapshot = read.as_json().unwrap();
+            assert_eq!(snapshot["三回合规划"]["下轮复核"]["估算升级费用"], 24);
+            assert_eq!(snapshot["三回合规划"]["未锁定时备选"], "护卫");
+            assert_eq!(
+                snapshot["三回合规划"]["下轮复核"]["保留主力费用后可刷新"],
+                0
+            );
             assert_eq!(snapshot["知识库"][0]["摘要"], "本赛季");
             assert_eq!(snapshot["知识库"].as_array().unwrap().len(), 1);
             assert!(!snapshot.to_string().contains("NEVER_SEND"));

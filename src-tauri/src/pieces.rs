@@ -245,3 +245,71 @@ pub fn pc_titles(b: &Pixels) -> bool {
             })
         })
 }
+
+// Two thin, bordered enemy health bars in the upper playfield. This cue
+// changes scheduling only and never identifies a unit on the player's side.
+pub fn enemy_bars(b: &Pixels) -> bool {
+    let (w, h) = (b.width, b.height);
+    let step = (w / 640).max(1);
+    let red = |x, y| {
+        let [r, g, z] = rgb(b, x, y);
+        r > 163 && r.saturating_sub(g) > 83 && r.saturating_sub(z) > 65
+    };
+    let mut first: Option<(usize, usize)> = None;
+    let gap = (h / 120).max(3);
+    for y in (h / 8..h * 47 / 100).step_by((h / 480).max(1)) {
+        let mut x = w / 4;
+        while x < w * 3 / 4 {
+            if !red(x, y) {
+                x += step;
+                continue;
+            }
+            let start = x;
+            let mut hits = 0;
+            while x < w * 3 / 4 && (red(x, y) || red(x + step, y)) {
+                hits += usize::from(red(x, y));
+                x += step;
+            }
+            if !(w / 45..=w / 19).contains(&(x - start)) || hits * step * 4 < (x - start) * 3 {
+                continue;
+            }
+            if (1..9)
+                .filter(|i| {
+                    let p = start + (x - start) * i / 9;
+                    b.gray(p, y + gap) < 112 && !red(p, y - gap) && !red(p, y + gap)
+                })
+                .count()
+                < 6
+            {
+                continue;
+            }
+            if first.is_some_and(|(a, c)| start.abs_diff(a) > w / 28 || y.abs_diff(c) > h / 30) {
+                return true;
+            }
+            first = Some((start, y));
+        }
+    }
+    false
+}
+
+#[test]
+fn enemy_bars_need_two_distinct_signals() {
+    let mut data = vec![0; 1280 * 720 * 4];
+    for x in [420, 680] {
+        for y in 172..176 {
+            for col in x..x + 47 {
+                data[(y * 1280 + col) * 4] = 237;
+            }
+        }
+        assert_eq!(
+            enemy_bars(&Pixels {
+                data: &data,
+                stride: 1280 * 4,
+                width: 1280,
+                height: 720,
+                bgra: false
+            }),
+            x == 680
+        );
+    }
+}

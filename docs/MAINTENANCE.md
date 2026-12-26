@@ -5,6 +5,9 @@
 ```mermaid
 flowchart LR
   W[游戏窗口或剪贴板] --> V[本地识别]
+  V --> H[本地商店分格]
+  H --> O[原生透明浮层]
+  C -->|阵容目标和已校验行动| O
   V --> E[棋盘合并与阵容评分]
   S[DataJ 与公开公告] --> D[本地阵容库与 SQLite]
   D --> E
@@ -23,6 +26,7 @@ flowchart LR
 | 任务 | 文件 | 改动后重点检查 |
 | --- | --- | --- |
 | 窗口、事件、悬浮模式 | [desktop.rs](../src-tauri/src/desktop.rs)、[panel.rs](../src-tauri/src/panel.rs) | 小窗与主窗切换、置顶与焦点恢复、重复启动 |
+| 局内浮层 | [overlay.rs](../src-tauri/src/overlay.rs)、[shop.rs](../src-tauri/src/shop.rs)、[tracking.rs](../src-tauri/src/tracking.rs) | 原生点击穿透、前台与尺寸检查、重复来牌、跨帧身份与过期 |
 | 游戏窗口与采样 | [capture.rs](../src-tauri/src/capture.rs)、[worker.rs](../src-tauri/src/worker.rs) | 切窗、暂停、丢帧和换局，旧帧不覆盖新状态 |
 | OCR、读数与外观 | [reader.rs](../src-tauri/src/reader.rs)、[readouts.rs](../src-tauri/src/readouts.rs)、[pieces.rs](../src-tauri/src/pieces.rs)、[appearance.rs](../src-tauri/src/appearance.rs) | 羁绊、商店、回合、金币、手动校准和购买推断 |
 | 版本同步 | [data.rs](../src-tauri/src/data.rs)、[knowledge.rs](../src-tauri/src/knowledge.rs) | 版本一致、空结果保护、图标及跨版本淘汰 |
@@ -38,6 +42,13 @@ flowchart LR
 3. **检查知识库。** 分别核对 DataJ 样本、弈刻推算、版本公告和社区攻略。人工整理的条目须标注日期与适用版本，原文地址加入 `reference_allowed`。调整来源或生成规则时递增 `knowledge.rs` 的 `REVISION`，验证同补丁旧库能离线重建，检索只允许受支持的类别。
 4. **对照游戏画面。** 分别测备战、战斗、商店变化、三选一和非游戏画面。关注 HUD 布局、界面缩放、字体及棋子外观变化。若读数正常但新弈子缺失，先检查英雄映射与校准样本。
 5. **复核推荐。** 验证按已有棋子加权、商店牌与实际持有的区分、同行压力、装备散件只消耗一次、目标锁定和应急稳血。换规则时同步修改本地计算与 AI 工具校验。
+
+### 局内浮层与快读
+
+- 以游戏客户区和物理屏幕坐标定位。原生透明窗口在独立低优先级线程绘制。进程、前台、尺寸或有效期不符时隐藏，两层都不激活窗口、不接收鼠标。暂停时以 `epoch` 隔离旧任务，商店变动和重置时以 `serial` 拒收旧计划。
+- 快读从 Windows 图形捕获帧中只回读底部 27%，常态目标间隔 165 毫秒，变化后 1.4 秒内缩至 65 毫秒。帧池无新图时跳过。二值名字掩码完全相同可跨槽复用，最多 128 个。完整识别仍按用户间隔运行，单格消失提前核对购买，战斗期间整盘间隔至少 3.2 秒。以上为调度参数，实际延迟受帧池、OCR 和渲染影响。
+- 同帧按槽位保留重复来牌，阵容评分前才去重。快速刷新仅在五格全读到且少 2 金时替换购买前的商店基准。姓名与外观在两次识别中吻合才生成临时样本。相邻帧追踪按外观双向匹配，冲突保留未知。跨回合、遮挡和战斗时不推断买卖。
+- `plan_rounds` 会在 Rig 读盘时自动运行。只取最近两个已读回合摘要与当前变化，转型要检查锁定，利息与预算只按当前状态估计。推测的同行记录随回合衰减。商店快读不单独调用模型。
 
 ### 剪贴板与截图预览
 

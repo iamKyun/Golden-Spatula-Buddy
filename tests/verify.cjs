@@ -37,7 +37,7 @@ assert.equal(smoke.rig.calls,5);
 assert.deepEqual(smoke.rig.replies.map(m=>m.calls),[3,2]);
 for(const r of smoke.rig.replies){
   assert.equal(r.managed,false);
-  for(const t of ['read_state','rank_comps','economy_plan','lookup_guide','validate_action'])assert.ok(r.tools.includes(t));
+  for(const t of ['read_state','rank_comps','economy_plan','plan_rounds','lookup_guide','validate_action'])assert.ok(r.tools.includes(t));
 }
 assert.match(smoke.rig.meter,/5 \/ 5/);
 assert.match(smoke.rig.detail,/买完剩 48 金/);
@@ -65,6 +65,12 @@ assert.ok(smoke.lookups>=4);assert.ok(smoke.configVisible);
 for(const key of ['scoutSeparated','autoMini','automatic','noFunds','seenOnce','deduped','noStale','second'])assert.equal(smoke[key],true,key);
 assert.equal(smoke.previewCount,3);
 assert.equal(smoke.board.frame.pc,true);
+for(const key of ['watch','overlayOff','overlayOn','horizon','shopStale','combatIdle'])assert.equal(smoke[key],true,key);
+assert.deepEqual(smoke.board.quick,{ids:['4569','4558','2557','2550','3552'],pc:true,gold:52});
+const hud=smoke.board.hud;
+assert.ok(hud.mousePass&&hud.noActivate&&hud.hidden&&hud.aligned,JSON.stringify(hud));
+assert.deepEqual(hud.centers,[449,555]);
+if(hud.foreground)assert.equal(hud.hitTest,2);
 assert.deepEqual(smoke.board.frame.economy,{gold:52,hp:73,level:7,xp:[24,48],timer:19});
 assert.equal(smoke.board.frame.round,'4-2');
 assert.equal(smoke.started,true);assert.equal(smoke.stopped,true);
@@ -127,4 +133,4 @@ for(const width of [1280,1920,2560])for(let i=0;i<4;i++){
   assert.equal(engine.stabilize(state,null,10100).held,true);
   assert.equal(engine.stabilize(state,null,17500),null);
 }
-console.log('PASS • 4 palettes + reload, 5 Rig tools, 3+2 requests, 9 matches, 3 non-matches, 2K capture, clipboard, overlay, no global shortcuts');
+console.log('PASS • 4 palettes + reload, 6 Rig tools, 3+2 requests, 9 matches, 3 non-matches, 2K capture, clipboard, overlay, no global shortcuts');

@@ -44,6 +44,8 @@ pub fn mock_server(app: &AppHandle) -> Result<()> {
                 }
                 1 => {
                     has("economy_plan")
+                        && has("plan_rounds")
+                        && result("state").contains("三回合规划")
                         && has("validate_action")
                         && has("lookup_guide")
                         && has("rank_comps")
@@ -62,7 +64,7 @@ pub fn mock_server(app: &AppHandle) -> Result<()> {
             };
             let _ = handle.get_webview_window("main").unwrap().eval(format!(
                 "window.__calls={};window.__clean=(window.__clean!==false && {});(window.__steps??=[]).push({});",i+1,check,check));
-            thread::sleep(Duration::from_millis(if i==1 {850} else {80}));
+            thread::sleep(Duration::from_millis(if i == 1 { 850 } else { 80 }));
             let call = |id: &str, name: &str, args: Value| json!({"type":"function","id":id,"function":{"name":name,"arguments":args.to_string()}});
             let message = match i {
                 0 | 3 => {
@@ -204,7 +206,17 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
                     },
                     true,
                 )?;
+                let quick = Capture::open(HWND(handle as _), 65)?;
+                for _ in 0..60 {
+                    if let Some(probe) = quick.shop(|p| r.probe(&p, f.pc))? {
+                        info["quick"] = json!(probe);
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(15));
+                }
+                drop(quick);
                 post(&app, "frame", json!({"source":"file","frame":f}));
+                info["hud"] = crate::overlay::smoke(handle, &f, b, &dir)?;
                 info["frame"] = json!(f);
             }
             Ok(info)

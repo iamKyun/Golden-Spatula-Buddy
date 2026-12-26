@@ -8,7 +8,19 @@ const Settings=(()=>{
   function save(key,value){
     try{localStorage.setItem(key,value);}catch{toast('无法保存偏好，本次使用仍生效');}
   }
+  function syncOverlay(){
+    const enabled=$('#hudEnabled').checked;
+    $('#rapidShop').disabled=!enabled;
+    if(native)send('overlay',{enabled,fast:$('#rapidShop').checked,theme:document.documentElement.dataset.theme});
+  }
   function init(){
+    for(const id of ['hudEnabled','rapidShop']){
+      const el=$('#'+id);
+      el.checked=read(id)!=='no';
+      el.onchange=()=>{save(id,el.checked?'yes':'no');syncOverlay();};
+    }
+    $('#rapidShop').disabled=!$('#hudEnabled').checked;
+    $('#themeChoices').addEventListener('change',()=>queueMicrotask(syncOverlay));
     const mini=$('#autoMini'),delay=$('#interval');
     mini.checked=read('autoMini')==='yes';
     mini.onchange=()=>{
@@ -96,5 +108,5 @@ const Settings=(()=>{
     if(document.activeElement===document.body&&document.body.matches(':focus-visible'))button.focus({preventScroll:true});
     Timeline.resized();
   }
-  return {init,open,close,visible,refreshAI,refreshData,resetConfirmation,get goal(){return goal;}};
+  return {init,syncOverlay,open,close,visible,refreshAI,refreshData,resetConfirmation,get goal(){return goal;}};
 })();

@@ -128,8 +128,16 @@
           </div>
         </div>
         <label class="prefRow" for="interval">
-          <span>识别间隔<small>间隔越长，开销越低</small></span>
+          <span>整盘间隔<small>战斗时自动降频</small></span>
           <select id="interval" aria-label="识别间隔"><option value="1000">每 1 秒</option><option value="2000" selected>每 2 秒</option><option value="3000">每 3 秒</option><option value="5000">每 5 秒</option></select>
+        </label>
+        <label class="prefRow" for="hudEnabled">
+          <span>局内浮层<small>游戏前台显示，鼠标可穿透</small></span>
+          <input id="hudEnabled" class="prefSwitch" type="checkbox" role="switch" checked>
+        </label>
+        <label class="prefRow" for="rapidShop">
+          <span>快速 D 牌提示<small>备战时单独识别五个卡槽</small></span>
+          <input id="rapidShop" class="prefSwitch" type="checkbox" role="switch" checked>
         </label>
         <label class="prefRow" for="autoMini">
           <span>自动进入阵容小窗<small>首次读到棋盘时切换</small></span>
@@ -163,6 +171,8 @@
       <div class="prefBlock how" id="helpContent">
         <h3>识别棋盘</h3>
         <p>备战时展开羁绊栏。<i data-icon="play"></i> 实时识别，<i data-icon="camera"></i> 读取一帧，<i data-icon="paste"></i> 导入剪贴板截图。导入成功后暂停实时识别。点「待核对」缩略图校准弈子。</p>
+        <h3>局内提示</h3>
+        <p>开实时识别后切回游戏。点英雄资料中的 <i data-icon="star"></i> 可额外关注。商店目标牌亮框，买牌会掉利息或金币不足时会标注。照常按 D 和点击买牌。</p>
         <h3>查看建议</h3>
         <p>S19 备战时展开游戏的解锁任务，露出弈子名和进度。左侧列出读数，教练会提醒下一步。满进度需等游戏结算。识别有误可在英雄资料中撤销。</p>
         <p>教练按回合更新。<i data-icon="pin"></i> 置顶教练，<i data-icon="panel"></i> 切换阵容小窗，<i data-icon="expand"></i> 返回主界面。独占全屏遮挡时可切换到无边框全屏。</p>

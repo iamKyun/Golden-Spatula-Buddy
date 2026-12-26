@@ -7,6 +7,7 @@ mod coach;
 mod data;
 mod desktop;
 mod knowledge;
+mod overlay;
 mod panel;
 mod reader;
 #[cfg(feature = "smoke")]
@@ -27,6 +28,7 @@ struct Shared {
     live: AtomicBool,
     busy: AtomicBool,
     layout: panel::Layout,
+    hud: overlay::Hub,
 }
 type StateRef = Arc<Shared>;
 

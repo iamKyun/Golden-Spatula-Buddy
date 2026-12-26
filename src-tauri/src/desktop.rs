@@ -27,6 +27,7 @@ fn read(app: &AppHandle, mode: &str) {
     if old != live {
         post(app, "live", live);
     }
+    state.hud.reset();
     let _ = state.tx.send(if mode == "stop" {
         Task::Stop
     } else {
@@ -172,8 +173,14 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
             });
         }
         "start" | "stop" | "once" => read(&app, kind),
+        "overlay" => state.hud.configure(&msg),
+        "targets" => state.hud.targets(&msg),
         "clearSession" => {
+            state.hud.reset();
             let _ = state.tx.send(Task::Library);
+            if state.live.load(Ordering::SeqCst) {
+                read(&app, "start");
+            }
         }
         "scout" => {
             read(&app, "stop");
@@ -279,6 +286,7 @@ pub fn run(base: PathBuf) {
         tx,
         lib: RwLock::new(Arc::new(db)),
         layout: Mutex::default(),
+        hud: crate::overlay::Hub::default(),
         epoch: AtomicU64::new(0),
         live: AtomicBool::new(false),
         busy: AtomicBool::new(false),
@@ -336,6 +344,7 @@ pub fn run(base: PathBuf) {
                     uri.host_str() == Some("tauri.localhost") || uri.scheme() == "tauri"
                 })
                 .build()?;
+            state.hud.launch();
             worker::launch(handle, state, rx);
             Ok(())
         })

@@ -135,10 +135,9 @@ impl Capture {
         } else {
             find_game()?
         };
-        if !slot
-            .as_ref()
-            .is_some_and(|s| s.window == hwnd && s.item.Size().ok() == Some(s.size))
-        {
+        if !slot.as_ref().is_some_and(|s| {
+            existing.is_some() && s.window == hwnd && s.item.Size().ok() == Some(s.size)
+        }) {
             *slot = None;
             *slot = Some(Self::open(hwnd, interval)?);
         }
@@ -148,10 +147,17 @@ impl Capture {
         }
         Ok(this)
     }
-    fn set_interval(&mut self, ms: u64) {
+    pub fn set_interval(&mut self, ms: u64) {
+        if self.interval == ms {
+            return;
+        }
         // Use a slightly faster capture cadence than the OCR timer so fresh frames are available.
         // Older systems lacking MinUpdateInterval keep their default cadence.
-        let delay = (ms / 2).clamp(400, 950);
+        let delay = if ms < 800 {
+            ms.clamp(45, 380)
+        } else {
+            (ms / 2).clamp(400, 950)
+        };
         let _ = self.session.SetMinUpdateInterval(TimeSpan {
             Duration: delay as i64 * 10_000,
         });
@@ -221,7 +227,7 @@ impl Capture {
                 _device: d3d,
                 context,
                 cpu: stage.context("无法分配读回纹理")?,
-                interval,
+                interval: 0,
             };
             this.set_interval(interval);
             this.session.StartCapture()?;
@@ -229,10 +235,30 @@ impl Capture {
         }
     }
     pub fn read<T>(&self, process: impl FnOnce(Pixels<'_>) -> Result<T>) -> Result<T> {
+        self.read_region(false, process)?.context("暂时没有画面")
+    }
+    pub fn target(&self) -> (isize, u32) {
+        (self.window.0 as isize, self.pid)
+    }
+    pub fn foreground(&self) -> bool {
+        unsafe { GetForegroundWindow() == self.window && !IsIconic(self.window).as_bool() }
+    }
+    // Stage only the lower strip on shop probes. Never wait on a static game frame.
+    pub fn shop<T>(&self, process: impl FnOnce(Pixels<'_>) -> Result<T>) -> Result<Option<T>> {
+        self.read_region(true, process)
+    }
+    fn read_region<T>(
+        &self,
+        shop: bool,
+        process: impl FnOnce(Pixels<'_>) -> Result<T>,
+    ) -> Result<Option<T>> {
         let deadline = Instant::now() + Duration::from_millis(1450);
         let mut frame = loop {
             if let Ok(frame) = self.pool.TryGetNextFrame() {
                 break frame;
+            }
+            if shop {
+                return Ok(None);
             }
             if Instant::now() >= deadline {
                 bail!("暂时没有画面，请检查全屏模式或窗口状态");
@@ -251,9 +277,6 @@ impl Capture {
         let (w, h) = (self.size.Width as usize, self.size.Height as usize);
         let mut rect = RECT::default();
         unsafe {
-            let texture: ID3D11Texture2D = access.GetInterface()?;
-            self.context.CopyResource(&self.cpu, &texture);
-            frame.Close()?;
             GetClientRect(self.window, &mut rect)?;
         }
         let (cw, ch) = (rect.right as usize, rect.bottom as usize);
@@ -264,6 +287,22 @@ impl Capture {
             } else {
                 (0, 0, w, h)
             };
+        let offset = if shop { height * 730 / 1000 } else { 0 };
+        let height = height - offset;
+        unsafe {
+            let texture: ID3D11Texture2D = access.GetInterface()?;
+            let area = D3D11_BOX {
+                left: 0,
+                top: (top + offset) as u32,
+                front: 0,
+                right: w as u32,
+                bottom: (top + offset + height) as u32,
+                back: 1,
+            };
+            self.context
+                .CopySubresourceRegion(&self.cpu, 0, 0, 0, 0, &texture, 0, Some(&area));
+            frame.Close()?;
+        }
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         unsafe {
             self.context
@@ -283,13 +322,15 @@ impl Capture {
             return Err(anyhow!("无法取得窗口像素"));
         }
         // All borrowed pixels expire before Unmap. No second desktop-sized CPU buffer.
-        let data = unsafe { std::slice::from_raw_parts(mapped.pData as *const u8, stride * h) };
+        let data =
+            unsafe { std::slice::from_raw_parts(mapped.pData as *const u8, stride * height) };
         process(Pixels {
-            data: &data[top * stride + left * 4..],
+            data: &data[left * 4..],
             width,
             height,
             stride,
             bgra: true,
         })
+        .map(Some)
     }
 }

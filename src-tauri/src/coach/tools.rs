@@ -28,6 +28,20 @@ struct Mission {
     seen: bool,
 }
 
+#[derive(Deserialize)]
+struct Turn {
+    round: String,
+    level: u8,
+    gold: Option<u16>,
+    hp: Option<u16>,
+}
+#[derive(Deserialize)]
+struct Change {
+    kind: String,
+    id: String,
+    star: u8,
+}
+
 // Deliberately exclude image crops, vectors, nicknames, window and profile data.
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -52,6 +66,8 @@ struct Board {
     goal: String,
     candidates: Vec<Candidate>,
     local: String,
+    history: Vec<Turn>,
+    events: Vec<Change>,
 }
 struct Snapshot {
     dir: PathBuf,
@@ -309,6 +325,83 @@ impl Snapshot {
         let diff = end.checked_sub(now)?;
         (diff > 0 && end <= 200).then(|| diff.div_ceil(4) * 4)
     }
+    fn rounds(&self) -> Value {
+        let b = &self.b;
+        let c = self.target_comp();
+        let carry = list(&c["heroes"]).iter().find(|h| h["isCarry"] == true);
+        let id = carry.map(|h| text(&h["heroId"])).unwrap_or_default();
+        let gate = !id.is_empty() && self.pending(id);
+        let price = self.by_id("heroes", id)["price"]
+            .as_u64()
+            .filter(|&p| (1..=99).contains(&p))
+            .map(|p| p as u16);
+        let rivals = b
+            .candidates
+            .iter()
+            .find(|x| x.id == c["compId"])
+            .map_or(0, |x| x.rivals);
+        let pivot = if b.lock.is_empty() && rivals >= 2 {
+            b.candidates
+                .iter()
+                .take(5)
+                .filter(|x| x.needs == 0 && x.rivals == 0 && c["compId"] != x.id)
+                .map(|x| self.by_id("comps", &x.id))
+                .find(|alt| {
+                    list(&alt["heroes"])
+                        .iter()
+                        .all(|h| !self.exclusive(text(&h["heroId"])))
+                })
+                .and_then(|alt| alt["name"].as_str())
+        } else {
+            None
+        };
+        let history: Vec<_> = b
+            .history
+            .iter()
+            .rev()
+            .take(2)
+            .rev()
+            .filter(|t| t.round != b.round)
+            .map(|t| json!({"阶段":clip(&t.round,6),"等级":t.level,"金币":t.gold,"血量":t.hp}))
+            .collect();
+        let changes: Vec<_> = b
+            .events
+            .iter()
+            .take(4)
+            .filter_map(|e| {
+                let action = match e.kind.as_str() {
+                    "buy" => "买入",
+                    "sell" => "疑似卖出",
+                    "upgrade" => "升星",
+                    _ => return None,
+                };
+                Some(json!([action, self.name(&e.id), e.star.min(3)]))
+            })
+            .collect();
+        let falling = b
+            .history
+            .last()
+            .and_then(|v| v.hp)
+            .zip(b.hp)
+            .is_some_and(|(old, hp)| old >= hp.saturating_add(12));
+        let now = if !b.choices.is_empty() {
+            "先选强化"
+        } else if gate {
+            "完成解锁前不要搜主力"
+        } else if b.hp.is_some_and(|h| h <= 35) || falling {
+            "先补两星稳血"
+        } else {
+            "保利息，留买牌钱"
+        };
+        let rolls = b
+            .gold
+            .zip(price)
+            .map(|(g, p)| g.saturating_sub(self.reserve(g) + p) / 2);
+        json!({"已观测回合":history,"本轮变动":changes,"当前":now,"下轮复核":{
+            "主力":self.name(id),"任务未确认":gate,"估算升级费用":self.level_cost(),"保留主力费用后可刷新":if gate{Some(0)}else{rolls},
+            "同行压力":rivals},"再下一轮":if rivals>=2{"同行仍多则两星停搜，复核备选"}else{"主力两星后再考虑升人口"},
+            "未锁定时备选":pivot,"限制":"预算只按当前金币推算，每轮重新核实，不能预支收入"})
+    }
     fn economy(&self, buy: &str) -> Value {
         let Some(gold) = self.b.gold else {
             return json!({"提示":"金币未知，无法计算预算"});
@@ -529,6 +622,7 @@ pub(super) struct Tools {
     pub read: DynamicTool,
     pub rank: DynamicTool,
     pub money: DynamicTool,
+    pub route: DynamicTool,
     pub guide: DynamicTool,
     pub check: DynamicTool,
 }
@@ -558,6 +652,14 @@ impl Tools {
             move |a| s.economy(text(&a["buy"])),
         )?;
         let s = state.clone();
+        let route = tool(
+            trace,
+            "plan_rounds",
+            "按前两轮实测、血量、同行和主力解锁重算本轮行动、下轮预算与停搜条件。",
+            json!({"type":"object","properties":{},"additionalProperties":false}),
+            move |_| s.rounds(),
+        )?;
+        let s = state.clone();
         let guide = tool(
             trace,
             "lookup_guide",
@@ -578,15 +680,15 @@ impl Tools {
                 Err(e) => json!({"valid":false,"error":e.to_string()}),
             },
         )?;
-        // A single model turn can get all three independent observations without three network round trips.
-        let (r, m, k) = (rank.clone(), money.clone(), guide.clone());
+        // Bundle local observations into the same turn, including the rolling plan.
+        let (r, m, k, p) = (rank.clone(), money.clone(), guide.clone(), route.clone());
         let trace = trace.clone();
         let read = DynamicTool::new(
             ToolName::new("read_state")?,
             "读取棋盘，同时获取推荐、预算和当季运营资料。",
             json!({"type":"object","properties":{},"additionalProperties":false}),
             move |_| {
-                let (r, m, k, s) = (r.clone(), m.clone(), k.clone(), state.clone());
+                let (r, m, k, p, s) = (r.clone(), m.clone(), k.clone(), p.clone(), state.clone());
                 let allowed = trace.record("read_state");
                 let step = trace.clone();
                 Box::pin(async move {
@@ -595,6 +697,7 @@ impl Tools {
                     }
                     let ranked = r.run(json!({})).await?;
                     let budget = m.run(json!({})).await?;
+                    let plan = p.run(json!({})).await?;
                     let facts = k.run(json!({})).await?;
                     let ranks = ranked.as_json().and_then(Value::as_array);
                     let first = ranks.and_then(|rows| rows.first());
@@ -610,7 +713,7 @@ impl Tools {
                         }),
                     );
                     Ok(ToolOutput::json(
-                        json!({"棋盘":s.state(),"阵容":ranked.as_json(),"经济":budget.as_json(),"知识库":facts.as_json()}),
+                        json!({"棋盘":s.state(),"三回合规划":plan.as_json(),"阵容":ranked.as_json(),"经济":budget.as_json(),"知识库":facts.as_json()}),
                     ))
                 })
             },
@@ -619,6 +722,7 @@ impl Tools {
             read,
             rank,
             money,
+            route,
             guide,
             check,
         })

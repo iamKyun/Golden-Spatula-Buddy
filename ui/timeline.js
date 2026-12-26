@@ -170,8 +170,9 @@ const Timeline=(()=>{
     Actions.set(byId('dockStart'),live?'pause':'play',live?'暂停识别':'开始识别');
     if(mode!==kind)clear();
     readings(b);
-    if(plan.signature===signature&&current){current.classList.add('isCurrent');current.open=true;return;}
-    kind=mode;signature=plan.signature;
+    const key=plan.signature+JSON.stringify(b.events||[]);
+    if(key===signature&&current){current.classList.add('isCurrent');current.open=true;return;}
+    kind=mode;signature=key;
     empty.hidden=true;log.hidden=false;
     if(previous&&current&&previous.round===b.round&&change(b,previous)==='解锁变化'){
       current.remove();current=null;
@@ -206,6 +207,7 @@ const Timeline=(()=>{
       const newly=b.units.filter(id=>!previous.units.includes(id)).map(id=>short(heroes[id]?.name||'')).filter(Boolean);
       if(newly.length)title='新增 '+newly.slice(0,3).join('、');
     }
+    const freshEvents=!previous||JSON.stringify(previous.events)!==JSON.stringify(b.events)||previous.round!==b.round;
     previous=b;
     const task=plan.task,tracked=task&&(task.fromPanel||task.reading?.fresh),tour=!tracked&&b.tours?.[0];
     const msg=append('local',title,tracked&&detail===plan.operate?'':detail);
@@ -257,7 +259,24 @@ const Timeline=(()=>{
         label.replaceWith(row);
       }else label.after(row);
     }
+    if(mode==='live'&&freshEvents&&b.events?.length){
+      const changes=b.events.map(e=>({buy:'买入',sell:'疑似卖出',move:'换位',upgrade:'升至'+e.star+'星'})[e.kind]+' '+short(heroes[e.id]?.name||''));
+      msg.append(node('small','trackNote',changes.join(' · ')));
+    }
+    if(relevant&&!picks.length){
+      const route=node('details','turnPlan');
+      const line=node('summary','');
+      line.append(node('b','','下轮'),node('span','',plan.route.next));
+      route.append(line,node('p','','再下一轮 · '+plan.route.later));
+      if(r.contested.length)route.append(node('p','',plan.competition));
+      msg.append(route);
+    }
     showStep(1,'已读到棋盘');
+  }
+  function stale(label='商店刷新'){
+    archive();
+    progress.hidden=true;
+    status(label);
   }
   function local(label,text){
     status(label);
@@ -311,5 +330,5 @@ const Timeline=(()=>{
     if(follow)requestAnimationFrame(jump);
   }
   window.addEventListener('resize',resized);
-  return {clear,newGame,hasSession:()=>kind==='live'&&!!current,idle,observe,local,waiting,begin,update,finish,failure,usage,resized};
+  return {clear,stale,newGame,hasSession:()=>kind==='live'&&!!current,idle,observe,local,waiting,begin,update,finish,failure,usage,resized};
 })();

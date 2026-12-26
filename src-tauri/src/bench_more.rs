@@ -70,6 +70,54 @@ fn scenes() -> anyhow::Result<()> {
             r.calls - n
         );
         if name == "sim" {
+            let start = Instant::now();
+            let cards = r.shop_frame(&px(&img), true)?;
+            println!(
+                "2k shop changed {:.3}ms {:?}",
+                start.elapsed().as_secs_f64() * 1000.,
+                cards
+            );
+            assert_eq!(cards.names(), ["4569", "4558", "2557", "2550", "3552"]);
+            assert_eq!(cards.gold, Some(52));
+            let n = r.calls;
+            let start = Instant::now();
+            for _ in 0..100 {
+                assert_eq!(r.shop_frame(&px(&img), true)?, cards);
+            }
+            println!(
+                "2k shop unchanged avg {:.3}ms OCR calls {}",
+                start.elapsed().as_secs_f64() * 10.,
+                r.calls - n
+            );
+            assert_eq!(n, r.calls);
+            // Refresh into previously seen labels, including a duplicate.
+            let mut rolled = img.clone();
+            for (i, j) in [1, 1, 4, 2, 0].into_iter().enumerate() {
+                let band = image::imageops::crop_imm(&img, 748 + j * 271, 1374, 226, 61);
+                image::imageops::replace(&mut rolled, &*band, 748 + i as i64 * 271, 1374);
+            }
+            let start = Instant::now();
+            let refresh = r.shop_frame(&px(&rolled), true)?;
+            println!(
+                "2k repeated names after roll {:.3}ms OCR calls {}",
+                start.elapsed().as_secs_f64() * 1000.,
+                r.calls - n
+            );
+            assert_eq!(
+                refresh.ids,
+                ["4558", "4558", "3552", "2557", "4569"].map(|id| Some(id.into()))
+            );
+            assert_eq!(n, r.calls);
+            for width in [1920, 1280] {
+                let small = image::imageops::resize(
+                    &img,
+                    width,
+                    width * 9 / 16,
+                    image::imageops::FilterType::Triangle,
+                );
+                let strip = r.shop_frame(&px(&small), true)?;
+                assert_eq!(strip.ids, cards.ids, "shop at {width}");
+            }
             let root = Path::new("../.work/vision-test");
             let testdir = root.join("data");
             std::fs::create_dir_all(root.join("models"))?;
@@ -80,6 +128,20 @@ fn scenes() -> anyhow::Result<()> {
             )?;
             let p = &frame.pieces[0];
             crate::appearance::learn(&testdir, &db, None)?;
+            let mut transient = crate::appearance::Index::open(&db, &testdir.join("img"));
+            let mut named = vec![p.clone()];
+            named[0].name = Some("4558".into());
+            named[0].confidence = 98;
+            transient.observe_labels(&mut named);
+            assert!(transient.entries.is_empty());
+            transient.observe_labels(&mut named);
+            assert_eq!(transient.entries.len(), 1);
+            let mut no_name = vec![p.clone()];
+            no_name[0].name = None;
+            transient.classify(&mut no_name);
+            assert_eq!(no_name[0].name.as_deref(), Some("4558"));
+            transient.clear_transient();
+            assert!(transient.entries.is_empty());
             let msg = serde_json::json!({"id":"4558","set":db["set"],"preview":p.preview,"feature":p.feature});
             crate::appearance::learn(&testdir, &db, Some(&msg))?;
             let mut idx = crate::appearance::Index::open(&db, &testdir.join("img"));
@@ -108,8 +170,15 @@ fn scenes() -> anyhow::Result<()> {
             );
             assert_eq!(r.calls, before);
             let after = image::open("../.work/full-sim3.png")?.to_rgba8();
+            let probe = r.shop_frame(&px(&after), true)?;
+            assert_eq!(
+                (probe.ids[1].clone(), probe.gold, probe.names().len()),
+                (None, Some(48), 4)
+            );
             let bought = r.scan(px(&after), false)?;
             assert_eq!(bought.shop.len(), 4);
+            assert_eq!(serde_json::to_value(&bought.events)?[0]["kind"], "buy");
+            assert!(r.scan(px(&after), false)?.events.is_empty());
             assert_eq!(bought.economy.gold, Some(48));
             assert!(bought
                 .pieces

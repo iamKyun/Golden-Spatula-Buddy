@@ -161,8 +161,7 @@ function renderBoard(b){
   if(unknown)$$('.cropCheck').forEach(el=>Coach.drawPiece(el.firstElementChild,crops[+el.dataset.id]));
 }
 function possible(b){
-  if(Object.keys(b.traits).length<2)return '';
-  return db.heroes.filter(h=>!b.units.includes(h.id)&&h.traits.length>=2&&h.traits.every(t=>t in b.traits)).slice(0,5)
+  return E.possible(db.heroes,b)
     .map(h=>boardPiece(h,true)).join('');
 }
 function face(h,owned=false,buy=false,carry=false,pick=false){
@@ -396,6 +395,7 @@ document.addEventListener('click',e=>{
   const action=el.dataset.do,id=el.dataset.id;
   if(!db&&!['sync','settings','tab','source','close','expand','toggle','copyFirst','dock','mini'].includes(action))return;
   switch(action){
+    case 'watch':Coach.toggleWatch(id,el);break;
     case 'settings':if(Settings.visible())Settings.close();else Settings.open();break;
     case 'tab':showTab(id);break;
     case 'live':if(live)send('stop');else start();break;
@@ -492,6 +492,9 @@ function receive(msg){
       auto=state?.board||empty();res='';signal=data;
       render();break;
     case 'importDone':endImport();if(data)toast(data);break;
+    case 'suspended':
+      if(live){signal='切回游戏后继续识别';if(state)state.held=true;render();}
+      break;
     case 'frame':frame(data);break;
     case 'live':
       live=!!data;
@@ -513,7 +516,7 @@ function receive(msg){
 $('#list').innerHTML='<div class="blank"><h2>正在加载阵容</h2>可在「设置 → 数据与知识库」点击「更新数据」重试。</div>';
 setStatus();
 if(native){
-  native.event.listen('yike-message',ev=>receive(ev.payload)).then(()=>{send('ready');send('config');if(interval!==2)send('interval',{value:interval*1000});}).catch(e=>toast('连接失败 · '+String(e)));
+  native.event.listen('yike-message',ev=>receive(ev.payload)).then(()=>{send('ready');Settings.syncOverlay();send('config');if(interval!==2)send('interval',{value:interval*1000});}).catch(e=>toast('连接失败 · '+String(e)));
 }else{
   window.chrome.webview.addEventListener('message',ev=>receive(ev.data));
   send('ready');
