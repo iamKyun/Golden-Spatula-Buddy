@@ -55,6 +55,8 @@ fn sync(app: AppHandle) {
                 *state.lib.write().unwrap() = db.clone();
                 let _ = state.tx.send(Task::Library);
                 post(&app, "library", db.as_ref());
+                #[cfg(not(feature = "smoke"))]
+                worker::startup_preview(&app, &state);
                 post(&app, "art", true);
                 post(&app, "progress", "更新攻略与对局知识库…");
                 if crate::knowledge::sync(&state.dir, &db).is_ok() {
@@ -107,9 +109,12 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
     let kind = msg["type"].as_str().unwrap_or("");
     match kind {
         "ready" => {
+            post(&app, "appVersion", env!("CARGO_PKG_VERSION"));
             let lib = state.lib.read().unwrap().clone();
             if !lib.is_null() {
                 post(&app, "library", lib.as_ref());
+                #[cfg(not(feature = "smoke"))]
+                worker::startup_preview(&app, &state);
                 let client = app.clone();
                 let dir = state.dir.clone();
                 let data = lib.clone();
@@ -145,7 +150,9 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
         "reference" => {
             let url = msg["url"].as_str().unwrap_or("");
             if crate::knowledge::reference_allowed(url) {
-                std::process::Command::new("explorer.exe").arg(url).spawn()?;
+                std::process::Command::new("explorer.exe")
+                    .arg(url)
+                    .spawn()?;
             }
         }
         "learn" | "forget" => {
@@ -180,10 +187,14 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                 .map_err(|_| anyhow!("识别服务不可用"))?;
         }
         "paste" => {
+            // A manual paste takes precedence over a pending startup replay.
+            let _ = state
+                .epoch
+                .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst);
             let epoch = state.epoch.load(Ordering::SeqCst);
             state
                 .tx
-                .send(Task::Clipboard { epoch })
+                .send(Task::Import { epoch, image: None })
                 .map_err(|_| anyhow!("识别服务不可用，请重新启动弈刻"))?;
         }
         "interval" => {

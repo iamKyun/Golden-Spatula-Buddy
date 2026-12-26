@@ -18,10 +18,23 @@ use std::{
 use tauri::AppHandle;
 use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
 
+#[cfg(not(feature = "smoke"))]
+#[path = "clipboard_image.rs"]
+mod clipboard_image;
+
 pub enum Task {
-    Read { epoch: u64, force: bool },
-    Clipboard { epoch: u64 },
-    Opponent { epoch: u64, paste: bool },
+    Read {
+        epoch: u64,
+        force: bool,
+    },
+    Import {
+        epoch: u64,
+        image: Option<arboard::ImageData<'static>>,
+    },
+    Opponent {
+        epoch: u64,
+        paste: bool,
+    },
     Stop,
     Library,
     Interval(u64),
@@ -33,7 +46,7 @@ fn get_picture() -> Result<arboard::ImageData<'static>> {
         #[cfg(feature = "smoke")]
         let read = crate::smoke::picture();
         #[cfg(not(feature = "smoke"))]
-        let read = arboard::Clipboard::new().and_then(|mut clip| clip.get_image());
+        let read = clipboard_image::read();
         match read {
             Ok(image) => return Ok(image),
             Err(ClipboardOccupied) if attempt < 3 => thread::sleep(Duration::from_millis(45)),
@@ -45,8 +58,34 @@ fn get_picture() -> Result<arboard::ImageData<'static>> {
     unreachable!()
 }
 
-fn import_picture(state: &Shared) -> Result<Frame> {
-    let image = get_picture()?;
+// An explicit local replay can supply the same pixels without replacing whatever
+// the user has copied since. Read the pipe off the capture thread, at most once.
+#[cfg(not(feature = "smoke"))]
+pub fn startup_preview(app: &AppHandle, state: &Shared) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new("--preview-stdin"))
+            || state.epoch.load(Ordering::SeqCst) != 0
+        {
+            return;
+        }
+        let app = app.clone();
+        let tx = state.tx.clone();
+        thread::spawn(move || {
+            crate::low_priority();
+            if let Some(image) = clipboard_image::preview_png(std::io::stdin().lock()) {
+                let _ = tx.send(Task::Import {
+                    epoch: 0,
+                    image: Some(image),
+                });
+            } else {
+                post(&app, "toast", "无法从标准输入读取 PNG 图片");
+            }
+        });
+    });
+}
+
+fn import_picture(state: &Shared, image: arboard::ImageData<'_>) -> Result<Frame> {
     let (width, height) = (image.width, image.height);
     let count = width.checked_mul(height).context("截图尺寸过大")?;
     ensure!(
@@ -56,16 +95,13 @@ fn import_picture(state: &Shared) -> Result<Frame> {
     // A separate reader preserves all live-region caches if the import fails.
     let db = state.lib.read().unwrap().clone();
     let mut reader = Reader::new(&db, &state.dir.join("img"))?;
-    let frame = reader.scan(
-        Pixels {
-            data: &image.bytes,
-            width,
-            height,
-            stride: width * 4,
-            bgra: false,
-        },
-        true,
-    )?;
+    let frame = reader.screenshot(Pixels {
+        data: &image.bytes,
+        width,
+        height,
+        stride: width * 4,
+        bgra: false,
+    })?;
     ensure!(frame.matched, "未识别到棋盘，请复制完整的 PC 版备战截图");
     Ok(frame)
 }
@@ -130,7 +166,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             Task::Opponent { epoch, paste } => {
                 let read = (|| -> Result<Frame> {
                     if paste {
-                        return import_picture(state);
+                        return import_picture(state, get_picture()?);
                     }
                     let mut snapshot = None;
                     Capture::refresh(&mut snapshot, interval)?;
@@ -155,14 +191,21 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 }
                 continue;
             }
-            Task::Clipboard { epoch } => {
+            Task::Import { epoch, image } => {
+                let replay = image.is_some();
                 if epoch != state.epoch.load(Ordering::SeqCst) {
-                    post(app, "importDone", "");
+                    if !replay {
+                        post(app, "importDone", "");
+                    }
                     continue;
                 }
-                let result = import_picture(state);
+                let result = image
+                    .map_or_else(get_picture, Ok)
+                    .and_then(|i| import_picture(state, i));
                 if epoch != state.epoch.load(Ordering::SeqCst) {
-                    post(app, "importDone", "");
+                    if !replay {
+                        post(app, "importDone", "");
+                    }
                     continue;
                 }
                 match result {
@@ -172,7 +215,15 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                         reader = None;
                         next = None;
                         post(app, "frame", json!({"source":"clipboard","frame":frame}));
-                        post(app, "importDone", "已从剪贴板导入棋盘");
+                        post(
+                            app,
+                            "importDone",
+                            if replay {
+                                "已导入截图"
+                            } else {
+                                "已从剪贴板导入棋盘"
+                            },
+                        );
                     }
                     Err(error) => post(app, "importDone", error.to_string()),
                 }

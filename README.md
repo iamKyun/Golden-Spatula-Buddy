@@ -1,10 +1,10 @@
 <p align="center">
   <img src="src-tauri/icons/icon.png" width="84" alt="弈刻金铲图标">
 </p>
-<h1 align="center">弈刻 · Yike</h1>
-<p align="center">金铲铲之战 PC 阵容助手 · 本地读盘、玩法查询与实时对局教练</p>
+<h1 align="center">金铲铲搭子 - Golden Spatula Buddy</h1>
+<p align="center">弈刻陪你看棋盘、挑阵容、追解锁进度。适用于金铲铲之战 PC 版。</p>
 <p align="center">
-  <a href="https://github.com/iamKyun/jcchelper/releases/latest">下载 Windows x64 便携版</a> ·
+  <a href="https://github.com/iamKyun/Golden-Spatula-Buddy/releases/latest">下载 Windows x64 便携版</a> ·
   <a href="使用说明.md">使用说明</a> ·
   <a href="docs/DEVELOPMENT.md">开发与测试</a> ·
   <a href="CHANGELOG.md">更新记录</a>
@@ -12,9 +12,13 @@
 
 ## 第一次使用
 
-1. 在 [Releases](https://github.com/iamKyun/jcchelper/releases) 下载文件名包含 `Windows-x64` 的 ZIP，完整解压到可写目录。双击 `Yike.exe`，等待首次联网同步完成。
+弈刻从 **1.0.0** 重新编号，接续之前的 2.5.2。已有用户更新时，请退出弈刻再解压覆盖，保留原目录下的 `data`、`profile` 和 `webview`。
+
+1. 在 [Releases](https://github.com/iamKyun/Golden-Spatula-Buddy/releases) 下载文件名包含 `Windows-x64` 的 ZIP，完整解压到可写目录。双击 `Yike.exe`，等待首次联网同步完成。
 2. 在金铲铲之战 PC 版的备战阶段展开左侧羁绊栏，点击弈刻左上的播放图标。也可以复制完整棋盘截图，点击剪贴板图标做一次本地分析。
 3. 在中间查看推荐。点阵容看运营和站位，点英雄头像看出装，点双页图标复制阵容码。在游戏内粘贴导入。
+
+复制截图时请保留整个游戏画面。如果弈刻只看清了弈子的位置，左侧会显示「待核对」缩略图。点图就能校准。只有认出名字或手动确认后，才会把这张牌算进持有。
 
 **运行环境**为 Windows x64、WebView2 和简体中文 OCR。针对游戏画面 2560 × 1440 适配，助手窗口不必全屏。独占全屏下如无法捕获或显示置顶窗，可尝试无边框全屏。
 
@@ -32,7 +36,7 @@
 
 ## S19 解锁与棱彩任务
 
-开发版支持自动读解锁任务。备战时展开游戏内任务栏，露出弈子名、数字进度或已解锁字样。左侧列出读数，阵容详情显示等级和任务进度，右侧教练按进度提示下一步。条件满足后还要等游戏结算，进度满格不会直接记作已解锁。
+弈刻可以读取展开的解锁任务。备战时展开游戏内任务栏，露出弈子名、数字进度或已解锁字样。左侧列出读数，阵容详情显示等级和任务进度，右侧教练按进度提示下一步。条件满足后还要等游戏结算，进度满格不会直接记作已解锁。
 
 已选的棱彩巡演会显示在任务下方。展开「羁绊机制」可查看各档效果。累计伤害、热度和连胜负等只使用可核对的读数。功能已用公开棋盘和模拟任务栏测试，实战布局、遮挡和纯图标任务可能导致漏读。详见[赛季任务说明](使用说明.md#s19-赛季任务)。
 

@@ -5,6 +5,27 @@
   const playable = c => c.heroes.filter(h=>!h.heroType);
   const core = h => h.isCarry || h.isCore || h.isSubCarry;
   const clamp = x => Math.min(1, Math.max(0,x));
+  // A shop sighting affects the match even when the player cannot buy the card.
+  // Alternatives are priced separately. Recommend at most one purchase per frame.
+  function shopOffer(cards,gold){
+    if(!cards.length)return null;
+    const priced=cards.filter(h=>Number.isInteger(h.price)&&h.price>0);
+    if(!Number.isInteger(gold)||!priced.length){
+      return {targets:cards.slice(0,3),title:'商店来牌',focus:'商店有 '+cards[0].heroName,detail:'核对金币和费用后再买。'};
+    }
+    const options=priced.filter(h=>h.price<=gold);
+    if(!options.length){
+      const first=priced.reduce((a,b)=>a.price<=b.price?a:b);
+      const gap=first.price-gold;
+      return {targets:[first],title:'金币不足',focus:first.heroName+'还差 '+gap+' 金',detail:'还差 '+gap+' 金，先存钱。'};
+    }
+    const first=options[0],left=gold-first.price;
+    const interest=n=>Math.min(5,Math.floor(n/10));
+    const loss=interest(gold)-interest(left);
+    const focus=loss?'买'+first.heroName+'会少 '+loss+' 金利息':'先拿 '+first.heroName;
+    const detail='买'+first.heroName+'后剩 '+left+' 金，'+(loss?'少 '+loss+' 金利息。':'利息不变。');
+    return {targets:options.slice(0,3),title:options.length>1?'商店可选':'商店可拿',focus,detail};
+  }
   function gear(c,inventory,items) {
     const pool=inventory.slice(),pairs=[];
     for(const e of c.equips||[]){
@@ -87,7 +108,7 @@
       }
       if(units.some(h=>board.tasks?.[h.heroId]?.blocked))score-=.35;
       if(board.lock===c.compId)score+=4;
-      return {c,matched,buying,missing,overlap,score,hasBoard,fit,gears,contested,common,required};
+      return {c,matched,buying,offer:shopOffer(buying,board.economy?.gold),missing,overlap,score,hasBoard,fit,gears,contested,common,required};
     });
     return results.sort((a,b)=>{
       if(options.sort==='top4') return b.c.top4Rate-a.c.top4Rate || b.c.sampleCount-a.c.sampleCount;
@@ -146,7 +167,7 @@
     });
     return matches.sort((a,b)=>b.value-a.value)[0]||null;
   }
-  const api={rank,stabilize,playable,core,unique,gear,choose,transition,competition};
+  const api={rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer};
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   else root.Engine=api;
 })(globalThis);

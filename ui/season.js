@@ -131,7 +131,8 @@
     }
     for(const {h,min,stars,count,gold:goal,groups,required} of cat.quests){
       const id=h.id,other=opposite(id),reading=b.readings?.[id];
-      const status=owned.has(id)?'已持有':shop.has(id)?'商店可拿':reading?.done?'已解锁':marked.has(id)?'已确认':
+      const inShop=Number.isInteger(gold)&&gold>=h.price?'商店可拿':'商店有牌';
+      const status=owned.has(id)?'已持有':shop.has(id)?inShop:reading?.done?'已解锁':marked.has(id)?'已确认':
         other&&(owned.has(other)||shop.has(other)||marked.has(other)||b.readings?.[other]?.done)?'形态互斥':'';
       const ready=!!status&&status!=='形态互斥';
       const knownLevel=Number.isInteger(level)&&level>0;

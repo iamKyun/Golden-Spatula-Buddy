@@ -77,14 +77,14 @@ const Coach=(()=>{
     const gate=b.tasks[carry.heroId];
     const task=mission&&(!mission.ready||mission.reading?.fresh&&mission.next)?mission:null;
     const tracked=task&&(task.fromPanel||task.reading?.fresh);
-    const focus=r.buying.length?'先拿 '+names(r.buying.slice(0,2)):low?'先稳血，补两星前排':
+    const focus=r.offer?r.offer.focus:low?'先稳血，补两星前排':
       tracked?label(task.id)+' · '+task.label:gate&&!gate.ready?label(gate.id)+' · '+gate.label:levels||nextStep(r);
     const primary=lead&&lead.score>0?'优先选第 '+(lead.i+1)+' 项 · '+lead.name:focus;
     const spare=alts.find(a=>a.matched.length||a.gears.some(e=>e.type!=='part'));
     const economy=gold==null?'金币未知，可在棋盘页补录。':(low?'血量偏低，允许打破利息。':'按常规利息估算，')+'留 '+floor+' 金，可用 '+canSpend+' 金，约够刷新 '+roll+' 次，另留买牌钱。';
     const operate=tracked?(task.ready?task.next:task.note):gate&&!gate.ready?gate.note+'。'+(low?'先补现有前排稳血。':gate.blocked?'考虑换阵。':'等解锁后再搜主力。'):low?'优先把前排和主力升到两星，质量够用就停搜。':level!=null&&level<target?'先用两星棋子过渡，目标 '+target+' 级再集中搜牌。':chase.length?'先补两星，'+(contested?'同行也在追牌，牌少时别硬追三。':'来牌顺再慢搜 '+names(chase.slice(0,2))+'。'):'先补前排质量，主力两星再考虑升人口。';
     const available=review?.need.filter(id=>b.shop.includes(id))||[];
-    const step=review?(level+' 人口参考 · '+(available.length?'商店可拿 '+unitList(available):review.need.length?'还差 '+unitList(review.need.slice(0,4)):'已集齐过渡阵容')+'（'+review.sample+' 个样本）'):'';
+    const step=review?(level+' 人口参考 · '+(available.length?'商店有 '+unitList(available):review.need.length?'还差 '+unitList(review.need.slice(0,4)):'已集齐过渡阵容')+'（'+review.sample+' 个样本）'):'';
     const competition=contested?'已记录 '+contested+' 家同行。'+(spare?'备选 '+spare.c.name+'，可以复用'+(spare.matched.length?names(spare.matched.slice(0,2)):'现有装备')+'。':'观察主力来牌，必要时先保两星。'):rivals.some(Boolean)?'已记录的对手里未发现明显同行。':'还没有记录对手。';
     const craft=r.gears.find(g=>g.type==='craft'), part=r.gears.find(g=>g.type==='part');
     const item=craft?'可合 '+pickName(craft.equipId)+' 给 '+label(craft.heroId):part?'选秀留意 '+pickName(part.need)+'，可合 '+pickName(part.equipId):'';
@@ -93,7 +93,11 @@ const Coach=(()=>{
     const context={
       round:b.round||'',level,gold,hp,xp,units:b.units,shop:b.shop,traits:b.traits,items:b.items,
       augments:b.augments,choices:b.choices,lock,goal:b.goal,version:db.version,
-      readings:Object.values(b.readings).filter(row=>goals.some(t=>t.id===row.id||Season.opposite(t.id)===row.id))
+      // Seeing the same shop card twice confirms future availability. While the
+      // card is still visible the shop/units already supply that evidence.
+      readings:Object.values(b.readings).filter(row=>
+        !(row.source==='seen'&&(b.shop.includes(row.id)||held.includes(row.id)))&&
+        goals.some(t=>t.id===row.id||Season.opposite(t.id)===row.id))
         .map(({id,current,total,done,source,stale})=>({id,current,total,done,seen:source==='seen',stale:!!stale})),
       confirmed:b.confirmed,progress:Object.fromEntries(goals.map(t=>[t.id,
         [...new Set([t.label,t.progress,t.next].filter(Boolean))].join(' · ')])),
@@ -102,7 +106,7 @@ const Coach=(()=>{
     };
     // Ignore the clock and movement. Invalidate a spend recommendation if the available budget changes.
     const signature=JSON.stringify({...context,hp:hp==null?null:Math.floor(hp/10)});
-    return {b,r,rows,primary,focus,economy,operate,competition,item,step,records,picks,context,signature,floor,review,task,outside};
+    return {b,r,rows,primary,focus,economy,operate,competition,item,step,records,picks,context,signature,review,task,outside};
   }
   function hasEvidence(b){
     return !!(b.units.length||Object.keys(b.traits).length||b.items.length||b.augments.length||
@@ -208,16 +212,18 @@ const Coach=(()=>{
       '<div class="cRow sectionTitle"><b>商店</b><small>'+esc(unitList(b.shop)||'待识别')+'</small></div>';
   }
   function paint(){
-    $$('canvas[data-crop]').forEach(canvas=>{
-      const p=sample[+canvas.dataset.crop],pixels=atob(p.preview);
-      if(pixels.length!==40*48*3)return;
-      const ctx=canvas.getContext('2d'),img=ctx.createImageData(40,48);
-      for(let i=0,j=0;i<pixels.length;i+=3,j+=4){
-        for(let k=0;k<3;k++)img.data[j+k]=pixels.charCodeAt(i+k);
-        img.data[j+3]=255;
-      }
-      ctx.putImageData(img,0,0);
-    });
+    $$('canvas[data-crop]').forEach(canvas=>drawPiece(canvas,sample[+canvas.dataset.crop]));
+  }
+  function drawPiece(canvas,p){
+    if(!p?.preview)return;
+    const pixels=atob(p.preview);
+    if(pixels.length!==40*48*3)return;
+    const ctx=canvas.getContext('2d'),img=ctx.createImageData(40,48);
+    for(let i=0,j=0;i<pixels.length;i+=3,j+=4){
+      for(let k=0;k<3;k++)img.data[j+k]=pixels.charCodeAt(i+k);
+      img.data[j+3]=255;
+    }
+    ctx.putImageData(img,0,0);
   }
   function gear(){
     const {b,r}=last,groups=E.unique(db.items.map(p=>p.type||'装备'));
@@ -427,6 +433,10 @@ const Coach=(()=>{
           }
           custom=next;redraw();break;
         }
+        case 'inspectCrop':{
+          if(!auto.pieces?.[+id])return;
+          chosenHero=+id;open('board');$('#bodyName')?.focus();break;
+        }
         case 'body':{
           // Keep the crop that was clicked even if a new live frame arrives.
           const selected=sample[+id],all=sample;
@@ -495,5 +505,5 @@ const Coach=(()=>{
       }
     }catch(error){toast(String(error));}
   });
-  return {settings,showKnowledge,clearLookup,merge,update,receive,mini,overlay,advance,reset,tick:autoAsk,newGame:Timeline.newGame,hasSession:Timeline.hasSession};
+  return {drawPiece,settings,showKnowledge,clearLookup,merge,update,receive,mini,overlay,advance,reset,tick:autoAsk,newGame:Timeline.newGame,hasSession:Timeline.hasSession};
 })();

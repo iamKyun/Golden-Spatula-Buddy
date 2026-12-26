@@ -166,7 +166,7 @@ const Timeline=(()=>{
     return '局势更新';
   }
   function observe(plan,mode){
-    const {b,r,primary,floor,item,picks}=plan;
+    const {b,r,primary,item,picks}=plan;
     Actions.set(byId('dockStart'),live?'pause':'play',live?'暂停识别':'开始识别');
     if(mode!==kind)clear();
     readings(b);
@@ -197,11 +197,11 @@ const Timeline=(()=>{
     log.prepend(current);
     while(log.children.length>20)log.lastElementChild.remove();
     const relevant=plan.task?.reading||r.matched.length||r.overlap.length||r.gears.length||r.common.length||b.lock||r.buying.length;
-    const targets=r.buying.slice(0,3);
-    let title=picks.length?primary:targets.length?'商店可拿':relevant?primary:
+    const targets=r.offer?.targets||[];
+    let title=picks.length?primary:r.offer?r.offer.title:relevant?primary:
       b.shop.length?'已识别 '+b.shop.length+' 张商店牌':'已读取棋盘';
     const detail=picks.length?picks[0].why:!relevant?'等待更多弈子或羁绊信息。':
-      targets.length&&floor!=null?'建议留 '+floor+' 金，可用 '+(b.economy.gold-floor)+' 金。':item||plan.operate;
+      r.offer?r.offer.detail:item||plan.operate;
     if(changed&&note==='持有变化'){
       const newly=b.units.filter(id=>!previous.units.includes(id)).map(id=>short(heroes[id]?.name||'')).filter(Boolean);
       if(newly.length)title='新增 '+newly.slice(0,3).join('、');
@@ -252,8 +252,8 @@ const Timeline=(()=>{
         row.append(chip);
       }
       const label=msg.querySelector('strong');
-      if(title==='商店可拿'){
-        msg.querySelector('.messageMeta span:nth-child(2)').textContent='商店可拿';
+      if(title===r.offer.title){
+        msg.querySelector('.messageMeta span:nth-child(2)').textContent=title;
         label.replaceWith(row);
       }else label.after(row);
     }

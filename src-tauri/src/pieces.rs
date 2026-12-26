@@ -132,8 +132,14 @@ pub fn detect(b: &Pixels, pc: bool) -> Vec<Piece> {
                 if width * 1000 > w * 36 || width * 1000 < w * 30 || dark < 8 {
                     continue;
                 }
+                // Resampling blends the thin top border into the background.
+                let (dy, limit) = if h < 1080 {
+                    (2, 116)
+                } else {
+                    (border / 2, 104)
+                };
                 let above = (1..10)
-                    .filter(|i| b.gray(start + width * i / 10, y - border / 2) < 104)
+                    .filter(|i| b.gray(start + width * i / 10, y - dy) < limit)
                     .count();
                 if above < 7 {
                     continue;

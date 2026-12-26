@@ -87,6 +87,7 @@ struct Cache {
     classic_wallet: readouts::Economy,
     menu: bool,
     panels: bool,
+    icon_rows: Vec<(String, u16)>,
     task_scan: missions::Scan,
     left_tasks: Vec<missions::Reading>,
     right_tasks: Vec<missions::Reading>,
@@ -524,6 +525,89 @@ impl Reader {
             Ok(vec![])
         }
     }
+    // A pasted frame may come from a recording with a small HUD and playback
+    // controls overlapping the shop. Only retry incomplete fields, never in
+    // the periodic capture loop or on a menu or augment screen.
+    pub fn screenshot(&mut self, src: Pixels) -> Result<Frame> {
+        let mut frame = self.scan(Pixels { ..src }, true)?;
+        if !frame.matched || !frame.pc || !frame.choices.is_empty() {
+            return Ok(frame);
+        }
+        let stage = readouts::compact_stage(&src);
+        if stage.is_some() && frame.economy.xp.is_none() {
+            readouts::compact_wallet(&src, &mut frame.economy);
+        }
+        if frame.round.is_none() {
+            frame.round = stage;
+        }
+        if frame.shop.len() < 3 {
+            let (band, scale, boost) = if src.width < 2000 {
+                (Region(303, 911, 827, 992), 5470, false)
+            } else {
+                (Region(303, 958, 827, 992), 5500, true)
+            };
+            if let Ok(mut lines) = self.read_text(&src, band, scale, boost) {
+                // The upper lines list traits, even if the OCR returns a valid hero name.
+                let names_start = f32::from(955u16.saturating_sub(band.1))
+                    * (scale * src.height) as f32
+                    / (1000 * src.width) as f32;
+                lines.retain(|l| l.y + l.h >= names_start);
+                let mut retry = Vec::new();
+                self.find_heroes(lines, &mut retry, true);
+                for id in frame.shop {
+                    if !retry.contains(&id) {
+                        retry.push(id);
+                    }
+                }
+                retry.truncate(5);
+                frame.shop = retry;
+            }
+        }
+        if frame.missions.is_empty()
+            && !self.cache.task_scan.panel_visible()
+            && !frame.traits.is_empty()
+            && frame.traits.values().all(|&n| n == 0)
+        {
+            self.compact_traits(&src, &mut frame.traits);
+        }
+        Ok(frame)
+    }
+    fn compact_traits(&mut self, src: &Pixels, traits: &mut BTreeMap<String, u8>) {
+        let bar = Region(55, 140, 145, 724);
+        let scale = 5750;
+        if let Ok(lines) = self.read_text(src, bar, scale, true) {
+            self.find_traits(&lines, traits);
+            let mut rows = Vec::new();
+            for l in &lines {
+                if let Some((_, name)) = self.trait_keys.iter().find(|(k, _)| k == &l.s) {
+                    let y = bar.1
+                        + ((l.y + l.h) * src.width as f32 * 1000. / (scale * src.height) as f32)
+                            .round() as u16;
+                    rows.push((name, y));
+                    let x = bar.0 + (l.x * 1000. / scale as f32).round() as u16;
+                    if let Some(n) = readouts::compact_counter(src, x, y) {
+                        if let Some(v) = traits.get_mut(name).filter(|v| **v == 0) {
+                            *v = n;
+                        }
+                    }
+                }
+            }
+            // A dim icon can resemble a different trait. Prefer a clear label
+            // on the same row. Keep other rows even when their text is faint.
+            if rows.len() >= 3 {
+                for (name, y) in &self.cache.icon_rows {
+                    if rows.iter().any(|(v, _)| *v == name) || traits.get(name) != Some(&0) {
+                        continue;
+                    }
+                    if rows.iter().any(|(_, v)| v.abs_diff(*y) <= 16) {
+                        traits.remove(name);
+                    } else if let Some(n) = readouts::compact_counter(src, 82, *y) {
+                        traits.insert(name.clone(), n);
+                    }
+                }
+            }
+        }
+    }
     pub fn scan(&mut self, src: Pixels, force: bool) -> Result<Frame> {
         let (w, h) = (src.width, src.height);
         ensure!(
@@ -638,8 +722,9 @@ impl Reader {
                     self.find_traits(&raw, &mut traits);
                 }
             }
-            for t in self.symbols.matches(&src) {
-                traits.entry(t).or_default();
+            self.cache.icon_rows = self.symbols.matches(&src);
+            for (name, _) in &self.cache.icon_rows {
+                traits.entry(name.clone()).or_default();
             }
             self.cache.data.traits = traits;
         }

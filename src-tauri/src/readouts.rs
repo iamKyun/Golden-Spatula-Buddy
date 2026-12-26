@@ -289,3 +289,60 @@ pub fn pc_wallet(b: &Pixels) -> Economy {
         timer: None,
     }
 }
+
+// On a scaled HUD the dash may touch the second digit. Read each side
+// separately and require a short bright dash between the digits.
+pub(super) fn compact_stage(b: &Pixels) -> Option<String> {
+    let (x, y, w, h) = Region(440, 52, 443, 55).bounds(b);
+    if w == 0
+        || h == 0
+        || (y..y + h).all(|v| (x..x + w).filter(|&u| b.gray(u, v) > 148).count() * 2 < w)
+    {
+        return None;
+    }
+    let a = digit(b, Region(431, 38, 443, 65), 10, 21, 9)?;
+    let z = digit(b, Region(444, 38, 456, 65), 10, 21, 7)?;
+    (a > 0 && z > 0).then(|| format!("{a}-{z}"))
+}
+
+// A dim counter is printed on a second line just below the trait name.
+// Discard short stray marks and accept only a single digit before the slash.
+pub(super) fn compact_counter(b: &Pixels, x: u16, y: u16) -> Option<u8> {
+    if !(77..=90).contains(&x) || y > 750 {
+        return None;
+    }
+    let r = Region(x - 2, y + 4, x + 9, y + 21);
+    for cut in [119, 106, 94, 88] {
+        let val = run_digits(b, r, 7, 15, cut);
+        if let [(_, n @ 1..=9)] = val.as_slice() {
+            return Some(*n as u8);
+        }
+    }
+    None
+}
+
+// At video resolutions the bevel to the left of the level digit can be
+// misread as a seven. Only replace a reading when the XP pair is visible.
+pub(super) fn compact_wallet(b: &Pixels, e: &mut Economy) {
+    let xp = Region(271, 797, 302, 836);
+    let row = run_digits(b, xp, 7, 24, 135);
+    let Some((left, right)) = row.split_first() else {
+        return;
+    };
+    if right.is_empty() || right[0].0 - left.0 < b.width * 5 / 1000 {
+        return;
+    }
+    let Some(goal) = parse(right, 150) else {
+        return;
+    };
+    if goal < 4 || goal % 2 != 0 || left.1 > goal {
+        return;
+    }
+    let lv = Region(207, 803, 220, 832);
+    let a = parse(&run_digits(b, lv, 10, 25, 184), 9);
+    let z = parse(&run_digits(b, lv, 10, 25, 192), 9);
+    if let Some(n) = a.filter(|n| *n > 0 && a == z) {
+        e.level = Some(n);
+        e.xp = Some([left.1, goal]);
+    }
+}

@@ -1,8 +1,8 @@
 [package]
 name = "yike"
-version = "2.5.2"
+version = "1.0.0"
 license = "MIT"
-repository = "https://github.com/iamKyun/jcchelper"
+repository = "https://github.com/iamKyun/Golden-Spatula-Buddy"
 publish = false
 edition = "2021"
 build = "build.rs"
@@ -36,6 +36,7 @@ rig-reqwest = { version = "=0.48.0-rc.3", default-features = false, features = [
 tokio = { version = "1", features = ["rt", "time"] }
 futures = "0.3"
 arboard = { version = "3" }
+clipboard-win = "5.5"
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 windows = { version = "0.61.3", features = [

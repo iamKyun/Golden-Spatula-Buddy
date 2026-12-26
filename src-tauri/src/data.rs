@@ -416,7 +416,7 @@ pub fn sync(dir: &Path, old: &V, status: impl Fn(String) + Sync) -> Result<V> {
         .timeout(Duration::from_secs(15))
         .connect_timeout(Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent("Yike-JccHelper/2.0")
+        .user_agent(concat!("Golden-Spatula-Buddy/", env!("CARGO_PKG_VERSION")))
         .build()?;
     status("检查赛季与版本…".into());
     let page = String::from_utf8(fetch(&client, &format!("{HOST}/comp"), 4_000_000)?)?

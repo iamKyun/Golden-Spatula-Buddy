@@ -2,7 +2,7 @@
 
 ## 报告问题
 
-用 [Issues](https://github.com/iamKyun/jcchelper/issues/new/choose) 说明版本、操作步骤、预期结果和实际现象。读盘问题请补充游戏分辨率、窗口模式、显示缩放和发生阶段。能用「读到 47 金，实际 41 金」描述时，优先用文字。
+用 [Issues](https://github.com/iamKyun/Golden-Spatula-Buddy/issues/new/choose) 说明版本、操作步骤、预期结果和实际现象。读盘问题请补充游戏分辨率、窗口模式、显示缩放和发生阶段。能用「读到 47 金，实际 41 金」描述时，优先用文字。
 
 GitHub 上的反馈对所有人可见。请遮挡玩家昵称、UID 和个人路径，不要上传 API Key、请求头、完整日志、profile、webview 或数据库。遇到密钥泄露应先在服务商控制台撤销和更换。
 

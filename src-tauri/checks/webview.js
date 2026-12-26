@@ -40,6 +40,7 @@
       return q('#toast').textContent;
     };
     check.loaded=all('article').length;
+    check.appVersion=q('#appVersion').textContent;
     check.logo=q('.brand img').naturalWidth;
     check.portraits=all('.face img').filter(i=>i.naturalWidth>0).length;
     check.screen=[screen.width,screen.height,devicePixelRatio];
@@ -312,6 +313,20 @@
     check.recommendation=guideName();
     await submit({type:'smokeResize',width:check.initial[0]});await pause(360);
     q('[data-do=clear]').click();
+    const unidentified=check.board.frame.pieces.map(p=>({...p,name:null}));
+    receive({type:'frame',data:{source:'clipboard',frame:{...check.board.frame,units:[],pieces:unidentified}}});
+    const thumbs=all('.clipPositions .cropCheck');
+    check.clipThumbs=thumbs.length===3&&thumbs.every(t=>t.firstChild.getContext('2d').getImageData(0,0,1,1).data[3]===255)
+        &&!boardNow().units.length&&!q('.roundGroup .ai');
+    thumbs[1]?.click();
+    check.clipEdit=dialog.open&&!!q('#bodyName')&&q('.unitCrop.selected button')?.dataset.id==='1';
+    if(dialog.open)q('[data-do=close]').click();
+    receive({type:'frame',data:{source:'clipboard',frame:{...check.board.frame,shop:['4558'],units:[],
+      economy:{...check.board.frame.economy,gold:0}}}});
+    const lowCash=q('.isCurrent .local').textContent;
+    check.noFunds=lowCash.includes('金币不足')&&lowCash.includes('还差 4 金')&&!lowCash.includes('商店可拿')&&
+      !boardNow().units.includes('4558')&&!q('.isCurrent .ai');
+    clearBoard();render(true);
     if(db.set===19){
       const taskFrame=missions=>receive({type:'frame',data:{source:'live',frame:{
         ...check.board.frame,round:'3-5',shop:[],units:[],pieces:[],choices:[],missions
@@ -371,6 +386,8 @@
     const count=all('.railMessage').length;
     miniOnMatch=true;toggleSettings();
     sendMock({...real,economy:{...real.economy,timer:9}});await pause(90);
+    check.seenOnce=boardNow().readings['4558']?.source==='seen'&&!boardNow().units.includes('4558')&&
+      all('.roundGroup').length===1&&!!q('.isCurrent .ai')&&all('.railMessage').length===count;
     check.staySettings=Settings.visible()&&!compact&&live;
     toggleSettings();
     sendMock({...real,economy:{...real.economy,timer:8}});await pause(350);

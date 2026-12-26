@@ -54,7 +54,7 @@ impl Bank {
         }
         Self(logos)
     }
-    pub fn matches(&self, b: &Pixels) -> Vec<String> {
+    pub fn matches(&self, b: &Pixels) -> Vec<(String, u16)> {
         let w = 98;
         let h = (1312. * b.height as f64 / b.width as f64 * 0.70) as usize;
         if h < 80 || self.0.is_empty() {
@@ -150,7 +150,7 @@ impl Bank {
                         .any(|k| k.y != p.y && k.x.abs_diff(p.x) <= 5)
             })
             .take(12)
-            .map(|p| p.name.to_owned())
+            .map(|p| (p.name.to_owned(), (84 + 700 * p.y / h) as u16))
             .collect()
     }
 }

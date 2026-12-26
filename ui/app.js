@@ -136,6 +136,14 @@ function renderBoard(b){
   const unitChips=b.units.map(id=>boardPiece(heroes[id])).join('');
   const shop=b.shop.filter(id=>heroes[id]).map(id=>boardPiece(heroes[id],true,b.units.includes(id))).join('');
   const suggest=possible(b);
+  // Show unidentified positions in a still image without adding them to held units.
+  const crops=source==='clipboard'?(auto.pieces||[]):[];
+  const unknown=crops.map((p,i)=>{
+    if(p.name||!p.preview)return '';
+    const where=p.slot==null?'场上':'备战席第 '+(p.slot+1)+' 格';
+    return '<button class="cropCheck" data-coach="inspectCrop" data-id="'+i+'" aria-label="'+where+' · 核对弈子"><canvas width="40" height="48"></canvas></button>';
+  }).join('');
+  const field=crops.filter(p=>p.slot==null).length;
   const readings=Object.values(b.readings).filter(r=>r.source==='panel'&&(!r.done||r.fresh));
   const panel=readings.map(r=>{
     const title=short(heroes[r.id].name);
@@ -145,10 +153,12 @@ function renderBoard(b){
       (r.stale?'<small>上次</small>':'')+'<b>'+value+'</b></div>';
   }).join('');
   $('#board').innerHTML=block('持有弈子'+(b.units.length?' · '+b.units.length:''),'hero',unitChips,'添加场上或备战席弈子')+
+    (unknown?'<div class="block clipPositions"><div class="label">场上 '+field+' · 备战席 '+(crops.length-field)+'<small>待核对</small></div><div class="chipwrap">'+unknown+'</div></div>':'')+
     block('棋盘羁绊','trait',traitChips,'添加羁绊和人数')+
     (shop?'<div class="block"><div class="label">商店来牌</div><div class="chipwrap">'+shop+'</div></div>':'')+
     (panel?'<div class="block observedTasks"><div class="label">任务栏'+icon('scan')+'</div>'+panel+'</div>':'')+
     (suggest?'<details class="maybe"><summary>羁绊推测</summary><div class="chipwrap">'+suggest+'</div></details>':'');
+  if(unknown)$$('.cropCheck').forEach(el=>Coach.drawPiece(el.firstElementChild,crops[+el.dataset.id]));
 }
 function possible(b){
   if(Object.keys(b.traits).length<2)return '';
@@ -185,7 +195,7 @@ function nextStep(r){
   const c=r.c;
   if(!r.hasBoard)return '主力 '+names((E.playable(c).some(E.core)?E.playable(c).filter(E.core):E.playable(c)).slice(0,2));
   if(!r.missing.length)return '已集齐目标弈子';
-  if(r.buying.length)return '商店可拿 '+names(r.buying.slice(0,3));
+  if(r.offer)return r.offer.focus;
   return '关注 '+names(r.missing.slice(0,3));
 }
 function why(r,b){
@@ -439,7 +449,7 @@ function frame(data){
   if(live&&data.source==='live'&&f.match&&Coach.newGame(f))clearBoard();
   Coach.advance(data);
   if(f.choices?.length)Coach.overlay(f,auto);
-  if(data.source==='clipboard') {state=null;live=false;}
+  if(data.source==='clipboard') {state=null;live=false;lastBoard='';}
   source=data.source;res=f.width+' × '+f.height;
   state=E.stabilize(live?state:null,f,Date.now());auto=state?.board||empty();
   signal=f.match?'':(data.source==='clipboard'?'截图中未找到棋盘，请用完整的 PC 版备战画面。':'备战时展开羁绊栏');
@@ -452,6 +462,7 @@ function receive(msg){
   const {type,data}=msg;
   if(Coach.receive(type,data))return;
   switch(type){
+    case 'appVersion':$('#appVersion').textContent='弈刻 v'+data;break;
     case 'mini':
       miniOnMatch=false;
       if(dialog.open)closeModal(true);

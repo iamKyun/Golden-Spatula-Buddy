@@ -18,6 +18,14 @@ const db={
   augments:[{id:'2021',descText:'额外金币'},{id:'3093',descText:'装备'},{id:'20834',descText:'获得护盾'}]
 };
 const E=require('../ui/engine');
+const offerCards=[{heroName:'甲',price:4},{heroName:'乙',price:2}];
+strict.equal(E.shopOffer([],0),null);
+strict.equal(E.shopOffer(offerCards,0).focus,'乙还差 2 金');
+strict.equal(E.shopOffer(offerCards,null).title,'商店来牌');
+strict.deepEqual(E.shopOffer(offerCards,3).targets,[offerCards[1]]);
+strict.equal(E.shopOffer(offerCards,4).focus,'先拿 甲');
+strict.match(E.shopOffer(offerCards,52).detail,/剩 48 金，少 1 金利息/);
+strict.match(E.shopOffer(offerCards,54).detail,/剩 50 金，利息不变/);
 const b={traits:{护卫:4},units:['2563','2567','2561'],shop:['4559'],economy:{level:6,hp:38,gold:39},items:['1003','1004']};
 const rank=board=>E.rank(db,board,{codesOnly:true});
 const first=rank(b)[0];
@@ -55,7 +63,7 @@ const rules={
     {id:'a',name:'甲',traits:['五杀乐队','迅击鼓手']},
     {id:'b',name:'乙',traits:['五杀乐队']},
     {id:'c',name:'丙',traits:['迅击鼓手']},
-    {id:'k',name:'凯尔',unlock:'7级起;4个不同的【五杀乐队】或【迅击鼓手】弈子。'},
+    {id:'k',name:'凯尔',price:4,unlock:'7级起;4个不同的【五杀乐队】或【迅击鼓手】弈子。'},
     {id:'m',name:'莫德凯撒',unlock:'9独特星级总数的【五杀乐队】。'},
     {id:'p',name:'派克',unlock:'7级起;战斗结束时拥有85或更多金币。'},
     {id:'5550',name:'阿卡丽·K/DA',unlock:'条件甲'},
@@ -77,6 +85,9 @@ strict.equal(current.tasks['5551'].blocked,true);
 strict.equal(current.tours.length,0);
 const verified=Season.inspect(rules,{...phase,economy:{level:7,gold:85},shop:['k'],augments:['q'],confirmed:[]});
 strict.equal(verified.tasks.k.label,'商店可拿');
+const poor=Season.inspect(rules,{...phase,economy:{level:7,gold:0},shop:['k']});
+strict.equal(poor.tasks.k.label,'商店有牌');
+strict.equal(poor.tasks.k.ready,true);
 strict.equal(verified.tasks['5551'].blocked,false);
 strict.equal(verified.tasks.p.ready,false);
 strict.equal(verified.tours[0].goal,'满足目标');

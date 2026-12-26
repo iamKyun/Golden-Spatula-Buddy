@@ -5,7 +5,7 @@
 目标是 Windows x64。前端是原生 HTML、CSS 和 JavaScript，由 Tauri 编译时嵌入，无需前端开发服务器。
 
 - PowerShell 7 和 Node.js 22。常规构建、单元测试和打包无需执行 npm install。
-- Rust 稳定版，目标为 `x86_64-pc-windows-msvc`。使用仓库的 Cargo.lock。2.5.0 在 Rust 1.101.0 上验证。
+- Rust 稳定版，目标为 `x86_64-pc-windows-msvc`。使用仓库的 Cargo.lock。本地验证使用 Rust 1.101.0。
 - MSVC C++ 生成工具、Windows SDK。启动程序需要 WebView2，识别需要简体中文 OCR。外观特征测试还会用到 Windows ML。
 - 源码目录需要可写。依赖首次编译和在线数据同步分别需要访问 crates.io 和数据源。
 
@@ -54,6 +54,8 @@ rustc --version
 3. 如需生成 2K 模拟图，在 `.work/research/jinchan-tft-assistant/tests/images` 放入有权使用的 board_ingame、reward_balls、bench_forge、augment_choose 四个 PNG。开发辅助脚本通过 `npm install --prefix .work sharp@0.35.6` 安装图像处理依赖。运行 `node tools/game-2k.cjs`。再用 `./tools/task-fixtures.ps1` 在模拟图上生成左、右、中间任务栏、缩放、数字变化、遮挡和干扰图。它们用于测试 OCR 和去重，不能代替当前客户端实拍。样本齐全时 `./build-rust.ps1 -Test -CheckOnly` 会自动执行这两步并跑离线识别测试，不会覆盖正在使用的程序。
 4. 关闭助手，在可用的 2560 × 1440 桌面运行 `./build-rust.ps1 -Test -Smoke`。测试程序使用独立的 .work/smoke 目录。查看 smoke.json、各阶段窗口抓图和控制台断言。
 
+**单图回放**　在未运行弈刻时，可通过 `Yike.exe --preview-stdin` 从标准输入传入一张完整 PNG（原始字节，最多 40 MiB、4000 万像素，写入后关闭流）。仅首次启动时主动传入该参数才读取，复用剪贴板的本地预览，不会改写剪贴板、保存截图或调用模型。常规操作仍使用剪贴板按钮。测试图片须有使用授权，不能提交入库。
+
 仅在明确要用本机真实接口联调且接受费用时，才设置 `YIKE_LIVE_PROVIDER_TEST=1` 并单独运行被忽略的 provider_probe。日常检查不要批量运行全部被忽略的测试。
 
 ## 发布
@@ -61,6 +63,6 @@ rustc --version
 1. 同步修改 [Cargo.toml](../src-tauri/Cargo.toml)、[tauri.conf.json](../src-tauri/tauri.conf.json)、[使用说明](../使用说明.md) 和 [更新记录](../CHANGELOG.md)。执行 `cargo check --manifest-path src-tauri/Cargo.toml`，检查并提交 Cargo.lock。
 2. 从干净工作树执行 `./build-rust.ps1 -Test -Package`。发布脚本检查程序版本、模型哈希和 ZIP 每项内容。额外核对 Git 状态与更新记录。
 3. 解压到一个空目录，确认首次联网能加载阵容与英雄，进入设置检查数据版本，再断网确认能使用缓存。不要使用含个人配置的目录生成发布包。
-4. 对已验证的 main 提交创建 `vX.Y.Z` 标签。创建 GitHub Release，只上传 `dist/Yike-vX.Y.Z-Windows-x64.zip` 和同名 `.sha256` 文件。下载后用 `Get-FileHash -Algorithm SHA256` 复核。
+4. 对已验证的 main 提交创建 `vX.Y.Z` 标签。创建 GitHub Release，只上传 `dist/Yike-vX.Y.Z-Windows-x64.zip` 和同名 `.sha256` 文件。下载后用 `Get-FileHash -Algorithm SHA256` 复核。1.x 接续历史 2.x，按发布时间核对 `releases/latest` 所指版本，勿按最大版本号推断。
 
 [返回首页](../README.md) · [维护指南](MAINTENANCE.md)
