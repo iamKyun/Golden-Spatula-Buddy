@@ -8,7 +8,7 @@ GitHub 上的反馈对所有人可见。请遮挡玩家昵称、UID 和个人路
 
 ## 提交改动
 
-1. 从 main 建立分支，尽量让一个 PR 处理一个问题。先阅读[开发与测试](docs/DEVELOPMENT.md)和[维护指南](docs/MAINTENANCE.md)。
+1. 从 main 建立分支，尽量让一个 PR 处理一个问题。先阅读[维护约定](AGENTS.md)、[开发与测试](docs/DEVELOPMENT.md)和[维护指南](docs/MAINTENANCE.md)。
 2. 修改前端时保留图标的中文提示和可访问名称。改数据解析时加上缺失值、版本不符和断网的测试。改 AI 时使用合成棋盘或回环服务。
 3. 在 Windows 执行 `./build-rust.ps1 -CheckOnly`，在 PR 中列明测试范围。画面识别、模拟窗口和真实游戏验证分别说明。
 4. 用 `git diff --cached --check` 和 `git diff --cached --name-only` 核对改动范围。不要提交构建目录、缓存、个人配置或未授权素材。

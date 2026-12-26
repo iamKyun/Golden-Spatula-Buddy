@@ -55,6 +55,7 @@ Windows 上准备好 Rust MSVC、Visual Studio C++ 工具和 Windows SDK、Node.
 | [使用说明](使用说明.md) | 读盘、教练、出装和日常操作 |
 | [开发与测试](docs/DEVELOPMENT.md) | 环境、构建命令、测试数据、发布流程 |
 | [架构与赛季维护](docs/MAINTENANCE.md) | 模块分工、数据同步、识别和 AI 故障排查 |
+| [AGENTS.md](AGENTS.md) | 代码入口、产品行为、验证与发布约定 |
 | [参与维护](CONTRIBUTING.md) | 反馈问题、提交改动、隐私检查 |
 | [第三方说明](docs/THIRD_PARTY.md) | 程序依赖、模型及数据来源 |
 
