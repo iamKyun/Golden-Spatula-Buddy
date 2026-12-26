@@ -13,7 +13,7 @@ node "$PSScriptRoot/notices.cjs" $notices
 if ($LASTEXITCODE -ne 0) {throw 'Generating dependency notices failed'}
 # Never enumerate the app directory. Only named build outputs can enter a public ZIP.
 $files=[ordered]@{
-  'Yike.exe'=$Binary
+  'GoldenSpatulaBuddy.exe'=$Binary
   '使用说明.md'="$root/使用说明.md"
   'LICENSE'="$root/LICENSE"
   'THIRD-PARTY-NOTICES.txt'=$notices
@@ -23,7 +23,7 @@ $files=[ordered]@{
 }
 $expected='6808afe3c911792569f84cd40e958ab2d2e4f2c87cbd0bbefd0315a410c2ea8e'
 if ((Get-FileHash -LiteralPath $files['models/mobilenet.onnx']).Hash -ne $expected) {throw 'Unexpected model digest'}
-$name="Yike-v$version-Windows-x64.zip"
+$name="GoldenSpatulaBuddy-v$version-Windows-x64.zip"
 $target=Join-Path $release $name
 $temp=Join-Path $release "$name.new"
 $stream=[IO.File]::Open($temp, [IO.FileMode]::Create, [IO.FileAccess]::ReadWrite)

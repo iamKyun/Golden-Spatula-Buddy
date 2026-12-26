@@ -75,7 +75,7 @@ $('.dataCredits').addEventListener('click',event=>{
 const empty=()=>({units:[],shop:[],traits:{}});
 let db, heroes={},traitMap={},items={},live=false,tab='live',source='',signal='',res='',interval=2,manual=empty(),auto=empty(),state=null;
 let excluded=empty(),mode='all',timer,picker='',cost=0,progress=false,lastHUD='',artRev=0;
-let result=[],hovered=false,miniOnMatch=false;
+let result=[],hovered=false,miniOnMatch=false,started=false;
 const alias={'阿卡丽·K/DA':'K/DA阿卡丽','阿卡丽·真实伤害':'真伤阿卡丽',烈娜塔戈拉斯克:'烈娜塔',努努和威朗普:'努努',莫德凯撒:'莫德凯撒',蒙多医生:'蒙多',弗拉基米尔:'吸血鬼',厄运小姐:'女枪'};
 const short=n=>alias[n]||n;
 const names=a=>a.map(h=>short(h.heroName)).join('、');
@@ -228,7 +228,7 @@ function card(r,index,b){
   return '<article class="card '+(lead?'lead':'')+'" data-do="detail" data-id="'+c.compId+'" data-comp="'+c.compId+'" tabindex="0" aria-label="'+esc(c.name)+' 详情">'+
     '<div class="row">'+headline(c,lead&&r.hasBoard)+stats(c)+'</div>'+
     traitsHTML(c,b)+'<div class="lineup">'+E.playable(c).map(h=>face(h,b.units.includes(h.heroId),b.shop.includes(h.heroId),h.isCarry)).join('')+'</div>'+
-    '<div class="cta"><div class="hint">'+why(r,b)+'</div>'+action('detail','route','运营与站位',c.compId,'text')+copyButton(c,lead)+'</div></article>';
+    '<div class="cta"><div class="hint">'+why(r,b)+'</div>'+(Coach.inGame()?action('playComp',b.lock===c.compId?'check':'swords','本局使用 · '+c.name,c.compId,'outline'):'')+action('detail','route','运营与站位',c.compId,'text')+copyButton(c,lead)+'</div></article>';
 }
 function renderList(b,reset=false){
   const list=$('#list'),top=reset?0:list.scrollTop;
@@ -257,13 +257,15 @@ function renderList(b,reset=false){
     else filters='<div class="noticebar">暂无直接匹配，以下为其他可选阵容。</div>';
   }
   if(!isLib&&state?.held)filters+='<div class="noticebar">当前画面不完整，暂时保留最近一次识别。</div>';
-  if(!compact)Guide.observe(b,result[0]);
-  if(!compact&&!Guide.active()){
+  Coach.update(b,result);
+  if(!compact&&tab==='review'){
+    $('#heading').hidden=true;list.hidden=true;Journal.paint();
+  }else if(!compact)Guide.observe(b,result[0]);
+  if(!compact&&tab!=='review'&&!Guide.active()){
     const html=filters+(rows.length?'<div class="cards">'+rows.map((r,i)=>card(r,i,b)).join('')+'</div>':'<div class="blank"><h2>未找到阵容</h2>换个弈子名，或调整筛选条件</div>');
     if(list._html!==html){list.innerHTML=html;list._html=html;list.scrollTop=top;}
   }
   const chosen=(isLib?result:rows).filter(r=>!active||r.matched.length||r.overlap.length||b.lock===r.c.compId||r.gears.length||r.common.length||r.c.conditions.length>r.required.length).slice(0,3);
-  Coach.update(b,result);
   const label=(source==='paused'?'暂停 · ':state?.held?'上一帧 · ':live&&!active?'等待棋盘 · ':'')+(active?(b.units.length+' 弈子 · '+Object.keys(b.traits).length+' 羁绊'):'版本推荐');
   const hud={ids:chosen.map(r=>r.c.compId),notes:chosen.map(r=>r.required.length?'需强化 · '+requirements(r.c):nextStep(r)),label};
   if(chosen.length&&chosen[0].c.compId===result[0].c.compId)Coach.mini(hud);
@@ -375,6 +377,9 @@ function showTab(id){
   if(Guide.active()&&tab===id){Guide.back();return;}
   Guide.leave();
   tab=id;
+  $('#review').hidden=tab!=='review';
+  if(tab==='review')Journal.paint(true);
+  else if(!Guide.active()){$('#heading').hidden=false;$('#list').hidden=false;}
   $('#sort').value='fit';
   $$('[data-do="tab"]').forEach(el=>{
     const selected=el.dataset.id===tab;
@@ -399,13 +404,19 @@ document.addEventListener('click',e=>{
     case 'settings':if(Settings.visible())Settings.close();else Settings.open();break;
     case 'tab':showTab(id);break;
     case 'live':if(live)send('stop');else start();break;
-    case 'clear':clearBoard();if(live)send('clearSession');render(true);break;
+    case 'reviewTurn':Journal.select(+id);break;
+    case 'clearReview':
+      if(!el.dataset.yes){el.dataset.yes='1';Actions.set(el,'check','再次点击清除所有本机复盘');Actions.hint(el,true);break;}
+      Journal.clear();Journal.paint(true);break;
+    case 'clear':Journal.finish();clearBoard();if(live)send('clearSession');render(true);break;
     case 'pick':pick(id);break;
     case 'unit':toggleUnit(id);break;
     case 'buy':toggleUnit(id,true);break;
     case 'remove-trait':case 'trait':toggleTrait(id);break;
     case 'cost':cost=Number(id);drawPicker();break;
     case 'close':closeModal();break;
+    case 'playComp':Coach.select(id);break;
+    case 'switchComp':if(Coach.current()?.swap?.id===id)Coach.select(id);break;
     case 'detail':Guide.open(id);break;
     case 'guideBack':Guide.back();break;
     case 'guideJump':Guide.jump();break;
@@ -446,7 +457,20 @@ function endImport(){
 function frame(data){
   const f=data.frame;
   if(!live&&source==='clipboard'&&data.source!=='clipboard')clearBoard();
-  if(live&&data.source==='live'&&f.match&&Coach.newGame(f))clearBoard();
+  if(live&&data.source==='live'){
+    if(f.finished){
+      if(Journal.active()||Coach.hasSession()){
+        Journal.finish(f.place);clearBoard();source='live';signal='已结算 · 复盘已更新';render(true);
+      }
+      return;
+    }
+    if(f.scout){Coach.scouted(f);return;}
+    if(f.draft){
+      if(source!=='live'||!state?.board?.match||(!Journal.active()&&!Coach.hasSession()))return;
+      Object.assign(f,{...state.board,round:f.round||auto.round,shop:[],choices:[],events:[],combat:false,draft:true,missions:[]});
+    }
+    if(f.match&&Coach.newGame(f)){Journal.finish();clearBoard();}
+  }
   Coach.advance(data);
   if(f.choices?.length)Coach.overlay(f,auto);
   if(data.source==='clipboard') {state=null;live=false;lastBoard='';}
@@ -462,7 +486,7 @@ function receive(msg){
   const {type,data}=msg;
   if(Coach.receive(type,data))return;
   switch(type){
-    case 'appVersion':$('#appVersion').textContent='弈刻 v'+data;break;
+    case 'appVersion':$('#appVersion').textContent='金铲铲搭子 v'+data;break;
     case 'mini':
       miniOnMatch=false;
       if(dialog.open)closeModal(true);
@@ -473,20 +497,29 @@ function receive(msg){
       $('#mini').hidden=data!==true;
       lastHUD='';render(true);Timeline.resized();if(!compact)Guide.resume();break;
     case 'library':
-      if(db && (db.set!==data.set||db.version!==data.version))clearBoard();
+      if(db && (db.set!==data.set||db.version!==data.version)){Journal.finish();clearBoard();}
       if(dialog.open)closeModal(true);
       db=data;
+      Journal.library(db);
       heroes=Object.fromEntries(db.heroes.map(h=>[h.id,h]));
       traitMap=Object.fromEntries(db.traits.map(h=>[h.name,h]));
       items=Object.fromEntries(db.items.map(h=>[h.id,h]));
       $('#version').textContent='S'+db.set+'  ·  '+db.version;
       $('#source').textContent=num(db.battles)+' 局  ·  '+new Date(db.updated).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+' 更新';
-      lastHUD='';render(true);Settings.refreshData();break;
+      lastHUD='';render(true);Settings.refreshData();
+      if(!started){
+        started=true;
+        if(native&&$('#autoRead').checked&&!live&&!source){
+          miniOnMatch=$('#autoMini').checked;
+          send('autoStart');
+        }
+      }
+      break;
     case 'art':artRev++;lastHUD='';render();break;
     case 'progress':progress=!!data;$('#progress').textContent=data;$('#sync').disabled=progress;break;
     case 'error':
-      if(live&&data==='等待金铲铲 PC 版启动'&&Coach.hasSession()){
-        clearBoard();source='live';
+      if(live&&data==='等待金铲铲 PC 版启动'&&(Coach.hasSession()||Journal.active())){
+        Journal.finish();clearBoard();source='live';
       }
       if(live)state=E.stabilize(state,null,Date.now());else state=null;
       auto=state?.board||empty();res='';signal=data;
@@ -516,7 +549,7 @@ function receive(msg){
 $('#list').innerHTML='<div class="blank"><h2>正在加载阵容</h2>可在「设置 → 数据与知识库」点击「更新数据」重试。</div>';
 setStatus();
 if(native){
-  native.event.listen('yike-message',ev=>receive(ev.payload)).then(()=>{send('ready');Settings.syncOverlay();send('config');if(interval!==2)send('interval',{value:interval*1000});}).catch(e=>toast('连接失败 · '+String(e)));
+  native.event.listen('buddy-message',ev=>receive(ev.payload)).then(()=>{send('ready');Settings.syncOverlay();send('config');if(interval!==2)send('interval',{value:interval*1000});}).catch(e=>toast('连接失败 · '+String(e)));
 }else{
   window.chrome.webview.addEventListener('message',ev=>receive(ev.data));
   send('ready');

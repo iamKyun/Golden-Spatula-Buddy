@@ -11,6 +11,7 @@ const Settings=(()=>{
   function syncOverlay(){
     const enabled=$('#hudEnabled').checked;
     $('#rapidShop').disabled=!enabled;
+    $('#fieldMarks').disabled=!enabled;
     if(native)send('overlay',{enabled,fast:$('#rapidShop').checked,theme:document.documentElement.dataset.theme});
   }
   function init(){
@@ -21,6 +22,16 @@ const Settings=(()=>{
     }
     $('#rapidShop').disabled=!$('#hudEnabled').checked;
     $('#themeChoices').addEventListener('change',()=>queueMicrotask(syncOverlay));
+    for(const id of ['autoRead','fieldMarks','speakTips','autoScout','recordGames']){
+      const el=$('#'+id);
+      el.checked=id==='speakTips'?read(id)==='yes':read(id)!=='no';
+      el.onchange=()=>{
+        save(id,el.checked?'yes':'no');
+        if(id==='speakTips'&&!el.checked)send('voice');
+        if(id==='recordGames'&&!el.checked)Journal.finish();
+        if(db)render(true);
+      };
+    }
     const mini=$('#autoMini'),delay=$('#interval');
     mini.checked=read('autoMini')==='yes';
     mini.onchange=()=>{

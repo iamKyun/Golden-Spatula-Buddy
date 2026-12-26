@@ -1,7 +1,7 @@
 'use strict';
 const Guide=(()=>{
-  let selected='', stepIndex=0, buildIndex=0;
-  let suggested=false, returnTop=0, pending=null, lastView='', lastData=null, manualStage=false;
+  let shopKey='',selected='', stepIndex=0, buildIndex=0;
+  let entered=false,following=false,suggested=false, returnTop=0, pending=null, lastView='', lastData=null, manualStage=false;
   let pickerReturn=null;
   const current=()=>db?.comps.find(c=>c.compId===selected);
   function grid(lineup){
@@ -35,8 +35,8 @@ const Guide=(()=>{
     const end=members.filter(h=>!b.units.includes(h.heroId)&&E.core(h));
     const late=end.length?'优先补'+names(end.slice(0,3))+'。':'核心已齐，优先补前排质量和对位。';
     const targetCost=chase.length?Math.min(...chase.map(h=>h.price)):carry.price;
-    const reason=gate&&!gate.ready?'任务完成后下次商店刷新会出现该弈子。':chase.length?('这套阵容要追三星的低费核心里，'+names(chase.filter(h=>h.price===targetCost))+'是 '+targetCost+' 费卡，弈刻据此建议在 '+level+' 级左右慢搜。'):
-      (carry.price>=4?'主力'+short(carry.heroName)+'是 '+carry.price+' 费卡，弈刻按高费阵容给出先升人口的建议。':'这套阵容没有标记需要追三星的低费核心，弈刻默认优先补两星。');
+    const reason=gate&&!gate.ready?'任务完成后下次商店刷新会出现该弈子。':chase.length?('这套阵容要追三星的低费核心里，'+names(chase.filter(h=>h.price===targetCost))+'是 '+targetCost+' 费卡，建议在 '+level+' 级左右慢搜。'):
+      (carry.price>=4?'主力'+short(carry.heroName)+'是 '+carry.price+' 费卡，建议先升人口。':'这套阵容没有标记需要追三星的低费核心，建议优先补两星。');
     return '<div class="strategy">'+[['开局',early],['搜牌',mid],['成型',late+(c.traits[0]?'主羁绊目标为 '+c.traits[0].num+' '+c.traits[0].name+'。':'')]].map(([l,t])=>'<div><b>'+l+'</b><span>'+esc(t)+'</span></div>').join('')+'</div>'+
       '<details class="reason"><summary>推算依据</summary><p>'+esc(reason)+'开局留牌参考 DataJ 过渡样本，成型补牌会对照你已持有的弈子。推算未计入当前金币、血量和同行数量。</p></details>';
   }
@@ -62,8 +62,8 @@ const Guide=(()=>{
     $('#stage').innerHTML='<div class="quick">'+c.steps.map((lv,i)=>action('stage','people',lv.peopleNum+' 人口',i,'filter '+(i===stepIndex?'active':''),lv.peopleNum)).join('')+'</div>'+
       '<div class="routeBox"><div class="quick">'+choices.map((_,i)=>action('plan','layers','方案 '+(i+1),i,'filter '+(i===buildIndex?'active':''),i+1)).join('')+'<span class="spacer"></span><span class="smallnote">'+info+'</span></div>'+
       '<div class="lineup">'+current.map(id=>face(heroes[id],b.units.includes(id),b.shop.includes(id))).join('')+'</div>'+
-      (b.units.length?'<p>当前还缺　'+line(need)+'</p>':previous.length?'<p>本档补入　'+line(current.filter(id=>!previous.includes(id)))+'</p>':'')+
-      '<p><span class="routeLabel">弈刻对比</span>转到'+(c.steps[stepIndex+1]?c.steps[stepIndex+1].peopleNum+' 人口':'目标阵容')+'　'+(enter.length?'补 '+line(enter):'保持现有弈子')+(out.length?'　可换下 '+line(out):'')+'</p>'+
+      (b.units.length?'<p>当前还缺　<span id="needAtStage">'+line(need)+'</span></p>':previous.length?'<p>本档补入　'+line(current.filter(id=>!previous.includes(id)))+'</p>':'')+
+      '<p><span class="routeLabel">阵容对比</span>转到'+(c.steps[stepIndex+1]?c.steps[stepIndex+1].peopleNum+' 人口':'目标阵容')+'　'+(enter.length?'补 '+line(enter):'保持现有弈子')+(out.length?'　可换下 '+line(out):'')+'</p>'+
       '<details><summary>过渡站位</summary>'+grid(p.heroes)+'</details></div>';
   }
 
@@ -131,12 +131,32 @@ const Guide=(()=>{
   }
   function paint(c,b,fresh=false){
     const wrap=$('#guideScroll'),header=$('#guideBar');
-    const key=JSON.stringify([artRev,c.compId,b.lock,b.units,b.shop,b.traits,b.economy.level,Season.forComp(c,b),b.tours]);
-    if(!fresh&&lastView===key&&lastData===db)return;
+    const playing=tab==='live'&&Coach.inGame()&&Coach.current().r.c.compId===c.compId;
+    const nextShop=b.shop.join(',');
+    const key=JSON.stringify([artRev,playing,c.compId,b.lock,b.units,!!b.shop.length,b.traits,b.economy.level,Season.forComp(c,b),b.tours]);
+    if(!fresh&&lastView===key&&lastData===db){
+      if(playing)Match.paint(Coach.current());
+      if(nextShop!==shopKey){
+        shopKey=nextShop;
+        for(const tile of $$('#guideScroll .lineup .hero')){
+          const id=tile.dataset.id,buy=tile.querySelector('.tick.buy');
+          const available=b.shop.includes(id)&&!b.units.includes(id);
+          if(!available)buy?.remove();
+          if(available&&!buy)tile.querySelector('.face').insertAdjacentHTML('beforeend','<span class="tick buy">+</span>');
+        }
+        const text=$('#needAtStage');
+        if(text){
+          const ids=Array.from($$('#stage .lineup .hero'),el=>el.dataset.id).filter(id=>!b.units.includes(id));
+          ids.sort((a,d)=>Number(b.shop.includes(d))-Number(b.shop.includes(a)));
+          text.textContent=ids.map(id=>short(heroes[id].name)).join('、')||'无';
+        }
+      }
+      return;
+    }
     const top=fresh?0:wrap.scrollTop;
     const keyOf=el=>el.dataset.rule||el.querySelector('summary')?.textContent;
     const expanded=new Set(fresh?[]:$$('#guide details[open]').map(keyOf));
-    lastView=key;lastData=db;
+    shopKey=nextShop;lastView=key;lastData=db;
     const locked=b.lock===c.compId;
     const units=E.playable(c),chase=units.filter(h=>h.heroStarNum===3);
     const unlocks=db.set===19?'':units.filter(h=>heroes[h.heroId]?.unlock).map(h=>'<p><b>'+esc(short(h.heroName))+'</b>　'+esc(heroes[h.heroId].unlock)+'</p>').join('');
@@ -150,19 +170,21 @@ const Guide=(()=>{
       '<span class="tier '+esc(c.tier)+'">'+esc(c.tier||'–')+'</span><h1 id="guideName" title="'+esc(c.name)+'">'+esc(c.name)+'</h1>'+
       (locked?'<small>已锁定</small>':'')+action('guideJump','board','定位到成型站位与出装','','text')+
       action('source','link','在 DataJ 查看原页',c.compId,'text')+
-      (c.gameCode?Actions.button('class="outline" data-coach="lock" data-id="'+esc(c.compId)+'" aria-pressed="'+locked+'"',locked?'unlock':'lock',locked?'取消锁定':'锁定阵容'):'')+copyButton(c,true);
-    wrap.innerHTML='<div class="guideSummary"><div class="row">'+stats(c)+
+      ((c.gameCode||locked||Coach.inGame())?Actions.button('class="outline" data-coach="lock" data-id="'+esc(c.compId)+'" aria-pressed="'+locked+'"',locked?'unlock':'lock',locked?'取消锁定':Coach.inGame()?'本局使用 · '+c.name:'锁定阵容'):'')+copyButton(c,true);
+    wrap.innerHTML=(playing?'<section id="matchPanel" aria-label="本局决策"></section>':'')+
+      '<div class="guideSummary"><div class="row">'+stats(c)+
       '<span class="smallnote">'+num(c.sampleCount)+' 局'+(c.sampleCount<50?' · 小样本':'')+'</span></div>'+
       '<div class="lineup">'+units.map(h=>face(h,b.units.includes(h.heroId),b.shop.includes(h.heroId),h.isCarry)).join('')+'</div>'+
       traitsHTML(c,b,true)+(c.conditions.length?'<div class="guideFlag">需强化　'+esc(requirements(c))+'</div>':'')+
       (chase.length?'<div class="guideFlag">追三星　'+esc(names(chase))+'</div>':'')+'</div>'+
-      '<div class="guideColumns"><div class="guidePlay">'+missions(c,b)+section('运营思路','弈刻推算',true)+planHint(c,b)+
+      '<div class="guideColumns"><div class="guidePlay">'+missions(c,b)+section('运营思路','本地推算',true)+planHint(c,b)+
       section('过渡与变阵','DataJ 对局样本')+'<div id="stage">'+(c.steps?.length?'':'暂无过渡样本')+'</div></div>'+
       '<div class="guideBuild">'+section('成型站位','DataJ')+grid(c.heroes)+equipment(c,units)+
       (c.augments?.length?section('常见强化','DataJ')+'<div class="chipwrap">'+c.augments.map(a=>'<span class="chip">'+esc(a)+'</span>').join('')+'</div>':'')+
       (unlocks?section('解锁条件','DataJ')+'<div class="describe">'+unlocks+'</div>':'')+mechanics(c,b)+
       (c.gameCode?'<details class="guideCode"><summary>阵容码</summary><code>'+esc(c.gameCode)+'</code></details>':'<p class="smallnote">暂无阵容码</p>')+
       '</div></div>';
+    if(playing)Match.paint(Coach.current());
     route(!manualStage);
     $$('#guide details').forEach(el=>{el.open=expanded.has(keyOf(el));});
     wrap.scrollTop=top;
@@ -196,7 +218,7 @@ const Guide=(()=>{
     delete $('#guide').dataset.comp;
   }
   function reset(){
-    leave();suggested=false;pending=null;
+    leave();entered=false;following=false;suggested=false;pending=null;
   }
   function back(){
     if(!selected)return;
@@ -223,13 +245,15 @@ const Guide=(()=>{
       suggested=true;open(id);
     }
   }
-  function open(id,b=boardNow()){
+  function open(id,b=boardNow(),follow=false){
+    if(tab==='review')showTab('live');
     if(compact){expand('detail',id);return;}
     const c=db.comps.find(c=>c.compId===id);
     if(!c){toast('当前版本暂无这套阵容');return;}
     if(dialog.open)closeModal();
     if(!selected)returnTop=$('#list').scrollTop;
     if(tab==='live'&&(hasBoard(b)||b.shop.length))suggested=true;
+    following=follow;
     selected=id;manualStage=false;buildIndex=0;
     $('#heading').hidden=true;
     $('#list').hidden=true;
@@ -237,6 +261,11 @@ const Guide=(()=>{
     paint(c,b,true);
   }
   function observe(b,top){
+    if(top&&tab==='live'&&Coach.inGame()&&!dialog.open&&!Settings.visible()&&!state.held&&!pending){
+      if(!entered||(selected&&following&&!manualStage&&selected!==top.c.compId)){
+        entered=true;suggested=true;open(top.c.compId,b,true);return;
+      }
+    }
     if(selected){
       const c=current();
       if(!c)leave();else paint(c,b);

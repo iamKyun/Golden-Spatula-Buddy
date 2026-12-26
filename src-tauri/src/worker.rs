@@ -110,7 +110,7 @@ fn import_picture(state: &Shared, image: arboard::ImageData<'_>) -> Result<Frame
 // while paused, and missed ticks never queue catch-up work.
 pub fn launch(app: AppHandle, state: Arc<Shared>, rx: Receiver<Task>) {
     thread::Builder::new()
-        .name("yike-vision".into())
+        .name("buddy-vision".into())
         .spawn(move || {
             crate::low_priority();
             if unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_err() {
@@ -331,8 +331,8 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             pace.dirty = false;
             pace.size = (frame.width, frame.height);
             pace.game = Some(game);
-            let show = live && frame.matched && frame.choices.is_empty();
-            pace.ready = show && !frame.combat;
+            let show = live && !frame.scout && (frame.matched || frame.draft);
+            pace.ready = show && !frame.combat && !frame.draft && frame.choices.is_empty();
             if frame.combat {
                 delay = interval.max(3200);
             } else if fast && pace.ready {

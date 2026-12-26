@@ -23,7 +23,7 @@ fn open(dir: &Path) -> Result<Connection> {
     Ok(db)
 }
 
-const REVISION: i64 = 1;
+const REVISION: i64 = 2;
 const PATCH: &str = "https://www.taptap.cn/moment/885107342218104714";
 const SEASON: &str = "https://weibo.com/ttarticle/p/show?id=2309405371782596264153";
 const STARTERS: &str = "https://post.smzdm.com/p/az8zx6p5/";
@@ -152,7 +152,7 @@ pub fn sync(dir: &Path, lib: &V) -> Result<usize> {
         if let Some(note) = transition(lib, c) {
             insert(
                 id,
-                "弈刻推算",
+                "本地推算",
                 &format!("{name} · 过渡与留牌"),
                 &note,
                 &url,
@@ -306,16 +306,16 @@ pub fn summary(dir: &Path, lib: &V) -> Result<V> {
     } else {
         count
     };
-    let mut stmt=db.prepare("SELECT comp,kind,heading,body,url,stamp FROM facts WHERE version=?1 AND kind IN ('DataJ','弈刻推算','社区攻略','版本公告') ORDER BY CASE kind WHEN '版本公告' THEN 1 WHEN '社区攻略' THEN 2 WHEN '弈刻推算' THEN 3 ELSE 4 END")?;
+    let mut stmt=db.prepare("SELECT comp,kind,heading,body,url,stamp FROM facts WHERE version=?1 AND kind IN ('DataJ','本地推算','社区攻略','版本公告') ORDER BY CASE kind WHEN '版本公告' THEN 1 WHEN '社区攻略' THEN 2 WHEN '本地推算' THEN 3 ELSE 4 END")?;
     let mut records = vec![];
     for row in stmt.query_map([version],|r|Ok(json!({"id":r.get::<_,String>(0)?,"source":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?,"url":r.get::<_,String>(4)?,"date":r.get::<_,String>(5)?})))?{records.push(row?);}
     Ok(json!({"version":version,"count":count,"entries":records}))
 }
 pub fn search(dir: &Path, v: &str, query: &str) -> Result<V> {
     let db = open(dir)?;
-    let mut stmt=db.prepare("SELECT comp,kind,heading,body,url,stamp FROM facts WHERE version=?1 AND kind IN ('弈子','强化','装备','DataJ','社区攻略','版本公告','过渡样本','弈刻推算','羁绊机制','赛季机制','条件补充')
+    let mut stmt=db.prepare("SELECT comp,kind,heading,body,url,stamp FROM facts WHERE version=?1 AND kind IN ('弈子','强化','装备','DataJ','社区攻略','版本公告','过渡样本','本地推算','羁绊机制','赛季机制','条件补充')
          AND (instr(heading,?2)>0 OR instr(body,?2)>0) ORDER BY instr(heading,?2)>0 DESC,
-         CASE kind WHEN '弈子' THEN 0 WHEN '羁绊机制' THEN 1 WHEN '版本公告' THEN 2 WHEN '社区攻略' THEN 3 WHEN '弈刻推算' THEN 4 WHEN '过渡样本' THEN 6 ELSE 5 END LIMIT 48")?;
+         CASE kind WHEN '弈子' THEN 0 WHEN '羁绊机制' THEN 1 WHEN '版本公告' THEN 2 WHEN '社区攻略' THEN 3 WHEN '本地推算' THEN 4 WHEN '过渡样本' THEN 6 ELSE 5 END LIMIT 48")?;
     let mut rows = vec![];
     for row in stmt.query_map(params![v,query],|r|Ok(json!({"id":r.get::<_,String>(0)?,"source":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?,"url":r.get::<_,String>(4)?,"date":r.get::<_,String>(5)?})))?{rows.push(row?);}
     Ok(json!(rows))
@@ -331,7 +331,7 @@ fn generate() -> Result<()> {
         "facts {n}, guides {}",
         list(&head["entries"])
             .iter()
-            .filter(|r| r["source"] == "弈刻推算")
+            .filter(|r| r["source"] == "本地推算")
             .count()
     );
     ensure!(
@@ -344,10 +344,10 @@ fn generate() -> Result<()> {
 
 #[test]
 fn replace_same_patch_cache_offline() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!("yike-facts-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("buddy-facts-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let db = open(&dir)?;
-    db.execute_batch("PRAGMA user_version=0;DELETE FROM facts;
+    db.execute_batch("PRAGMA user_version=1;DELETE FROM facts;
       INSERT INTO facts VALUES ('19.2d','123','已停用','旧攻略','旧资料','https://example.org/retired','');")?;
     drop(db);
     assert!(list(&search(&dir, "19.2d", "旧攻略")?).is_empty());
@@ -357,7 +357,7 @@ fn replace_same_patch_cache_offline() -> Result<()> {
     let rows = summary(&dir, &lib)?;
     assert!(list(&rows["entries"])
         .iter()
-        .any(|e| e["source"] == "弈刻推算" && s(&e["body"]).contains("14 局样本")));
+        .any(|e| e["source"] == "本地推算" && s(&e["body"]).contains("14 局样本")));
     assert!(list(&rows["entries"])
         .iter()
         .any(|e| e["source"] == "社区攻略"));

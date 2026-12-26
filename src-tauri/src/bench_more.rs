@@ -261,3 +261,39 @@ fn mission_panels() -> anyhow::Result<()> {
     assert!(reader.scan(px(&board), false)?.missions.is_empty());
     Ok(())
 }
+
+#[test]
+#[ignore = "requires the synthetic scene markers and Windows Chinese OCR"]
+fn scene_markers() -> anyhow::Result<()> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let dir = Path::new("../.work/sync-test");
+    let db = crate::data::load(dir).unwrap();
+    let mut reader = Reader::new(&db, &dir.join("img"))?;
+    for name in ["scout", "draft", "placement", "augment"] {
+        let img = image::open(format!("../.work/task-{name}.png"))?.to_rgba8();
+        let f = reader.scan(px(&img), true)?;
+        println!(
+            "cue {name} scout={} draft={} finished={} place={:?} picked={:?}",
+            f.scout, f.draft, f.finished, f.place, f.picked
+        );
+        assert_eq!(f.scout, name == "scout");
+        assert_eq!(f.draft, name == "draft");
+        assert_eq!(f.finished, name == "placement");
+        if f.finished {
+            assert_eq!(f.place, Some(3));
+        }
+        if name == "augment" {
+            assert_eq!(f.picked, ["2021"]);
+        }
+        let own = image::open("../.work/full-sim.png")?.to_rgba8();
+        let clear = reader.scan(px(&own), false)?;
+        assert!(
+            clear.matched
+                && !clear.scout
+                && !clear.draft
+                && !clear.finished
+                && clear.picked.is_empty()
+        );
+    }
+    Ok(())
+}

@@ -150,6 +150,13 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
             | "champion"
             | "championLight"
             | "guideSmall"
+            | "match"
+            | "matchHex"
+            | "matchPick"
+            | "matchPivot"
+            | "decisions"
+            | "carousel"
+            | "review"
             | "buildGuide"
             | "wideGuide"
             | "mini"
@@ -224,7 +231,7 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
         thread::sleep(Duration::from_millis(160));
         let outcome = go().unwrap_or_else(|e| json!({"error":format!("{e:#}")}));
         if let Some(w) = app.get_webview_window("main") {
-            let _ = w.eval(format!("window.__yikeSnapshot({outcome})"));
+            let _ = w.eval(format!("window.__buddySnapshot({outcome})"));
         }
     });
     Ok(())

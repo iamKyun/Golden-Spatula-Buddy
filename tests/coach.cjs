@@ -171,3 +171,66 @@ console.log('PASS • visible missions, actionable counts, shop evidence, correc
   strict.deepEqual(E.possible(heroes,b),[]);
   strict.deepEqual(b.units,['1']);
 }
+
+{
+  const b={lock:'1',units:[units[0],units[1],'3212'],shop:[units[0],units[1],'temp'],pieces:[[units[0],0,1],[units[1],1,2]],
+    economy:{level:6,hp:60,gold:22},tasks:{[units[2]]:{blocked:true}},augments:['8888'],rivals:[{id:'1',units:[]},{id:'1',units:[]}]};
+  const rows=E.rank(db,b),r=rows[0];
+  const review={need:['temp',units[2]],ids:['temp']};
+  const targets=E.recruits({...db,heroes:[{id:'temp',name:'过渡牌',price:1}]},b,r,review);
+  strict.equal(targets[0].role,'升星');
+  strict.equal(targets.find(h=>h.heroId==='temp').role,'过渡');
+  strict.ok(!targets.some(h=>[units[1],units[2]].includes(h.heroId)));
+  strict.equal(E.reconsider(b,r,rows)?.id,'2');
+  strict.equal(b.lock,'1');
+  for(const extra of [{choices:['2021']},{combat:true},{rolling:true},{lock:''},{pieces:[[units[0],1,2]]}]){
+    strict.equal(E.reconsider({...b,...extra},r,rows),null);
+  }
+  strict.equal(E.reconsider(b,r,[r,{...rows[1],required:['missing']}]),null);
+  strict.equal(E.reconsider(b,r,[r,{...rows[1],pressure:1}]),null);
+  strict.equal(E.reconsider({...b,tasks:{3211:{blocked:true}}},r,rows),null);
+  const urgent={...b,units:['3211','3212'],economy:{hp:19,level:8},rivals:[]};
+  const options=E.rank(db,urgent);
+  strict.equal(E.reconsider(urgent,options[0],options)?.id,'2');
+  strict.equal(E.reconsider({...urgent,economy:{hp:90,level:8}},options[0],options),null);
+  strict.equal(E.choose(db,b,rows[1],['2021','3093','8888'])[0].i,2);
+  console.log('PASS • locked recruits, transition units, upgrade evidence, optional pivots and augment positions');
+}
+
+{
+  const P=require('../ui/playbook');
+  const heroList=['a','b','c','d','e','f','g','h','i','j','k','l'].map((id,n)=>({id,name:'棋子'+id,price:2,traits:['a','b'].includes(id)?['护卫']:[]}));
+  const comp=fixture('99','护卫',['a','b'],'护卫');
+  comp.heroes[0].heroStarNum=3;comp.heroes[0].position='4,7';comp.heroes[1].position='1,4';
+  comp.equips=[{heroId:'a',equipId:'armor'},{heroId:'b',equipId:'armor'}];
+  const fixtureDb={set:19,version:'19.2d',heroes:heroList,comps:[comp],traits:[{name:'护卫',numList:'2|4'}],
+    items:[{id:'armor',name:'护甲',synthesis1:'vest',synthesis2:'vest'},{id:'vest',name:'锁甲'}],hex:{}};
+  const board={round:'4-2',economy:{gold:58,level:2,hp:23},lock:'99',units:heroList.map(h=>h.id),shop:[],confirmed:[],tasks:{},choices:[],traits:{护卫:1},
+    rivals:[],augments:[],items:['vest','vest','vest'],pieces:[['a',null,2,670,400,98],['c',null,1,0,0,98],
+      ...['b','d','e','f','g','h','i','j','k'].map((id,slot)=>[id,slot,1,0,0,98])]};
+  const row=E.rank(fixtureDb,board)[0];
+  const move=P.swaps(fixtureDb,board,row,null,['d'],['f']);
+  strict.deepEqual([move.best.id,move.best.off,move.best.reason,move.sale.id],['b','c','开 2护卫','e']);
+  strict.equal(P.swaps(fixtureDb,{...board,pieces:board.pieces.slice(0,-1)},row,null,[],[]).sale,null);
+  const unknown={...board,pieces:[['',null,1,0,0,0],...board.pieces.slice(1)]};
+  strict.equal(P.swaps(fixtureDb,unknown,row,null,[],[]).best,undefined);
+  strict.equal(P.swaps(fixtureDb,unknown,row,null,[],[]).sale,null);
+  const gear=P.equipment(fixtureDb,board,row);
+  strict.deepEqual([gear.assigned.length,gear.assigned[0].heroId,gear.draft[0].now],[1,'a',true]);
+  const b={...board,economy:{gold:58,level:6,hp:23},rivals:[{side:1,observed:'4-1',units:['a'],copies:{a:3}}]};
+  const route=E.route(b,row,[row]);
+  const plan=P.chase(fixtureDb,b,row,route,[{round:'4-1',hp:37}]);
+  strict.deepEqual([plan.tracks[0].need,plan.tracks[0].rolls,plan.tracks[0].calc.others,plan.danger],[6,23,3,2]);
+  strict.equal(P.odds({...fixtureDb,version:'19.3'},b,'a',3,6,2),null);
+  strict.equal(P.odds(fixtureDb,{...b,tasks:{a:{ready:false}}},'a',3,6,2),null);
+  strict.equal(P.odds(fixtureDb,b,'a',3,6,0).hit,0);
+  strict.equal(P.positioning(fixtureDb,b,row,null,move.best).positions[0].col,1);
+  strict.equal(P.reroll([{score:20},{score:12},{score:4,i:1}]),1);
+  strict.equal(P.reroll([{score:100},{score:12},{score:4,i:1}]),null);
+  const enemy=P.scout(fixtureDb,{units:['a','b'],pieces:[{name:'a',x:640,confidence:98,star:2}]},'4-2');
+  strict.equal(enemy.copies.a,3);strict.equal(enemy.side,1);
+  strict.equal(P.rivalSlot([{...enemy,inferred:false},null],enemy),1);
+  strict.equal(P.rivalSlot([enemy,null],enemy),0);
+  strict.equal(P.scout(fixtureDb,{units:[],shop:['a','b']},'4-2'),null);
+  console.log('PASS • bench safeguards, trait changes, item order, roll estimates, placement, rerolls and scouts');
+}

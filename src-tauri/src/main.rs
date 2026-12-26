@@ -13,6 +13,7 @@ mod reader;
 #[cfg(feature = "smoke")]
 mod smoke;
 mod symbols;
+mod voice;
 mod worker;
 
 use desktop::post;
@@ -29,6 +30,7 @@ struct Shared {
     busy: AtomicBool,
     layout: panel::Layout,
     hud: overlay::Hub,
+    voice: voice::Voice,
 }
 type StateRef = Arc<Shared>;
 

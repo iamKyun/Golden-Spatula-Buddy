@@ -199,9 +199,9 @@ const Timeline=(()=>{
     while(log.children.length>20)log.lastElementChild.remove();
     const relevant=plan.task?.reading||r.matched.length||r.overlap.length||r.gears.length||r.common.length||b.lock||r.buying.length;
     const targets=r.offer?.targets||[];
-    let title=picks.length?primary:r.offer?r.offer.title:relevant?primary:
+    let title=b.draft?'选秀 · '+plan.play.draft.join(' / '):picks.length?primary:r.offer?r.offer.title:relevant?primary:
       b.shop.length?'已识别 '+b.shop.length+' 张商店牌':'已读取棋盘';
-    const detail=picks.length?picks[0].why:!relevant?'等待更多弈子或羁绊信息。':
+    const detail=b.draft?'按阵容缺件排序，先看可立即合成的装备。':picks.length?picks[0].why:!relevant?'等待更多弈子或羁绊信息。':
       r.offer?r.offer.detail:item||plan.operate;
     if(changed&&note==='持有变化'){
       const newly=b.units.filter(id=>!previous.units.includes(id)).map(id=>short(heroes[id]?.name||'')).filter(Boolean);
@@ -263,13 +263,20 @@ const Timeline=(()=>{
       const changes=b.events.map(e=>({buy:'买入',sell:'疑似卖出',move:'换位',upgrade:'升至'+e.star+'星'})[e.kind]+' '+short(heroes[e.id]?.name||''));
       msg.append(node('small','trackNote',changes.join(' · ')));
     }
-    if(relevant&&!picks.length){
+    if(relevant&&!picks.length&&!b.draft){
+      const next=plan.play.change||plan.play.sell||plan.play.equip||plan.play.preference;
+      if(next)msg.append(node('small','trackNote',next));
       const route=node('details','turnPlan');
       const line=node('summary','');
       line.append(node('b','','下轮'),node('span','',plan.route.next));
       route.append(line,node('p','','再下一轮 · '+plan.route.later));
       if(r.contested.length)route.append(node('p','',plan.competition));
       msg.append(route);
+      if(plan.swap&&mode==='live'){
+        const row=node('div','swapNote');
+        row.append(node('strong','','考虑转 '+plan.swap.name),node('span','',plan.swap.reason));
+        msg.append(row);
+      }
     }
     showStep(1,'已读到棋盘');
   }

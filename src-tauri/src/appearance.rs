@@ -30,7 +30,7 @@ impl Model {
         let tensor = TensorFloat::CreateFromShapeArrayAndDataArray(&[1, 3, 224, 224], &input)?;
         let io = LearningModelBinding::CreateFromSession(&self.0)?;
         io.Bind(h!("image"), &tensor)?;
-        let out = self.0.Evaluate(&io, h!("yike"))?;
+        let out = self.0.Evaluate(&io, h!("buddy"))?;
         let embedding: TensorFloat = out.Outputs()?.Lookup(h!("embedding"))?.cast()?;
         let vector = embedding.GetAsVectorView()?;
         let mut v = vec![0.0; vector.Size()? as usize];

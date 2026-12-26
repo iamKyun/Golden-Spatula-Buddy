@@ -1504,6 +1504,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "golden-spatula-buddy"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "base64 0.22.1",
+ "chrono",
+ "clipboard-win",
+ "futures",
+ "image",
+ "regex",
+ "reqwest 0.12.28",
+ "rig-agent",
+ "rig-core",
+ "rig-reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-single-instance",
+ "tokio",
+ "windows 0.61.3",
+]
+
+[[package]]
 name = "gtk"
 version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5349,32 +5375,6 @@ name = "x11rb-protocol"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
-
-[[package]]
-name = "yike"
-version = "1.1.0"
-dependencies = [
- "anyhow",
- "arboard",
- "base64 0.22.1",
- "chrono",
- "clipboard-win",
- "futures",
- "image",
- "regex",
- "reqwest 0.12.28",
- "rig-agent",
- "rig-core",
- "rig-reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-single-instance",
- "tokio",
- "windows 0.61.3",
-]
 
 [[package]]
 name = "yoke"

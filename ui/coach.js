@@ -8,6 +8,36 @@ const Coach=(()=>{
   const taskLog=Season.tracker(),watch=new Set();
   let dirty=false,events=[],history=[],serial=0;
   const watching=id=>watch.has(id);
+  let spoken='',spokenAt=0,seenAugments=[],beforeScout=false;
+  function quiet(){
+    if(spoken&&native)send('voice');
+    spoken='';spokenAt=0;
+  }
+  function announce(plan){
+    if(!native||!$('#speakTips').checked||!onBoard()||plan.b.combat||plan.b.rolling)return;
+    const {play,b,swap,picks,r}=plan;
+    const urgent=picks.length||b.draft||swap;
+    const line=urgent?(swap&&!b.draft?'考虑转 '+swap.name+'。'+swap.reason:play.immediate):
+      play.change||play.mission||play.sell||(r.offer?.targets[0]?.isCarry?r.offer.focus:'')||
+      (play.money.danger&&play.money.danger<=2?'血量危险，先稳血':'');
+    const key=b.round+'|'+line;
+    if(!line||spoken===key||Date.now()-spokenAt<(urgent?3500:13000))return;
+    spoken=key;spokenAt=Date.now();send('voice',{line});
+  }
+  function scouted(f){
+    if(!state?.board?.match||!live||source!=='live')return;
+    cancelPending();clearTimeout(scheduled);quiet();
+    dirty=true;beforeScout=true;state.held=true;signal='正在查看对手 · 暂留己方棋盘';
+    if($('#autoScout').checked){
+      const row=Playbook.scout(db,f,f.round||auto.round);
+      const n=row?Playbook.rivalSlot(rivals,row):-1;
+      if(n>=0){
+        rivals[n]=row;
+        signal='侦察 · '+(valid(row.id)?.name||'待核对')+' · 推测';
+      }
+    }
+    render();Timeline.stale('查看对手');
+  }
   function toggleWatch(id,button){
     if(!heroes[id])return;
     if(watch.has(id))watch.delete(id);
@@ -15,27 +45,40 @@ const Coach=(()=>{
     else return toast('最多关注 10 个弈子');
     button.classList.toggle('watching',watch.has(id));
     Actions.set(button,'star',watch.has(id)?'取消本局关注':'本局关注 · 商店亮框');
-    updateOverlay();
+    render(true);
   }
   function updateOverlay(){
-    if(!native||!last||!onBoard()||last.b.choices.length)return;
-    const {b,r,route,task}=last,targets=[];
+    if(!native||!last||!onBoard())return;
+    const {b,r,route,task,recruits,picks,swap,play}=last,targets=[],hints=[];
+    if(b.draft){
+      send('targets',{serial,title:r.c.name+' · 选秀参考',step:play.immediate,ai:'',targets});
+      return;
+    }
+    if(b.choices.some(Boolean)||auto.choices?.length){
+      const pick=picks[0];
+      const step=pick?.score?'第 '+(pick.i+1)+' 项 · '+pick.name+'　'+pick.why:picks.length?'没有明显偏好，先看强化效果':'等待返回棋盘';
+      send('targets',{serial,title:r.c.name+'  ·  强化选择',step:play.refresh!=null?play.immediate:step,ai:'',targets});
+      return;
+    }
     function add(id,priority){
       const h=heroes[id];
       if(h&&!targets.some(t=>t.id===id))targets.push({id,name:label(id),price:h.price,priority});
     }
     for(const id of watch)add(id,true);
-    for(const h of E.playable(r.c)){
-      const id=h.heroId;
-      if(b.tasks[id]?.blocked)continue;
-      if(b.pieces.some(p=>p[0]===id&&p[2]>=(h.heroStarNum===3?3:2)))continue;
-      add(id,!!E.core(h));
+    for(const h of recruits)add(h.heroId,!!E.core(h));
+    if($('#fieldMarks').checked&&!b.combat&&!b.rolling){
+      for(const m of play.move.bench)if(m.flag)hints.push({x:261+Math.round(m.slot*58.8),y:734,label:m.flag,key:m.flag!=='保留'});
+      for(const p of play.layout.positions){
+        const x=500+(p.col-4)*(57+p.row*2)+(p.row%2?-14:14);
+        hints.push({x,y:361+65*p.row,label:label(p.id),key:p.carry});
+      }
     }
-    const title=[b.round,r.c.name,watch.size?'★ '+watch.size:''].filter(Boolean).join('  ·  ');
-    const step=task?.fromPanel&&!task.ready?label(task.id)+' · '+(task.next||task.note):
+    const title=[b.round,r.c.name,play.aim|| (watch.size?'★ '+watch.size:'')].filter(Boolean).join('  ·  ');
+    const step=swap?'考虑 '+swap.name+' · '+swap.reason:task?.fromPanel&&!task.ready?label(task.id)+' · '+(task.next||task.note):
       (r.pressure>=1.5?route.later:b.combat?'下轮 · '+route.next:route.next);
     const ai=answer&&answerFor===last.signature&&realtime()?'AI · '+answer.split('\n')[0]:'';
-    send('targets',{serial,title,step,ai,targets});
+    const important=swap||task?.fromPanel&&!task.ready||b.combat||b.rolling;
+    send('targets',{serial,title,step:important?step:play.immediate,ai:swap?'':ai,targets,hints});
   }
   function cancelPending(){
     if(!busy||!inflight||cancelled===inflight)return;
@@ -46,6 +89,7 @@ const Coach=(()=>{
     cancelPending();
     Timeline.clear(true);
     taskLog.clear();
+    quiet();beforeScout=false;seenAugments=[];
     watch.clear();dirty=false;history=[];events=[];
     custom={};lock='';inventory=null;augments=[];choices=null;rivals=Array(7).fill(null);confirmed=new Set();
     runInfo='';calls=0;clock=0;errCount=0;answer='';last=null;report='';answerFor='';lastSent='';sample=[];chosenHero=-1;
@@ -76,6 +120,8 @@ const Coach=(()=>{
     const economy={...auto.economy,...custom};
     const pieces=(auto.pieces||[]).map(p=>[p.name||'',p.slot,p.star,p.x,p.y,p.confidence]);
     const choice=choices??auto.choices??[];
+    if(choice.some(Boolean)||auto.choices?.length||auto.draft)b.shop=[];
+    b.draft=!!auto.draft;
     Object.assign(b,{round:auto.round,events,combat:!!auto.combat,rolling:!!auto.rolling,economy,pieces,lock,goal:Settings.goal,items:(inventory??auto.items??[]).filter(id=>items[id]),augments,choices:choice,rivals,confirmed:[...confirmed],readings:taskLog.get()});
     return Object.assign(b,Season.inspect(db,b));
   }
@@ -90,9 +136,15 @@ const Coach=(()=>{
     const f=data.frame;
     f.rolling=!!data.rolling;
     if(data.source==='live'&&f.match){
+      if(beforeScout){beforeScout=false;lastBoard='';}
+      if(f.choices?.some(Boolean))seenAugments=f.choices.filter(id=>db.hex[id]);
+      if(!f.choices?.length&&seenAugments.length&&f.picked?.length){
+        const hits=f.picked.filter(id=>seenAugments.includes(id));
+        if(hits.length===1){augments=E.unique([...augments,hits[0]]);seenAugments=[];}
+      }
       if(f.round&&f.round!==auto.round)events=[];
       if(f.events?.length)events=f.events.filter(e=>heroes[e.id]).slice(-4);
-      if(f.round&&f.economy?.level&&!f.combat){
+      if(f.round&&f.economy?.level&&!f.combat&&!f.draft&&!f.choices?.length){
         const {level,hp,gold}=f.economy;
         if(history.at(-1)?.round===f.round)history.pop();
         history=[...history.slice(-2),{round:f.round,level,hp,gold}];
@@ -103,12 +155,16 @@ const Coach=(()=>{
     if(!data.frame.choices?.length&&auto.choices?.length)choices=null;
   }
   function plan(b,rows){
-    const r=rows[0];if(!r)return null;
+    if(!rows.length)return null;
+    const r={...rows[0]};
     const {level,gold,hp,xp}=b.economy,held=b.units;
     const carry=E.playable(r.c).find(h=>h.isCarry)||E.playable(r.c)[0];
     const chase=E.playable(r.c).filter(h=>h.heroStarNum===3&&h.price<=3);
     const route=E.route(b,r,rows),target=route.target;
     const low=hp!=null&&hp<=35,review=E.transition(db,b,r);
+    const recruits=E.recruits(db,b,r,review),swap=E.reconsider(b,r,rows);
+    const availableCards=recruits.filter(h=>b.shop.includes(h.heroId));
+    r.offer=E.shopOffer(availableCards,gold);
     const floor=gold==null?null:Math.min(low?10:50,Math.floor(gold/10)*10);
     const canSpend=gold==null?null:Math.max(0,gold-floor);
     const roll=canSpend==null?null:Math.floor(canSpend/2);
@@ -116,6 +172,8 @@ const Coach=(()=>{
     const contested=r.contested.length,alts=lock?[]:rows.slice(1).filter(k=>!k.contested.length).sort((a,b)=>b.gears.length-a.gears.length||b.score-a.score);
     const picks=E.choose(db,b,r,b.choices);
     const lead=picks[0];
+    const play=Playbook.plan(db,b,r,rows,review,route,picks,history,watch);
+    play.preference=$('#recordGames').checked?Journal.preference(r.c.compId):'';
     const mission=Season.focus(r.c,b);
     const goals=Season.forComp(r.c,b);
     const outside=!!mission&&!goals.includes(mission);
@@ -125,7 +183,7 @@ const Coach=(()=>{
     const tracked=task&&(task.fromPanel||task.reading?.fresh);
     const focus=r.offer?r.offer.focus:low?'先稳血，补两星前排':
       tracked?label(task.id)+' · '+task.label:gate&&!gate.ready?label(gate.id)+' · '+gate.label:levels||nextStep(r);
-    const primary=lead&&lead.score>0?'优先选第 '+(lead.i+1)+' 项 · '+lead.name:focus;
+    const primary=b.draft?play.immediate:lead&&lead.score>0?'优先选第 '+(lead.i+1)+' 项 · '+lead.name:lead?'暂无明显强化偏好':focus;
     const spare=alts.find(a=>a.matched.length||a.gears.some(e=>e.type!=='part'));
     const economy=gold==null?'金币未知，可在棋盘页补录。':(low?'血量偏低，允许打破利息。':'按常规利息估算，')+'留 '+floor+' 金，可用 '+canSpend+' 金，约够刷新 '+roll+' 次，另留买牌钱。';
     const operate=tracked?(task.ready?task.next:task.note):gate&&!gate.ready?gate.note+'。'+(low?'先补现有前排稳血。':gate.blocked?'考虑换阵。':'等解锁后再搜主力。'):low?'优先把前排和主力升到两星，质量够用就停搜。':level!=null&&level<target?'先用两星棋子过渡，目标 '+target+' 级再集中搜牌。':chase.length?'先补两星，'+(contested?'同行也在追牌，牌少时别硬追三。':'来牌顺再慢搜 '+names(chase.slice(0,2))+'。'):'先补前排质量，主力两星再考虑升人口。';
@@ -149,31 +207,46 @@ const Coach=(()=>{
       confirmed:b.confirmed,progress:Object.fromEntries(goals.map(t=>[t.id,
         [...new Set([t.label,t.progress,t.next].filter(Boolean))].join(' · ')])),
       candidates:rows.slice(0,5).map(x=>({id:x.c.compId,score:x.score,rivals:Math.round(x.pressure),needs:x.required.length})),
-      local:join([primary,operate,step,item]),pieces:b.pieces.filter(p=>p[0]&&held.includes(p[0])).map(p=>[p[0],p[1]!=null,p[2]])
+      tactics:play.memory,
+      swap:swap?.id||'',buyable:availableCards.map(h=>h.heroId),
+      local:join([primary,lead?.why,operate,step,item,swap&&('可考虑 '+swap.name+'，'+swap.reason)]),pieces:b.pieces.filter(p=>p[0]&&held.includes(p[0])).map(p=>[p[0],p[1]!=null,p[2]])
     };
     // Ignore the clock and movement. Invalidate a spend recommendation if the available budget changes.
     const signature=JSON.stringify({...context,hp:hp==null?null:Math.floor(hp/10)});
-    return {b,r,rows,route,primary,focus,economy,operate,competition,item,step,records,picks,context,signature,review,task,outside};
+    return {b,r,rows,route,recruits,swap,play,primary,focus,economy,operate,competition,item,step,records,picks,context,signature,review,task,outside};
   }
   function hasEvidence(b){
     return !!(b.units.length||Object.keys(b.traits).length||b.items.length||b.augments.length||
       Object.keys(b.readings).length||b.lock||b.choices.some(Boolean)||b.shop.length);
   }
   function active(){return !!(last&&hasEvidence(last.b));}
-  function validFrame(){
+  function matchFrame(){
     const f=state?.board;
-    return !!(last&&f?.match&&!state.held&&
+    return !!(last&&f?.match&&
       (f.round||f.economy?.level||f.units?.length||f.shop?.length||Object.keys(f.traits||{}).length||f.choices?.some(Boolean)));
   }
+  function validFrame(){return matchFrame()&&!state.held;}
+  function inGame(){return live&&source==='live'&&matchFrame();}
+  function select(id){
+    if(!inGame()||!valid(id))return;
+    lock=id;
+    $('#sort').value='fit';
+    if(tab!=='live')showTab('live');else render(true);
+    Guide.open(id);
+    toast('本局阵容 · '+valid(id).name);
+  }
   function onBoard(){return !dirty&&live&&source==='live'&&validFrame();}
-  function realtime(){return onBoard()&&!last.b.combat&&!last.b.rolling&&Date.now()-state.time<=6500;}
+  function realtime(){
+    return onBoard()&&!last.b.combat&&!last.b.rolling&&!last.b.draft&&
+      (!auto.choices?.length||last.b.choices.some(Boolean))&&Date.now()-state.time<=6500;
+  }
   function accept(id){
     return busy&&inflight===id&&cancelled!==id&&lastSent===last?.signature&&config.enabled&&realtime();
   }
   function update(b,rows){
     last=plan(b,rows);
     updateOverlay();
-    if(!onBoard()||b.combat||lastSent!==last?.signature)cancelPending();
+    if(!onBoard()||b.combat||b.draft||lastSent!==last?.signature)cancelPending();
     if(!last){Timeline.idle('',config.enabled);return;}
     if(dialog.open&&$('#coachHome')){
       const keep=$('.sources')?.open;
@@ -182,6 +255,7 @@ const Coach=(()=>{
     }
     const preview=['clipboard','once'].includes(source)&&validFrame();
     if(!onBoard()&&!preview){
+      quiet();
       clearTimeout(scheduled);
       if(dirty&&live&&state&&!state.held){Timeline.stale();return;}
       const interrupted=live&&source==='live'&&(!state||state.held);
@@ -190,9 +264,11 @@ const Coach=(()=>{
       return;
     }
     if(onBoard()&&(b.combat||b.rolling)){
-      clearTimeout(scheduled);cancelPending();Timeline.stale(b.combat?'战斗中':'商店刷新');return;
+      quiet();clearTimeout(scheduled);cancelPending();Timeline.stale(b.combat?'战斗中':'商店刷新');return;
     }
+    if(onBoard()){Journal.observe(last);announce(last);}
     Timeline.observe(last,source);
+    if(b.draft){Timeline.local('选秀参考','根据现有装备和目标阵容推算');return;}
     if(preview){Timeline.local('本地预览','截图仅在本地分析');return;}
     autoAsk();
   }
@@ -205,12 +281,12 @@ const Coach=(()=>{
     else if(active())hud.notes[0]=last.task?.fromPanel&&!last.picks.length&&primary===last.focus&&!last.r.buying.length?label(last.task.id)+' · '+last.task.note:primary;
   }
   function invoke(payload){
-    if(!native)return Promise.reject(Error('请用 Windows 版弈刻'));
+    if(!native)return Promise.reject(Error('请用 Windows 版金铲铲搭子'));
     return native.core.invoke('dispatch',{msg:payload});
   }
   function autoAsk(){
     clearTimeout(scheduled);
-    if(!onBoard()||last.b.combat||last.b.rolling)return;
+    if(!onBoard()||last.b.combat||last.b.rolling||last.b.draft)return;
     Timeline.usage(config,calls,runInfo);
     if(!config.enabled){Timeline.local('本地建议','实时 AI 未开启');return;}
     if(busy)return;
@@ -365,7 +441,11 @@ const Coach=(()=>{
   function receive(type,data){
     if(type==='shopDirty'||type==='suspended'){
       dirty=true;clearTimeout(scheduled);cancelPending();
-      if(type==='shopDirty'&&live)Timeline.stale();
+      quiet();
+      if(type==='shopDirty'&&live){
+        $('#matchPanel')?.classList.add('refreshing');
+        Timeline.stale();
+      }
       return type==='shopDirty';
     }
     if(type==='live'&&data){
@@ -477,9 +557,13 @@ const Coach=(()=>{
           break;
         }
         case 'lock':
+          if(lock!==id&&inGame()){select(id);break;}
           lock=lock===id?'':id;
           $('#sort').value='fit';
-          if(el.closest('#guide'))render(true);else redraw();
+          if(el.closest('#guide')){
+            render(true);
+            if(!lock&&inGame())Guide.open(last.r.c.compId,last.b,true);
+          }else redraw();
           toast(lock?'已锁定 '+valid(id).name:'已取消锁定');break;
         case 'manual':closeModal();pick('hero');break;
         case 'restore':custom={};redraw();break;
@@ -535,7 +619,7 @@ const Coach=(()=>{
         }
         case 'clearHex':choices=[];redraw();break;
         case 'autoHex':choices=null;redraw();break;
-        case 'take':augments=E.unique([...augments,id]);choices=[];redraw();break;
+        case 'take':seenAugments=[];augments=E.unique([...augments,id]);choices=[];redraw();break;
         case 'dropHex':augments=augments.filter(x=>x!==id);redraw();break;
         case 'pause':if(live)send('stop');else toast('己方识别已暂停');break;
         case 'rivalSlot':slot=+id;open('rivals');break;
@@ -563,5 +647,5 @@ const Coach=(()=>{
       }
     }catch(error){toast(String(error));}
   });
-  return {watching,toggleWatch,drawPiece,settings,showKnowledge,clearLookup,merge,update,receive,mini,overlay,advance,reset,tick:autoAsk,newGame:Timeline.newGame,hasSession:Timeline.hasSession};
+  return {inGame,scouted,refreshing:()=>dirty&&!state?.held,current:()=>last,select,watching,toggleWatch,drawPiece,settings,showKnowledge,clearLookup,merge,update,receive,mini,overlay,advance,reset,tick:autoAsk,newGame:Timeline.newGame,hasSession:Timeline.hasSession};
 })();

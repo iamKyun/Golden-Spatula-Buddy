@@ -17,7 +17,7 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub fn post(app: &AppHandle, kind: &str, data: impl serde::Serialize) {
-    let _ = app.emit_to("main", "yike-message", json!({"type":kind,"data":data}));
+    let _ = app.emit_to("main", "buddy-message", json!({"type":kind,"data":data}));
 }
 fn read(app: &AppHandle, mode: &str) {
     let state = app.state::<StateRef>();
@@ -27,6 +27,7 @@ fn read(app: &AppHandle, mode: &str) {
     if old != live {
         post(app, "live", live);
     }
+    state.voice.stop();
     state.hud.reset();
     let _ = state.tx.send(if mode == "stop" {
         Task::Stop
@@ -172,9 +173,26 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                 }
             });
         }
+        "autoStart" => {
+            if !cfg!(feature = "smoke")
+                && std::env::args_os().nth(1).is_none()
+                && !state.live.load(Ordering::SeqCst)
+                && state.epoch.load(Ordering::SeqCst) == 0
+            {
+                read(&app, "start");
+            }
+        }
         "start" | "stop" | "once" => read(&app, kind),
         "overlay" => state.hud.configure(&msg),
         "targets" => state.hud.targets(&msg),
+        "voice" => {
+            let line = msg["line"].as_str().unwrap_or_default();
+            if line.is_empty() {
+                state.voice.stop();
+            } else if state.live.load(Ordering::SeqCst) {
+                state.voice.say(&app, line);
+            }
+        }
         "clearSession" => {
             state.hud.reset();
             let _ = state.tx.send(Task::Library);
@@ -202,7 +220,7 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
             state
                 .tx
                 .send(Task::Import { epoch, image: None })
-                .map_err(|_| anyhow!("识别服务不可用，请重新启动弈刻"))?;
+                .map_err(|_| anyhow!("识别服务不可用，请重新启动金铲铲搭子"))?;
         }
         "interval" => {
             if let Some(ms @ (1000 | 2000 | 3000 | 5000)) = msg["value"].as_u64() {
@@ -287,6 +305,7 @@ pub fn run(base: PathBuf) {
         lib: RwLock::new(Arc::new(db)),
         layout: Mutex::default(),
         hud: crate::overlay::Hub::default(),
+        voice: crate::voice::Voice::default(),
         epoch: AtomicU64::new(0),
         live: AtomicBool::new(false),
         busy: AtomicBool::new(false),
@@ -331,7 +350,7 @@ pub fn run(base: PathBuf) {
                 })
                 .unwrap_or((1336., 815.));
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("弈刻   ·   金铲铲阵容助手")
+                .title("金铲铲搭子 - Golden Spatula Buddy")
                 .decorations(false)
                 .shadow(true)
                 .theme(Some(tauri::Theme::Light))
@@ -349,5 +368,5 @@ pub fn run(base: PathBuf) {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("弈刻启动失败");
+        .expect("金铲铲搭子启动失败");
 }

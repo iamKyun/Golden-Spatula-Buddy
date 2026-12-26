@@ -25,7 +25,15 @@ struct Target {
     priority: bool,
 }
 #[derive(Default, Clone, PartialEq, Debug)]
+struct Hint {
+    x: i32,
+    y: i32,
+    label: String,
+    key: bool,
+}
+#[derive(Default, Clone, PartialEq, Debug)]
 struct Plan {
+    hints: Vec<Hint>,
     title: String,
     step: String,
     ai: String,
@@ -138,6 +146,24 @@ impl Hub {
             title: short(&v["title"], 26),
             step: short(&v["step"], 38),
             ai: short(&v["ai"], 38),
+            hints: crate::data::list(&v["hints"])
+                .iter()
+                .take(19)
+                .filter_map(|m| {
+                    let label = short(&m["label"], 6);
+                    let x = m["x"].as_u64()?;
+                    let y = m["y"].as_u64()?;
+                    if label.is_empty() || !(215..=795).contains(&x) || !(335..=763).contains(&y) {
+                        return None;
+                    }
+                    Some(Hint {
+                        x: x as i32,
+                        y: y as i32,
+                        label,
+                        key: m["key"] == true,
+                    })
+                })
+                .collect(),
             targets: crate::data::list(&v["targets"])
                 .iter()
                 .take(24)
@@ -167,6 +193,7 @@ impl Hub {
         if s.view.strip != strip || s.view.combat != combat || s.view.hwnd != game.0 {
             s.serial = s.serial.wrapping_add(1);
             s.view.plan.ai.clear();
+            s.view.plan.step.clear();
         }
         let v = &mut s.view;
         v.hwnd = game.0;
@@ -225,6 +252,7 @@ fn marks(v: &View) -> Vec<(usize, String, COLORREF)> {
 struct Windows {
     top: Layer,
     shop: Layer,
+    field: Layer,
     last: Option<(View, i32, i32)>,
 }
 impl Windows {
@@ -234,6 +262,7 @@ impl Windows {
     fn hide(&mut self) {
         self.top.hide();
         self.shop.hide();
+        self.field.hide();
         self.last = None;
     }
     fn present(&mut self, v: &View) -> anyhow::Result<()> {
@@ -271,13 +300,60 @@ impl Windows {
         let f = (h / 63).clamp(13, 32);
         let tw = (w * 238 / 1000).max(f * 13);
         let th = f * 3 + 10;
-        self.top.update(
-            pos.x + w * 855 / 1000 - tw,
-            pos.y + h * 87 / 1000,
-            tw,
-            th,
-            |dc| unsafe { paint_top(dc, tw, th, f, v) },
-        )?;
+        let prior = self
+            .last
+            .as_ref()
+            .filter(|(old, x, y)| {
+                *x == pos.x
+                    && *y == pos.y
+                    && old.width == v.width
+                    && old.height == v.height
+                    && old.theme == v.theme
+                    && old.combat == v.combat
+            })
+            .map(|(old, ..)| old);
+        // Shop bursts never repaint the larger transparent position layer.
+        if v.combat || v.plan.hints.is_empty() {
+            self.field.hide();
+        } else if !prior.is_some_and(|old| old.plan.hints == v.plan.hints) {
+            let left = w * 18 / 100;
+            let top = h * 30 / 100;
+            self.field.update(
+                pos.x + left,
+                pos.y + top,
+                w * 66 / 100,
+                h / 2,
+                |dc| unsafe {
+                    for hint in &v.plan.hints {
+                        let x = w * hint.x / 1000 - left;
+                        let y = h * hint.y / 1000 - top;
+                        let half = (w * 26 / 1000).min(f * 3);
+                        let rect = RECT {
+                            left: x - half,
+                            right: x + half,
+                            top: y - f * 3 / 4,
+                            bottom: y + f * 3 / 4,
+                        };
+                        let color = if hint.key { accent(&v.theme) } else { MINT };
+                        panel(dc, rect, color, true, 1);
+                        text(dc, rect, &hint.label, color, (f * 4 / 5).max(11), true);
+                    }
+                },
+            )?;
+        }
+        if !prior.is_some_and(|old| {
+            old.plan.title == v.plan.title
+                && old.plan.ai == v.plan.ai
+                && old.plan.step == v.plan.step
+        }) {
+            self.top.update(
+                pos.x + w * 855 / 1000 - tw,
+                pos.y + h * 87 / 1000,
+                tw,
+                th,
+                |dc| unsafe { paint_top(dc, tw, th, f, v) },
+            )?;
+        }
         let list = marks(v);
         if list.is_empty() {
             self.shop.hide();
@@ -330,7 +406,7 @@ impl Layer {
                 self.hwnd = CreateWindowExW(
                     WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT,
                     w!("STATIC"),
-                    w!("弈刻 · 局内提示"),
+                    w!("金铲铲搭子 · 局内提示"),
                     WS_POPUP,
                     0,
                     0,
@@ -597,6 +673,20 @@ pub fn smoke(
     let mut bars = Windows::default();
     let plan = Plan {
         title: "4-2  ·  五杀摇滚".into(),
+        hints: vec![
+            Hint {
+                x: 378,
+                y: 420,
+                label: "前排".into(),
+                key: false,
+            },
+            Hint {
+                x: 261,
+                y: 720,
+                label: "保留".into(),
+                key: true,
+            },
+        ],
         step: "先补两星前排  ·  升一级约 24 金".into(),
         ai: String::new(),
         targets: [("4558", "凯尔", 4), ("2557", "卡尔萨斯", 2)]
@@ -638,7 +728,7 @@ pub fn smoke(
     let mut pass = true;
     let mut aligned = false;
     let mut hits = 0;
-    for layer in [&bars.top, &bars.shop] {
+    for layer in [&bars.top, &bars.shop, &bars.field] {
         let mut rect = RECT::default();
         unsafe {
             GetWindowRect(layer.hwnd, &mut rect)?;
@@ -650,7 +740,7 @@ pub fn smoke(
                 x: rect.left + (rect.right - rect.left) / 2,
                 y: rect.top + 12,
             });
-            pass &= under != bars.top.hwnd && under != bars.shop.hwnd;
+            pass &= under != bars.top.hwnd && under != bars.shop.hwnd && under != bars.field.hwnd;
             hits += usize::from(under == game || IsChild(game, under).as_bool());
         }
         if layer.hwnd == bars.shop.hwnd {
@@ -672,7 +762,9 @@ pub fn smoke(
     let same = before == unsafe { GetForegroundWindow() };
     bars.hide();
     let hidden = unsafe {
-        !IsWindowVisible(bars.top.hwnd).as_bool() && !IsWindowVisible(bars.shop.hwnd).as_bool()
+        !IsWindowVisible(bars.top.hwnd).as_bool()
+            && !IsWindowVisible(bars.shop.hwnd).as_bool()
+            && !IsWindowVisible(bars.field.hwnd).as_bool()
     };
     b.save(dir.join("hud.png"))?;
     Ok(

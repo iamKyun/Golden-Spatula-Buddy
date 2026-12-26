@@ -49,7 +49,7 @@ for (const p of deps) {
 }
 index.push('Microsoft WebView2 SDK | '+['WebView2-LICENSE.txt','WebView2-NOTICE.txt'].map(n=>add(notice(n))).join(', '));
 const header = [
-  'Yike — third-party notices',
+  'Golden Spatula Buddy — third-party notices',
   'Rust dependencies for x86_64-pc-windows-msvc (including build tools).',
   'Each number refers to a license or notice reproduced below.',
   'Unmodified crate sources, including MPL-2.0 components, are available at the versioned links.',

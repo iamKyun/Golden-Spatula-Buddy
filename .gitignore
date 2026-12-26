@@ -2,6 +2,7 @@
 # Private data, cached game material and local toolchains must stay off GitHub.
 /.work/
 /Yike/
+/GoldenSpatulaBuddy/
 /dist/
 /preview/
 /profile/

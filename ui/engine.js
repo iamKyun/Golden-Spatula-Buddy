@@ -67,7 +67,7 @@
     const shop = new Set(board.shop || []);
     const observed = Object.entries(board.traits || {});
     const hasBoard = !!(have.size || observed.length);
-    const pool = db.comps.filter(c => !options.codesOnly || c.gameCode);
+    const pool = db.comps.filter(c => !options.codesOnly || c.gameCode || c.compId===board.lock);
     const items = board.items?.length?Object.fromEntries(db.items.map(i=>[i.id,i])):{};
     const count = (f) => Math.max(1,db.comps.filter(f).length);
     const frequency = Object.fromEntries(observed.map(([name])=>[name,count(c=>c.traits.some(t=>t.name===name))]));
@@ -176,9 +176,51 @@
       const have=ids.filter(id=>b.units.includes(id));
       const need=ids.filter(id=>!have.includes(id)).sort((a,c)=>Number(b.shop.includes(c))-Number(b.shop.includes(a)));
       const value=have.length*2+need.filter(id=>b.shop.includes(id)).length*.6+Math.log(1+Number(p.sampleCount||0))*.1;
-      return {value,need,have,ids,n,sample:p.sampleCount};
+      return {value,need,have,ids,n,sample:p.sampleCount,build:p.heroes};
     });
     return matches.sort((a,b)=>b.value-a.value)[0]||null;
+  }
+  // A missing portrait isn't evidence that a held unit needs more copies.
+  function recruits(db,b,r,review){
+    const team=playable(r.c),targets=[];
+    for(const h of team){
+      const id=h.heroId,held=b.units.includes(id);
+      if(b.tasks?.[id]?.blocked)continue;
+      const stars=(b.pieces||[]).filter(p=>p[0]===id&&p[2]>0).map(p=>p[2]);
+      if(held&&(!stars.length||Math.max(...stars)>=(h.heroStarNum===3?3:2)))continue;
+      targets.push({...h,role:held?'升星':h.isCarry?'主力':core(h)?'核心':'补阵'});
+    }
+    for(const id of review?.need||[]){
+      if(team.some(h=>h.heroId===id)||b.tasks?.[id]?.blocked||b.units.includes(id))continue;
+      const h=db.heroes?.find(h=>h.id===id);
+      if(h)targets.push({heroId:id,heroName:h.name,price:h.price,role:'过渡'});
+    }
+    const priority=h=>(Number(!!core(h))*8+Number(h.role==='升星')*4+Number(review?.ids.includes(h.heroId)||false)*2+Number(!!h.isCarry));
+    return targets.sort((a,c)=>priority(c)-priority(a)||a.price-c.price);
+  }
+  // An advisory never changes the selected comp. Require both a risk and a credible alternative.
+  function reconsider(b,r,rows){
+    if(!b.lock||r.c.compId!==b.lock||b.combat||b.rolling||b.choices?.some(Boolean))return null;
+    const carry=playable(r.c).find(h=>h.isCarry)?.heroId;
+    if(!carry)return null;
+    const gate=b.tasks?.[carry],settled=b.units.includes(carry)&&(b.pieces||[]).some(p=>p[0]===carry&&p[2]>=2);
+    const {hp,level}=b.economy||{};
+    const urgent=hp!=null&&hp<=35&&level>=7&&!b.units.includes(carry);
+    const why=gate?.blocked?'主力互斥':gate?.deadline&&!gate.ready?'选秀已过，主力未解锁':
+      !settled&&r.pressure>=1.5?'已记录 '+r.contested.length+' 家可能同行':urgent?'血量低，主力未到':'';
+    if(!why)return null;
+    for(const x of rows.slice(1,5)){
+      const units=playable(x.c),alt=units.find(h=>h.isCarry)?.heroId;
+      if(!alt||alt===carry||x.pressure>=.5||x.required.length||units.some(h=>b.tasks?.[h.heroId]?.blocked))continue;
+      if(b.tasks?.[alt]&&!b.tasks[alt].ready)continue;
+      const gear=x.gears.some(g=>g.type!=='part');
+      if(!x.matched.length&&!gear)continue;
+      if(!gate?.blocked&&!gate?.deadline&&x.matched.length<r.matched.length-1)continue;
+      if(urgent&&(!b.units.includes(alt)||x.matched.length<r.matched.length+2))continue;
+      const keeps=x.matched.length?'可沿用 '+x.matched.length+' 枚弈子':'能复用装备';
+      return {id:x.c.compId,name:x.c.name,reason:why+'，'+keeps};
+    }
+    return null;
   }
   // Recompute at each observed turn. Do not assume future rolls, income or wins.
   function route(b,r,rows){
@@ -216,7 +258,7 @@
       .map(h=>({h,score:h.traits.reduce((n,t)=>n+(remaining[t]>0?1+1/remaining[t]:.3),0)}))
       .sort((a,b)=>b.score-a.score).slice(0,5).map(row=>row.h);
   }
-  const api={possible,route,age,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer};
+  const api={recruits,reconsider,possible,route,age,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer};
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   else root.Engine=api;
 })(globalThis);

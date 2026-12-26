@@ -21,6 +21,8 @@ pub mod missions;
 pub mod pieces;
 #[path = "readouts.rs"]
 mod readouts;
+#[path = "scenes.rs"]
+mod scenes;
 #[path = "shop.rs"]
 pub mod shop;
 #[path = "tracking.rs"]
@@ -43,6 +45,12 @@ pub struct Frame {
     pub pieces: Vec<pieces::Piece>,
     pub items: Vec<String>,
     pub choices: Vec<String>,
+    pub scout: bool,
+    pub draft: bool,
+    pub finished: bool,
+    pub place: Option<u8>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub picked: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missions: Vec<missions::Reading>,
     pub learned: usize,
@@ -91,7 +99,11 @@ impl Region {
 #[derive(Default)]
 struct Cache {
     data: Frame,
-    stamps: [Option<(Instant, Vec<u8>)>; 8],
+    stamps: [Option<(Instant, Vec<u8>)>; 10],
+    header: scenes::Cues,
+    right: scenes::Cues,
+    left: scenes::Cues,
+    context: scenes::Cues,
     pc_wallet: readouts::Economy,
     classic_wallet: readouts::Economy,
     enemy_bars: bool,
@@ -517,6 +529,7 @@ impl Reader {
     }
     fn pc_health(&mut self, src: &Pixels) -> Result<Option<u16>> {
         let rows = self.read_text(src, Region(853, 85, 966, 710), 2650, true)?;
+        self.cache.right = scenes::Cues::read(&rows, &self.augments);
         self.cache.right_tasks = self.catalog.parse(&rows);
         if !self.cache.right_tasks.is_empty() {
             return Ok(None);
@@ -706,6 +719,7 @@ impl Reader {
         self.cache.data.height = h;
         if self.cache.changed(0, HEAD, &src, force) {
             let lines = self.read_text(&src, HEAD, 2800, false)?;
+            self.cache.header = scenes::Cues::read(&lines, &self.augments);
             self.cache.menu = lines.iter().any(|l| self.menu.is_match(&l.s));
             self.cache.combat = lines.iter().any(|l| {
                 ["战斗环节", "战斗阶段", "战斗中", "对战阶段"]
@@ -726,7 +740,19 @@ impl Reader {
                         })
                 });
         }
-        if self.cache.menu {
+        if self.cache.header.result || self.cache.menu {
+            if self.cache.header.result {
+                output.finished = true;
+                output.place = self.cache.header.place;
+                if output.place.is_none() {
+                    let region = Region(265, 55, 735, 436);
+                    if self.cache.changed(9, region, &src, force) {
+                        let lines = self.read_text(&src, region, 2200, true)?;
+                        self.cache.data.place = scenes::Cues::read(&lines, &[]).place;
+                    }
+                    output.place = self.cache.data.place;
+                }
+            }
             self.previous = Observation::default();
             self.tracks = tracking::Tracks::default();
             self.recognizer.clear_transient();
@@ -763,6 +789,7 @@ impl Reader {
                 self.pc_health(&src)?
             } else {
                 self.cache.right_tasks.clear();
+                self.cache.right = scenes::Cues::default();
                 readouts::health(&src)
             };
         }
@@ -792,6 +819,7 @@ impl Reader {
                 Region(0, 75, 166, 794)
             };
             let left = self.read_text(&src, bar, 4300, true)?;
+            self.cache.left = scenes::Cues::read(&left, &self.augments);
             self.cache.left_tasks = self.catalog.parse(&left);
             self.cache.panels = left.iter().any(|l| self.panels.is_match(&l.s));
             let mut traits = BTreeMap::new();
@@ -857,6 +885,50 @@ impl Reader {
             self.cache.data.shop = shop;
             self.cache.data.strip = strip;
         }
+        // A missing shop alone is never a scout or an end-of-game signal.
+        // Restrict fallback text recognition to a small header when ordinary controls are gone.
+        if self.cache.data.shop.is_empty() && self.cache.data.economy.gold.is_none() {
+            let region = Region(280, 20, 755, 240);
+            if self.cache.changed(8, region, &src, force) {
+                let lines = self.read_text(&src, region, 2100, true)?;
+                self.cache.context = scenes::Cues::read(&lines, &[]);
+            }
+        } else {
+            self.cache.context = scenes::Cues::default();
+            self.cache.stamps[8] = None;
+        }
+        let cues = [
+            &self.cache.header,
+            &self.cache.right,
+            &self.cache.left,
+            &self.cache.context,
+        ];
+        if cues.iter().any(|c| c.result) {
+            output.finished = true;
+            output.place = cues.iter().find_map(|c| c.place);
+            self.previous = Observation::default();
+            self.tracks = tracking::Tracks::default();
+            self.recognizer.clear_transient();
+            return Ok(output);
+        }
+        if cues.iter().any(|c| c.draft) {
+            output.draft = true;
+            output.round = self.cache.data.round.clone();
+            self.previous = Observation::default();
+            return Ok(output);
+        }
+        let scout = cues.iter().any(|c| c.scout);
+        self.cache.data.picked = cues
+            .iter()
+            .flat_map(|c| c.picked.iter().cloned())
+            .take(3)
+            .collect();
+        if scout != self.cache.data.scout {
+            self.cache.data.scout = scout;
+            self.cache.stamps[3] = None;
+            self.previous = Observation::default();
+            self.tracks = tracking::Tracks::default();
+        }
         let changed = self
             .cache
             .changed(3, Region(165, 110, 833, 798), &src, force);
@@ -878,6 +950,7 @@ impl Reader {
                 || (c.economy.level.is_some()
                     && c.economy.gold.is_some()
                     && (c.round.is_some() || c.pieces.len() >= 2 || c.economy.hp.is_some())));
+        output.scout = scout;
         if !output.matched {
             self.previous = Observation::default();
             self.tracks = tracking::Tracks::default();
@@ -900,7 +973,7 @@ impl Reader {
             self.cache.data.items = self.items.read(&src);
         }
         self.cache.data.events.clear();
-        let observation = if self.cache.data.combat {
+        let observation = if self.cache.data.combat || scout {
             Observation::default()
         } else {
             Observation::from_frame(&self.cache.data)
@@ -982,14 +1055,18 @@ impl Reader {
                 }
             }
             if !board.combat {
-                self.recognizer.observe_labels(&mut board.pieces);
+                if !scout {
+                    self.recognizer.observe_labels(&mut board.pieces);
+                }
                 self.recognizer.classify(&mut board.pieces);
             }
-            self.tracks.update(
-                board,
-                purchase.as_ref().map(|(_, id)| id.as_str()),
-                &self.costs,
-            );
+            if !scout {
+                self.tracks.update(
+                    board,
+                    purchase.as_ref().map(|(_, id)| id.as_str()),
+                    &self.costs,
+                );
+            }
             board.learned = self.recognizer.initial;
             board.inferred = self.recognizer.entries.len() - self.recognizer.initial;
             board.vision = self.recognizer.status();

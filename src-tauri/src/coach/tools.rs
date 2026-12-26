@@ -63,9 +63,12 @@ struct Board {
     readings: Vec<Mission>,
     progress: BTreeMap<String, String>,
     lock: String,
+    swap: String,
+    buyable: Vec<String>,
     goal: String,
     candidates: Vec<Candidate>,
     local: String,
+    tactics: String,
     history: Vec<Turn>,
     events: Vec<Change>,
 }
@@ -271,6 +274,12 @@ impl Snapshot {
             .iter()
             .filter_map(|id| self.by_id("items", id)["name"].as_str())
             .collect();
+        let targets: Vec<_> = b
+            .shop
+            .iter()
+            .filter(|id| self.recruit(id))
+            .map(|id| self.name(id))
+            .collect();
         let chosen: Vec<_> = b
             .augments
             .iter()
@@ -286,8 +295,8 @@ impl Snapshot {
             })
             .collect();
         json!({"版本":b.version,"回合":clip(&b.round,10),"等级":b.level,"金币":b.gold,"血量":b.hp,"经验":b.xp,
-            "赛季机制":self.season(),"持有":held,"已确认位置":pieces,"羁绊":traits,"商店和费用":shop,"装备":items,"已选强化":chosen,
-            "三选一":offers,"锁定":self.by_id("comps",&b.lock)["name"],"偏好":clip(&b.goal,10),"本地建议":clip(&b.local,220)})
+            "赛季机制":self.season(),"持有":held,"已确认位置":pieces,"羁绊":traits,"商店和费用":shop,"阵容与过渡可拿":targets,"装备":items,"已选强化":chosen,
+            "三选一":offers,"锁定":self.by_id("comps",&b.lock)["name"],"偏好":clip(&b.goal,10),"本地建议":clip(&b.local,220),"换人装备与追牌参考":clip(&b.tactics,245)})
     }
     // Start from the same version-specific fit as the UI, then compare alternate objectives.
     fn rank(&self, goal: &str) -> Value {
@@ -324,6 +333,67 @@ impl Snapshot {
         let [now, end] = self.b.xp?;
         let diff = end.checked_sub(now)?;
         (diff > 0 && end <= 200).then(|| diff.div_ceil(4) * 4)
+    }
+    fn recruit(&self, id: &str) -> bool {
+        let b = &self.b;
+        if !b.buyable.iter().any(|v| v == id) || self.exclusive(id) {
+            return false;
+        }
+        let c = self.target_comp();
+        list(&c["heroes"]).iter().any(|u| u["heroId"] == id)
+            || list(&c["steps"]).iter().any(|s| {
+                b.level.is_some()
+                    && s["peopleNum"].as_u64() == b.level.map(u64::from)
+                    && list(&s["builds"])
+                        .iter()
+                        .any(|build| list(&build["heroes"]).iter().any(|u| u["heroBaseId"] == id))
+            })
+    }
+    fn carry_id(c: &Value) -> Option<&str> {
+        list(&c["heroes"])
+            .iter()
+            .find(|h| h["isCarry"] == true)
+            .and_then(|h| h["heroId"].as_str())
+    }
+    // A locked direction can be questioned only for the specific alternative
+    // evaluated on this board. No agent action writes the player's selection.
+    fn switch_option(&self) -> Option<&str> {
+        let b = &self.b;
+        if b.lock.is_empty() || b.swap.is_empty() || b.swap == b.lock {
+            return None;
+        }
+        let main = b.candidates.first().filter(|v| v.id == b.lock)?;
+        let id = Self::carry_id(self.target_comp())?;
+        let settled = b.pieces.iter().any(|p| p.0 == id && p.2 >= Some(2));
+        let urgent =
+            b.hp.is_some_and(|h| h <= 35) && b.level >= Some(7) && !b.units.iter().any(|v| v == id);
+        let overdue = self.name(id) == "萨勒芬妮"
+            && self.pending(id)
+            && b.round
+                .split('-')
+                .next()?
+                .parse::<u8>()
+                .is_ok_and(|stage| stage >= 3);
+        if !self.exclusive(id) && !overdue && !urgent && (main.rivals < 2 || settled) {
+            return None;
+        }
+        let alt = b
+            .candidates
+            .iter()
+            .take(5)
+            .find(|x| x.id == b.swap && x.needs == 0 && x.rivals == 0)?;
+        let comp = self.by_id("comps", &alt.id);
+        let other = Self::carry_id(comp)?;
+        if id == other
+            || self.pending(other)
+            || (urgent && !b.units.iter().any(|v| v == other))
+            || list(&comp["heroes"])
+                .iter()
+                .any(|u| self.exclusive(text(&u["heroId"])))
+        {
+            return None;
+        }
+        comp["name"].as_str()
     }
     fn rounds(&self) -> Value {
         let b = &self.b;
@@ -400,7 +470,7 @@ impl Snapshot {
         json!({"已观测回合":history,"本轮变动":changes,"当前":now,"下轮复核":{
             "主力":self.name(id),"任务未确认":gate,"估算升级费用":self.level_cost(),"保留主力费用后可刷新":if gate{Some(0)}else{rolls},
             "同行压力":rivals},"再下一轮":if rivals>=2{"同行仍多则两星停搜，复核备选"}else{"主力两星后再考虑升人口"},
-            "未锁定时备选":pivot,"限制":"预算只按当前金币推算，每轮重新核实，不能预支收入"})
+            "未锁定时备选":pivot,"锁定后可建议转向":self.switch_option(),"限制":"预算只按当前金币推算，每轮重新核实，不能预支收入"})
     }
     fn economy(&self, buy: &str) -> Value {
         let Some(gold) = self.b.gold else {
@@ -479,6 +549,10 @@ impl Snapshot {
         let title = match a.action.as_str() {
             "buy" => {
                 let card = self.shop_card(target).context("商店里没有这张牌")?;
+                ensure!(
+                    b.lock.is_empty() || self.recruit(text(&card["id"])),
+                    "不在本局补牌或过渡目标内"
+                );
                 let cost = card["price"].as_u64().context("费用未知")?;
                 ensure!(
                     count == 1 && b.gold.is_some_and(|gold| u64::from(gold) >= cost),
@@ -524,7 +598,7 @@ impl Snapshot {
             "pivot" => {
                 ensure!(
                     count == 1
-                        && b.lock.is_empty()
+                        && (b.lock.is_empty() || self.switch_option() == Some(target))
                         && !target.is_empty()
                         && b.candidates.iter().skip(1).any(|r| {
                             let c = self.by_id("comps", &r.id);
@@ -536,7 +610,7 @@ impl Snapshot {
                         }),
                     "转型目标不可用"
                 );
-                format!("转向{target}")
+                format!("考虑转向{target}")
             }
             "augment" => {
                 let i = b

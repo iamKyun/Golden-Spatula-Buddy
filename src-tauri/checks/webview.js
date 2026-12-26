@@ -5,7 +5,7 @@
   async function snap(step){
     await pause(330);
     const captured=new Promise((ok,fail)=>{
-      window.__yikeSnapshot=ok;
+      window.__buddySnapshot=ok;
       setTimeout(()=>fail(new Error('Timeout '+step)),6000);
     });
     await submit({step});
@@ -41,6 +41,7 @@
     };
     check.loaded=all('article').length;
     check.appVersion=q('#appVersion').textContent;
+    check.brand=[document.title,q('.brand b').textContent,q('.miniTop b').textContent];
     check.logo=q('.brand img').naturalWidth;
     check.portraits=all('.face img').filter(i=>i.naturalWidth>0).length;
     check.screen=[screen.width,screen.height,devicePixelRatio];
@@ -72,14 +73,14 @@
         throw Error('theme selection failed: '+name);
       return getComputedStyle(q('#start')).backgroundImage;
     };
-    if(!sessionStorage.getItem('yikeThemeReload')){
+    if(!sessionStorage.getItem('buddyThemeReload')){
       await selectTheme('jade');
       setPreferences(3000,true,'safe');
-      sessionStorage.setItem('yikeThemeReload','yes');
+      sessionStorage.setItem('buddyThemeReload','yes');
       location.reload();
       return;
     }
-    sessionStorage.removeItem('yikeThemeReload');
+    sessionStorage.removeItem('buddyThemeReload');
     check.themeRestored=document.documentElement.dataset.theme==='jade'&&q('#themeChoices input:checked').value==='jade';
     check.prefRestored=interval===3&&q('#autoMini').checked&&boardNow().goal==='safe'&&q('#goals input:checked').value==='safe';
     setPreferences(2000,false,'balance');
@@ -111,7 +112,7 @@
     audit();await snap('main');
     const sources=all('footer .dataCredits a');
     const opened=[];
-    const stopLinks=await window.__TAURI__.event.listen('yike-message',ev=>{
+    const stopLinks=await window.__TAURI__.event.listen('buddy-message',ev=>{
       if(ev.payload.type==='smokeLink')opened.push(ev.payload.data);
     });
     check.creditsTip=await hover(sources[0]);leave(sources[0]);
@@ -369,7 +370,7 @@
     check.saveUI=!!q('#aiForm [data-coach=disable]')&&!q('#aiKey').value;
     toggleSettings();
     const replies=[],progressSteps=[];
-    await window.__TAURI__.event.listen('yike-message',ev=>{
+    await window.__TAURI__.event.listen('buddy-message',ev=>{
       if(ev.payload.type==='coachReply')replies.push(ev.payload.data);
       if(ev.payload.type==='coachProgress')progressSteps.push(ev.payload.data.stage);
     });
@@ -383,7 +384,7 @@
     miniOnMatch=false;
     sendMock({...real,match:false});
     await pause(200);
-    check.noPrematch=!window.__calls&&!q('#railEmpty').hidden&&!q('#railLog').childElementCount&&!q('#railProgress:not([hidden])');
+    check.noPrematch=!q('#matchPanel')&&!window.__calls&&!q('#railEmpty').hidden&&!q('#railLog').childElementCount&&!q('#railProgress:not([hidden])');
     sendMock(real);
     check.readFirst=!!q('.isCurrent .local')&&!q('.isCurrent .ai')&&all('#railProgress li.done').length===1;
     for(let n=0;n<25&&!q('.isCurrent .compare');n++)await pause(30);
@@ -507,6 +508,80 @@
     receive({type:'live',data:false});
     q('[data-do=clear]').click();
     check.cleared=!q('#railEmpty').hidden&&!q('#railLog').childElementCount&&q('#railProgress').hidden;
+    receive({type:'live',data:true});
+    sendMock({...real,round:'3-2'});
+    const candidates=all('#matchPanel [data-do=playComp]');
+    check.matchEnter=candidates.length===3&&!q('#dialog').open;
+    audit();await snap('matchPick');
+    const target=candidates[1].dataset.id;
+    candidates[1].click();
+    const team=Coach.current().r.c,card=Coach.current().recruits.find(h=>!real.units.includes(h.heroId)&&h.role!=='过渡');
+    const shopFrame={...real,round:'3-2',shop:[card.heroId],economy:{...real.economy,gold:42}};
+    sendMock(shopFrame);
+    check.matchLock=boardNow().lock===target&&team.compId===target&&guideName()===team.name&&
+      q('#matchPanel .matchUnit').dataset.unit===card.heroId&&!boardNow().units.includes(card.heroId)&&
+      q('.isCurrent').dataset.comp===target&&!q('#matchPanel .matchDirections');
+    audit();await snap('match');
+    receive({type:'shopDirty',data:''});
+    check.matchRefresh=getComputedStyle(q('#matchPanel .matchShop')).display==='none';
+    sendMock({...shopFrame,choices:['2021','3093','20834']});
+    check.matchChoices=all('#matchPanel .matchHex section').length===3&&!!q('.matchHex .preferred')&&
+      q('.matchHex section:nth-child(2) b').textContent===db.hex['3093']&&!boardNow().shop.length&&!q('#matchPanel .matchUnit');
+    audit();await snap('matchHex');
+    q('.matchHex section:nth-child(2) button').click();
+    check.matchTaken=boardNow().augments.includes('3093')&&boardNow().lock===target;
+    sendMock({...shopFrame,round:'3-3'});
+    guideBack();
+    sendMock({...shopFrame,round:'3-4'});
+    check.matchBrowse=!q('#matchPanel')&&boardNow().lock===target&&!Guide.active();
+    q('#list [data-do=playComp]').click();
+    check.matchReturn=!!q('#matchPanel')&&Coach.current().r.c.compId===boardNow().lock;
+    sendMock({...real,round:'1-2'});
+    check.matchReset=!boardNow().lock&&!boardNow().augments.length&&!!q('#matchPanel .matchDirections');
+    const pressure={...real,round:'3-3',units:['2563','2551','2567'],pieces:[],shop:[]};
+    sendMock(pressure);
+    Guide.open(kayle.compId);q('#guide [data-coach=lock]').click();
+    coach('overview');switchPage('rivals');coach('saveRival');
+    check.oneRival=!q('#matchPanel .matchPivot');
+    q('[data-coach="rivalSlot"][data-id="1"]').click();coach('saveRival');
+    q('[data-do=close]').click();
+    const change=q('#matchPanel [data-do=switchComp]'),alt=change?.dataset.id;
+    check.matchPivotOffer=!!alt&&boardNow().lock===kayle.compId&&!!q('.isCurrent .swapNote')&&alt!==kayle.compId;
+    audit();await snap('matchPivot');
+    change.click();
+    check.matchSwitch=boardNow().lock===alt&&q('#guide').dataset.comp===alt&&q('.isCurrent').dataset.comp===alt;
+    q('#guide [data-coach=lock]').click();
+    check.matchUnlock=!boardNow().lock&&!!q('#matchPanel .matchDirections');
+    receive({type:'live',data:false});
+    check.matchPaused=!q('#matchPanel');
+    Journal.clear();
+    clearBoard();receive({type:'live',data:true});
+    const deployed=E.playable(kayle).slice(0,4).map(u=>u.heroId);
+    const localGame={...real,round:'4-1',units:deployed,items:kayle.equips.slice(0,2).map(v=>v.equipId),
+      pieces:deployed.map((name,i)=>({name,star:i?1:2,confidence:98,x:340+80*i,y:i===3?650:385,slot:i===3?1:null}))};
+    sendMock(localGame);
+    Coach.select(kayle.compId);
+    check.readOnlyHints=!!q('.liveGrid')&&!!q('.chaseLine')&&!!q('.benchLine')&&!!q('.gearStep')&&!!q('[data-play=odds]');
+    q('[data-play=odds]').open=true;
+    audit();await snap('decisions');
+    sendMock({...localGame,round:'4-2',choices:['2021','3093','20834']});
+    sendMock({...localGame,round:'4-2',picked:['3093']});
+    check.autoPick=boardNow().augments.includes('3093')&&boardNow().augments.length===1;
+    sendMock({...pressure,round:'4-2',scout:true});
+    check.autoScout=boardNow().rivals.filter(Boolean).length===1&&boardNow().units.join()===deployed.join()&&state.held;
+    sendMock({...localGame,round:'4-3',economy:{...real.economy,hp:55}});
+    sendMock({width:2560,height:1440,match:false,draft:true,round:'4-4'});
+    check.draftMode=!!q('.draftView')&&!q('.matchShop')&&boardNow().units.join()===deployed.join();
+    await snap('carousel');
+    sendMock({...localGame,round:'4-5'});
+    sendMock({finished:true,place:3,match:false});
+    q('nav [data-id="review"]').click();
+    check.summaries=!q('#review').hidden&&all('.reviewRow').length===4&&q('#reviewSelect').textContent.includes('第 3 名')&&!!q('.recordStats');
+    audit();await snap('review');
+    q('.reviewRow button').click();
+    q('[data-do=clearReview]').click();q('[data-do=clearReview]').click();
+    check.purge=!q('.reviewRow')&&!q('.recordStats');
+    receive({type:'live',data:false});
     await submit({type:'resetCoach'});await pause(140);
     check.board.frame.pieces=real.pieces.map(({x,y,name,star,slot})=>({x,y,name,star,slot}));
   }catch(e){check.error=String(e)+' '+e.stack;}

@@ -12,7 +12,7 @@ fn library() -> Arc<Value> {
         json!({"version":"test","heroes":[{"id":"k","name":"凯尔","price":4},{"id":"s","name":"斯维因","price":2}],
         "traits":[{"name":"五杀乐队"}],"hex":{"1":"飞升","2":"冲进舞池"},
         "comps":[{"compId":"A","name":"五杀摇滚","top4Rate":52,"heroes":[{"heroId":"k","heroName":"凯尔","isCarry":true}]},
-        {"compId":"B","name":"护卫","top4Rate":60}]}),
+        {"compId":"B","name":"护卫","top4Rate":60,"heroes":[{"heroId":"s","heroName":"斯维因","isCarry":true}]}]}),
     )
 }
 
@@ -75,6 +75,31 @@ fn locked_routes_and_augment_slots() -> Result<()> {
                 .finish(r#"{"action":"pivot","target":"护卫","reason":"已锁定"}"#)
                 .await
                 .is_err());
+            input["swap"] = json!("B");
+            input["shop"] = json!(["k", "s"]);
+            input["buyable"] = json!(["k", "s"]);
+            let make =
+                |b| tools::Tools::new(PathBuf::new(), library(), b, &tools::Trace::default());
+            let choice = make(input.clone())?;
+            let change = r#"{"action":"pivot","target":"护卫","reason":"同行多，保留斯维因"}"#;
+            assert_eq!(
+                choice.route.run(json!({})).await?.as_json().unwrap()["锁定后可建议转向"],
+                "护卫"
+            );
+            assert!(choice.finish(change).await?.contains("考虑转向"));
+            assert!(choice
+                .finish(r#"{"action":"buy","target":"斯维因","reason":"不是目标"}"#)
+                .await
+                .is_err());
+            assert!(choice
+                .finish(r#"{"action":"buy","target":"凯尔","reason":"补主力"}"#)
+                .await
+                .is_ok());
+            input["candidates"][0]["rivals"] = json!(0);
+            assert!(make(input.clone())?.finish(change).await.is_err());
+            input["candidates"][0]["rivals"] = json!(2);
+            input["candidates"][1]["needs"] = json!(1);
+            assert!(make(input.clone())?.finish(change).await.is_err());
             input["version"] = json!("other");
             assert!(
                 tools::Tools::new(PathBuf::new(), library(), input, &tools::Trace::default())
@@ -152,10 +177,10 @@ fn local_tool_results_and_validation() -> Result<()> {
 #[ignore = "explicitly run with the user's existing AI configuration and synthetic board"]
 fn provider_probe() -> Result<()> {
     ensure!(
-        std::env::var("YIKE_LIVE_PROVIDER_TEST").as_deref() == Ok("1"),
-        "Set YIKE_LIVE_PROVIDER_TEST=1 to run a billable provider test"
+        std::env::var("GOLDEN_SPATULA_BUDDY_LIVE_PROVIDER_TEST").as_deref() == Ok("1"),
+        "Set GOLDEN_SPATULA_BUDDY_LIVE_PROVIDER_TEST=1 to run a billable provider test"
     );
-    let dir = Path::new("../Yike/data");
+    let dir = Path::new("../GoldenSpatulaBuddy/data");
     let config = load(dir);
     ensure!(config.enabled, "请先配置");
     let db = Arc::new(data::load(dir).context("缺少数据")?);
@@ -301,7 +326,7 @@ fn unlock_gates_and_special_traits_reach_agent() -> Result<()> {
     b["augments"] = json!(["3"]);
     let create = |input: &Value| {
         tools::Tools::new(
-            std::env::temp_dir().join("yike-no-database"),
+            std::env::temp_dir().join("buddy-no-database"),
             lib.clone(),
             input.clone(),
             &tools::Trace::default(),
