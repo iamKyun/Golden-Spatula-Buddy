@@ -5352,7 +5352,7 @@ checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 
 [[package]]
 name = "yike"
-version = "2.5.0"
+version = "2.5.2"
 dependencies = [
  "anyhow",
  "arboard",

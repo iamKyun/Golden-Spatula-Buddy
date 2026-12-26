@@ -50,6 +50,7 @@ fn project(v: &V, keys: &[&str]) -> V {
 }
 pub fn stale(db: &V) -> bool {
     db.get("heroStats").is_none()
+        || (db["set"] == 19 && db["traits"][0].get("rule").is_none())
         || DateTime::parse_from_rfc3339(strval(&db["updated"]))
             .map_or(true, |t| (Utc::now() - t.to_utc()).num_hours() >= 4)
 }
@@ -121,8 +122,18 @@ struct Season {
     names: BTreeMap<String, String>,
     thresholds: BTreeMap<String, (V, V)>,
 }
+// A shared display name does not imply a shared shop card or mission.
+fn hero_name(hero: &V, set: u32) -> String {
+    let name = clean(&hero["name"]);
+    match (set, name.as_str(), strval(&hero["heroPaint"])) {
+        (19, "阿卡丽", "s19_akali_kda") => "阿卡丽·K/DA".into(),
+        (19, "阿卡丽", "s19_akali_td") => "阿卡丽·真实伤害".into(),
+        _ => name,
+    }
+}
+
 impl Season {
-    fn new(cat: &V) -> Result<Self> {
+    fn new(cat: &V, set: u32, version: &str) -> Result<Self> {
         let mut names = BTreeMap::new();
         let mut canonical = BTreeMap::new();
         let mut units = vec![];
@@ -135,7 +146,21 @@ impl Season {
                 .get(&n)
                 .is_none_or(|v| v["num"].as_i64() > t["num"].as_i64())
             {
-                primary.insert(n, project(t, &["id", "checkId", "name", "num", "picture"]));
+                let mut row = project(t, &["id", "checkId", "name", "num", "numList", "picture"]);
+                // Template counters in the catalog are not live measurements.
+                let effect = |key: &str| {
+                    let text = strval(&t[key])
+                        .split("当前客串：")
+                        .next()
+                        .unwrap_or_default();
+                    json!(text
+                        .replace("(0/7)", "")
+                        .replace("当前：0额外【生命上限】", "")
+                        .trim())
+                };
+                row["rule"] = effect("prefix");
+                row["tiers"] = effect("desc2Text");
+                primary.insert(n, row);
             }
         }
         for h in list(&cat["hero"]) {
@@ -149,7 +174,7 @@ impl Season {
                 continue;
             }
             let id = full[1..].to_owned();
-            let name = clean(&h["name"]);
+            let name = hero_name(h, set);
             if canonical.contains_key(&name) {
                 continue;
             }
@@ -171,22 +196,45 @@ impl Season {
             if let Some(paint) = strval(&h["heroPaint"]).split('_').next_back() {
                 aliases.push(paint);
             }
-            let unlock = list(&cat["heroUnlock"])
+            let mission = list(&cat["heroUnlock"])
                 .iter()
-                .find(|u| u["heroId"] == full)
-                .map(|u| &u["condition"]);
-            units.push(json!({"id":id,"name":name,"picture":h["picture"],"price":h["price"],"traits":traits,"aliases":aliases,"unlock":unlock}));
+                .find(|u| u["heroId"] == full && as_id(&u["setId"]) == set.to_string());
+            let mut unlock = mission
+                .and_then(|u| u["condition"].as_str())
+                .filter(|s| !s.trim().is_empty());
+            // Only repair the known missing number for this exact patch and source text.
+            let corrected = set == 19
+                && version == "19.2d"
+                && name == "薇恩"
+                && unlock == Some("7级起;独特星级总数的【摇滚恶魔】或【花式射手】。");
+            if corrected {
+                unlock = Some("7级起;5独特星级总数的【摇滚恶魔】或【花式射手】。");
+            }
+            units.push(json!({"id":id,"name":name,"baseName":clean(&h["name"]),"picture":h["picture"],
+                "price":h["price"],"traits":traits,"aliases":aliases,"unlock":unlock,"corrected":corrected,
+                "deploy":mission.is_some_and(|u|u["tasktips"]=="在战斗中登场")}));
         }
         units.sort_by_key(|u| (u["price"].as_i64(), as_id(&u["id"])));
         let mut by_id = BTreeMap::new();
         for h in list(&cat["hero"]) {
             if let Some(id) = strval(&h["id"]).strip_prefix('1').filter(|i| i.len() == 4) {
-                if let Some(base) = canonical.get(&clean(&h["name"])) {
+                if let Some(base) = canonical.get(&hero_name(h, set)) {
                     by_id.insert(id.to_owned(), base.clone());
                 }
             }
         }
         ensure!(units.len() > 30 && primary.len() > 10, "赛季资料不完整");
+        if set == 19 {
+            ensure!(
+                units.iter().filter(|h| h["unlock"].is_string()).count() >= 32
+                    && primary
+                        .values()
+                        .filter(|t| !strval(&t["rule"]).is_empty())
+                        .count()
+                        > 10,
+                "S19 解锁或羁绊资料不完整，保留原有缓存"
+            );
+        }
         Ok(Self {
             units,
             traits: primary.into_values().collect(),
@@ -326,10 +374,11 @@ fn hero_stats(page: &str, set: u32, version: &str, units: &[V], items: &[V]) -> 
     let mut stats = json!({});
     for h in list(&table["initialRows"]) {
         let id = as_id(&h["heroId"]);
-        if !units
-            .iter()
-            .any(|u| u["id"] == id && clean(&u["name"]) == clean(&h["name"]))
-        {
+        if !units.iter().any(|u| {
+            u["id"] == id
+                && (clean(&u["name"]) == clean(&h["name"])
+                    || u["baseName"].is_string() && clean(&u["baseName"]) == clean(&h["name"]))
+        }) {
             continue;
         }
         let mut row = project(
@@ -396,7 +445,7 @@ pub fn sync(dir: &Path, old: &V, status: impl Fn(String) + Sync) -> Result<V> {
         .and_then(|v| v["battleCount"].as_u64())
         .unwrap_or(0);
     let cat = get(&client, &format!("gamedata{base}"))?;
-    let season = Season::new(&cat)?;
+    let season = Season::new(&cat, set, ver)?;
     let done = AtomicUsize::new(0);
     let results = Mutex::new(Vec::new());
     std::thread::scope(|scope| {

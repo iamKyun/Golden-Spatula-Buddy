@@ -46,3 +46,43 @@ const state=E.stabilize(null,{...b,match:true},10000);
 strict.equal(E.stabilize(state,null,10100).held,true);
 strict.equal(E.stabilize(state,null,17500),null);
 console.log('PASS • lock, alternative ranking, augments, opponents, stage match, crafting without reusing items');
+
+// Synthetic field, bench, shop and task progress. No game session or API needed.
+const Season=require('../ui/season.js');
+const rules={
+  set:19,traits:[{name:'五杀乐队'},{name:'迅击鼓手'}],
+  heroes:[
+    {id:'a',name:'甲',traits:['五杀乐队','迅击鼓手']},
+    {id:'b',name:'乙',traits:['五杀乐队']},
+    {id:'c',name:'丙',traits:['迅击鼓手']},
+    {id:'k',name:'凯尔',unlock:'7级起;4个不同的【五杀乐队】或【迅击鼓手】弈子。'},
+    {id:'m',name:'莫德凯撒',unlock:'9独特星级总数的【五杀乐队】。'},
+    {id:'p',name:'派克',unlock:'7级起;战斗结束时拥有85或更多金币。'},
+    {id:'5550',name:'阿卡丽·K/DA',unlock:'条件甲'},
+    {id:'5551',name:'阿卡丽·真实伤害',unlock:'条件乙'},
+    {id:'2567',name:'萨勒芬妮',unlock:'在第2阶段选秀前刷新4次。'}
+  ],
+  augments:[{id:'q',name:'棱彩巡演',descText:'获得棱彩任务。  满足目标'}]
+};
+const phase={units:['a','b'],pieces:[['a',null,1],['a',null,2],['b',0,3]],economy:{level:6,gold:70},
+  shop:['c'],choices:['q'],round:'3-1',confirmed:['5550']};
+const current=Season.inspect(rules,phase);
+strict.equal(current.tasks.k.value,1);
+strict.equal(current.tasks.k.low,true);
+strict.equal(current.tasks.m.value,2);
+strict.ok(current.tasks.k.next.includes('备战席'));
+strict.equal(current.tasks.p.value,70);
+strict.equal(current.tasks['2567'].deadline,true);
+strict.equal(current.tasks['5551'].blocked,true);
+strict.equal(current.tours.length,0);
+const verified=Season.inspect(rules,{...phase,economy:{level:7,gold:85},shop:['k'],augments:['q'],confirmed:[]});
+strict.equal(verified.tasks.k.label,'商店可拿');
+strict.equal(verified.tasks['5551'].blocked,false);
+strict.equal(verified.tasks.p.ready,false);
+strict.equal(verified.tours[0].goal,'满足目标');
+strict.deepEqual(Season.inspect({...rules,set:20},phase),{tasks:{},tours:[]});
+strict.equal(Season.inspect(rules,{units:['a'],pieces:[]}).tasks.k.value,null);
+const candidate={heroes:[{heroId:'m'},{heroId:'k',isCarry:true}]};
+strict.equal(Season.priority(candidate,current).id,'k');
+strict.equal(Season.priority(candidate,verified).id,'m');
+console.log('PASS • unlock progress, distinct deploys, star counts, mutually exclusive forms, shop, quests and season scope');

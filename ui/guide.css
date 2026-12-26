@@ -164,3 +164,51 @@
   .guideSummary .stat:last-child {display:none}
   .guideSummary .lineup,.guidePlay .lineup {grid-template-columns:repeat(5,minmax(0,1fr));row-gap:7px}
 }
+
+/* Season progress uses the same colors and controls in the guide and hero sheet. */
+.gateHint {display:inline-flex;align-items:center;gap:4px;color:var(--gold);font-weight:600}
+.gateHint svg,.railTask>svg,.prismatic>svg {width:14px;height:14px;flex:none}
+.taskDeck,.prismatic {background:var(--lead);border:1px solid var(--accent-line);border-radius:11px;overflow:hidden}
+.heroProfile .taskDeck {margin:12px 0}
+.taskRow,.prismatic {display:flex;align-items:flex-start;gap:10px;padding:12px;color:var(--text)}
+.taskRow.isDone {background:var(--mint-bg)}
+.taskRow.isBlocked {background:var(--warning-bg)}
+.taskRow>.heroHit,.taskRow>.heroHit img {width:36px;height:36px;flex:none;object-fit:cover;border-radius:8px}
+.taskText {flex:1;min-width:0;font-size:13px;line-height:1.55}
+.taskText>div {display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.taskText small {color:var(--gold);font-weight:600;background:var(--tint);border-radius:5px;padding:1px 6px;font-size:11px}
+.taskText b {color:var(--light)}
+.isDone .taskText small {color:var(--mint);background:var(--s)}
+.isBlocked .taskText small {color:var(--warning);background:var(--s)}
+.taskText p,.traitRules p,.prismatic p {margin:3px 0 0;font-size:12px;line-height:1.7;user-select:text;overflow-wrap:anywhere}
+.taskText .text {width:20px;height:20px;min-width:0;padding:0}
+.taskMeters {margin-top:6px}
+.taskMeter {display:flex;align-items:center;gap:6px;color:var(--muted);font-size:11px;font-weight:600}
+.taskMeter progress {width:54px;height:5px;appearance:none;border:0}
+.taskMeter progress::-webkit-progress-bar {background:var(--cell);border-radius:4px}
+.taskMeter progress::-webkit-progress-value {background:var(--swatch);border-radius:4px}
+.taskRow .missionToggle {width:29px;height:29px;flex:none;border:1px solid var(--accent-line);color:var(--gold);background:var(--s);border-radius:8px}
+.missionToggle[aria-pressed=true] {color:var(--mint);border-color:var(--mint-line)}
+.taskRow .missionToggle:hover {background:var(--tint)}
+.taskRest,.traitRules details+details {border-top:1px solid var(--line)}
+.taskRest {background:var(--s)}
+.taskRest summary,.traitRules summary {padding:8px 11px;cursor:pointer;font-size:12px;color:var(--muted)}
+.traitRules {border-radius:10px;border:1px solid var(--line);overflow:hidden}
+.traitRules summary {display:flex;align-items:center;gap:7px;color:var(--light);font-weight:600}
+.traitRules summary::after {content:'';width:5px;height:5px;border-bottom:1.5px solid;border-right:1.5px solid;transform:rotate(45deg);margin:0 3px 3px auto}
+.traitRules [open] summary::after {transform:rotate(225deg);margin-top:4px}
+.traitRules summary:hover,.taskRest summary:hover {background:var(--s2);color:var(--gold)}
+.traitRules small,.traitRules em {color:var(--muted);font-size:11px;font-weight:400;font-style:normal}
+.traitRules em {color:var(--mint)}
+.traitRules p {padding:0 12px 10px;color:var(--text)}
+.prismatic {margin-top:10px;background:var(--tier-a-bg);color:var(--tier-a);border:none;font-size:13px}
+.prismatic>svg,.railTask>svg {margin-top:2px}
+.railTask {display:flex;align-items:flex-start;justify-content:flex-start;gap:7px;width:100%;margin-top:9px;padding:8px 10px;background:var(--tint);color:var(--gold);border-radius:8px;font-size:12px;white-space:normal;text-align:left;line-height:1.5}
+.railTask small {display:block;font-size:12px;font-weight:400;margin-top:2px;color:var(--text)}
+.railTask:hover {box-shadow:inset 0 0 0 1px var(--accent-line)}
+.railTask,[data-do=rule] {cursor:pointer}
+.railTask .text {margin-left:auto;align-self:center;flex:none;color:inherit}
+.traitRules .traitIcon {width:18px;height:18px}
+.taskNext {color:var(--gold);font-weight:600}
+[data-do=rule]:hover {color:var(--gold);text-decoration:underline;text-underline-offset:3px}
+.guideSummary .ruleIcon {min-width:0;width:17px;height:19px;padding:0;border-radius:5px}

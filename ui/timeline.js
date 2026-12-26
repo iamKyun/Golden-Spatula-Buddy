@@ -149,6 +149,7 @@ const Timeline=(()=>{
     if(!prev||prev.round!==b.round)return '备战';
     const differs=k=>b[k].join()!==prev[k].join();
     if(differs('choices')||differs('augments'))return '强化变化';
+    if(differs('confirmed'))return '解锁变化';
     if(differs('units'))return '持有变化';
     if(differs('shop'))return '商店变化';
     if(prev.economy.level!==b.economy.level)return '等级变化';
@@ -165,7 +166,9 @@ const Timeline=(()=>{
     if(plan.signature===signature&&current){current.classList.add('isCurrent');current.open=true;return;}
     kind=mode;signature=plan.signature;
     empty.hidden=true;log.hidden=false;
-    archive();
+    if(previous&&current&&previous.round===b.round&&change(b,previous)==='解锁变化'){
+      current.remove();current=null;
+    }else archive();
     const round=b.round;
     const note=mode==='live'?change(b,previous):mode==='clipboard'?'剪贴板截图':'单帧识别';
     if(mode==='live'&&b.round)lastLiveRound=b.round;
@@ -198,6 +201,23 @@ const Timeline=(()=>{
     }
     previous=b;
     const msg=append('local',title,detail);
+    const task=plan.task,tour=b.tours?.[0];
+    if(relevant&&!picks.length&&(task||tour)){
+      const btn=node('div','railTask');
+      btn.dataset.do='detail';btn.dataset.id=r.c.compId;
+      const heading=tour?tour.name:short(heroes[task.id].name)+' · '+(task.progress||task.label);
+      const body=tour?tour.goal:task.next&&!task.next.startsWith('场上已识别')?task.next:
+        task.blocked?'同名形态无法同时解锁':detail.startsWith(task.note)?'解锁后留 '+heroes[task.id].price+' 金等刷新':task.note;
+      btn.innerHTML=icon(tour?'spark':'lock');
+      const link=node('button','text');
+      link.innerHTML=icon('arrow');
+      link.setAttribute('aria-label',heading+' · 查看阵容任务');
+      const copy=node('span','');
+      copy.append(node('b','',heading));
+      if(!detail.startsWith(body))copy.append(node('small','',body));
+      btn.append(copy,link);
+      msg.append(btn);
+    }
     if(targets.length&&!picks.length){
       const row=node('div','shopTargets');
       for(const h of targets){

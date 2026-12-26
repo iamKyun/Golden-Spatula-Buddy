@@ -1,9 +1,8 @@
 use crate::data::{list, valid_id};
 use anyhow::{ensure, Context, Result};
-use regex::Regex;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value as V};
-use std::{collections::BTreeSet, io::Read, path::Path, time::Duration};
+use std::{path::Path, time::Duration};
 
 fn s(v: &V) -> &str {
     v.as_str().unwrap_or("")
@@ -23,18 +22,66 @@ fn open(dir: &Path) -> Result<Connection> {
       CREATE INDEX IF NOT EXISTS scope ON facts(version,comp);")?;
     Ok(db)
 }
-fn fetch(set: u64) -> Result<V> {
-    let client = reqwest::blocking::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(9))
-        .build()?;
-    let mut data = Vec::new();
-    client.get(format!("https://raw.githubusercontent.com/sereinibex/jcc-lab/main/public/data/s{set}-meta.json")).send()?.error_for_status()?.take(3_000_001).read_to_end(&mut data)?;
-    ensure!(data.len() <= 3_000_000, "攻略数据过大");
-    Ok(serde_json::from_slice(&data)?)
+
+const REVISION: i64 = 1;
+const PATCH: &str = "https://www.taptap.cn/moment/885107342218104714";
+const SEASON: &str = "https://weibo.com/ttarticle/p/show?id=2309405371782596264153";
+const STARTERS: &str = "https://post.smzdm.com/p/az8zx6p5/";
+const VAYNE: &str = "https://shouyou.3dmgame.com/gl/645250.html";
+
+pub fn reference_allowed(url: &str) -> bool {
+    matches!(url, PATCH | SEASON | STARTERS | VAYNE)
 }
-fn build(dir: &Path, lib: &V, extra: Option<V>) -> Result<usize> {
+
+fn transition(lib: &V, c: &V) -> Option<String> {
+    let stage = list(&c["steps"])
+        .iter()
+        .filter(|s| {
+            matches!(s["peopleNum"].as_u64(), Some(4 | 5)) && !list(&s["builds"]).is_empty()
+        })
+        .min_by_key(|s| s["peopleNum"].as_u64())?;
+    let build = list(&stage["builds"])
+        .iter()
+        .filter(|b| {
+            b["sampleCount"].as_u64().unwrap_or_default() > 0 && !list(&b["heroes"]).is_empty()
+        })
+        .max_by_key(|b| b["sampleCount"].as_u64())?;
+    let mut keep = vec![];
+    let mut start = vec![];
+    for h in list(&build["heroes"]) {
+        let id = &h["heroBaseId"];
+        let hero = list(&lib["heroes"]).iter().find(|x| x["id"] == *id)?;
+        let name = hero["name"].as_str()?;
+        start.push(name);
+        if list(&c["heroes"]).iter().any(|u| u["heroId"] == *id) {
+            keep.push(name);
+        }
+    }
+    let mut note = format!(
+        "{} 人口可用{}过渡（{} 局样本）。",
+        stage["peopleNum"],
+        start.join("、"),
+        build["sampleCount"]
+    );
+    if !keep.is_empty() {
+        note.push_str(&format!("{}能留到成型。", keep.join("、")));
+    }
+    let chase = list(&c["heroes"])
+        .iter()
+        .filter(|u| {
+            u["heroStarNum"] == 3
+                && u["price"].as_u64().is_some_and(|p| p <= 3)
+                && (u["isCore"] == true || u["isCarry"] == true)
+        })
+        .filter_map(|u| u["heroName"].as_str())
+        .collect::<Vec<_>>();
+    if !chase.is_empty() {
+        note.push_str(&format!("来牌顺再追三星{}。", chase.join("、")));
+    }
+    Some(note)
+}
+
+pub fn sync(dir: &Path, lib: &V) -> Result<usize> {
     let set = lib["set"].as_u64().context("无赛季")?;
     let v = s(&lib["version"]);
     let mut db = open(dir)?;
@@ -51,22 +98,14 @@ fn build(dir: &Path, lib: &V, extra: Option<V>) -> Result<usize> {
             .execute(params![v, id, kind, title, body, url, stamp])
     };
     let date = s(&lib["updated"]).get(..10).unwrap_or("");
-    let guides = extra.as_ref().filter(|g| {
-        let version = s(&g["meta"]["version"]);
-        !version.is_empty()
-            && (v == version
-                || v.strip_prefix(version).is_some_and(|suffix| {
-                    suffix.len() == 1 && suffix.chars().all(|k| k.is_ascii_alphabetic())
-                }))
-            && !list(&g["comps"]).is_empty()
-    });
-    tx.execute(
-        "DELETE FROM facts WHERE version != ?1 OR kind!='铲研所' OR ?2",
-        params![v, guides.is_some()],
-    )?;
-    let tempo = Regex::new(
-        r"(?i)([2-6])[-－]([1-7])(?:左右|前后|阶段|回合|时|直升|直接|提前|再|可以|正常|就|拉|升|上|人口|到|,|，| |push to |go |level |to ){1,10}([4-9])(?:级|人口|[^\d]|$)",
-    )?;
+    ensure!(
+        !v.is_empty()
+            && list(&lib["comps"])
+                .iter()
+                .any(|c| valid_id(s(&c["compId"]))),
+        "缺少有效的阵容资料"
+    );
+    tx.execute("DELETE FROM facts", [])?;
     for c in list(&lib["comps"]) {
         let id = s(&c["compId"]);
         if !valid_id(id) {
@@ -75,8 +114,11 @@ fn build(dir: &Path, lib: &V, extra: Option<V>) -> Result<usize> {
         let url = format!("https://www.dataj.cc/comp/{id}");
         let name = s(&c["name"]);
         let roster = names(&c["heroes"], "heroName");
-        let carry = list(&c["heroes"]).iter().find(|h| h["isCarry"] == true);
-        let main = carry.map(|h| s(&h["heroName"])).unwrap_or("");
+        let carry = list(&c["heroes"])
+            .iter()
+            .find(|h| h["isCarry"] == true)
+            .or_else(|| list(&c["heroes"]).iter().find(|h| h["isCore"] == true));
+        let main = carry.map(|h| s(&h["heroName"])).unwrap_or("未标注");
         let mut targets = vec![];
         for eq in list(&c["equips"]) {
             if carry.is_some_and(|h| eq["heroId"] == h["heroId"]) {
@@ -107,6 +149,16 @@ fn build(dir: &Path, lib: &V, extra: Option<V>) -> Result<usize> {
             &url,
             date,
         )?;
+        if let Some(note) = transition(lib, c) {
+            insert(
+                id,
+                "弈刻推算",
+                &format!("{name} · 过渡与留牌"),
+                &note,
+                &url,
+                date,
+            )?;
+        }
         for stage in list(&c["steps"]) {
             let level = stage["peopleNum"].as_u64().unwrap_or(0);
             for b in list(&stage["builds"]) {
@@ -125,10 +177,13 @@ fn build(dir: &Path, lib: &V, extra: Option<V>) -> Result<usize> {
                         "过渡样本",
                         &format!("{name} · {level} 人口"),
                         &format!(
-                            "{}。样本 {}，均排 {}。",
+                            "{}。样本 {}{}。",
                             units.join("、"),
                             b["sampleCount"],
                             b["avgPlacement"]
+                                .as_f64()
+                                .map(|n| format!("，均排 {n:.2}"))
+                                .unwrap_or_default()
                         ),
                         &url,
                         date,
@@ -138,59 +193,76 @@ fn build(dir: &Path, lib: &V, extra: Option<V>) -> Result<usize> {
         }
         if set == 19 && v == "19.2d" {
             if roster.iter().any(|x| x == "内瑟斯" || x == "艾希") {
-                insert(id,"版本公告","19.2d 改动","艾希和内瑟斯在本次更新中被削弱。考虑围绕他们追三时，优先检查当前版本表现、来牌和同行。","https://www.taptap.cn/moment/885107342218104714","2026-12-24")?;
+                insert(
+                    id,
+                    "版本公告",
+                    &format!("{name} · 19.2d 改动"),
+                    "艾希与内瑟斯本次削弱。决定追三前先看当前样本、来牌和同行。",
+                    PATCH,
+                    "2026-12-24",
+                )?;
             }
-            if name == "五杀摇滚" {
-                insert(id,"社区攻略","五杀乐队 · 节奏参考","主力装备优先给凯尔。顺风时可在 4-2 附近考虑升 8，前排扛不住时先补坦装与两星，按实际经济决定升 9 时机。","https://community-cn.honor.com/cngm/game/topicdetail/topicid-3770883055648769","S19")?;
+            let tip=match (name,main) {
+                ("爵士金克丝","金克丝")=>Some("芸阿娜可以先拿物理装。中期能稳血就先存钱，满足解锁条件后再换金克丝。"),
+                ("编舞阿狸","阿狸")=>Some("先用拉克丝消化法装，坦装给蕾欧娜。八级补齐两星前排和阿狸再考虑升九。"),
+                ("五杀摇滚"|"爵士天使","凯尔")=>Some("前期五杀牌多时用纳尔过渡，先做凯尔解锁任务。前排没稳住就先补质量，别急着冲九。"),
+                _=>None,
+            };
+            if let Some(note) = tip {
+                insert(
+                    id,
+                    "社区攻略",
+                    &format!("{name} · S19 开季参考"),
+                    note,
+                    STARTERS,
+                    "2026-12-07",
+                )?;
             }
         }
-        if let Some(g) = guides {
-            let best = list(&g["comps"])
-                .iter()
-                .filter_map(|p| {
-                    let team = names(&p["units"], "name");
-                    let n = team.iter().filter(|x| roster.contains(x)).count();
-                    let denom = team.len().max(roster.len()).max(1);
-                    if n * 100 < 68 * denom || n < 5 || !team.iter().any(|x| x == main) {
-                        return None;
-                    }
-                    Some((n * 100 / denom, p))
-                })
-                .max_by_key(|(n, _)| *n);
-            if let Some((overlap, p)) = best {
-                let strategy = &p["strategy"];
-                let early = names(&strategy["earlyUnits"], "name");
-                let chase = list(&strategy["finalUnits"])
-                    .iter()
-                    .filter(|x| x["isThreeStar"] == true)
-                    .map(|x| s(&x["name"]))
-                    .collect::<Vec<_>>();
-                let mut summary = vec![];
-                if !early.is_empty() {
-                    summary.push(format!("过渡可用 {}", early.join("、")));
-                }
-                if !chase.is_empty() {
-                    summary.push(format!("可追三 {}", chase.join("、")));
-                }
-                let mut stages = BTreeSet::new();
-                for key in ["earlyDesc", "midDesc", "finalDesc"] {
-                    for cap in tempo.captures_iter(s(&strategy[key])) {
-                        stages.insert(format!("{}-{} 考虑升 {}", &cap[1], &cap[2], &cap[3]));
-                    }
-                }
-                if !stages.is_empty() {
-                    summary.push(stages.into_iter().take(4).collect::<Vec<_>>().join("，"));
-                }
-                if !summary.is_empty() {
-                    insert(id,"铲研所",&format!("相近打法 · {} · 重合 {}%",s(&p["name"]),overlap),
-                      &(summary.join("。")+"。以当前来牌为准。"),&format!("https://github.com/sereinibex/jcc-lab/blob/main/public/data/s{set}-meta.json"),
-                      s(&g["meta"]["updatedAt"]).get(..10).unwrap_or(""))?;
-                }
+    }
+    if set == 19 {
+        insert(
+            "",
+            "赛季机制",
+            "S19 · 弈子解锁",
+            "任务完成后，下次刷新商店会出现目标弈子。先留足买牌金币，未确认完成时避免盲搜。",
+            SEASON,
+            "2026-12-03",
+        )?;
+        insert(
+            "",
+            "赛季机制",
+            "S19 · 棱彩任务",
+            "通过对应强化开启任务，达成额外要求才能领取棱彩奖励。仅凑齐羁绊不等于完成任务。",
+            SEASON,
+            "2026-12-03",
+        )?;
+        for t in list(&lib["traits"]) {
+            let rule = s(&t["rule"]);
+            if !rule.is_empty() {
+                insert(
+                    "",
+                    "羁绊机制",
+                    s(&t["name"]),
+                    rule,
+                    "https://www.dataj.cc/comp",
+                    date,
+                )?;
             }
         }
     }
     for (key, kind) in [("augments", "强化"), ("items", "装备"), ("heroes", "弈子")] {
         for item in list(&lib[key]) {
+            if key == "heroes" && item["corrected"] == true {
+                insert(
+                    "",
+                    "条件补充",
+                    "薇恩 · 解锁星级",
+                    "7 级起，摇滚恶魔或花式射手的不同弈子合计 5 星。",
+                    VAYNE,
+                    "19.2d",
+                )?;
+            }
             let body = if key == "heroes" {
                 format!(
                     "{} 费　{}　{}",
@@ -215,12 +287,10 @@ fn build(dir: &Path, lib: &V, extra: Option<V>) -> Result<usize> {
             )?;
         }
     }
+    tx.pragma_update(None, "user_version", REVISION)?;
     tx.commit()?;
     let _ = db.execute_batch("PRAGMA optimize;");
     Ok(db.query_row("SELECT count(*) FROM facts", [], |r| r.get(0))?)
-}
-pub fn sync(dir: &Path, db: &V) -> Result<usize> {
-    build(dir, db, fetch(db["set"].as_u64().unwrap_or(0)).ok())
 }
 pub fn summary(dir: &Path, lib: &V) -> Result<V> {
     let version = s(&lib["version"]);
@@ -230,19 +300,22 @@ pub fn summary(dir: &Path, lib: &V) -> Result<V> {
         [version],
         |r| r.get::<_, usize>(0),
     )?;
-    let count = if count == 0 {
-        build(dir, lib, None)?
+    let revision: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let count = if count == 0 || revision != REVISION {
+        sync(dir, lib)?
     } else {
         count
     };
-    let mut stmt=db.prepare("SELECT comp,kind,heading,body,url,stamp FROM facts WHERE version=?1 AND kind IN ('DataJ','铲研所','社区攻略','版本公告') ORDER BY CASE kind WHEN '版本公告' THEN 1 WHEN '社区攻略' THEN 2 WHEN '铲研所' THEN 3 ELSE 4 END")?;
+    let mut stmt=db.prepare("SELECT comp,kind,heading,body,url,stamp FROM facts WHERE version=?1 AND kind IN ('DataJ','弈刻推算','社区攻略','版本公告') ORDER BY CASE kind WHEN '版本公告' THEN 1 WHEN '社区攻略' THEN 2 WHEN '弈刻推算' THEN 3 ELSE 4 END")?;
     let mut records = vec![];
     for row in stmt.query_map([version],|r|Ok(json!({"id":r.get::<_,String>(0)?,"source":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?,"url":r.get::<_,String>(4)?,"date":r.get::<_,String>(5)?})))?{records.push(row?);}
     Ok(json!({"version":version,"count":count,"entries":records}))
 }
 pub fn search(dir: &Path, v: &str, query: &str) -> Result<V> {
     let db = open(dir)?;
-    let mut stmt=db.prepare("SELECT comp,kind,heading,body,url,stamp FROM facts WHERE version=?1 AND (instr(heading,?2)>0 OR instr(body,?2)>0) ORDER BY instr(heading,?2)>0 DESC,kind!='过渡样本' DESC LIMIT 48")?;
+    let mut stmt=db.prepare("SELECT comp,kind,heading,body,url,stamp FROM facts WHERE version=?1 AND kind IN ('弈子','强化','装备','DataJ','社区攻略','版本公告','过渡样本','弈刻推算','羁绊机制','赛季机制','条件补充')
+         AND (instr(heading,?2)>0 OR instr(body,?2)>0) ORDER BY instr(heading,?2)>0 DESC,
+         CASE kind WHEN '弈子' THEN 0 WHEN '羁绊机制' THEN 1 WHEN '版本公告' THEN 2 WHEN '社区攻略' THEN 3 WHEN '弈刻推算' THEN 4 WHEN '过渡样本' THEN 6 ELSE 5 END LIMIT 48")?;
     let mut rows = vec![];
     for row in stmt.query_map(params![v,query],|r|Ok(json!({"id":r.get::<_,String>(0)?,"source":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?,"url":r.get::<_,String>(4)?,"date":r.get::<_,String>(5)?})))?{rows.push(row?);}
     Ok(json!(rows))
@@ -258,7 +331,7 @@ fn generate() -> Result<()> {
         "facts {n}, guides {}",
         list(&head["entries"])
             .iter()
-            .filter(|r| r["source"] == "铲研所")
+            .filter(|r| r["source"] == "弈刻推算")
             .count()
     );
     ensure!(
@@ -266,5 +339,46 @@ fn generate() -> Result<()> {
         "知识检索失败"
     );
     ensure!(n > 1000, "知识库未构建");
+    Ok(())
+}
+
+#[test]
+fn replace_same_patch_cache_offline() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("yike-facts-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let db = open(&dir)?;
+    db.execute_batch("PRAGMA user_version=0;DELETE FROM facts;
+      INSERT INTO facts VALUES ('19.2d','123','已停用','旧攻略','旧资料','https://example.org/retired','');")?;
+    drop(db);
+    assert!(list(&search(&dir, "19.2d", "旧攻略")?).is_empty());
+    let mut lib = json!({"set":19,"version":"19.2d","updated":"2026-12-25","heroes":[{"id":"1","name":"凯尔","unlock":"7级"}],
+        "comps":[{"compId":"123","name":"五杀摇滚","heroes":[{"heroId":"1","heroName":"凯尔","isCarry":true}],
+          "steps":[{"peopleNum":4,"builds":[{"sampleCount":14,"heroes":[{"heroBaseId":"1"}]}]}]}]});
+    let rows = summary(&dir, &lib)?;
+    assert!(list(&rows["entries"])
+        .iter()
+        .any(|e| e["source"] == "弈刻推算" && s(&e["body"]).contains("14 局样本")));
+    assert!(list(&rows["entries"])
+        .iter()
+        .any(|e| e["source"] == "社区攻略"));
+    assert_eq!(
+        open(&dir)?.query_row(
+            "SELECT count(*) FROM facts WHERE kind='已停用'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        0
+    );
+    assert!(sync(&dir, &json!({"set":19,"version":"19.2d","comps":[]})).is_err());
+    assert_eq!(summary(&dir, &lib)?, rows);
+    lib["version"] = json!("19.3");
+    let next = summary(&dir, &lib)?;
+    assert!(!list(&next["entries"])
+        .iter()
+        .any(|e| e["source"] == "社区攻略"));
+    assert!(list(&search(&dir, "19.2d", "凯尔")?).is_empty());
+    assert!(!reference_allowed("https://example.org/retired"));
+    std::fs::remove_file(dir.join("knowledge.sqlite3"))?;
+    std::fs::remove_dir(dir)?;
     Ok(())
 }

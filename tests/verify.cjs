@@ -9,6 +9,8 @@ const db=fs.existsSync(path.join(root,'app/library.json'))?read('app/library.jso
 const live=read('.work/sync-test/library.json');
 const smoke=read('.work/smoke/smoke.json');
 assert.equal(smoke.error,undefined,smoke.error);
+assert.deepEqual(smoke.sourceLinks,['https://www.dataj.cc/comp']);
+for(const key of ['creditsTip','creditPlacement','creditsMiniHidden','creditsFit'])assert.equal(smoke[key],true,key);
 for(const field of ['fromList','guideOpen','stageHero','hexHero','keepGuide','equipHero','lockGuide','listTop','miniGuide','libraryGuide','noCodeGuide','manualGuide','sideHero','sideRemove','liveGuide','coachHero','stayList','coachGuide','guideFits','heroFits']){
   assert.equal(smoke[field],true,field);
 }
@@ -87,7 +89,11 @@ assert.deepEqual(smoke.maximized.slice(0,2),[true,'还原']);
 assert.deepEqual(smoke.restoredSize,[...smoke.initial,'最大化']);
 assert.equal(smoke.escape,true);
 assert.equal(smoke.reason,true);
-assert.deepEqual(smoke.origins.slice(0,2),['弈刻推算','DataJ 对局样本']);
+for(const label of ['弈刻推算','DataJ 对局样本'])assert.ok(smoke.origins.includes(label));
+if(live.set===19){
+  assert.ok(live.heroes.filter(h=>h.unlock).length>=32);
+  assert.equal(smoke.heroGate,true);assert.equal(smoke.guideRules,true);
+}
 if(smoke.initial[0]>=1032&&smoke.initial[1]===815)assert.ok(smoke.visibleRows>=2);
 assert.deepEqual(smoke.initial,smoke.expanded.slice(0,2));
 assert.deepEqual(smoke.compact,[310,244,'compact',3]);

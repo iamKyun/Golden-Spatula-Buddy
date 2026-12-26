@@ -15,11 +15,12 @@
 ## 运行时访问
 
 - [金铲铲大数据](https://www.dataj.cc/comp) 提供阵容、阵容码、对局样本和图标。[英雄统计](https://www.dataj.cc/hero)用于英雄出装和版本表现。
-- [铲研所](https://github.com/sereinibex/jcc-lab) 用于相近打法参考。版本公告、社区攻略摘要的原文链接保存在对应资料条目中。
+- 弈刻根据 DataJ 当前版本的过渡样本、成型名单、弈子任务和羁绊资料生成本地提示。推算由弈刻完成。
+- S19 的解锁与棱彩任务规则依据[赛季公告](https://weibo.com/ttarticle/p/show?id=2309405371782596264153)。[19.2d 更新公告](https://www.taptap.cn/moment/885107342218104714)和[开季运营参考](https://post.smzdm.com/p/az8zx6p5/)按版本与阵容筛选。[薇恩的解锁说明](https://shouyou.3dmgame.com/gl/645250.html)仅用于补充该补丁缺失的星级数。程序不抓取这些网站的全文。
 - 如启用 AI 教练，模型由用户指定的 OpenAI 兼容服务提供。密钥和配置不会随源码或发布包提供。
 
 ## 参考项目
 
-感谢 [金铲铲本地助手](https://github.com/whossyourrddady/jcc-local-assistant)、[金铲铲对局助手](https://github.com/Lucusmaster/jinchan-tft-assistant) 和 [铲研所](https://github.com/sereinibex/jcc-lab) 提供的设计参考。开发时用到的外部测试画面与其他项目的工作副本均不随仓库或便携包分发。
+感谢 [金铲铲本地助手](https://github.com/whossyourrddady/jcc-local-assistant)和[金铲铲对局助手](https://github.com/Lucusmaster/jinchan-tft-assistant) 提供的设计参考。开发时用到的外部测试画面与其他项目的工作副本均不随仓库或便携包分发。
 
 游戏名称、角色、图标等归各自权利方所有。弈刻与游戏发行商及数据网站无隶属关系。

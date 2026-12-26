@@ -65,11 +65,18 @@ const send=(type,data={})=>{
   if(native)return native.core.invoke('dispatch',{msg:{type,...data}}).catch(e=>toast(String(e)));
   window.chrome.webview.postMessage({type,...data});
 };
+// Keep the app loaded even if the first library sync has not finished.
+$('.dataCredits').addEventListener('click',event=>{
+  const link=event.target.closest('a');
+  if(!link)return;
+  event.preventDefault();
+  send('source');
+});
 const empty=()=>({units:[],shop:[],traits:{}});
 let db, heroes={},traitMap={},items={},live=false,tab='live',source='',signal='',res='',interval=2,manual=empty(),auto=empty(),state=null;
 let excluded=empty(),mode='all',timer,picker='',cost=0,progress=false,lastHUD='',artRev=0;
 let result=[],hovered=false,miniOnMatch=false;
-const alias={烈娜塔戈拉斯克:'烈娜塔',努努和威朗普:'努努',莫德凯撒:'莫德凯撒',蒙多医生:'蒙多',弗拉基米尔:'吸血鬼',厄运小姐:'女枪'};
+const alias={'阿卡丽·K/DA':'K/DA阿卡丽','阿卡丽·真实伤害':'真伤阿卡丽',烈娜塔戈拉斯克:'烈娜塔',努努和威朗普:'努努',莫德凯撒:'莫德凯撒',蒙多医生:'蒙多',弗拉基米尔:'吸血鬼',厄运小姐:'女枪'};
 const short=n=>alias[n]||n;
 const names=a=>a.map(h=>short(h.heroName)).join('、');
 const accent=['#8392a6','#8999aa','#45bd88','#589de8','#b489ed','#e8b151','#e8b151','#ed835e'];
@@ -149,8 +156,13 @@ function face(h,owned=false,buy=false,carry=false,pick=false){
   return '<div class="hero" data-do="hero" data-id="'+id+'">'+picture+toggle+'<div class="name '+(owned?'owned':'')+'">'+esc(short(name))+'</div></div>';
 }
 function traitsHTML(c,b,all=false){
-  return '<div class="traits">'+c.traits.slice(0,all?99:4).map(t=>'<span class="'+(t.name in b.traits?'active':'')+'">'+
-    (traitMap[t.name]?image('t',traitMap[t.name].id,'traitIcon'):'')+esc((t.num||'')+' '+t.name)+'</span>').join('')+'</div>';
+  return '<div class="traits">'+c.traits.slice(0,all?99:4).map(t=>{
+    const row=traitMap[t.name],interactive=all&&db.set===19&&row?.rule;
+    const glyph=row?image('t',row.id,'traitIcon'):'';
+    const control=interactive?'<button class="ruleIcon" aria-label="查看'+esc(t.name)+'机制">'+glyph+'</button>':glyph;
+    const attrs=interactive?' data-do="rule" data-id="'+esc(row.id)+'"':'';
+    return '<span class="'+(t.name in b.traits?'active':'')+'"'+attrs+'>'+control+esc((t.num||'')+' '+t.name)+'</span>';
+  }).join('')+'</div>';
 }
 function stats(c){
   return '<div class="stats"><div class="stat">前四 <strong>'+c.top4Rate.toFixed(1)+'%</strong></div><div class="stat">登顶 <strong>'+c.topRate.toFixed(1)+'%</strong></div><div class="stat">均排 <strong>'+c.avgPlacement.toFixed(2)+'</strong></div></div>';
@@ -167,9 +179,12 @@ function nextStep(r){
   if(r.buying.length)return '商店可拿 '+names(r.buying.slice(0,3));
   return '关注 '+names(r.missing.slice(0,3));
 }
-function why(r){
+function why(r,b){
   const c=r.c;
   let lines=[];
+  const key=E.playable(c).find(h=>h.isCarry);
+  const gate=b.tasks?.[key?.heroId];
+  if(gate&&!gate.ready)lines.push('<span class="gateHint">'+icon('lock')+esc(short(key.heroName))+' · '+esc(gate.label)+'</span>');
   if(r.required.length)lines.push('<span style="color:var(--gold)">需强化 · '+esc(requirements(c))+'</span>');
   if(r.contested.length)lines.push('<span class="warning">'+r.contested.length+' 家同行</span>');
   if(!lines.length&&r.gears.some(p=>p.type!=='part'))lines.push('<span class="held">装备契合</span>');
@@ -179,10 +194,10 @@ function why(r){
     if(!lines.length&&r.overlap.length)parts.push(r.overlap.slice(0,2).map(t=>esc(t.name)).join('、')+'契合');
     if(parts.length)lines.push('<span class="held">'+parts.join(' · ')+'</span>');
     else lines.push('暂无直接匹配');
-    lines.push('<span class="'+(r.buying.length?'buy':'')+'">'+esc(nextStep(r))+'</span>');
+    if(!gate||gate.ready||r.buying.length)lines.push('<span class="'+(r.buying.length?'buy':'')+'">'+esc(nextStep(r))+'</span>');
   }else{
     const carry=E.playable(c).find(h=>h.isCarry);
-    lines.push((carry?'主 C <em>'+esc(short(carry.heroName))+'</em>　':'')+num(c.sampleCount)+' 个样本');
+    lines.push((carry&&(!gate||gate.ready)?'主 C <em>'+esc(short(carry.heroName))+'</em>　':'')+num(c.sampleCount)+' 个样本');
   }
   return lines.join('　');
 }
@@ -195,7 +210,7 @@ function card(r,index,b){
   return '<article class="card '+(lead?'lead':'')+'" data-do="detail" data-id="'+c.compId+'" data-comp="'+c.compId+'" tabindex="0" aria-label="'+esc(c.name)+' 详情">'+
     '<div class="row">'+headline(c,lead&&r.hasBoard)+stats(c)+'</div>'+
     traitsHTML(c,b)+'<div class="lineup">'+E.playable(c).map(h=>face(h,b.units.includes(h.heroId),b.shop.includes(h.heroId),h.isCarry)).join('')+'</div>'+
-    '<div class="cta"><div class="hint">'+why(r)+'</div>'+action('detail','route','运营与站位',c.compId,'text')+copyButton(c,lead)+'</div></article>';
+    '<div class="cta"><div class="hint">'+why(r,b)+'</div>'+action('detail','route','运营与站位',c.compId,'text')+copyButton(c,lead)+'</div></article>';
 }
 function renderList(b,reset=false){
   const list=$('#list'),top=reset?0:list.scrollTop;
@@ -255,7 +270,7 @@ $('#mini').addEventListener('mousedown',e=>{
 function render(reset=false){
   if(!db){setStatus();return;}
   const b=boardNow();
-  const key=JSON.stringify([{...b,economy:{...b.economy,timer:undefined}},manual,tab,source,signal,live,res,interval,state?.held,compact,artRev]);
+  const key=JSON.stringify([{...b,tasks:undefined,tours:undefined,economy:{...b.economy,timer:undefined}},manual,tab,source,signal,live,res,interval,state?.held,compact,artRev]);
   if(!reset&&lastBoard===key){Coach.tick();return;}
   lastBoard=key;
   if(!compact){setStatus();renderBoard(b);}
@@ -375,6 +390,7 @@ document.addEventListener('click',e=>{
     case 'detail':Guide.open(id);break;
     case 'guideBack':Guide.back();break;
     case 'guideJump':Guide.jump();break;
+    case 'rule':Guide.rule(id);break;
     case 'hero':Guide.hero(id,el.closest('[data-comp]')?.dataset.comp);break;
     case 'stage':case 'plan':Guide.choose(action,Number(id));break;
     case 'filter':mode=id;renderList(boardNow(),true);break;
@@ -437,7 +453,7 @@ function receive(msg){
       $('#mini').hidden=data!==true;
       lastHUD='';render(true);Timeline.resized();if(!compact)Guide.resume();break;
     case 'library':
-      if(db && db.set!==data.set)clearBoard();
+      if(db && (db.set!==data.set||db.version!==data.version))clearBoard();
       if(dialog.open)closeModal(true);
       db=data;
       heroes=Object.fromEntries(db.heroes.map(h=>[h.id,h]));

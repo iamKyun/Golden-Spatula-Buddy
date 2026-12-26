@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="guide.css">
 <script src="actions.js" defer></script>
 <script src="engine.js" defer></script>
+<script src="season.js" defer></script>
 <script src="timeline.js" defer></script>
 <script src="coach.js" defer></script>
 <script src="settings.js" defer></script>
@@ -167,13 +168,20 @@
         <p><i data-icon="route"></i> 在主窗口查看运营和站位。点英雄头像查看出装，点头像角标增删弈子。<i data-icon="copy"></i> 复制阵容码。用 <i data-icon="calibrate"></i> 校准读数，<i data-icon="plus"></i> 补充弈子或羁绊。新局点 <i data-icon="trash"></i> 清空上局记录。</p>
         <h3>设置与隐私</h3>
         <p><i data-icon="settings"></i> 调整识别间隔和主题。<i data-icon="spark"></i> 配置教练，<i data-icon="plug"></i> 测试连接，<i data-icon="save"></i> 保存。测试和实时分析可能产生接口费用，截图保留在本机。</p>
-        <p><i data-icon="book"></i> 查阅知识库，<i data-icon="refresh"></i> 更新资料。阵容与过渡数据来自 DataJ，相近打法来自铲研所。</p>
+        <p><i data-icon="book"></i> 查阅知识库，<i data-icon="refresh"></i> 更新资料。阵容与过渡样本来自 DataJ。点击资料来源可核对原文。</p>
         <p class="prefNote">悬停或用 Tab 聚焦图标即可查看名称。</p>
       </div>
     </section>
   </div>
 </section>
-<footer><span id="source"></span><span id="progress"></span></footer>
+<footer>
+  <span id="source"></span>
+  <span id="progress" role="status"></span>
+  <div class="dataCredits" role="group" aria-label="数据来源">
+    <span>数据来源</span>
+    <a href="https://www.dataj.cc/comp" rel="noreferrer" aria-label="金铲铲大数据 · 阵容与英雄统计">DataJ<i data-icon="link"></i></a>
+  </div>
+</footer>
 <section id="mini" aria-label="弈刻对局小窗" hidden>
   <div class="miniTop">
     <img src="mark.svg" width="22" height="22" draggable="false" alt="">

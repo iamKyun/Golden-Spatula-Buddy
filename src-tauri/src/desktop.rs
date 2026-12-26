@@ -144,11 +144,7 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
         }
         "reference" => {
             let url = msg["url"].as_str().unwrap_or("");
-            let db = state.lib.read().unwrap().clone();
-            let set = db["set"].as_u64().unwrap_or(0);
-            if url=="https://www.taptap.cn/moment/885107342218104714" ||
-               url=="https://community-cn.honor.com/cngm/game/topicdetail/topicid-3770883055648769" ||
-               url==format!("https://github.com/sereinibex/jcc-lab/blob/main/public/data/s{set}-meta.json"){
+            if crate::knowledge::reference_allowed(url) {
                 std::process::Command::new("explorer.exe").arg(url).spawn()?;
             }
         }
@@ -208,6 +204,9 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                 Some(n) => format!("https://www.dataj.cc/comp/{n}"),
                 None => "https://www.dataj.cc/comp".to_owned(),
             };
+            #[cfg(feature = "smoke")]
+            post(&app, "smokeLink", &link);
+            #[cfg(not(feature = "smoke"))]
             std::process::Command::new("explorer.exe")
                 .arg(link)
                 .spawn()?;

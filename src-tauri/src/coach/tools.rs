@@ -35,6 +35,8 @@ struct Board {
     items: Vec<String>,
     augments: Vec<String>,
     choices: Vec<String>,
+    confirmed: Vec<String>,
+    progress: BTreeMap<String, String>,
     lock: String,
     goal: String,
     candidates: Vec<Candidate>,
@@ -69,6 +71,111 @@ impl Snapshot {
             .iter()
             .map(|id| self.by_id("heroes", id))
             .find(|h| !name.is_empty() && h["name"] == name)
+    }
+    fn target_comp(&self) -> &Value {
+        let id = if self.b.lock.is_empty() {
+            self.b.candidates.first().map_or("", |r| r.id.as_str())
+        } else {
+            &self.b.lock
+        };
+        self.by_id("comps", id)
+    }
+    fn available(&self, id: &str) -> bool {
+        self.b
+            .units
+            .iter()
+            .chain(&self.b.shop)
+            .chain(&self.b.confirmed)
+            .any(|v| v == id)
+    }
+    fn exclusive(&self, id: &str) -> bool {
+        self.db["set"] == 19
+            && match id {
+                "5550" => self.available("5551"),
+                "5551" => self.available("5550"),
+                _ => false,
+            }
+    }
+    fn pending(&self, id: &str) -> bool {
+        self.db["set"] == 19
+            && !self.available(id)
+            && !text(&self.by_id("heroes", id)["unlock"]).is_empty()
+    }
+    // All conditions and effects are re-read from the matching local dataset.
+    // The display estimate alone can never grant an unlock.
+    fn season(&self) -> Value {
+        if self.db["set"] != 19 {
+            return Value::Null;
+        }
+        let c = self.target_comp();
+        let goals = list(&c["heroes"])
+            .iter()
+            .filter_map(|u| {
+                let id = u["heroId"].as_str()?;
+                let h = self.by_id("heroes", id);
+                let rule = h["unlock"].as_str()?;
+                let status = if self.b.units.iter().any(|x| x == id) {
+                    "已持有"
+                } else if self.b.shop.iter().any(|x| x == id) {
+                    "在商店，尚未持有"
+                } else if self.exclusive(id) {
+                    "另一形态已出现，互斥"
+                } else if self.available(id) {
+                    "玩家确认已解锁"
+                } else {
+                    "解锁未确认"
+                };
+                let observed = self.b.progress.get(id).map(|s| clip(s, 64));
+                Some(
+                    json!({"弈子":h["name"],"主力":u["isCarry"],"条件":clip(rule,100),
+                "状态":status,"当前估计":observed,"需战斗登场":h["deploy"]}),
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut traits = list(&c["traits"]).iter().collect::<Vec<_>>();
+        traits.sort_by_key(|row| {
+            let n = text(&row["name"]);
+            (
+                !self.b.traits.contains_key(n),
+                !matches!(
+                    n,
+                    "合奏"
+                        | "心之钢"
+                        | "K/DA"
+                        | "真实伤害"
+                        | "高能流行"
+                        | "海之歌"
+                        | "离子火花"
+                        | "一只怪乐团"
+                        | "音乐总监"
+                        | "五杀乐队"
+                ),
+            )
+        });
+        let rules = traits
+            .into_iter()
+            .filter_map(|row| {
+                let t = list(&self.db["traits"])
+                    .iter()
+                    .find(|x| x["name"] == row["name"])?;
+                let rule = t["rule"].as_str()?;
+                Some(json!({"羁绊":t["name"],"机制":clip(rule,115)}))
+            })
+            .take(3)
+            .collect::<Vec<_>>();
+        let tour = |ids: &[String]| {
+            ids.iter()
+                .filter_map(|id| {
+                    let item = self.by_id("augments", id);
+                    let rule = text(&item["descText"]);
+                    rule.contains("棱彩任务")
+                        .then(|| json!({"强化":item["name"],"任务":clip(rule,155)}))
+                })
+                .take(3)
+                .collect::<Vec<_>>()
+        };
+        json!({"规则":"任务完成后下次刷新商店出现，留出买牌费用。当前估计仅反映可见棋盘，累计计数与结算请玩家确认。棱彩任务需选择相应强化。",
+            "目标":c["name"],"解锁任务":goals,"羁绊":rules,"已选棱彩任务":tour(&self.b.augments),"候选未选":tour(&self.b.choices)})
     }
     fn state(&self) -> Value {
         let b = &self.b;
@@ -118,7 +225,7 @@ impl Snapshot {
             })
             .collect();
         json!({"版本":b.version,"回合":clip(&b.round,10),"等级":b.level,"金币":b.gold,"血量":b.hp,"经验":b.xp,
-            "持有":held,"已确认位置":pieces,"羁绊":traits,"商店和费用":shop,"装备":items,"已选强化":chosen,
+            "赛季机制":self.season(),"持有":held,"已确认位置":pieces,"羁绊":traits,"商店和费用":shop,"装备":items,"已选强化":chosen,
             "三选一":offers,"锁定":self.by_id("comps",&b.lock)["name"],"偏好":clip(&b.goal,10),"本地建议":clip(&b.local,220)})
     }
     // Start from the same version-specific fit as the UI, then compare alternate objectives.
@@ -131,6 +238,7 @@ impl Snapshot {
             let matched=units.iter().filter(|h|self.b.units.iter().any(|id| h["heroId"]==*id)).count();
             let buys:Vec<_>=units.iter().filter(|h|self.b.shop.iter().any(|id|h["heroId"]==*id))
                 .map(|h|text(&h["heroName"])).collect();
+            let pending=units.iter().filter(|h|self.pending(text(&h["heroId"]))).map(|h|text(&h["heroName"])).collect::<Vec<_>>();
             let bonus=match goal {
                 "safe"=>c["top4Rate"].as_f64().unwrap_or(0.)/200.,
                 "win"=>c["topRate"].as_f64().unwrap_or(0.)/150.,
@@ -138,7 +246,7 @@ impl Snapshot {
                 _=>0.
             };
             let score=r.score+bonus+if r.id==self.b.lock {10.} else {0.};
-            Some((score,json!({"阵容":name,"主力":core,"已持有数":matched,"可买":buys,"前四率":c["top4Rate"],
+            Some((score,json!({"阵容":name,"主力":core,"解锁未确认":pending,"已持有数":matched,"可买":buys,"前四率":c["top4Rate"],
                 "登顶率":c["topRate"],"样本":c["sampleCount"],"记录同行":r.rivals,"还缺强化数":r.needs})))
         }).collect();
         rows.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -241,6 +349,21 @@ impl Snapshot {
                 format!("拿下{target} · {cost} 金")
             }
             "roll" => {
+                for u in list(&self.target_comp()["heroes"]) {
+                    let id = text(&u["heroId"]);
+                    if self.pending(id) {
+                        let name = self.name(id);
+                        let other = list(&self.target_comp()["heroes"]).iter().any(|h| {
+                            let key = text(&h["heroId"]);
+                            let n = self.name(key);
+                            !n.is_empty() && !self.pending(key) && reason.contains(n)
+                        });
+                        ensure!(
+                            !reason.contains(name) && (u["isCarry"] != true || other),
+                            "{name} 解锁未确认，先核对任务"
+                        );
+                    }
+                }
                 let gold = b.gold.context("金币未知")?;
                 ensure!(
                     target.is_empty() && count > 0 && count <= (gold - self.reserve(gold)) / 2,
@@ -265,10 +388,14 @@ impl Snapshot {
                     count == 1
                         && b.lock.is_empty()
                         && !target.is_empty()
-                        && b.candidates
-                            .iter()
-                            .skip(1)
-                            .any(|r| r.needs == 0 && self.by_id("comps", &r.id)["name"] == target),
+                        && b.candidates.iter().skip(1).any(|r| {
+                            let c = self.by_id("comps", &r.id);
+                            r.needs == 0
+                                && c["name"] == target
+                                && !list(&c["heroes"])
+                                    .iter()
+                                    .any(|u| self.exclusive(text(&u["heroId"])))
+                        }),
                     "转型目标不可用"
                 );
                 format!("转向{target}")
@@ -389,7 +516,7 @@ impl Tools {
         let guide = tool(
             trace,
             "lookup_guide",
-            "按当前版本查询阵容、装备、强化或英雄资料。",
+            "按当前版本查询阵容、弈子解锁、羁绊机制、装备或棱彩巡演强化。",
             json!({"type":"object","properties":{"query":{"type":"string","maxLength":32}},"additionalProperties":false}),
             move |a| s.lookup(text(&a["query"])),
         )?;

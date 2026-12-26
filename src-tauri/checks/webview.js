@@ -101,6 +101,18 @@
     await pause(600);
     check.demoRemoved=!q('[data-do="demo"]')&&!/示例棋盘/.test(document.body.textContent);
     audit();await snap('main');
+    const sources=all('footer .dataCredits a');
+    const opened=[];
+    const stopLinks=await window.__TAURI__.event.listen('yike-message',ev=>{
+      if(ev.payload.type==='smokeLink')opened.push(ev.payload.data);
+    });
+    check.creditsTip=await hover(sources[0]);leave(sources[0]);
+    for(const link of sources)link.click();
+    for(let i=0;i<20&&opened.length<sources.length;i++)await pause(25);
+    stopLinks();
+    check.sourceLinks=opened.sort();
+    check.creditPlacement=innerWidth-sources.at(-1).getBoundingClientRect().right<30&&
+      innerHeight-sources[0].getBoundingClientRect().bottom<12;
     check.tooltip=await hover(q('#settingsButton'));await snap('buttons');leave(q('#settingsButton'));
     check.tooltip=check.tooltip&&q('#buttonTip').hidden;
     document.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true}));
@@ -148,6 +160,7 @@
     const kayleCard=q('article[data-id="'+kayle.compId+'"]');
     kayleCard.querySelector('button[data-do=hero][data-id="4558"]').click();
     check.fromList=dialog.open&&!Guide.active()&&q('.heroProfile h2').textContent.includes('凯尔');
+    check.heroGate=!!q('.heroProfile [data-task="4558"]')&&!q('.heroProfile .missionToggle');
     check.kayleItems=all('.heroItem').map(el=>el.dataset.item);
     check.kayleStats=all('.heroStats b').map(el=>el.textContent);
     check.recipes=all('.heroItem .recipe img').length;
@@ -158,6 +171,12 @@
     closeHero();
     q('article').click();
     check.guideOpen=guideOpen()&&guideName()===check.first&&!!q('#coachRail').clientHeight&&!!q('aside').clientHeight;
+    if(db.set===19){
+      q('.guideSummary .ruleIcon').click();
+      check.guideRules=!!q('#guide .traitRules details[open] p');
+      q('#guide .traitRules details[open] summary').click();
+      q('#guideScroll').scrollTop=0;
+    }
     audit();check.origins=all('.origin').map(el=>el.textContent);
     q('.reason summary').click();
     check.reason=q('.reason').open && q('.reason p').textContent.includes('DataJ 过渡样本');
@@ -199,6 +218,7 @@
     q('[data-do=mini]').click();
     await pause(500);
     check.compact=[innerWidth,innerHeight,document.body.className,all('.miniRow').length];
+    check.creditsMiniHidden=!q('footer').clientHeight;
     check.miniCopy=name(q('#miniCopy'));
     check.miniTooltip=await hover(q('#miniCopy'));leave(q('#miniCopy'));
     check.miniTheme=getComputedStyle(q('#miniCopy')).backgroundImage;
@@ -390,6 +410,10 @@
     check.dockDetails=[innerWidth,innerHeight,all('.roundGroup').length,q('#railState').textContent];
     sendMock({...real,round:'4-3',economy:{...real.economy,timer:10}});
     await submit({type:'smokeResize',width:800});await pause(400);
+    receive({type:'progress',data:'更新攻略与对局知识库…'});
+    check.creditsFit=['footer','#source','#progress','.dataCredits'].every(sel=>q(sel).scrollWidth<=q(sel).clientWidth+1)
+      &&q('#progress').getBoundingClientRect().right<q('.dataCredits').getBoundingClientRect().left;
+    receive({type:'progress',data:''});
     check.guideFits=[q('#guide'),q('#guideBar'),q('#guideScroll'),q('.guideSummary'),q('.guidePlay'),q('.guideBuild')].every(n=>n.scrollWidth<=n.clientWidth+2);
     await snap('guideSmall');
     q('#guide .guideSummary .heroHit').click();

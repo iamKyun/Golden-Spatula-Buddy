@@ -80,6 +80,12 @@
         .072*common.length+.17*(c.conditions.length-required.length)-Math.min(.28,.09*contested.length);
       if(board.goal==='win')score+=clamp(c.topRate/35)*.105;
       if(board.goal==='safe')score+=clamp((c.top4Rate-40)/25)*.09+Math.min(.06,pick*.014);
+      const gate=board.tasks?.[units.find(h=>h.isCarry)?.heroId];
+      if(hasBoard&&gate&&!gate.ready){
+        if(gate.low)score-=Math.min(.08,(gate.min-gate.level)*.02);
+        if(gate.deadline)score-=.12;
+      }
+      if(units.some(h=>board.tasks?.[h.heroId]?.blocked))score-=.35;
       if(board.lock===c.compId)score+=4;
       return {c,matched,buying,missing,overlap,score,hasBoard,fit,gears,contested,common,required};
     });

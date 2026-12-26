@@ -278,3 +278,52 @@ fn rig_rounds_and_compatibility() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn unlock_gates_and_special_traits_reach_agent() -> Result<()> {
+    let mut lib = library();
+    let db = Arc::make_mut(&mut lib);
+    db["set"] = json!(19);
+    db["heroes"][0]["unlock"] = json!("7级起;4个不同的【五杀乐队】或【迅击鼓手】弈子。");
+    db["comps"][0]["traits"] = json!([{"name":"五杀乐队"}]);
+    db["traits"][0]["rule"] = json!("战斗机制");
+    db["augments"] = json!([{"id":"3","descText":"获得五杀乐队棱彩任务","name":"棱彩巡演"}]);
+    let mut b = board();
+    b["shop"] = json!([]);
+    b["progress"] = json!({"k":"4/4 人"});
+    b["augments"] = json!(["3"]);
+    let create = |input: &Value| {
+        tools::Tools::new(
+            std::env::temp_dir().join("yike-no-database"),
+            lib.clone(),
+            input.clone(),
+            &tools::Trace::default(),
+        )
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .build()?
+        .block_on(async {
+            let t = create(&b)?;
+            let state = t.read.run(json!({})).await?;
+            let info = &state.as_json().unwrap()["棋盘"]["赛季机制"];
+            assert_eq!(info["解锁任务"][0]["状态"], "解锁未确认");
+            assert_eq!(info["解锁任务"][0]["当前估计"], "4/4 人");
+            assert_eq!(info["羁绊"][0]["机制"], "战斗机制");
+            assert_eq!(info["已选棱彩任务"][0]["强化"], "棱彩巡演");
+            let roll = r#"{"action":"roll","amount":1,"reason":"搜凯尔"}"#;
+            assert!(t.finish(roll).await.is_err());
+            b["confirmed"] = json!(["k"]);
+            assert!(create(&b)?.finish(roll).await.is_ok());
+            b["confirmed"] = json!([]);
+            b["shop"] = json!(["k"]);
+            b["choices"] = json!(["3"]);
+            b["augments"] = json!([]);
+            let seen = create(&b)?.read.run(json!({})).await?;
+            let info = &seen.as_json().unwrap()["棋盘"]["赛季机制"];
+            assert_eq!(info["解锁任务"][0]["状态"], "在商店，尚未持有");
+            assert_eq!(info["候选未选"][0]["强化"], "棱彩巡演");
+            assert_eq!(info["已选棱彩任务"], json!([]));
+            Ok::<_, anyhow::Error>(())
+        })?;
+    Ok(())
+}

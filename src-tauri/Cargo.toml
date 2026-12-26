@@ -1,6 +1,6 @@
 [package]
 name = "yike"
-version = "2.5.0"
+version = "2.5.2"
 license = "MIT"
 repository = "https://github.com/iamKyun/jcchelper"
 publish = false
