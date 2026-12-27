@@ -23,6 +23,7 @@ struct Target {
     id: String,
     price: u16,
     priority: bool,
+    recruit: bool,
 }
 #[derive(Default, Clone, PartialEq, Debug)]
 struct Hint {
@@ -37,6 +38,9 @@ struct Plan {
     title: String,
     heading: String,
     traits: Option<u8>,
+    from_task: bool,
+    season: u16,
+    focus: Focus,
     transfer: bool,
     watch: String,
     round: String,
@@ -77,7 +81,7 @@ fn short(v: &Value, limit: usize) -> String {
         .collect()
 }
 impl Hub {
-    pub fn launch(&self) {
+    pub fn launch(&self, dir: std::path::PathBuf) {
         let (tx, rx) = sync_channel(1);
         if self.wake.set(tx).is_err() {
             return;
@@ -85,7 +89,7 @@ impl Hub {
         let state = self.state.clone();
         std::thread::spawn(move || {
             crate::low_priority();
-            let mut hud = Windows::default();
+            let mut hud = Windows::with_icons(dir);
             loop {
                 let delay = if hud.visible() { 48 } else { 900 };
                 if let Err(RecvTimeoutError::Disconnected) =
@@ -176,7 +180,7 @@ impl Hub {
                 .round
                 .as_deref()
                 .unwrap_or(if frame.combat { "战斗" } else { "备战" });
-        plan.heading = format!("对局教练 · {stage}");
+        plan.heading = stage.to_owned();
         let e = &frame.economy;
         plan.step = if !frame.choices.is_empty() {
             "正在核对强化选项".into()
@@ -196,7 +200,24 @@ impl Hub {
         if v["serial"].as_u64() != Some(s.serial) {
             return;
         }
-        s.view.plan = Plan {
+        let icon = |key: &str| {
+            v[key]
+                .as_str()
+                .filter(|id| crate::data::valid_id(id))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let mut plan = Plan {
+            from_task: v["fromTask"] == true,
+            season: v["season"]
+                .as_u64()
+                .filter(|n| (1..=999).contains(n))
+                .unwrap_or_default() as u16,
+            focus: Focus {
+                portrait: icon("portrait"),
+                trait_icon: icon("traitIcon"),
+                offer: None,
+            },
             title: short(&v["title"], 26),
             heading: short(&v["heading"], 32),
             transfer: v["transfer"] == true,
@@ -237,17 +258,22 @@ impl Hub {
                         id,
                         price: price as u16,
                         priority: t["priority"] == true,
+                        recruit: t["recruit"] == true,
                     })
                 })
                 .collect(),
         };
-        if v["rolling"] == true && !s.view.combat {
-            if let Some(note) = shop_notice(&s.view.strip, &s.view.plan.targets) {
-                s.view.plan.step = note;
-                s.view.plan.transfer = false;
-                s.view.plan.ai.clear();
+        if !s.view.combat {
+            if v["rolling"] == true {
+                plan.show_offer(None, &s.view.strip);
+            } else if let Some(id) = v["shopHero"].as_str() {
+                // An offer can only refer to a card still on this exact strip.
+                plan.step.clear();
+                plan.ai.clear();
+                plan.show_offer(Some(id), &s.view.strip);
             }
         }
+        s.view.plan = plan;
         self.signal();
     }
     pub fn publish(
@@ -269,14 +295,13 @@ impl Hub {
             s.view.plan.ai.clear();
             s.view.plan.step.clear();
             s.view.plan.transfer = false;
+            s.view.plan.focus = Focus::default();
             s.view.plan.hints.clear();
             if s.view.combat != combat {
                 s.view.plan.watch.clear();
             } else if !combat && !s.view.plan.heading.is_empty() {
                 // Fast scans only read the current slots. Do not revive a previous action.
-                if let Some(note) = shop_notice(&strip, &s.view.plan.targets) {
-                    s.view.plan.step = note;
-                }
+                s.view.plan.show_offer(None, &strip);
             }
         }
         let v = &mut s.view;
@@ -296,8 +321,10 @@ impl Hub {
 
 mod canvas;
 mod paint;
+mod wing;
 use canvas::{label, Canvas, Face, Ink};
-use paint::{paint_hint, paint_shop, Caption};
+use paint::{paint_hint, paint_shop};
+use wing::Caption;
 
 pub fn load_fonts(app: &tauri::AppHandle) {
     canvas::register_fonts(|path| {
@@ -335,25 +362,61 @@ struct Mark {
     color: Ink,
     priority: bool,
 }
-// Summarize only observed cards. Prefer an affordable priority hit, with
-// the same order as the coach. All duplicates still have their own marks.
-fn shop_notice(strip: &Strip, targets: &[Target]) -> Option<String> {
-    let (slot, t) = targets
-        .iter()
-        .filter(|t| !t.name.is_empty())
-        .filter_map(|t| {
-            let slot = strip.ids.iter().position(|id| id.as_ref() == Some(&t.id))?;
-            Some((slot, t))
-        })
-        .min_by_key(|(_, t)| (strip.gold.is_some_and(|g| g < t.price), !t.priority))?;
-    let note = match strip.gold {
-        None => format!("{} 费，核对金币", t.price),
-        Some(g) if g < t.price => format!("差 {} 金", t.price - g),
-        Some(g) if (g / 10).min(5) > ((g - t.price) / 10).min(5) => format!("{} 金，掉息", t.price),
-        _ => format!("{} 金", t.price),
-    };
-    Some(format!("第 {} 格 · {} · {note}", slot + 1, t.name))
+// The five bits are physical shop positions, including gaps and duplicates.
+#[derive(Default, Clone, PartialEq, Debug)]
+struct Focus {
+    portrait: String,
+    trait_icon: String,
+    offer: Option<Offer>,
 }
+
+#[derive(Clone, PartialEq, Debug)]
+struct Offer {
+    slots: u8,
+    note: String,
+    buy: bool,
+}
+
+impl Plan {
+    fn show_offer(&mut self, id: Option<&str>, strip: &Strip) {
+        let Some(t) = self
+            .targets
+            .iter()
+            .filter(|t| !t.name.is_empty() && id.is_none_or(|i| i == t.id))
+            .filter(|t| strip.ids.iter().any(|slot| slot.as_ref() == Some(&t.id)))
+            .min_by_key(|t| (strip.gold.is_some_and(|g| g < t.price), !t.priority))
+        else {
+            return;
+        };
+        let mut slots = 0;
+        for (i, slot) in strip.ids.iter().enumerate() {
+            if slot.as_ref() == Some(&t.id) {
+                slots |= 1 << i;
+            }
+        }
+        let (note, buy) = match strip.gold {
+            None => (format!("{}费 · 核对金币", t.price), false),
+            Some(g) if g < t.price => (format!("差 {} 金", t.price - g), false),
+            Some(g) if (g / 10).min(5) > ((g - t.price) / 10).min(5) => {
+                (format!("{}金 · 掉息", t.price), false)
+            }
+            _ => (format!("{} 金", t.price), t.recruit),
+        };
+        self.step = if buy {
+            format!("拿{}", t.name)
+        } else {
+            t.name.clone()
+        };
+        self.focus = Focus {
+            portrait: t.id.clone(),
+            trait_icon: String::new(),
+            offer: Some(Offer { slots, note, buy }),
+        };
+        self.ai.clear();
+        self.transfer = false;
+    }
+}
+
 fn marks(v: &View) -> Vec<Mark> {
     if v.combat {
         return vec![];
@@ -389,12 +452,19 @@ fn marks(v: &View) -> Vec<Mark> {
 }
 #[derive(Default)]
 struct Windows {
+    art: wing::Art,
     top: Layer,
     shop: Layer,
     field: Layer,
     last: Option<(View, i32, i32)>,
 }
 impl Windows {
+    fn with_icons(dir: std::path::PathBuf) -> Self {
+        Self {
+            art: wing::Art::new(dir),
+            ..Self::default()
+        }
+    }
     fn visible(&self) -> bool {
         self.last.is_some()
     }
@@ -483,6 +553,9 @@ impl Windows {
                 && (v.strip.pc || old.plan.round == v.plan.round)
                 && old.plan.heading == v.plan.heading
                 && old.plan.traits == v.plan.traits
+                && old.plan.from_task == v.plan.from_task
+                && old.plan.season == v.plan.season
+                && old.plan.focus == v.plan.focus
                 && old.plan.transfer == v.plan.transfer
                 && old.plan.watch == v.plan.watch
                 && old.plan.ai == v.plan.ai
@@ -492,7 +565,10 @@ impl Windows {
                 // Sit alongside the native PC stage rail, clear of the
                 // announcement banner below and the controls on the right.
                 let (x, y) = if v.strip.pc && w * 22 / 100 >= caption.width {
-                    (w * 645 / 1000, h * 52 / 1000 - caption.height / 2)
+                    (
+                        w * 1648 / 2560,
+                        (h * 29 / 1440).max(h * 52 / 1000 - caption.height / 2),
+                    )
                 } else {
                     (w * 831 / 1000 - caption.width, h * 87 / 1000)
                 };
@@ -501,7 +577,7 @@ impl Windows {
                     pos.y + y,
                     caption.width,
                     caption.height,
-                    |canvas| caption.paint(canvas, v),
+                    |canvas| caption.paint(canvas, v, &mut self.art),
                 )?;
             } else {
                 self.top.hide();
@@ -626,6 +702,9 @@ pub fn smoke(
         title: "五杀摇滚".into(),
         heading: "已锁定 · 五杀摇滚".into(),
         traits: None,
+        from_task: false,
+        season: 19,
+        focus: Focus::default(),
         transfer: false,
         watch: String::new(),
         round: "4-2".into(),
@@ -647,6 +726,7 @@ pub fn smoke(
         ai: String::new(),
         targets: [("4558", 4), ("2557", 2)]
             .map(|(id, price)| Target {
+                recruit: false,
                 name: String::new(),
                 id: id.into(),
                 price,
@@ -718,13 +798,22 @@ pub fn smoke(
     let plate = bars.top.pixels.as_ref().unwrap();
     let blended = plate.pixels().any(|px| (8..245).contains(&px.0[3]));
     let caption = plate.dimensions();
-    let bevel = [4, caption.0 - 5]
+    let wings = [0, caption.0 - 1]
         .into_iter()
-        .all(|x| plate.get_pixel(x, 3).0[3] == 0 && plate.get_pixel(x, caption.1 / 2).0[3] >= 220);
+        .all(|x| plate.get_pixel(x, 0)[3] == 0 && plate.get_pixel(x, caption.1 - 1)[3] == 0)
+        && [15, 61, 131, 410]
+            .into_iter()
+            .all(|x| plate.get_pixel(x, if x == 15 { 30 } else { 57 })[3] > 200);
+    let robot = plate
+        .enumerate_pixels()
+        .filter(|(x, y, p)| {
+            (85..101).contains(x) && (20..28).contains(y) && p[1] > 215 && p[2] > 215 && p[3] > 200
+        })
+        .count();
     let emblem = plate
         .enumerate_pixels()
         .filter(|(x, y, p)| {
-            (22..56).contains(x)
+            (17..105).contains(x)
                 && y.abs_diff(caption.1 / 2) < 18
                 && p[0] > 200
                 && p[1] > 130
@@ -742,7 +831,7 @@ pub fn smoke(
     };
     b.save(dir.join("hud.png"))?;
     Ok(
-        serde_json::json!({"fonts":canvas::available(),"aligned":aligned,"mousePass":pass,"noActivate":same,"hidden":hidden,"blended":blended,"bevel":bevel,"emblem":emblem,"caption":caption,"shopHeight":shop_height,
+        serde_json::json!({"fonts":canvas::available(),"aligned":aligned,"mousePass":pass,"noActivate":same,"hidden":hidden,"blended":blended,"wings":wings,"robot":robot,"emblem":emblem,"caption":caption,"shopHeight":shop_height,
       "foreground":before==game,"hitTest":hits,"centers":marks(&v).iter().map(|v|v.center).collect::<Vec<_>>()}),
     )
 }
@@ -761,25 +850,12 @@ pub(crate) fn preview_pc(
         ..Default::default()
     };
     v.plan.round = frame.round.clone().unwrap_or_default();
-    // Only the recommendation is synthetic. Positions and names are real reads.
-    v.plan.heading = if frame.combat {
-        "战斗中 · 下轮计划"
+    // Synthetic coaching target, actual PC shop IDs, gold and physical slots.
+    v.plan.season = 19;
+    if frame.combat {
+        v.plan.heading = "战斗中 · 下轮计划".into();
+        v.plan.step = "下轮 · 先看对手站位".into();
     } else {
-        "已锁定 · 卡奇丽95"
-    }
-    .into();
-    v.plan.step = if frame.combat {
-        "下轮 · 先看对手站位".into()
-    } else if frame.strip.ids[0].is_none() {
-        "先拿崔斯特，留意备战席".into()
-    } else if frame.economy.level == Some(8) {
-        v.plan.ai = "先拿卡莎，再补前排".into();
-        String::new()
-    } else {
-        v.plan.ai = "先拿崔斯特，补满人口".into();
-        String::new()
-    };
-    if !frame.combat {
         if let Some(piece) = frame.pieces.iter().find(|p| p.slot.is_some()) {
             v.plan.hints.push(Hint {
                 x: i32::from(piece.x),
@@ -788,22 +864,26 @@ pub(crate) fn preview_pc(
                 key: true,
             });
         }
+        for (id, name, price, priority) in [
+            ("5564", "崔斯特", 5, true),
+            ("3559", "卡莎", 3, true),
+            ("2554", "", 2, false),
+            ("4550", "", 4, false),
+            ("4554", "", 4, true),
+        ] {
+            v.plan.targets.push(Target {
+                name: name.into(),
+                id: id.into(),
+                price,
+                priority,
+                recruit: true,
+            });
+        }
+        v.plan.heading = "卡奇丽 95 · 主力来牌".into();
+        v.plan.show_offer(None, &v.strip);
+        assert!(v.plan.focus.offer.is_some());
     }
-    for (id, price, priority) in [
-        ("5564", 5, true),
-        ("3559", 3, true),
-        ("2554", 2, false),
-        ("4550", 4, false),
-        ("4554", 4, true),
-    ] {
-        v.plan.targets.push(Target {
-            name: String::new(),
-            id: id.to_string(),
-            price,
-            priority,
-        });
-    }
-    let mut hud = Windows::default();
+    let mut hud = Windows::with_icons(path.parent().unwrap().join("sync-test/img"));
     let origin = POINT {
         x: -30000,
         y: -30000,
@@ -819,6 +899,9 @@ pub(crate) fn preview_pc(
         unsafe { GetWindowRect(layer.hwnd, &mut rect)? };
         if layer.hwnd == hud.shop.hwnd {
             assert!(rect.bottom - origin.y <= v.strip.rail.unwrap().top);
+        } else if layer.hwnd == hud.top.hwnd && frame.width == 2560 && frame.height == 1440 {
+            assert_eq!((rect.left - origin.x, rect.top - origin.y), (1648, 29));
+            assert_eq!((rect.right - rect.left, rect.bottom - rect.top), (480, 114));
         }
         image::imageops::overlay(
             &mut img,
@@ -895,25 +978,76 @@ mod tests {
         let publish = |strip: &Strip| hud.publish((1, 2), (2560, 1440), strip.clone(), false, 1100);
         let serial = publish(&strip);
         let targets = serde_json::json!({"serial":serial,"title":"阵容","heading":"解锁组","ai":"旧动作",
-            "targets":[{"id":"3558","price":3,"name":"奎桑提","priority":true},{"id":"1562","price":1,"name":"芸阿娜"}]});
+            "targets":[{"id":"3558","price":3,"name":"奎桑提","priority":true,"recruit":true},{"id":"1562","price":1,"name":"芸阿娜","recruit":true}]});
         hud.targets(&targets);
-        let step = || hud.state.lock().unwrap().view.plan.step.clone();
+        let plan = || hud.state.lock().unwrap().view.plan.clone();
         strip.ids[2] = Some("3558".into());
         publish(&strip);
-        assert_eq!(step(), "第 3 格 · 奎桑提 · 差 1 金");
+        assert_eq!(plan().step, "奎桑提");
+        assert_eq!(
+            plan().focus.offer.unwrap(),
+            Offer {
+                slots: 4,
+                note: "差 1 金".into(),
+                buy: false
+            }
+        );
         strip.ids[4] = Some("1562".into());
         publish(&strip);
-        assert!(step().contains("第 5 格 · 芸阿娜"));
+        assert_eq!(plan().step, "拿芸阿娜");
+        assert_eq!(plan().focus.portrait, "1562");
+        assert_eq!(plan().focus.offer.unwrap().slots, 16);
         strip.gold = Some(21);
+        strip.ids[3] = Some("3558".into());
         publish(&strip);
-        assert_eq!(step(), "第 3 格 · 奎桑提 · 3 金，掉息");
+        assert_eq!(plan().step, "奎桑提");
+        assert_eq!(
+            plan().focus.offer.unwrap(),
+            Offer {
+                slots: 12,
+                note: "3金 · 掉息".into(),
+                buy: false
+            }
+        );
         strip.gold = None;
         publish(&strip);
-        assert!(step().ends_with("核对金币"));
+        assert!(plan().focus.offer.unwrap().note.ends_with("核对金币"));
+        assert!(!plan().step.starts_with('拿'));
         strip.ids.fill(None);
         publish(&strip);
         hud.targets(&targets);
-        assert!(step().is_empty() && hud.state.lock().unwrap().view.plan.ai.is_empty());
+        assert!(plan().step.is_empty() && plan().ai.is_empty());
+        assert_eq!(plan().focus, Focus::default());
+    }
+    #[test]
+    fn full_read_uses_the_selected_offer_and_rejects_a_vanished_slot() {
+        let hud = Hub::default();
+        hud.configure(&serde_json::json!({"enabled":true}));
+        let mut strip = Strip {
+            pc: true,
+            gold: Some(60),
+            ..Default::default()
+        };
+        strip.ids[0] = Some("3558".into());
+        strip.ids[3] = Some("5564".into());
+        strip.ids[4] = Some("5564".into());
+        let serial = hud.publish((1, 2), (2560, 1440), strip.clone(), false, 1200);
+        let mut msg = serde_json::json!({"serial":serial,"title":"卡奇丽95","heading":"已锁定 · 卡奇丽95",
+            "season":19,"shopHero":"5564","ai":"拿下崔斯特 · 5 金","targets":[
+            {"id":"3558","name":"奎桑提","price":3,"priority":true},
+            {"id":"5564","name":"崔斯特","price":5,"recruit":true}]});
+        let plan = || hud.state.lock().unwrap().view.plan.clone();
+        hud.targets(&msg);
+        assert_eq!(plan().step, "拿崔斯特");
+        assert_eq!(plan().focus.offer.unwrap().slots, 0b11000);
+        strip.ids[3] = None;
+        strip.ids[4] = None;
+        msg["serial"] = hud.publish((1, 2), (2560, 1440), strip, false, 1200).into();
+        // A watched unit alone never becomes a buy recommendation.
+        assert_eq!(plan().step, "奎桑提");
+        assert!(!plan().focus.offer.unwrap().buy);
+        hud.targets(&msg);
+        assert!(plan().step.is_empty() && plan().ai.is_empty() && plan().focus.offer.is_none());
     }
     #[test]
     fn coach_plate_keeps_only_the_watch_list_across_a_shop_change() -> anyhow::Result<()> {
@@ -925,8 +1059,8 @@ mod tests {
         };
         strip.ids[0] = Some("3558".into());
         let serial = hud.publish((1, 2), (2560, 1440), strip.clone(), false, 2650);
-        let heading = "史密奇 · 凑齐羁绊 · 估计 8/9";
-        let msg = serde_json::json!({"serial":serial,"title":"卡奇丽95","heading":heading,"traitCount":8,"transfer":true,
+        let heading = "史密奇 · 凑齐羁绊";
+        let msg = serde_json::json!({"serial":serial,"title":"卡奇丽95","heading":heading,"traitCount":8,"transfer":true,"portrait":"3558","season":19,
             "step":"上奎桑提，补心之钢","ai":"拿下奎桑提 · 3 金","watch":"留意 · 奎桑提、布隆",
             "hints":[{"x":465,"y":726,"label":"上场"}]});
         hud.targets(&msg);
@@ -940,14 +1074,15 @@ mod tests {
             assert_eq!(v.plan.heading, heading);
             assert_eq!(v.plan.traits, Some(8));
             assert_eq!(v.plan.ai.is_empty(), refreshed);
+            assert_eq!(v.plan.focus.portrait, if refreshed { "" } else { "3558" });
             assert_eq!(v.plan.transfer, !refreshed);
             assert_eq!(v.plan.step.is_empty(), refreshed);
             assert_eq!(v.plan.hints.is_empty(), refreshed);
             assert!(v.plan.watch.starts_with("留意"));
             let plate = Caption::new(&v, 2560, 22).unwrap();
-            assert!(plate.width <= 556 && plate.height == 80);
+            assert!(plate.width == 480 && plate.height == 114);
             let mut canvas = Canvas::new(plate.width, plate.height)?;
-            plate.paint(&mut canvas, &v);
+            plate.paint(&mut canvas, &v, &mut wing::Art::default());
         }
         hud.publish((2, 3), (2560, 1440), strip, false, 1300);
         assert!(hud.state.lock().unwrap().view.plan.heading.is_empty());
@@ -958,15 +1093,15 @@ mod tests {
         for (w, h) in [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)] {
             let mut v = View::default();
             v.strip.pc = true;
-            v.plan.heading = "史密奇 · 8 级 → 9 级 · 估计 6/9".into();
+            v.plan.heading = "史密奇 · 8 级 → 9 级".into();
             v.plan.traits = Some(6);
             v.plan.step = "下吉格斯，上梅尔".into();
             v.plan.transfer = true;
             let render = |v: &View| -> anyhow::Result<_> {
                 let cap = Caption::new(v, w, (h / 63).clamp(13, 32)).unwrap();
-                assert!(cap.width <= w * 22 / 100 && cap.height <= h / 14);
+                assert!(cap.width <= w * 22 / 100 && cap.height <= h / 10);
                 let mut c = Canvas::new(cap.width, cap.height)?;
-                cap.paint(&mut c, v);
+                cap.paint(&mut c, v, &mut wing::Art::default());
                 Ok(c.image())
             };
             let six = render(&v)?;
@@ -974,9 +1109,12 @@ mod tests {
             assert!(six.pixels().any(|p| p.0 == [170, 247, 220, 255]));
             v.plan.traits = Some(7);
             let seven = render(&v)?;
+            v.plan.from_task = true;
+            assert_ne!(seven, render(&v)?);
             assert_eq!(six.dimensions(), seven.dimensions());
             assert_ne!(six, seven);
-            v.plan.heading = "史密奇 · 等结算 · 任务 9/9".into();
+            v.plan.heading = "史密奇 · 等结算".into();
+            v.plan.from_task = true;
             v.plan.traits = Some(9);
             v.plan.transfer = false;
             v.plan.step = "保持阵容打一轮，留 5 金".into();
@@ -1039,7 +1177,7 @@ mod tests {
             let caption = Caption::new(&ready, 2560, 22).unwrap();
             assert!(caption.width < 150 && caption.height <= 44);
             let mut c = Canvas::new(caption.width, caption.height)?;
-            caption.paint(&mut c, &ready);
+            caption.paint(&mut c, &ready, &mut wing::Art::default());
             last = serial;
         }
         Ok(())
@@ -1053,6 +1191,7 @@ mod tests {
                 view.strip.gold = Some(43);
                 view.strip.ids = std::array::from_fn(|_| Some("4".into()));
                 view.plan.targets.push(Target {
+                    recruit: false,
                     name: String::new(),
                     id: "4".into(),
                     price: 4,
@@ -1124,11 +1263,16 @@ mod tests {
             v.strip.pc = true;
             v.strip.gold = Some(if source == "pc-public-0" { 7 } else { 22 });
             v.plan.round = "2-5".into();
-            v.plan.heading = "史密奇 · 估计 8/9 羁绊".into();
+            v.plan.heading = "史密奇 · 凑齐羁绊".into();
+            v.plan.season = 19;
+            v.plan.focus.portrait = "3558".into();
+            v.plan.focus.trait_icon = "85000101".into();
             v.plan.traits = Some(8);
             v.plan.step = "上奎桑提，补心之钢".into();
             if source == "pc-public-1" {
-                v.plan.heading = "史密奇 · 8 级 → 9 级 · 估计 6/9".into();
+                v.plan.heading = "史密奇 · 升九过渡".into();
+                v.plan.focus.portrait = "4561".into();
+                v.plan.focus.trait_icon.clear();
                 v.plan.traits = Some(6);
                 v.plan.step = "下吉格斯，上梅尔".into();
                 v.plan.transfer = true;
@@ -1137,13 +1281,14 @@ mod tests {
                 let id = i.to_string();
                 v.strip.ids[i] = Some(id.clone());
                 v.plan.targets.push(Target {
+                    recruit: false,
                     name: String::new(),
                     id,
                     price,
                     priority: i == 1,
                 });
             }
-            let mut hud = Windows::default();
+            let mut hud = Windows::with_icons(work.join("sync-test/img"));
             let origin = POINT {
                 x: -30000,
                 y: -30000,
@@ -1159,6 +1304,11 @@ mod tests {
                     (rect.top - origin.y) as i64,
                 );
             }
+            // Keep the transparent HUD separate for checking subpixel edges on
+            // both a full client frame and the cropped shop fixtures.
+            let top = hud.top.pixels.as_ref().unwrap();
+            assert_eq!(top.dimensions(), (480, 114));
+            top.save(work.join(format!("hud-{source}-wing.png")))?;
             hud.hide();
             img.save(work.join(format!("hud-{source}.png")))?;
         }
@@ -1181,6 +1331,7 @@ mod tests {
             view.strip.pc = pc;
             view.strip.gold = Some(if pc { 52 } else { 103 });
             view.plan.title = if pc { "五杀摇滚" } else { "黑玫瑰" }.into();
+            view.plan.heading = format!("已锁定 · {}", view.plan.title);
             view.plan.round = if pc { "4-2" } else { "3-6" }.into();
             view.plan.ai = if pc {
                 "先补两星前排，别掉利息"
@@ -1198,6 +1349,7 @@ mod tests {
                 let id = i.to_string();
                 view.strip.ids[i] = Some(id.clone());
                 view.plan.targets.push(Target {
+                    recruit: false,
                     name: String::new(),
                     id,
                     price,
@@ -1222,6 +1374,9 @@ mod tests {
             }
             view.plan.ai.clear();
             hud.at(&view, origin, 2560, 1440)?;
+            assert!(unsafe { IsWindowVisible(hud.top.hwnd) }.as_bool());
+            view.plan.heading.clear();
+            hud.at(&view, origin, 2560, 1440)?;
             assert!(!unsafe { IsWindowVisible(hud.top.hwnd) }.as_bool());
             assert!(unsafe { IsWindowVisible(hud.shop.hwnd) }.as_bool());
             hud.hide();
@@ -1235,6 +1390,7 @@ mod tests {
         let mut v = View::default();
         v.strip.ids[1] = Some("4".into());
         v.plan.targets.push(Target {
+            recruit: false,
             name: String::new(),
             id: "4".into(),
             price: 4,
@@ -1279,6 +1435,7 @@ mod tests {
                 v.strip.gold = Some(62);
                 v.strip.ids[2] = Some("1".into());
                 v.plan.targets.push(Target {
+                    recruit: false,
                     name: String::new(),
                     id: "1".into(),
                     price: 1,
@@ -1314,6 +1471,7 @@ mod tests {
         v.strip.ids[1] = Some("4".into());
         v.strip.ids[4] = Some("4".into());
         v.plan.targets.push(Target {
+            recruit: false,
             name: String::new(),
             id: "4".into(),
             price: 4,

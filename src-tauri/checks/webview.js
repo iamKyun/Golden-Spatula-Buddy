@@ -376,8 +376,8 @@
     fixture.style.cssText='position:fixed;inset:0;width:100vw;height:100vh;z-index:1200;object-fit:fill;';
     document.body.append(fixture);await pause(280);
     await snap('board');
-    check.slimHud=check.board.hud?.caption[1]===80&&check.board.hud?.shopHeight<=29;
-    check.pcPlate=check.board.hud?.bevel&&check.board.hud?.emblem>=110;
+    check.slimHud=check.board.hud?.caption[1]===114&&check.board.hud?.shopHeight<=29;
+    check.pcPlate=check.board.hud?.wings&&check.board.hud?.robot>=12&&check.board.hud?.emblem>=110;
     fixture.remove();await pause(320);
     check.recommendation=guideName();
     await submit({type:'smokeResize',width:check.initial[0]});await pause(360);

@@ -299,6 +299,17 @@ console.log('PASS • visible missions, actionable counts, shop evidence, correc
   const bench=inspect({units,pieces:[...onField,['3558',0,2,0,0,99]]});
   strict.equal(bench.value,8);
   strict.match(bench.step,/上奎桑提，补心之钢/);
+  const {overlayFocus}=require('../ui/playbook');
+  const hand={b:make(),play:{},quest:bench,r:{},recruits:[]};
+  strict.equal(overlayFocus(hand,bench.step).portrait,'3558');
+  strict.deepEqual(overlayFocus(hand,'先留钱，不刷新'),{});
+  strict.deepEqual(overlayFocus({...hand,b:{combat:true}},bench.step),{});
+  const wanted={heroName:'崔斯特',heroId:'5564',price:5};
+  const shop={...hand,b:{shop:['5564']},r:{offer:E.shopOffer([wanted],60)},recruits:[wanted]};
+  strict.deepEqual(overlayFocus(shop,'拿下崔斯特 · 5 金'),{shopHero:'5564'});
+  strict.deepEqual(overlayFocus(shop,shop.r.offer.focus),{shopHero:'5564'});
+  strict.deepEqual(overlayFocus({...shop,b:{shop:[]}},'拿下崔斯特 · 5 金'),{});
+  strict.deepEqual(overlayFocus({...shop,b:{rolling:true}},shop.r.offer.focus),{});
   strict.equal(inspect({units,pieces:[...onField,['3558',null,2,0,0,40]]}).value,8);
   strict.equal(inspect({units:[...left,'2553'],shop:['3558']}).ninth,'2553');
   strict.equal(inspect({shop:['3558']}).value,8);
@@ -312,6 +323,8 @@ console.log('PASS • visible missions, actionable counts, shop evidence, correc
   strict.equal(inspect(full).ready,false);
   const panel=(current,stale=false,done=false)=>({'7552':{source:'panel',current,total:9,stale,done}});
   strict.equal(inspect({...full,readings:panel(6)}).value,6);
+  strict.ok(inspect({...full,readings:panel(6)}).panel);
+  strict.ok(!inspect({...full,readings:panel(6,true)}).panel);
   strict.equal(inspect({...full,readings:panel(6,true)}).value,9);
   strict.equal(inspect({readings:panel(9)}).ready,false);
   strict.equal(inspect({readings:panel(9),economy:{level:8}}).met,false);
@@ -326,7 +339,9 @@ console.log('PASS • visible missions, actionable counts, shop evidence, correc
   });
   const six=['1550','2550','2555','3552','1562','1563'];
   strict.match(inspect(boardWith(six,['3554'],7)).step,/巴德/);
-  strict.match(inspect(boardWith([...six,'3554'],['4561','2558'],8)).step,/下吉格斯，上梅尔/);
+  const swap=inspect(boardWith([...six,'3554'],['4561','2558'],8));
+  strict.match(swap.step,/下吉格斯，上梅尔/);
+  strict.equal(overlayFocus({...hand,quest:swap},swap.step).portrait,'4561');
   strict.match(inspect(boardWith([...left,'1563'],['3558'])).step,/下吉格斯，上奎桑提/);
   strict.ok(!inspect({...boardWith([...left,'1563'],['3558']),readings:panel(9)}).transfer);
   const after=boardWith(units,['2556'],9,true);

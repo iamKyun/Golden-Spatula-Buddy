@@ -162,6 +162,18 @@ impl Canvas {
         }
     }
 
+    // HUD bitmaps are already premultiplied and in DIB channel order.
+    pub fn blit(&mut self, image: &tiny_skia::Pixmap, x: f32, y: f32) {
+        self.pixmap().draw_pixmap(
+            x.round() as i32,
+            y.round() as i32,
+            image.as_ref(),
+            &tiny_skia::PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+    }
+
     pub fn write(&mut self, run: &Run, x: f32, center_y: f32, ink: Ink) {
         let x = x.round() as i32;
         let y = center_y.round() as i32 - run.h / 2;

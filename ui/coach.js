@@ -63,9 +63,11 @@ const Coach=(()=>{
       send('targets',{serial,heading,title:r.c.name,round:b.round,step:play.refresh!=null?play.immediate:step,ai:'',targets});
       return;
     }
+    const wanted=new Set(recruits.map(h=>h.heroId));
     function add(id,priority){
       const h=heroes[id];
-      if(h&&!targets.some(t=>t.id===id))targets.push({id,name:label(id),price:h.price,priority});
+      const recruit=wanted.has(id)&&(!quest||quest.ready||quest.recruit.includes(id))&&(!b.tasks[id]||b.tasks[id].ready);
+      if(h&&!targets.some(t=>t.id===id))targets.push({id,name:label(id),price:h.price,priority,recruit});
     }
     for(const id of watch)add(id,true);
     for(const h of recruits)add(h.heroId,!!E.core(h)||h.role==='解锁'||h.role==='已解锁');
@@ -94,7 +96,12 @@ const Coach=(()=>{
     const taskBuy=quest?.recruit.some(id=>ai.startsWith('拿下'+heroes[id].name+' · '));
     const showAI=!swap&&(quest?.transfer?ai===quest.transfer.step:!quest||quest.ready||taskBuy);
     const transfer=!!quest?.transfer?.remove&&((showAI&&ai)||action)===quest.transfer.step;
-    send('targets',{serial,title:r.c.name,heading,traitCount,transfer,watch:watchLine,rolling:b.rolling,round:b.round,step:action,ai:showAI?ai:'',targets,hints});
+    const line=(showAI&&ai)||action;
+    const icon=Playbook.overlayFocus(last,line);
+    if(!quest&&!b.combat&&!b.rolling&&task?.fromPanel&&!task.ready&&line===step&&!swap)icon.portrait=task.id;
+    const objective=traitCount==null?heading:'史密奇 · '+(transfer&&quest.phase==='8 级 → 9 级'?'升九过渡':quest.phase);
+    send('targets',{serial,title:r.c.name,heading:objective,traitCount,fromTask:!!quest?.panel,season:db.set,
+      ...icon,transfer,watch:watchLine,rolling:b.rolling,round:b.round,step:action,ai:showAI?ai:'',targets,hints});
   }
   function cancelPending(){
     if(!busy||!inflight||cancelled===inflight)return;

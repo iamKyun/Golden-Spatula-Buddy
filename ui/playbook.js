@@ -276,8 +276,22 @@ function positioning(db,b,r,review,swap){
     const forecast=t?.calc?.finish==null?'':'按已知卡池和本轮预算模拟，搜齐'+name(t.id)+'约'+t.calc.finish+'%';
     const memory=[change,sell,equip,aim,forecast,money.advice,mission,layout.side?layout.note:'',draft.length?'选秀 '+draft.slice(0,2).join(' 或 '):'']
       .filter(Boolean).join('。').slice(0,205);
-    return {move,gear,money,layout,refresh,change,sell,equip,aim,mission,immediate,memory,draft};
+    return {move,gear,money,layout,refresh,change,sell,equip,aim,mission,missionId:urgentTask?.id,immediate,memory,draft};
   }
-  const api={plan,odds,finishChance,scout,rivalSlot,reroll,chase,positioning,equipment,swaps};
+  // Only attach art to the current, verified action. Never extract a name
+  // from arbitrary strategy text or fall back to the previously seen hero.
+  function overlayFocus({b,r,play,quest,recruits},line){
+    if(b.combat||b.rolling||!line)return {};
+    if(quest&&line===quest.step)return quest.focus;
+    if(line===r.offer?.focus)return {shopHero:r.offer.targets[0].heroId};
+    const buy=recruits.find(h=>line==='拿下'+h.heroName+' · '+h.price+' 金'&&b.shop.includes(h.heroId));
+    if(buy)return {shopHero:buy.heroId};
+    if(line===play.change)return {portrait:play.move.best?.id};
+    if(line===play.sell)return {portrait:play.move.sale?.id};
+    if(line===play.equip)return {portrait:play.gear.assigned[0]?.heroId};
+    if(line===play.mission)return {portrait:play.missionId};
+    return {};
+  }
+  const api={plan,overlayFocus,odds,finishChance,scout,rivalSlot,reroll,chase,positioning,equipment,swaps};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.Playbook=api;
 })(globalThis);

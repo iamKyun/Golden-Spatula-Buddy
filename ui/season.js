@@ -315,9 +315,10 @@
     const base=activeTraits(db,setup95.slice(0,8));
     const extra=activeTraits(db,ids).filter(n=>!base.includes(n)).join('、');
     const price=hero.price;
-    let phase,step,detail;
+    let phase,step,detail,focus={};
     if(ready){
       phase=owned.has(hero.id)?'已持有':'已解锁';
+      if(shop.has(hero.id)&&!owned.has(hero.id))focus={portrait:hero.id};
       step=owned.has(hero.id)?'换回成型牌，补崔斯特和泽丽':
         shop.has(hero.id)?(gold>=price?'商店有史密奇，留 '+price+' 金拿牌':'商店有史密奇，先核对金币'):
         '换回成型牌，留 '+price+' 金看下次商店';
@@ -337,8 +338,11 @@
       step=deploy.length?'从备战席上'+names(deploy.slice(0,2)):
         missing.length?'解锁组缺 '+names(missing.slice(0,2)):
         '核对上场名单，展开任务栏';
-      if(ids.slice(0,8).every(id=>field.has(id))&&!field.has(ninth))
+      focus={portrait:deploy[0]||missing[0]};
+      if(ids.slice(0,8).every(id=>field.has(id))&&!field.has(ninth)){
         step=(bench.has(ninth)?'上':owned.has(ninth)?'核对':'找')+cards[ninth].name+'，补'+extra;
+        focus={portrait:ninth,traitIcon:db.traits.find(t=>t.name===extra)?.id};
+      }
       detail='9 人同场打一轮。'+(missing.length?'优先找缺牌，成型主力先留着。':'先核对场上与备战席，结算前不要拆。');
     }
     const line='史密奇 · '+phase+(ready?'':' · '+count);
@@ -347,17 +351,20 @@
     const recruit=ready?[hero.id]:need?[...missing,...(early?['1563']:[])]:[];
     const pool=recruit.filter(id=>shop.has(id)&&!owned.has(id)).sort((a,b)=>cards[a].price-cards[b].price);
     const buy=pool.find(id=>Number.isInteger(gold)&&gold>=cards[id].price);
-    if(need&&buy&&!b.combat&&!(hp!=null&&hp<=32))step='留 '+cards[buy].name+' · '+cards[buy].price+' 金，补'+(buy===ninth?extra:'解锁组');
+    if(need&&buy&&!b.combat&&!(hp!=null&&hp<=32)){
+      step='留 '+cards[buy].name+' · '+cards[buy].price+' 金，补'+(buy===ninth?extra:'解锁组');
+      focus={portrait:buy};
+    }
     const transfer=ready?(!shop.has(hero.id)||owned.has(hero.id))&&transfer95(db,b,observed,ids,true):
       !met&&!(level<9&&hp!=null&&hp<=32)&&transfer95(db,b,observed,ids,false);
     if(transfer){
-      step=transfer.step;detail=transfer.detail;
+      step=transfer.step;detail=transfer.detail;focus={portrait:transfer.add};
     }else if(ready&&owned.has(hero.id)&&level===9&&core95.every(id=>field.has(id))){
       step='九人已齐，留史密奇等 10 级';
       detail='想留史密奇可暂换无装备的一星盖伦，少编舞师、补舞者。前排不稳时别换。';
     }
     if(b.combat)step=ready?'下轮补成型牌':met?'等结算，确认后再换回成型牌':level>=9?'下一轮核对解锁组':'下一轮保经济上 9';
-    return {ids,keep,recruit,transfer,field:placed,bench:[...bench],ready,met,step,detail,line,count,value,ninth,phase};
+    return {ids,keep,recruit,transfer,panel,focus:b.combat?{}:focus,field:placed,bench:[...bench],ready,met,step,detail,line,count,value,ninth,phase};
   }
   function forComp(c,b){
     const rows=c.heroes.filter(h=>!h.heroType&&b.tasks?.[h.heroId])

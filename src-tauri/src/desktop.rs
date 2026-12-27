@@ -460,7 +460,7 @@ pub fn run(base: PathBuf) {
                 })
                 .build()?;
             crate::overlay::load_fonts(&handle);
-            state.hud.launch();
+            state.hud.launch(state.dir.join("img"));
             crate::vision_update::launch(handle.clone(), state.clone(), requests);
             worker::launch(handle, state, rx);
             Ok(())
