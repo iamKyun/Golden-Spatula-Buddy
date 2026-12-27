@@ -357,7 +357,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             pace.dirty = false;
             pace.size = (frame.width, frame.height);
             pace.game = Some(game);
-            let show = live && !frame.scout && (frame.matched || frame.draft);
+            let show = live && !frame.replay && !frame.scout && (frame.matched || frame.draft);
             pace.ready = show && !frame.combat && !frame.draft && frame.choices.is_empty();
             if frame.combat {
                 delay = interval.max(3200);
@@ -390,7 +390,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
         if epoch == state.epoch.load(Ordering::SeqCst) {
             match &result {
                 _ if !live => last_match = None,
-                Ok(Some(frame)) if frame.finished => last_match = None,
+                Ok(Some(frame)) if frame.finished || frame.replay => last_match = None,
                 Ok(Some(frame))
                     if frame.matched
                         || frame.draft

@@ -271,7 +271,7 @@ const Guide=(()=>{
       if(!c)leave();else paint(c,b);
       return;
     }
-    if(suggested||pending||!top||tab!=='live'||dialog.open||Settings.visible()||state?.held)return;
+    if(suggested||pending||!top||tab!=='live'||dialog.open||Settings.visible()||state?.held||source==='replay')return;
     // A patch leaderboard by itself is never a match. Respect an explicit return to the list.
     const matched=top.matched.length||top.overlap.length||top.gears.some(e=>e.type!=='part')||top.common.length;
     if(b.lock||matched)open(top.c.compId,b);

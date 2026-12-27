@@ -141,6 +141,44 @@ fn digit(b: &Pixels, r: Region, min: usize, max: usize, limit: u16) -> Option<u1
         .into_iter()
         .find_map(|cut| parse(&run_digits(b, r, min, max, cut), limit))
 }
+// The replay timeline replaces the shop. The two speed controls share a
+// horizontal stroke, but only the right control has a vertical stroke.
+pub(super) fn replay_controls(b: &Pixels) -> bool {
+    let luma = |x: usize, y: usize| b.gray(b.width * x / 1000, b.height * y / 1000);
+    [116, 190].into_iter().all(|x| {
+        [x - 4, x, x + 4].into_iter().all(|u| luma(u, 950) > 155)
+            && [944, 956].into_iter().all(|v| {
+                luma(x + 4, v) < 100
+                    && if x == 116 {
+                        luma(x, v) < 100
+                    } else {
+                        luma(x, v) > 155
+                    }
+            })
+    })
+}
+
+// The replay caption uses the same one-digit stage and round as the game.
+// Keep both readings within the caption, clear of the speed and jump controls.
+pub(super) fn replay_stage(b: &Pixels) -> Option<String> {
+    let n = digit(b, Region(63, 27, 87, 54), 12, 22, 97)?;
+    ((1..=9).contains(&(n / 10)) && (1..=7).contains(&(n % 10)))
+        .then(|| format!("{}-{}", n / 10, n % 10))
+}
+
+pub(super) fn replay_counter(b: &Pixels, x: u16, y: u16) -> Option<u8> {
+    if !(40..=90).contains(&x) || y > 774 {
+        return None;
+    }
+    let r = Region(x - 2, y + 2, x + 8, y + 20);
+    for cut in [145, 120, 108, 184] {
+        if let [(_, n @ 1..=9)] = run_digits(b, r, 7, 15, cut).as_slice() {
+            return Some(*n as u8);
+        }
+    }
+    None
+}
+
 pub fn timer(b: &Pixels) -> Option<u16> {
     digit(b, Region(626, 3, 666, 49), 13, 25, 99)
 }
@@ -589,4 +627,36 @@ pub(super) fn blue_banner(b: &Pixels) -> bool {
         })
         .count();
     count >= 24
+}
+
+#[test]
+fn replay_needs_both_speed_controls() {
+    for (width, height) in [(1280, 720), (1920, 1080), (2560, 1440)] {
+        let mut data = vec![22u8; width * height * 4];
+        let detects = |data: &[u8]| {
+            replay_controls(&Pixels {
+                width,
+                height,
+                data,
+                stride: width * 4,
+                bgra: false,
+            })
+        };
+        assert!(!detects(&data));
+        let bar = |data: &mut [u8], x0: usize, y0: usize, x1: usize, y1: usize| {
+            for y in height * y0 / 1000..height * y1 / 1000 {
+                for x in width * x0 / 1000..width * x1 / 1000 {
+                    let pos = 4 * (x + y * width);
+                    data[pos..pos + 3].fill(213);
+                }
+            }
+        };
+        bar(&mut data, 110, 948, 123, 953);
+        bar(&mut data, 184, 948, 197, 953);
+        assert!(!detects(&data));
+        bar(&mut data, 189, 940, 192, 961);
+        assert!(detects(&data));
+        bar(&mut data, 115, 940, 118, 961);
+        assert!(!detects(&data));
+    }
 }

@@ -44,6 +44,12 @@ impl Pixels<'_> {
     }
 }
 
+// The PC client may use Unity's executable stem as its title. Only consider
+// visible windows owned by jkchess_hd.exe (checked below) in either case.
+fn is_game_title(title: &str) -> bool {
+    title.starts_with("金铲铲之战") || title.eq_ignore_ascii_case("jkchess_hd")
+}
+
 struct Candidate {
     hwnd: HWND,
     pids: Vec<u32>,
@@ -57,7 +63,8 @@ unsafe extern "system" fn check_title(hwnd: HWND, arg: LPARAM) -> BOOL {
     }
     let mut name = [0u16; 128];
     let n = GetWindowTextW(hwnd, &mut name);
-    if n > 0 && String::from_utf16_lossy(&name[..n as usize]).starts_with("金铲铲之战") {
+    let title = String::from_utf16_lossy(&name[..n as usize]);
+    if is_game_title(&title) {
         c.hwnd = hwnd;
         if !IsIconic(hwnd).as_bool() {
             return BOOL(0);
@@ -332,5 +339,22 @@ impl Capture {
             bgra: true,
         })
         .map(Some)
+    }
+}
+
+#[test]
+fn accepts_client_titles_only() {
+    assert!(is_game_title("金铲铲之战"));
+    assert!(is_game_title("金铲铲之战 PC版"));
+    assert!(is_game_title("jkchess_hd"));
+    assert!(is_game_title("JKCHESS_HD"));
+    for name in [
+        "",
+        "jkchess",
+        "jkchess_hd Launcher",
+        "jkchess_hd.exe",
+        "金铲铲搭子",
+    ] {
+        assert!(!is_game_title(name));
     }
 }

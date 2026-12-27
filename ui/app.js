@@ -103,7 +103,7 @@ function hasBoard(b){return !!(b.units.length||Object.keys(b.traits).length||b.i
 function setStatus(){
   const waiting=live&&(!state || state.held || signal);
   $('#light').className=live?(waiting?'wait':'on'):(source?'on':'');
-  $('#mode').textContent=live?'实时识别 · '+interval+' 秒':({clipboard:'剪贴板截图',once:'单帧识别',paused:'已暂停'})[source]||'本地识别';
+  $('#mode').textContent=source==='replay'?'对局回放':live?'实时识别 · '+interval+' 秒':({clipboard:'剪贴板截图',once:'单帧识别',paused:'已暂停'})[source]||'本地识别';
   $('#resolution').textContent=res;
   const hint=live?'备战时展开羁绊栏':'';
   const ready=state?.board?.match;
@@ -462,6 +462,14 @@ function endImport(){
 }
 function frame(data){
   const f=data.frame;
+  if(live&&data.source==='live'){
+    // Keep a replay separate from both the previous and next live session.
+    if(f.replay)data={...data,source:'replay'};
+    if((source==='replay')!==Boolean(f.replay)){
+      if(Journal.active())Journal.finish();
+      clearBoard();
+    }
+  }
   if(!live&&source==='clipboard'&&data.source!=='clipboard')clearBoard();
   if(f.seasonMismatch&&f.seasonMismatch!==db.set){
     if(mismatch!==f.seasonMismatch){
@@ -495,7 +503,7 @@ function frame(data){
   if(f.choices?.length)Coach.overlay(f,auto);
   if(data.source==='clipboard') {state=null;live=false;lastBoard='';}
   source=data.source;res=f.width+' × '+f.height;
-  state=E.stabilize(live?state:null,f,Date.now());auto=state?.board||empty();
+  state=E.stabilize(live&&source!=='replay'?state:null,f,Date.now());auto=state?.board||empty();
   signal=f.match?'':(data.source==='clipboard'?'截图中未找到棋盘，请用完整的 PC 版备战画面。':'备战时展开羁绊栏');
   if(tab==='library' && data.source==='clipboard')showTab('live');else render();
   if(live&&data.source==='live'&&f.match&&miniOnMatch&&!dialog.open&&!compact&&!Settings.visible()){
@@ -554,7 +562,7 @@ function receive(msg){
     case 'live':
       live=!!data;mismatch=0;
       if(live){state=null;auto=empty();signal='';source='live';}
-      else if(source==='live'){source='paused';signal='';}
+      else if(source==='live'||source==='replay'){source='paused';signal='';}
       render();break;
     case 'copied':
       for(const el of $$('[data-do="copy"],#miniCopy')){

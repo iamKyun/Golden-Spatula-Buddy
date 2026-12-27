@@ -253,7 +253,7 @@ const Coach=(()=>{
       $('#coachHome').innerHTML=overview();
       if(keep&&$('.sources'))$('.sources').open=true;
     }
-    const preview=['clipboard','once'].includes(source)&&validFrame();
+    const preview=['clipboard','once','replay'].includes(source)&&validFrame();
     if(!onBoard()&&!preview){
       quiet();
       clearTimeout(scheduled);
@@ -269,6 +269,7 @@ const Coach=(()=>{
     if(onBoard()){Journal.observe(last);announce(last);}
     Timeline.observe(last,source);
     if(b.draft){Timeline.local('选秀参考','根据现有装备和目标阵容推算');return;}
+    if(source==='replay'){Timeline.local(b.combat?'回放 · 战斗中':'回放预览','');return;}
     if(preview){Timeline.local('本地预览','截图仅在本地分析');return;}
     autoAsk();
   }

@@ -215,3 +215,52 @@ fn pc_sample() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires a local PC replay at 1-2, matching season data and Windows Chinese OCR"]
+fn pc_replay() -> anyhow::Result<()> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let dir = Path::new("../.work/sync-test");
+    let db = crate::data::load(dir).expect("missing replay fixture library");
+    let mut reader = Reader::new(&db, &dir.join("img"))?;
+    let replay = image::open("../.work/pc_replay/s12.png")?.to_rgba8();
+    let live = image::open("../.work/pc-reference-2.png")?.to_rgba8();
+    let before = reader.scan(px(&live), true)?;
+    assert!(before.matched && !before.replay);
+    for width in [2560, 1920, 1280] {
+        let image = image::imageops::resize(
+            &replay,
+            width,
+            width * 9 / 16,
+            image::imageops::FilterType::Triangle,
+        );
+        let f = reader.scan(px(&image), false)?;
+        println!("{width} {:?} {:?} {:?}", f.round, f.traits, f.economy);
+        assert!(f.replay && f.pc && f.matched && !f.scout);
+        assert_eq!(f.round.as_deref(), Some("1-2"));
+        assert_eq!(f.traits.len(), 2);
+        assert_eq!(f.traits["花式射手"], 1);
+        assert_eq!(f.traits["五杀乐队"], 1);
+        assert!(f.shop.is_empty() && f.strip.ids.iter().all(Option::is_none));
+        assert!(f.economy.gold.is_none() && f.economy.level.is_none());
+        assert_eq!(f.economy.hp, Some(100));
+        assert!(f.events.is_empty());
+        let calls = reader.calls;
+        assert_eq!(reader.scan(px(&image), false)?, f);
+        assert_eq!(reader.calls, calls);
+        assert!(reader.screenshot(px(&image))?.shop.is_empty());
+    }
+    let mut obscured = replay.clone();
+    for y in obscured.height() * 9 / 10..obscured.height() {
+        for x in 0..obscured.width() {
+            obscured.put_pixel(x, y, image::Rgba([22, 29, 40, 255]));
+        }
+    }
+    let f = reader.scan(px(&obscured), false)?;
+    assert!(f.replay && f.shop.is_empty());
+    let after = reader.scan(px(&live), false)?;
+    assert!(!after.replay && after.matched);
+    assert_eq!(before.shop, after.shop);
+    assert_eq!(before.economy, after.economy);
+    Ok(())
+}

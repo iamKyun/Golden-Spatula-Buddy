@@ -413,6 +413,13 @@
     sendMock({...real,match:false});
     await pause(200);
     check.noPrematch=!q('#matchPanel')&&!window.__calls&&!q('#railEmpty').hidden&&!q('#railLog').childElementCount&&!q('#railProgress:not([hidden])');
+    const replay={...real,replay:true,round:'1-2',units:[],traits:{'花式射手':1,'五杀乐队':1},
+      shop:[],economy:{},pieces:[{x:374,y:455,star:1,confidence:0}],choices:[],events:[]};
+    sendMock(replay);sendMock(replay);await pause(200);
+    check.replayPreview=source==='replay'&&!Coach.inGame()&&!Journal.active()&&!window.__calls&&
+      q('#railState').textContent==='回放预览'&&q('#railRound').textContent==='1-2'&&
+      q('.isCurrent .local')?.textContent.includes('1 处位置待核对')&&
+      !q('.isCurrent .railTask,.railMessage.ai')&&all('.roundGroup').length===1;
     sendMock({...real,match:false,seasonMismatch:16});
     sendMock({...real,match:false,seasonMismatch:16});
     check.seasonGuard=!Coach.inGame()&&!Coach.current()&&!Journal.active()&&!window.__calls&&

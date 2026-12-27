@@ -38,6 +38,8 @@ pub struct Frame {
     pub height: usize,
     pub round: Option<String>,
     pub combat: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub replay: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<tracking::Event>,
     #[serde(skip)]
@@ -486,6 +488,30 @@ impl Reader {
         let t = s.replace('I', "1").replace('O', "0");
         self.count.captures(&t).and_then(|cap| cap[1].parse().ok())
     }
+    fn replay_counts(
+        &self,
+        src: &Pixels,
+        left: &[Line],
+        bar: Region,
+        scale: usize,
+        traits: &mut BTreeMap<String, u8>,
+    ) {
+        for line in left {
+            let Some((_, name)) = self.trait_keys.iter().find(|(key, _)| key == &line.s) else {
+                continue;
+            };
+            let Some(n) = traits.get_mut(name).filter(|n| **n == 0) else {
+                continue;
+            };
+            let x = bar.0 + (line.x * 1000. / scale as f32).round() as u16;
+            let y = bar.1
+                + ((line.y + line.h) * 1000. * src.width as f32 / (scale * src.height) as f32)
+                    .round() as u16;
+            if let Some(value) = readouts::replay_counter(src, x, y) {
+                *n = value;
+            }
+        }
+    }
     fn find_traits(&self, lines: &[Line], out: &mut BTreeMap<String, u8>) {
         for line in lines {
             if line.s.chars().count() > 18 {
@@ -635,7 +661,7 @@ impl Reader {
     // the periodic capture loop or on a menu or augment screen.
     pub fn screenshot(&mut self, src: Pixels) -> Result<Frame> {
         let mut frame = self.scan(Pixels { ..src }, true)?;
-        if !frame.matched || !frame.pc || !frame.choices.is_empty() {
+        if frame.replay || !frame.matched || !frame.pc || !frame.choices.is_empty() {
             return Ok(frame);
         }
         let stage = readouts::compact_stage(&src);
@@ -726,19 +752,39 @@ impl Reader {
             w >= 480 && h >= 270 && w >= h && w <= 16384 && h <= 8192,
             "请选择完整横屏对局截图"
         );
-        if force || self.cache.data.width != w || self.cache.data.height != h {
+        // A hidden replay toolbar or a jump between rounds must not turn a
+        // replay into a paid live session. Exit on a real shop or a menu.
+        let controls = readouts::replay_controls(&src);
+        let rail = if controls {
+            None
+        } else {
+            shop::rail::locate(&src)
+        };
+        let replay = controls
+            || (!force
+                && self.cache.data.replay
+                && rail.is_none()
+                && !self.cache.menu
+                && !self.cache.header.result);
+        let changed_mode = replay != self.cache.data.replay;
+        if changed_mode {
+            self.fast = shop::Shop::default();
+            self.recognizer.clear_transient();
+        }
+        if changed_mode || force || self.cache.data.width != w || self.cache.data.height != h {
             self.cache = Cache::default();
             self.previous = Observation::default();
             self.tracks = tracking::Tracks::default();
         }
         let mut output = Frame {
+            replay,
             width: w,
             height: h,
             ..Default::default()
         };
         self.cache.data.width = w;
         self.cache.data.height = h;
-        let rail = shop::rail::locate(&src);
+        self.cache.data.replay = replay;
         let layout_changed = self.cache.data.strip.rail.is_some() != rail.is_some();
         if self.cache.changed(0, HEAD, &src, force || layout_changed) {
             let lines = self.read_text(&src, HEAD, 2800, false)?;
@@ -749,21 +795,32 @@ impl Reader {
                     .iter()
                     .any(|k| l.s.contains(k))
             });
-            self.cache.data.round = rail
-                .and_then(|_| readouts::desktop_stage(&src))
-                .or_else(|| readouts::stage(&src))
-                .or_else(|| readouts::pc_stage(&src))
-                .or_else(|| readouts::compact_stage(&src))
-                .or_else(|| {
-                    lines
-                        .iter()
-                        .filter(|l| l.x > 660. && l.x < 1410.)
-                        .find_map(|l| {
-                            self.round
-                                .captures(&l.s)
-                                .map(|c| format!("{}-{}", &c[1], &c[2]))
-                        })
-                });
+            self.cache.data.round = if replay {
+                lines
+                    .iter()
+                    .filter(|l| l.x < 150. && l.y < 110.)
+                    .find_map(|l| {
+                        let text = l.s.replace('．', "");
+                        let cap = self.round.captures(&text)?;
+                        Some(format!("{}-{}", &cap[1], &cap[2]))
+                    })
+                    .or_else(|| readouts::replay_stage(&src))
+            } else {
+                rail.and_then(|_| readouts::desktop_stage(&src))
+                    .or_else(|| readouts::stage(&src))
+                    .or_else(|| readouts::pc_stage(&src))
+                    .or_else(|| readouts::compact_stage(&src))
+                    .or_else(|| {
+                        lines
+                            .iter()
+                            .filter(|l| l.x > 660. && l.x < 1410.)
+                            .find_map(|l| {
+                                self.round
+                                    .captures(&l.s)
+                                    .map(|c| format!("{}-{}", &c[1], &c[2]))
+                            })
+                    })
+            };
         }
         if self.cache.header.result || self.cache.menu {
             if self.mismatch.take().is_some() {
@@ -786,7 +843,9 @@ impl Reader {
             self.recognizer.clear_transient();
             return Ok(output);
         }
-        if self.cache.changed(
+        if replay {
+            self.cache.data.pc = true;
+        } else if self.cache.changed(
             4,
             Region(136, 746, 572, 847),
             &src,
@@ -819,7 +878,9 @@ impl Reader {
             .cache
             .changed(5, Region(853, 81, 995, 823), &src, force || layout_changed)
         {
-            self.cache.data.economy.hp = if pc {
+            self.cache.data.economy.hp = if replay {
+                readouts::desktop_health(&src)
+            } else if pc {
                 self.pc_health(&src, rail.is_some())?
             } else {
                 self.cache.right_tasks.clear();
@@ -827,7 +888,9 @@ impl Reader {
                 readouts::health(&src)
             };
         }
-        self.cache.data.economy.timer = if rail.is_some() {
+        self.cache.data.economy.timer = if replay {
+            None
+        } else if rail.is_some() {
             readouts::desktop_timer(&src)
         } else if pc {
             readouts::pc_timer(&src)
@@ -849,12 +912,19 @@ impl Reader {
             return Ok(output);
         }
         if self.cache.changed(1, LEFT, &src, force) {
-            let bar = if pc {
+            let bar = if replay {
+                Region(35, 135, 133, 750)
+            } else if pc {
                 Region(58, 126, 210, 773)
             } else {
                 Region(0, 75, 166, 794)
             };
-            let left = self.read_text(&src, bar, 4300, true)?;
+            let scale = match (replay, w) {
+                (true, ..1600) => 2600,
+                (true, _) => 4000,
+                _ => 4300,
+            };
+            let left = self.read_text(&src, bar, scale, true)?;
             let mut evidence = season_guard::Evidence::default();
             if self.library_set == 19 {
                 evidence.add(&left);
@@ -865,12 +935,16 @@ impl Reader {
             let mut traits = BTreeMap::new();
             if self.cache.left_tasks.is_empty() {
                 self.find_traits(&left, &mut traits);
+                if replay {
+                    self.replay_counts(&src, &left, bar, scale, &mut traits);
+                }
             }
             if traits.len() < 3 || traits.values().any(|v| *v == 0) {
+                let raw_scale = if replay { 3500 } else { 3650 };
                 let raw = self.read_text(
                     &src,
                     if pc { bar } else { Region(0, 75, 148, 794) },
-                    3650,
+                    raw_scale,
                     false,
                 )?;
                 if self.library_set == 19 {
@@ -881,6 +955,9 @@ impl Reader {
                 }
                 if self.cache.left_tasks.is_empty() {
                     self.find_traits(&raw, &mut traits);
+                    if replay {
+                        self.replay_counts(&src, &raw, bar, raw_scale, &mut traits);
+                    }
                 }
             }
             let mismatch = evidence.suspect(self.library_set, self.mismatch, &traits);
@@ -899,17 +976,23 @@ impl Reader {
                     self.cache.data.width = w;
                     self.cache.data.height = h;
                     self.cache.data.pc = pc;
+                    self.cache.data.replay = replay;
                 }
             }
             if self.mismatch.is_some() {
                 output.season_mismatch = self.mismatch;
                 return Ok(output);
             }
-            self.cache.icon_rows = self.symbols.matches(&src);
-            for (name, _) in &self.cache.icon_rows {
-                traits.entry(name.clone()).or_default();
+            // Replay nameplates are farther left. An icon from the ordinary
+            // layout may overlap a different trait, so prefer the printed name.
+            if !replay {
+                self.cache.icon_rows = self.symbols.matches(&src);
+                for (name, _) in &self.cache.icon_rows {
+                    traits.entry(name.clone()).or_default();
+                }
             }
             if pc
+                && !replay
                 && traits.values().all(|&n| n == 0)
                 && !traits.is_empty()
                 && self.cache.left_tasks.is_empty()
@@ -924,10 +1007,11 @@ impl Reader {
             output.season_mismatch = self.mismatch;
             return Ok(output);
         }
-        if self
-            .cache
-            .changed(2, SHOP, &src, force || self.cache.data.strip.rail != rail)
-            || self.cache.data.strip.pc != pc
+        if !replay
+            && (self
+                .cache
+                .changed(2, SHOP, &src, force || self.cache.data.strip.rail != rail)
+                || self.cache.data.strip.pc != pc)
         {
             let mut strip = shop::Strip {
                 pc,
@@ -1083,7 +1167,7 @@ impl Reader {
         if changed && !self.cache.data.combat && !scout && !self.cache.task_scan.panel_visible() {
             self.local.refine(&src, &mut self.cache.data.pieces, force);
         }
-        let observation = if self.cache.data.combat || scout {
+        let observation = if replay || self.cache.data.combat || scout {
             Observation::default()
         } else {
             Observation::from_frame(&self.cache.data)
@@ -1165,12 +1249,12 @@ impl Reader {
                 }
             }
             if !board.combat {
-                if !scout {
+                if !scout && !replay {
                     self.recognizer.observe_labels(&mut board.pieces);
                 }
                 self.recognizer.classify(&mut board.pieces);
             }
-            if !scout {
+            if !scout && !replay {
                 self.tracks.update(
                     board,
                     purchase.as_ref().map(|(_, id)| id.as_str()),

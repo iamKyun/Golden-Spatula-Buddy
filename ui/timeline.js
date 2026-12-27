@@ -213,7 +213,8 @@ const Timeline=(()=>{
     Actions.set(byId('dockStart'),live?'pause':'play',live?'暂停识别':'开始识别');
     if(mode!==kind)clear();
     readings(b);
-    const key=plan.signature+JSON.stringify(b.events||[]);
+    const replay=mode==='replay';
+    const key=replay?JSON.stringify([b.round,b.combat,b.traits,b.units,b.pieces.map(p=>[p[0],p[1],p[2]]),b.choices]):plan.signature+JSON.stringify(b.events||[]);
     if(key===signature&&current){current.classList.add('isCurrent');current.open=true;return;}
     preserveHistory();
     kind=mode;signature=key;
@@ -222,7 +223,7 @@ const Timeline=(()=>{
       current.remove();current=null;
     }else archive();
     const round=b.round;
-    const note=mode==='live'?change(b,previous):mode==='clipboard'?'剪贴板截图':'单帧识别';
+    const note=mode==='live'||replay?change(b,previous):mode==='clipboard'?'剪贴板截图':'单帧识别';
     if(mode==='live'&&b.round)lastLiveRound=b.round;
     const facts=[b.economy.level!=null?b.economy.level+' 级':'',b.economy.gold!=null?b.economy.gold+' 金':'',
       b.economy.hp!=null?b.economy.hp+' 血':''].filter(Boolean);
@@ -242,6 +243,18 @@ const Timeline=(()=>{
     current.append(head,evidence);
     log.prepend(current);
     while(log.children.length>20)log.lastElementChild.remove();
+    if(replay){
+      // Replay controls cover the shop and wallet. Only summarize visible evidence.
+      previous=b;
+      const traits=Object.entries(b.traits).map(([name,n])=>(n?n+' ':'')+name);
+      const known=b.units.map(id=>short(heroes[id]?.name||'')).filter(Boolean);
+      const pending=b.pieces.filter(p=>!p[0]).length;
+      const pieces=[known.join('、'),pending?pending+' 处位置待核对':''].filter(Boolean);
+      append('local',traits.join(' · ')||'回放棋盘',pieces.join(' · '));
+      if(picks[0]?.score)append('compare','强化参考 · '+picks[0].name,picks[0].why);
+      else if(!b.combat&&r.matched.length>=2)append('compare','阵容参考 · '+r.c.name,'已持有 '+r.matched.length+' 名阵容弈子');
+      return;
+    }
     const relevant=plan.task?.reading||r.matched.length||r.overlap.length||r.gears.length||r.common.length||b.lock||r.buying.length;
     const targets=r.offer?.targets||[];
     let title=b.draft?'选秀 · '+plan.play.draft.join(' / '):picks.length?primary:r.offer?r.offer.title:relevant?primary:

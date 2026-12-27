@@ -54,6 +54,7 @@ assert.equal(smoke.resumed,true);
 assert.equal(smoke.directSettings,true);
 assert.equal(smoke.newGame,true);
 assert.equal(smoke.gameExit,true);
+assert.equal(smoke.replayPreview,true);
 assert.equal(smoke.capped,true);
 assert.match(smoke.budget,/凯尔.*48/);
 assert.deepEqual(smoke.dockSize,[384,480,true,true]);
