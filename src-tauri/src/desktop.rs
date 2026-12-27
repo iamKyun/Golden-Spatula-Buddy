@@ -459,6 +459,7 @@ pub fn run(base: PathBuf) {
                     uri.host_str() == Some("tauri.localhost") || uri.scheme() == "tauri"
                 })
                 .build()?;
+            crate::overlay::load_fonts(&handle);
             state.hud.launch();
             crate::vision_update::launch(handle.clone(), state.clone(), requests);
             worker::launch(handle, state, rx);

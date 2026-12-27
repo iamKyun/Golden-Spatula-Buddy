@@ -50,7 +50,9 @@ const Coach=(()=>{
   function updateOverlay(){
     if(!native||!last||!onBoard())return;
     const {b,r,route,task,recruits,picks,swap,play,quest}=last,targets=[],hints=[];
-    const heading=quest?.line||((b.lock?'已锁定 · ':'推荐 · ')+r.c.name);
+    const heading=quest?.phase==='凑齐羁绊'&&quest.value!=null?'史密奇 · '+quest.count+' 羁绊':
+      quest?.line||((b.lock?'已锁定 · ':'推荐 · ')+r.c.name);
+    const traitCount=quest&&!quest.ready&&Number.isInteger(quest.value)?Math.min(9,quest.value):null;
     if(b.draft){
       send('targets',{serial,heading,title:r.c.name,round:b.round,step:play.immediate,ai:'',targets});
       return;
@@ -68,7 +70,13 @@ const Coach=(()=>{
     for(const id of watch)add(id,true);
     for(const h of recruits)add(h.heroId,!!E.core(h)||h.role==='解锁'||h.role==='已解锁');
     if($('#fieldMarks').checked&&!b.combat&&!b.rolling){
-      for(const m of play.move.bench)if(m.flag==='上场'||m.flag==='可卖'||m.flag==='解锁')hints.push({x:261+Math.round(m.slot*58.8),y:734,label:m.flag,key:m.flag==='上场'});
+      for(const m of play.move.bench){
+        if(!['上场','可卖','解锁'].includes(m.flag))continue;
+        const piece=b.pieces.find(p=>p[1]===m.slot);
+        const x=piece?.[3]??261+Math.round(m.slot*58.8);
+        const y=piece?.[4]!=null?Math.min(763,piece[4]+109):754;
+        hints.push({x,y,label:m.flag,key:m.flag==='上场'});
+      }
       const p=(!quest||quest.ready)&&play.layout.positions.find(p=>p.carry);
       if(p){
         const x=500+(p.col-4)*(57+p.row*2)+(p.row%2?-14:14);
@@ -85,7 +93,8 @@ const Coach=(()=>{
     const action=b.rolling&&watchLine?watchLine:quest&&(!quest.ready||quest.transfer)?quest.step:important?step:play.immediate;
     const taskBuy=quest?.recruit.some(id=>ai.startsWith('拿下'+heroes[id].name+' · '));
     const showAI=!swap&&(quest?.transfer?ai===quest.transfer.step:!quest||quest.ready||taskBuy);
-    send('targets',{serial,title:r.c.name,heading,watch:watchLine,rolling:b.rolling,round:b.round,step:action,ai:showAI?ai:'',targets,hints});
+    const transfer=!!quest?.transfer?.remove&&((showAI&&ai)||action)===quest.transfer.step;
+    send('targets',{serial,title:r.c.name,heading,traitCount,transfer,watch:watchLine,rolling:b.rolling,round:b.round,step:action,ai:showAI?ai:'',targets,hints});
   }
   function cancelPending(){
     if(!busy||!inflight||cancelled===inflight)return;

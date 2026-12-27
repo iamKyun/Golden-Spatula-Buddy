@@ -196,6 +196,122 @@ impl Canvas {
     }
 }
 
+// Both the WebView and the native windows use the same two OFL files.
+// GDI makes its own private copy. Windows releases it when the process exits.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Face {
+    Body,
+    Action,
+}
+pub(super) const FONTS: [&str; 2] = [
+    "fonts/SourceHanSansCN-Medium.otf",
+    "fonts/SmileySans-Oblique.otf",
+];
+static REGISTERED: std::sync::OnceLock<[bool; 2]> = std::sync::OnceLock::new();
+pub(super) fn register_fonts(read: impl Fn(&str) -> Option<Vec<u8>>) -> [bool; 2] {
+    *REGISTERED.get_or_init(|| {
+        FONTS.map(|name| {
+            let Some(data) = read(name) else {
+                return false;
+            };
+            if !data.starts_with(b"OTTO") {
+                return false;
+            }
+            let mut count = 0u32;
+            let handle = unsafe {
+                AddFontMemResourceEx(
+                    data.as_ptr().cast(),
+                    data.len() as u32,
+                    None,
+                    &raw mut count,
+                )
+            };
+            !handle.is_invalid() && count > 0
+        })
+    })
+}
+pub(super) fn available() -> [bool; 2] {
+    #[cfg(test)]
+    {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui");
+        register_fonts(|name| std::fs::read(dir.join(name)).ok())
+    }
+    #[cfg(not(test))]
+    {
+        REGISTERED.get().copied().unwrap_or_default()
+    }
+}
+
+fn covers(dc: HDC, units: &[u16]) -> bool {
+    if units.is_empty() {
+        return false;
+    }
+    let mut ids = vec![0u16; units.len()];
+    let found = unsafe {
+        GetGlyphIndicesW(
+            dc,
+            windows::core::PCWSTR(units.as_ptr()),
+            units.len() as i32,
+            ids.as_mut_ptr(),
+            GGI_MARK_NONEXISTING_GLYPHS,
+        )
+    };
+    found as usize == units.len() && !ids.contains(&u16::MAX)
+}
+
+// Keep one typeface for the whole line when a name contains an unusual glyph.
+// The previous object remains selected when a candidate is rejected.
+fn select_font(dc: HDC, units: &[u16], px: i32, face: Face) -> Option<(HFONT, HGDIOBJ)> {
+    let [body, action] = available();
+    for (enabled, family, fallback) in [
+        (
+            face == Face::Action && action,
+            w!("Smiley Sans Oblique"),
+            false,
+        ),
+        (body, w!("Source Han Sans CN Medium"), false),
+        (true, w!("Microsoft YaHei UI"), true),
+    ] {
+        if !enabled {
+            continue;
+        }
+        unsafe {
+            let font = CreateFontW(
+                -px,
+                0,
+                0,
+                0,
+                if fallback && face == Face::Action {
+                    700
+                } else {
+                    400
+                },
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                ANTIALIASED_QUALITY,
+                0,
+                family,
+            );
+            if font.is_invalid() {
+                continue;
+            }
+            let old = SelectObject(dc, font.into());
+            if !old.is_invalid() {
+                if fallback || covers(dc, units) {
+                    return Some((font, old));
+                }
+                SelectObject(dc, old);
+            }
+            let _ = DeleteObject(font.into());
+        }
+    }
+    None
+}
+
 #[derive(Default)]
 pub(super) struct Run {
     w: i32,
@@ -206,96 +322,142 @@ impl Run {
     pub fn width(&self) -> f32 {
         self.w as f32
     }
-    fn bake(s: &str, px: i32, weight: i32, limit: i32) -> Option<Self> {
+    fn bake(s: &str, px: i32, face: Face, limit: i32) -> Option<Self> {
         if s.is_empty() || limit < 1 {
             return None;
         }
+        // Rasterize once per cache miss. Coverage stays grayscale on a
+        // transparent DIB regardless of the desktop's subpixel font settings.
+        const SCALE: usize = 3;
+        let limit = limit * SCALE as i32;
+        let px = px * SCALE as i32;
         let mut dst = Canvas::new(limit, px * 2).ok()?;
         let mut units: Vec<u16> = s.encode_utf16().collect();
         let dc = dst.dc;
         unsafe {
-            let font = CreateFontW(
-                -px,
-                0,
-                0,
-                0,
-                weight,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS,
-                ANTIALIASED_QUALITY,
-                0,
-                w!("Microsoft YaHei UI"),
-            );
-            if font.is_invalid() {
-                return None;
-            }
-            let old = SelectObject(dc, font.into());
+            let (font, old) = select_font(dc, &units, px, face)?;
             let mut size = SIZE::default();
             let mut painted = false;
-            if !old.is_invalid() {
-                SetTextColor(dc, COLORREF(0xffffff));
-                SetBkMode(dc, TRANSPARENT);
-                while !units.is_empty() && GetTextExtentPoint32W(dc, &units, &mut size).as_bool() {
-                    if size.cx <= limit {
-                        painted = TextOutW(dc, 0, 0, &units).as_bool() && GdiFlush().as_bool();
-                        break;
-                    }
-                    if units.last() == Some(&0x2026) {
-                        units.pop();
-                    }
-                    if units.pop().is_some_and(|c| (0xdc00..=0xdfff).contains(&c)) {
-                        units.pop();
-                    }
-                    if units.is_empty() {
-                        break;
-                    }
-                    units.push(0x2026);
+            SetTextColor(dc, COLORREF(0xffffff));
+            SetTextCharacterExtra(dc, if face == Face::Action { 2 } else { 1 });
+            SetBkMode(dc, TRANSPARENT);
+            while !units.is_empty() && GetTextExtentPoint32W(dc, &units, &mut size).as_bool() {
+                if size.cx <= limit {
+                    painted = TextOutW(dc, 0, 0, &units).as_bool() && GdiFlush().as_bool();
+                    break;
                 }
-                SelectObject(dc, old);
+                if units.last() == Some(&0x2026) {
+                    units.pop();
+                }
+                if units.pop().is_some_and(|c| (0xdc00..=0xdfff).contains(&c)) {
+                    units.pop();
+                }
+                if units.is_empty() {
+                    break;
+                }
+                units.push(0x2026);
             }
+            SelectObject(dc, old);
             let _ = DeleteObject(font.into());
             if !painted || size.cx <= 0 || size.cy <= 0 {
                 return None;
             }
-            let (w, h) = (size.cx.min(limit), size.cy.min(dst.h));
+            let w = (size.cx.min(limit) as usize).div_ceil(SCALE);
+            let rows = size.cy.min(dst.h) as usize;
+            let stride = limit as usize * 4;
             let src = dst.bytes();
-            let mut alpha = Vec::with_capacity((w * h) as usize);
-            for row in src.chunks_exact(limit as usize * 4).take(h as usize) {
-                alpha.extend(row.as_chunks::<4>().0.iter().take(w as usize).map(|p| p[1]));
+            let mut alpha = Vec::with_capacity(w * rows.div_ceil(SCALE));
+            let area = (SCALE * SCALE) as u16;
+            for band in src[..stride * rows].chunks(stride * SCALE) {
+                for x in 0..w {
+                    let mut sum = 0u16;
+                    for row in band.chunks_exact(stride) {
+                        let start = x * SCALE * 4;
+                        for p in row[start..start + SCALE * 4].as_chunks::<4>().0 {
+                            sum += u16::from(p[1]);
+                        }
+                    }
+                    alpha.push(((sum + area / 2) / area) as u8);
+                }
             }
-            Some(Self { w, h, alpha })
+            // Align the actual glyphs, not the font's Latin ascender box.
+            let first = alpha.iter().position(|a| *a > 0)? / w;
+            let end = alpha.iter().rposition(|a| *a > 0)? / w + 1;
+            alpha.copy_within(first * w..end * w, 0);
+            alpha.truncate((end - first) * w);
+            Some(Self {
+                w: w as i32,
+                h: (end - first) as i32,
+                alpha,
+            })
         }
     }
 }
-type Cached = (String, i32, i32, i32, Rc<Run>);
+type Cached = (String, i32, Face, i32, Rc<Run>);
 thread_local! {static TEXT:RefCell<VecDeque<Cached>>=const{RefCell::new(VecDeque::new())};}
-pub(super) fn label(s: &str, px: f32, bold: bool, limit: f32) -> Rc<Run> {
+pub(super) fn label(s: &str, px: f32, face: Face, limit: f32) -> Rc<Run> {
     let s = s.trim();
     if s.is_empty() || limit < 1. {
         return Rc::default();
     }
     let px = (px.round() as i32).clamp(10, 44);
-    let weight = if bold { 700 } else { 400 };
     let limit = (limit as i32).min(1536);
     TEXT.with(|cache| {
         let mut cache = cache.borrow_mut();
         if let Some(hit) = cache
             .iter()
-            .find(|(t, p, b, l, _)| t == s && *p == px && *b == weight && *l == limit)
+            .find(|(t, p, b, l, _)| t == s && *p == px && *b == face && *l == limit)
         {
             return hit.4.clone();
         }
-        let Some(run) = Run::bake(s, px, weight, limit).map(Rc::new) else {
+        let Some(run) = Run::bake(s, px, face, limit).map(Rc::new) else {
             return Rc::default();
         };
         if cache.len() >= 80 {
             cache.pop_front();
         }
-        cache.push_back((s.to_string(), px, weight, limit, run.clone()));
+        cache.push_back((s.to_string(), px, face, limit, run.clone()));
         run
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn selected(text: &str, face: Face) -> String {
+        let c = Canvas::new(64, 64).unwrap();
+        let units: Vec<_> = text.encode_utf16().collect();
+        let (font, old) = select_font(c.dc, &units, 72, face).unwrap();
+        let mut buf = [0u16; 64];
+        unsafe {
+            GetTextFaceW(c.dc, Some(&mut buf));
+            SelectObject(c.dc, old);
+            let _ = DeleteObject(font.into());
+        }
+        String::from_utf16_lossy(&buf[..buf.iter().position(|n| *n == 0).unwrap()])
+    }
+    #[test]
+    fn private_faces_cover_the_board_and_fall_back_as_one_line() {
+        assert_eq!(available(), [true, true]);
+        let headline = selected("下吉格斯，上梅尔 · 3 金", Face::Action);
+        let small = selected("史密奇 · 估计 8/9 羁绊", Face::Body);
+        assert!(
+            headline.contains("Smiley") || headline.contains("得意黑"),
+            "{headline}"
+        );
+        assert!(
+            small.contains("Source Han") || small.contains("思源黑体"),
+            "{small}"
+        );
+        assert_eq!(selected("羈絆", Face::Action), small);
+        let run = label("上奎桑提，补心之钢", 25., Face::Action, 300.);
+        assert!(run.h > 18 && run.h <= 30 && run.w <= 300);
+        assert!(run.alpha.iter().any(|a| (10..245).contains(a)));
+        assert!(Rc::ptr_eq(
+            &run,
+            &label("上奎桑提，补心之钢", 25., Face::Action, 300.)
+        ));
+        assert_eq!(label("  ", 25., Face::Action, 300.).width(), 0.);
+        assert!(label("上奎桑提，补心之钢", 25., Face::Action, 103.).w <= 103);
+    }
 }

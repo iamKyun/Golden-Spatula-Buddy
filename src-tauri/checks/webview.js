@@ -275,6 +275,12 @@
     q('[data-do=mini]').click();
     await pause(500);
     check.compact=[innerWidth,innerHeight,document.body.className,all('.miniRow').length];
+    const loadedFont=async (selector,family)=>{
+      const style=getComputedStyle(q(selector));
+      const loaded=await document.fonts.load(style.fontWeight+' '+style.fontSize+' "'+family+'"','史密奇 9/9');
+      return style.fontFamily.includes(family)&&loaded.length===1&&loaded[0].status==='loaded';
+    };
+    check.miniFonts=await loadedFont('#mini .miniRow b','Buddy Action')&&await loadedFont('#mini .miniRow small','Buddy Text');
     check.targetMini=!!q('#mini [data-do=scanTarget]').clientWidth&&q('.miniTop').scrollWidth<=q('.miniTop').clientWidth+1;
     check.creditsMiniHidden=!q('footer').clientHeight;
     check.miniCopy=name(q('#miniCopy'));
@@ -370,8 +376,8 @@
     fixture.style.cssText='position:fixed;inset:0;width:100vw;height:100vh;z-index:1200;object-fit:fill;';
     document.body.append(fixture);await pause(280);
     await snap('board');
-    check.slimHud=check.board.hud?.caption[1]===66&&check.board.hud?.shopHeight<=29;
-    check.pcPlate=check.board.hud?.rounded&&check.board.hud?.emblem>=40;
+    check.slimHud=check.board.hud?.caption[1]===80&&check.board.hud?.shopHeight<=29;
+    check.pcPlate=check.board.hud?.bevel&&check.board.hud?.emblem>=110;
     fixture.remove();await pause(320);
     check.recommendation=guideName();
     await submit({type:'smokeResize',width:check.initial[0]});await pause(360);
@@ -541,6 +547,7 @@
     hudDock.click();
     check.hudDock=check.hudDock&&live&&hudSynced(true)&&state===priorState&&Coach.current()===priorPlan&&window.__calls===beforeHud;
     check.targetDock=!!q('.railFoot [data-do=scanTarget]').clientWidth&&q('.railFoot').scrollWidth<=q('.railFoot').clientWidth+1;
+    check.dockFonts=await loadedFont('.isCurrent>.ai strong','Buddy Action')&&await loadedFont('.isCurrent>.ai p','Buddy Text');
     check.coachDock=coachLayout();
     audit();await snap('dock');
     check.dockFits=q('.isCurrent .ai').getBoundingClientRect().bottom<=q('#railLog').getBoundingClientRect().bottom;

@@ -84,19 +84,121 @@ fn spatula(c: &mut Canvas, x: f32, y: f32, u: f32) {
     );
 }
 
+// A flat, chamfered rail sits beside the native round timer. Keep the glyph
+// origins fixed as an action changes, even if its text grows toward the right.
+fn rail(c: &mut Canvas, w: f32, mid: f32, u: f32) {
+    let outline = |d: f32| {
+        let l = 3. * u + d;
+        let r = w - l;
+        let t = 4. * u + d;
+        let b = 2. * mid - t;
+        let cut = (10. * u - d * 0.5).min(mid - t);
+        [
+            (l, t + cut),
+            (l + cut, t),
+            (r - cut, t),
+            (r, t + cut),
+            (r, b - cut),
+            (r - cut, b),
+            (l + cut, b),
+            (l, b - cut),
+        ]
+    };
+    let plate = outline(0.);
+    c.rim(&plate, 5. * u, INK, INK, 88);
+    c.shade(&plate, 0x192d40, 0x091521, 246);
+    c.rim(&plate, (1.55 * u).max(1.), 0xffe0a0, 0xa67736, 240);
+    c.rim(
+        &outline(3. * u),
+        (0.85 * u).max(0.65),
+        0x81bacb,
+        0x647a89,
+        82,
+    );
+    // Catchlight along the two bevels, away from the text.
+    c.poly(&diamond(41. * u, 4. * u, 28. * u, 1.4 * u), PEARL, 237);
+    c.poly(
+        &diamond(w - 35. * u, 2. * mid - 4. * u, 22. * u, u),
+        LIGHT,
+        203,
+    );
+}
+
+fn spark(c: &mut Canvas, x: f32, y: f32, s: f32, ink: Ink) {
+    let p = |a: f32, b: f32| (x + s * a, y + s * b);
+    c.poly(
+        &[
+            p(0., -1.),
+            p(0.24, -0.26),
+            p(0.80, 0.),
+            p(0.24, 0.26),
+            p(0., 1.),
+            p(-0.24, 0.26),
+            p(-0.80, 0.),
+            p(-0.24, -0.26),
+        ],
+        ink,
+        255,
+    );
+}
+
+fn crest(c: &mut Canvas, x: f32, y: f32, u: f32) {
+    let p = |a: f32, b: f32| (x + u * a, y + u * b);
+    let gem = [
+        p(-28., 0.),
+        p(-19., -17.),
+        p(0., -29.),
+        p(19., -17.),
+        p(28., 0.),
+        p(19., 17.),
+        p(0., 29.),
+        p(-19., 17.),
+    ];
+    c.shade(&gem, 0x43637a, 0x122335, 255);
+    c.rim(&gem, 1.5 * u, 0xffefb1, 0xc99042, 255);
+    c.pill(
+        [x - 21.5 * u, y, 43. * u, 21.5 * u],
+        [0x254355, 0x0d1b2b],
+        [0x8c7855, 0xb18a4c],
+        u,
+    );
+    c.poly(&diamond(x, y - 25. * u, 3. * u, 3.8 * u), PEARL, 255);
+    c.poly(&diamond(x, y + 25. * u, 3. * u, 3.8 * u), LIGHT, 255);
+    spatula(c, x - u, y + u, 1.33 * u);
+}
+
+// The numeric label still says whether this is an estimate or a task reading.
+// Filling all nine segments never asserts that the champion has unlocked.
+fn traits(c: &mut Canvas, right: f32, y: f32, u: f32, count: u8, ink: Ink) {
+    for n in 0..9 {
+        let x = right - f32::from(9 - n) * 9. * u;
+        let p = |a: f32, b: f32| (x + u * a, y + u * b);
+        let facet = [p(0., 4.), p(2., -4.), p(8., -4.), p(6., 4.)];
+        if n < count {
+            c.shade(&facet, 0xfff1c2, ink, 252);
+        } else {
+            c.poly(&facet, 0x496073, 255);
+        }
+    }
+}
+
 pub(super) struct Caption {
     stage: Rc<canvas::Run>,
     heading: Rc<canvas::Run>,
     line: Rc<canvas::Run>,
+    incoming: Option<Rc<canvas::Run>>,
+    scale: f32,
     pub width: i32,
     pub height: i32,
 }
 impl Caption {
-    fn start(stage: f32, f: f32) -> f32 {
-        if stage > 0. {
-            stage + f * 3.32
+    fn start(stage: f32, stacked: bool, u: f32) -> f32 {
+        if stacked {
+            78. * u
+        } else if stage > 0. {
+            stage + 63. * u
         } else {
-            f * 2.24
+            46. * u
         }
     }
     pub fn new(v: &View, w: i32, f: i32) -> Option<Self> {
@@ -106,91 +208,121 @@ impl Caption {
             .map(|s| s.trim())
             .find(|s| !s.is_empty())
             .or_else(|| stacked.then_some("核对本轮局势…"))?;
-        let height = f * if stacked { 3 } else { 2 };
-        let f = f as f32;
-        // The native PC rail already displays the round beside our badge.
+        let u = f as f32 / 22.;
+        let height = if stacked {
+            (80. * u).round() as i32
+        } else {
+            f * 2
+        };
         let stage = if v.strip.pc || stacked {
             Rc::default()
         } else {
-            label(&v.plan.round, 0.90 * f, true, 3.3 * f)
+            label(&v.plan.round, 19. * u, Face::Body, 71. * u)
         };
-        let padding = Self::start(stage.width(), f)
-            + f * if v.plan.ai.trim().is_empty() {
-                0.90
-            } else {
-                1.45
-            };
-        let limit = (w as f32 * 0.217).max(f * 15.).min(f * 25.);
-        let heading = if stacked {
-            label(&v.plan.heading, 0.79 * f, true, limit - padding)
+        let padding =
+            Self::start(stage.width(), stacked, u) + if stacked { 23. * u } else { 18. * u };
+        let limit = (w as f32 * 0.217).clamp(330. * u, 550. * u);
+        let extra = if v.plan.traits.is_some() {
+            96. * u
+        } else if !v.plan.ai.trim().is_empty() && stacked {
+            38. * u
         } else {
-            Rc::default()
+            0.
         };
-        let line = label(
-            next,
-            if v.strip.pc && !stacked { f } else { 0.94 * f },
-            true,
-            limit - padding,
+        let heading = label(
+            &v.plan.heading,
+            17. * u,
+            Face::Body,
+            limit - padding - extra,
         );
+        let size = if stacked { 25. * u } else { 22. * u };
+        let budget = limit - padding;
+        // Split only a confirmed, current one-for-one transfer. Never infer a
+        // replacement from an arbitrary coach sentence or a fresh shop.
+        let pair = next.split_once('，').filter(|(a, b)| {
+            v.plan.transfer && a.starts_with('下') && b.starts_with('上') && stacked
+        });
+        let (line, incoming) = if let Some((out, into)) = pair {
+            let left = label(out, size, Face::Action, budget);
+            let right = label(into, size, Face::Action, budget);
+            if left.width() + right.width() + 30. * u <= budget && right.width() > 0. {
+                (left, Some(right))
+            } else {
+                (label(next, size, Face::Action, budget), None)
+            }
+        } else {
+            (label(next, size, Face::Action, budget), None)
+        };
         if line.width() == 0. {
             return None;
         }
-        let width = (padding + line.width().max(heading.width()))
-            .max(4.3 * f)
+        let measure = line.width() + incoming.as_ref().map_or(0., |s| s.width() + 30. * u);
+        let width = (padding + measure.max(heading.width() + extra))
+            .max(if stacked { 312. * u } else { 96. * u })
             .ceil() as i32;
         Some(Self {
             stage,
             heading,
             line,
+            incoming,
             width,
             height,
+            scale: u,
         })
     }
     pub fn paint(&self, c: &mut Canvas, v: &View) {
-        let (w, mid) = (self.width as f32, self.height as f32 * 0.5);
+        let (w, mid, u) = (self.width as f32, self.height as f32 * 0.5, self.scale);
         let stacked = self.heading.width() > 0.;
-        let f = if stacked {
-            self.height as f32 / 3.
-        } else {
-            mid
-        };
-        let u = f / 22.;
         let ink = accent(&v.theme);
         let ai = !v.plan.ai.trim().is_empty();
-        let start = Self::start(self.stage.width(), f);
-        // PC uses a round stage rail with inset tokens and a thin metal edge.
-        c.pill(
-            [2. * u, mid, w - 4. * u, mid - 2. * u],
-            [0x282b3a, 0x10111c],
-            [0xe5d9b8, 0x81715a],
-            (1.35 * u).max(1.),
-        );
-        c.pill(
-            [6. * u, mid, 32. * u, 16. * u],
-            [0x403422, 0x171622],
-            [ink, BRASS],
-            (1.20 * u).max(1.),
-        );
-        spatula(c, f, mid + u, 0.83 * u);
-        if self.stage.width() > 0. {
-            c.write(&self.stage, 47. * u, f, ink);
-            let x = start - 13. * u;
-            c.poly(&diamond(x, f, 0.95 * u, 14. * u), LIGHT, 160);
-            c.poly(&diamond(x, f, 2.6 * u, 3.4 * u), LIGHT, 248);
-        }
+        let start = Self::start(self.stage.width(), stacked, u);
+        rail(c, w, mid, u);
         if stacked {
-            c.write(&self.heading, start, mid - 11.5 * u, ink);
+            crest(c, 40. * u, mid, u);
+            let y = mid - 14. * u;
+            c.write(&self.heading, start, y, ink);
+            if let Some(n) = v.plan.traits {
+                traits(c, w - 22. * u, y, u, n, ink);
+            }
+        } else {
+            spatula(c, 24. * u, mid + u, 1.05 * u);
+            if self.stage.width() > 0. {
+                c.write(&self.stage, 45. * u, mid, ink);
+                c.poly(&diamond(start - 9. * u, mid, 1.3 * u, 9. * u), LIGHT, 175);
+            }
         }
-        c.write(
-            &self.line,
-            start,
-            if stacked { mid + 10. * u } else { mid },
-            if ai { 0xd0f8ff } else { PEARL },
-        );
         if ai {
-            let x = w - 16. * u;
-            c.poly(&diamond(x, mid, 2.8 * u, 6.4 * u), MINT, 252);
-            c.poly(&diamond(x, mid, 5.1 * u, 1.9 * u), MINT, 252);
+            let (x, y) = if stacked && v.plan.traits.is_none() {
+                (w - 32. * u, mid - 14. * u)
+            } else if stacked {
+                (57. * u, mid + 15. * u)
+            } else {
+                (w - 11. * u, mid)
+            };
+            spark(c, x, y, 8. * u, MINT);
+            spark(c, x + 7. * u, y - 5. * u, 3.7 * u, 0xd9fffa);
+        }
+        let y = if stacked { mid + 12. * u } else { mid };
+        if let Some(into) = &self.incoming {
+            c.write(&self.line, start, y, 0xffc69e);
+            let x = start + self.line.width();
+            let p = |a: f32, b: f32| (x + a * u, y + b * u);
+            c.poly(
+                &[
+                    p(10., -7.),
+                    p(14., -7.),
+                    p(21., 0.),
+                    p(14., 7.),
+                    p(10., 7.),
+                    p(16., 0.),
+                ],
+                LIGHT,
+                220,
+            );
+            c.write(into, x + 30. * u, y, 0xaaf7dc);
+        } else {
+            c.write(&self.line, start, y + 1.4 * u, INK);
+            c.write(&self.line, start, y, if ai { 0xe2fffc } else { 0xfff9ed });
         }
     }
 }
@@ -198,49 +330,55 @@ impl Caption {
 pub(super) fn paint_hint(c: &mut Canvas, x: f32, y: f32, f: f32, w: i32, hint: &Hint, theme: &str) {
     let run = label(
         &hint.label,
-        0.75 * f,
-        true,
+        0.82 * f,
+        Face::Body,
         (w as f32 * 0.052).min(6. * f) - 1.30 * f,
     );
     if run.width() == 0. {
         return;
     }
-    let tint = if hint.key { accent(theme) } else { 0xe7ded0 };
-    let shape = plate(x, y, run.width() * 0.5 + 0.58 * f, 0.61 * f, 0.33 * f);
-    c.shade(&shape, 0x25293a, 0x10111d, 227);
-    c.rim(&shape, (0.055 * f).max(1.), tint, BRASS, 202);
-    c.write(&run, x - run.width() * 0.5, y, tint);
-    c.poly(
-        &[
-            (x - 0.18 * f, y + 0.60 * f),
-            (x + 0.18 * f, y + 0.60 * f),
-            (x, y + 0.80 * f),
-        ],
+    let tint = match hint.label.as_str() {
+        "上场" => 0x97ffdb,
+        "解锁" => LIGHT,
+        _ if hint.key => accent(theme),
+        _ => 0xe4eaf4,
+    };
+    let shape = plate(x, y, run.width() * 0.5 + 0.61 * f, 0.67 * f, 0.32 * f);
+    c.rim(&shape, (0.18 * f).max(2.), INK, INK, 158);
+    c.shade(&shape, 0x1e364b, 0x091624, 246);
+    c.rim(
+        &shape,
+        (0.06 * f).max(1.),
         tint,
-        255,
+        if hint.key { 0x699991 } else { BRASS },
+        231,
     );
+    c.write(&run, x - run.width() * 0.5, y, tint);
+    // A bench tag sits at the feet and points up. A board tag points down.
+    let d = if hint.y >= 700 { -1. } else { 1. };
+    c.poly(&diamond(x, y + 0.67 * f * d, 0.21 * f, 0.23 * f), tint, 255);
 }
 
 // Primary targets have two gold vanes. The mint cut stone stays plain and
 // narrower, so priority is recognizable even when the theme is also green.
 fn pointer(c: &mut Canvas, x: f32, tip: f32, f: f32, m: &Mark) {
-    let u = f / 22. * if m.priority { 0.76 } else { 0.64 };
+    let u = f / 22. * if m.priority { 0.76 } else { 0.66 };
     let p = |a: f32, b: f32| (x + a * u, tip + b * u);
     if m.priority {
         for d in [-1., 1.] {
             let wing = [
                 p(d * 9., -19.),
-                p(d * 37., -23.),
-                p(d * 29., -15.),
+                p(d * 48., -26.),
+                p(d * 37., -16.),
                 p(d * 15., -13.),
-                p(d * 22., -12.),
-                p(d * 17., -7.),
+                p(d * 29., -13.),
+                p(d * 22., -7.),
                 p(d * 8., -7.),
             ];
             c.rim(&wing, 3. * u, INK, INK, 225);
             c.shade(&wing, 0xffebae, 0xbc7c27, 255);
             c.poly(
-                &[wing[0], wing[1], p(25. * d, -19.), p(11. * d, -16.)],
+                &[wing[0], wing[1], p(33. * d, -20.), p(11. * d, -16.)],
                 PEARL,
                 222,
             );
@@ -278,13 +416,18 @@ pub(super) fn paint_shop(c: &mut Canvas, w: i32, f: f32, list: &[Mark]) {
         if m.note.is_empty() {
             pointer(c, x, tip, f, m);
         } else {
-            let run = label(&m.note, 0.74 * f, true, (w as f32 * 0.084).min(3.6 * f));
+            let run = label(
+                &m.note,
+                0.76 * f,
+                Face::Body,
+                (w as f32 * 0.084).min(3.6 * f),
+            );
             if run.width() == 0. {
                 continue;
             }
             let mid = 0.57 * f;
             let shape = plate(x, mid, run.width() * 0.5 + 0.62 * f, 0.50 * f, 0.27 * f);
-            c.shade(&shape, 0x242736, 0x10111c, 248);
+            c.shade(&shape, 0x1d3448, 0x09131f, 250);
             c.rim(&shape, (f * 0.06).max(1.), m.color, BRASS, 246);
             c.write(&run, x - run.width() * 0.5, mid, m.color);
             c.poly(

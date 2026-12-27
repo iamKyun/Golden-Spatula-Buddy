@@ -48,9 +48,13 @@ for (const p of deps) {
     '\n  https://crates.io/crates/'+p.name+'/'+p.version);
 }
 index.push('Microsoft WebView2 SDK | '+['WebView2-LICENSE.txt','WebView2-NOTICE.txt'].map(n=>add(notice(n))).join(', '));
+for (const [name,text,url] of [
+  ['Smiley Sans 2.0.1','Smiley-LICENSE.txt','https://github.com/atelier-anchor/smiley-sans/releases/tag/v2.0.1'],
+  ['Source Han Sans CN Medium 2.005','SourceHanSans-LICENSE.txt','https://github.com/adobe-fonts/source-han-sans']
+]) index.push(name+' | OFL-1.1 | '+add(path.join(root,'ui','fonts',text))+'\n  '+url);
 const header = [
   'Golden Spatula Buddy — third-party notices',
-  'Rust dependencies for x86_64-pc-windows-msvc (including build tools).',
+  'Bundled fonts and Rust dependencies for x86_64-pc-windows-msvc (including build tools).',
   'Each number refers to a license or notice reproduced below.',
   'Unmodified crate sources, including MPL-2.0 components, are available at the versioned links.',
   'For the ONNX model see models/说明.txt and models/LICENSE-Apache-2.0.txt.',

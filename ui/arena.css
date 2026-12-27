@@ -16,6 +16,15 @@
 #lineupFaces img {width:100%;display:block;aspect-ratio:1;border-radius:4px}
 #lineupFaces button:first-child {outline:2px solid var(--brass);outline-offset:0}
 #lineupInfo {font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+/* Shared with the native HUD. Upright numbers stay readable at small sizes. */
+@font-face {
+  font-family:"Buddy Text";src:url("fonts/SourceHanSansCN-Medium.otf") format("opentype");
+  font-style:normal;font-weight:500;font-display:swap
+}
+@font-face {
+  font-family:"Buddy Action";src:url("fonts/SmileySans-Oblique.otf") format("opentype");
+  font-style:normal;font-weight:400;font-display:swap
+}
 /* Static artwork and theme roles. No animation loop in the game or dock. */
 :root {
   --ink:#102238;--bay:#17394d;--gem:#1b5966;--foil:#ffdb93;--brass:#b68745;
@@ -44,7 +53,46 @@ header:before,header:after {content:"";position:absolute;pointer-events:none}
 header:before {inset:auto 0 0;height:2px;background:linear-gradient(90deg,#ac7d3d,#efdca3 21%,#a2763d 42%,#ffe6a6,#916b31 59%,#efdca3 81%,#937044)}
 header:after {width:clamp(155px,29vw,360px);height:85%;left:50%;transform:translateX(-50%);background:url(crest.svg) center/contain no-repeat}
 .brand b {font-weight:800;font-size:20px;letter-spacing:.5px;color:#fff0c9;white-space:nowrap}
-.miniTop b {font-size:13px;white-space:nowrap}
+#mini,body.docked #coachRail {
+  font:500 13px/1.5 "Buddy Text",var(--font);font-synthesis:none;
+  -webkit-font-smoothing:antialiased
+}
+#mini .miniTop b,#mini .miniRow b,body.docked .railHead h2,.isCurrent>.ai strong {
+  font-family:"Buddy Action","Buddy Text",var(--font);font-weight:400;
+  letter-spacing:.55px;font-synthesis:none
+}
+#mini {padding:0 9px 9px;background:var(--surface);border-color:var(--frame)}
+#mini .miniTop,body.docked .railHead {
+  background:linear-gradient(114deg,var(--ink),var(--bay) 80%,var(--gem) 145%);
+  color:var(--foil);border-bottom:1px solid var(--brass)
+}
+#mini .miniTop {margin:0 -9px;padding:0 8px 0 11px;height:39px}
+#mini .miniTop b {font-size:16px;color:inherit;white-space:nowrap}
+#mini .miniTop span {color:#d6e3f0;font-size:11.5px}
+#mini .miniTop button,body.docked .railHead button {color:#d6e3f0}
+#mini .miniTop [aria-pressed=true] {color:var(--foil)}
+#mini .miniTop button:hover,body.docked .railHead button:hover {color:#fff4d7;background:#ffffff19}
+#miniList {padding:4px 0;gap:1px}
+#miniList .miniRow {min-width:0;grid-template-columns:36px minmax(0,1fr) auto;padding:4px 8px;gap:0 10px;border-radius:8px}
+#miniList .miniRow:first-child {background:linear-gradient(103deg,var(--tint),var(--lead));box-shadow:inset 0 0 0 1px var(--frame)}
+#miniList .miniRow:hover {box-shadow:inset 0 0 0 1px var(--accent-line)}
+#mini .miniRow b {font-size:17px;line-height:22px;padding-right:2px}
+#mini .miniRow span {font-size:11.5px;color:var(--mint)}
+#mini .miniRow small {font-size:12px;line-height:18px}
+#mini #miniCopy {height:31px;border-radius:8px}
+body.docked .railHead {padding-block:7px;margin-bottom:9px}
+body.docked .railHead h2 {font-size:19px;color:var(--foil)}
+body.docked .railHead #callCount,body.docked .railHead #railState {color:#c6dbe9}
+body.docked .railHead #railState[data-mode=done] {color:#99ead4}
+body.docked .railHead #railState[data-mode=done]:before {background:#78dfc2;box-shadow:0 0 0 3px #78dfc21f}
+body.docked #railVitals {border:0;box-shadow:none;padding:2px 0;background:none}
+body.docked #railVitals .stagePill {font:400 18px/22px "Buddy Action",var(--font)}
+body.docked .isCurrent>.ai {border-radius:12px 4px}
+body.docked .isCurrent>.ai strong {font-size:22px;line-height:1.34;padding-right:3px}
+body.docked .isCurrent>.ai p {color:#d5e3ec;font-size:13px;line-height:1.65;margin-top:6px}
+body.docked #railProgress {padding-top:7px}
+body.docked .railFoot {border-top-color:var(--frame)}
+body.docked #railLog {scrollbar-width:thin}
 .brand img {width:37px;height:37px;border-radius:10px;box-shadow:0 0 0 1px #f8d18499,0 3px 10px #06142359}
 .brand .tag {border-color:#e5bb754f;background:#191d243d;color:var(--foil);border-radius:4px;font:600 11px/1.4 "Segoe UI",sans-serif;letter-spacing:.35px}
 header nav button[data-glyph],header .tools button[data-glyph],header #settingsButton {color:var(--muted);border-radius:7px}

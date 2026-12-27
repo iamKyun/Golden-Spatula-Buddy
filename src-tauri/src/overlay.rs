@@ -36,6 +36,8 @@ struct Plan {
     hints: Vec<Hint>,
     title: String,
     heading: String,
+    traits: Option<u8>,
+    transfer: bool,
     watch: String,
     round: String,
     step: String,
@@ -197,6 +199,11 @@ impl Hub {
         s.view.plan = Plan {
             title: short(&v["title"], 26),
             heading: short(&v["heading"], 32),
+            transfer: v["transfer"] == true,
+            traits: v["traitCount"]
+                .as_u64()
+                .filter(|n| *n <= 9)
+                .map(|n| n as u8),
             watch: short(&v["watch"], 32),
             round: short(&v["round"], 8),
             step: short(&v["step"], 38),
@@ -237,6 +244,7 @@ impl Hub {
         if v["rolling"] == true && !s.view.combat {
             if let Some(note) = shop_notice(&s.view.strip, &s.view.plan.targets) {
                 s.view.plan.step = note;
+                s.view.plan.transfer = false;
                 s.view.plan.ai.clear();
             }
         }
@@ -260,6 +268,7 @@ impl Hub {
             // In particular, a sale or buy from the last frame is no longer safe.
             s.view.plan.ai.clear();
             s.view.plan.step.clear();
+            s.view.plan.transfer = false;
             s.view.plan.hints.clear();
             if s.view.combat != combat {
                 s.view.plan.watch.clear();
@@ -287,8 +296,16 @@ impl Hub {
 
 mod canvas;
 mod paint;
-use canvas::{label, Canvas, Ink};
+use canvas::{label, Canvas, Face, Ink};
 use paint::{paint_hint, paint_shop, Caption};
+
+pub fn load_fonts(app: &tauri::AppHandle) {
+    canvas::register_fonts(|path| {
+        app.asset_resolver()
+            .get(path.to_owned())
+            .map(|asset| asset.bytes)
+    });
+}
 
 fn shop_height(f: i32) -> i32 {
     (f * 13 + 9) / 10
@@ -465,6 +482,8 @@ impl Windows {
             old.strip.pc == v.strip.pc
                 && (v.strip.pc || old.plan.round == v.plan.round)
                 && old.plan.heading == v.plan.heading
+                && old.plan.traits == v.plan.traits
+                && old.plan.transfer == v.plan.transfer
                 && old.plan.watch == v.plan.watch
                 && old.plan.ai == v.plan.ai
                 && old.plan.step == v.plan.step
@@ -606,6 +625,8 @@ pub fn smoke(
     let plan = Plan {
         title: "五杀摇滚".into(),
         heading: "已锁定 · 五杀摇滚".into(),
+        traits: None,
+        transfer: false,
         watch: String::new(),
         round: "4-2".into(),
         hints: vec![
@@ -617,7 +638,7 @@ pub fn smoke(
             },
             Hint {
                 x: 261,
-                y: 720,
+                y: 762,
                 label: "上场".into(),
                 key: true,
             },
@@ -697,14 +718,14 @@ pub fn smoke(
     let plate = bars.top.pixels.as_ref().unwrap();
     let blended = plate.pixels().any(|px| (8..245).contains(&px.0[3]));
     let caption = plate.dimensions();
-    let rounded = [4, caption.0 - 5]
+    let bevel = [4, caption.0 - 5]
         .into_iter()
         .all(|x| plate.get_pixel(x, 3).0[3] == 0 && plate.get_pixel(x, caption.1 / 2).0[3] >= 220);
     let emblem = plate
         .enumerate_pixels()
         .filter(|(x, y, p)| {
-            (12..32).contains(x)
-                && y.abs_diff(caption.1 / 2) < 11
+            (22..56).contains(x)
+                && y.abs_diff(caption.1 / 2) < 18
                 && p[0] > 200
                 && p[1] > 130
                 && p[2] < 180
@@ -721,7 +742,7 @@ pub fn smoke(
     };
     b.save(dir.join("hud.png"))?;
     Ok(
-        serde_json::json!({"aligned":aligned,"mousePass":pass,"noActivate":same,"hidden":hidden,"blended":blended,"rounded":rounded,"emblem":emblem,"caption":caption,"shopHeight":shop_height,
+        serde_json::json!({"fonts":canvas::available(),"aligned":aligned,"mousePass":pass,"noActivate":same,"hidden":hidden,"blended":blended,"bevel":bevel,"emblem":emblem,"caption":caption,"shopHeight":shop_height,
       "foreground":before==game,"hitTest":hits,"centers":marks(&v).iter().map(|v|v.center).collect::<Vec<_>>()}),
     )
 }
@@ -758,6 +779,16 @@ pub(crate) fn preview_pc(
         v.plan.ai = "先拿崔斯特，补满人口".into();
         String::new()
     };
+    if !frame.combat {
+        if let Some(piece) = frame.pieces.iter().find(|p| p.slot.is_some()) {
+            v.plan.hints.push(Hint {
+                x: i32::from(piece.x),
+                y: (i32::from(piece.y) + 109).min(763),
+                label: "上场".into(),
+                key: true,
+            });
+        }
+    }
     for (id, price, priority) in [
         ("5564", 5, true),
         ("3559", 3, true),
@@ -780,7 +811,7 @@ pub(crate) fn preview_pc(
     hud.at(&v, origin, frame.width as i32, frame.height as i32)?;
     let list = marks(&v);
     assert_eq!(list.is_empty(), frame.combat);
-    for layer in [&hud.top, &hud.shop] {
+    for layer in [&hud.top, &hud.shop, &hud.field] {
         if layer.hwnd.0.is_null() {
             continue;
         }
@@ -895,7 +926,7 @@ mod tests {
         strip.ids[0] = Some("3558".into());
         let serial = hud.publish((1, 2), (2560, 1440), strip.clone(), false, 2650);
         let heading = "史密奇 · 凑齐羁绊 · 估计 8/9";
-        let msg = serde_json::json!({"serial":serial,"title":"卡奇丽95","heading":heading,
+        let msg = serde_json::json!({"serial":serial,"title":"卡奇丽95","heading":heading,"traitCount":8,"transfer":true,
             "step":"上奎桑提，补心之钢","ai":"拿下奎桑提 · 3 金","watch":"留意 · 奎桑提、布隆",
             "hints":[{"x":465,"y":726,"label":"上场"}]});
         hud.targets(&msg);
@@ -907,12 +938,14 @@ mod tests {
             }
             let v = hud.state.lock().unwrap().view.clone();
             assert_eq!(v.plan.heading, heading);
+            assert_eq!(v.plan.traits, Some(8));
             assert_eq!(v.plan.ai.is_empty(), refreshed);
+            assert_eq!(v.plan.transfer, !refreshed);
             assert_eq!(v.plan.step.is_empty(), refreshed);
             assert_eq!(v.plan.hints.is_empty(), refreshed);
             assert!(v.plan.watch.starts_with("留意"));
             let plate = Caption::new(&v, 2560, 22).unwrap();
-            assert!(plate.width <= 556 && plate.height == 66);
+            assert!(plate.width <= 556 && plate.height == 80);
             let mut canvas = Canvas::new(plate.width, plate.height)?;
             plate.paint(&mut canvas, &v);
         }
@@ -920,6 +953,43 @@ mod tests {
         assert!(hud.state.lock().unwrap().view.plan.heading.is_empty());
         Ok(())
     }
+    #[test]
+    fn current_task_preserves_source_and_renders_changes_at_game_scale() -> anyhow::Result<()> {
+        for (w, h) in [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)] {
+            let mut v = View::default();
+            v.strip.pc = true;
+            v.plan.heading = "史密奇 · 8 级 → 9 级 · 估计 6/9".into();
+            v.plan.traits = Some(6);
+            v.plan.step = "下吉格斯，上梅尔".into();
+            v.plan.transfer = true;
+            let render = |v: &View| -> anyhow::Result<_> {
+                let cap = Caption::new(v, w, (h / 63).clamp(13, 32)).unwrap();
+                assert!(cap.width <= w * 22 / 100 && cap.height <= h / 14);
+                let mut c = Canvas::new(cap.width, cap.height)?;
+                cap.paint(&mut c, v);
+                Ok(c.image())
+            };
+            let six = render(&v)?;
+            assert_eq!(six.get_pixel(0, 0)[3], 0);
+            assert!(six.pixels().any(|p| p.0 == [170, 247, 220, 255]));
+            v.plan.traits = Some(7);
+            let seven = render(&v)?;
+            assert_eq!(six.dimensions(), seven.dimensions());
+            assert_ne!(six, seven);
+            v.plan.heading = "史密奇 · 等结算 · 任务 9/9".into();
+            v.plan.traits = Some(9);
+            v.plan.transfer = false;
+            v.plan.step = "保持阵容打一轮，留 5 金".into();
+            let full = render(&v)?;
+            assert!(!full.pixels().any(|p| p.0 == [170, 247, 220, 255]));
+            v.plan.heading = "已锁定 · 很长的自定义阵容标题用于检查截断边界".into();
+            v.plan.traits = None;
+            v.plan.ai = "下轮先上前排，核对任务栏进度和剩余金币，然后按商店实际来牌补齐羁绊".into();
+            let _ = render(&v)?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn toggling_overlay_requires_current_targets_and_preserves_slow_mode() {
         let hud = Hub::default();
@@ -949,7 +1019,7 @@ mod tests {
         hud.configure(&serde_json::json!({"enabled":true,"fast":true}));
         let mut strip = Strip::default();
         let mut last = 0;
-        assert_eq!(label("  ", 22., true, 500.).width(), 0.);
+        assert_eq!(label("  ", 22., Face::Action, 500.).width(), 0.);
         for i in 0..100 {
             strip.ids[1] = if i % 2 == 0 {
                 Some("4558".into())
@@ -1054,8 +1124,15 @@ mod tests {
             v.strip.pc = true;
             v.strip.gold = Some(if source == "pc-public-0" { 7 } else { 22 });
             v.plan.round = "2-5".into();
-            v.plan.heading = "史密奇 · 凑齐羁绊 · 估计 8/9".into();
+            v.plan.heading = "史密奇 · 估计 8/9 羁绊".into();
+            v.plan.traits = Some(8);
             v.plan.step = "上奎桑提，补心之钢".into();
+            if source == "pc-public-1" {
+                v.plan.heading = "史密奇 · 8 级 → 9 级 · 估计 6/9".into();
+                v.plan.traits = Some(6);
+                v.plan.step = "下吉格斯，上梅尔".into();
+                v.plan.transfer = true;
+            }
             for (i, price) in [(1, 1), (2, 1), (4, 3)] {
                 let id = i.to_string();
                 v.strip.ids[i] = Some(id.clone());
