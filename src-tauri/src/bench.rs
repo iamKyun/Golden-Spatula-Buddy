@@ -264,3 +264,64 @@ fn pc_replay() -> anyhow::Result<()> {
     assert_eq!(before.economy, after.economy);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires the private playing replay fixtures, Chinese OCR and S19 data"]
+fn pc_replay_playing() -> anyhow::Result<()> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let dir = Path::new("../.work/sync-test");
+    let db = crate::data::load(dir).expect("missing replay fixture library");
+    let mut reader = Reader::new(&db, &dir.join("img"))?;
+    let sample =
+        |key: &str| image::open(format!("../.work/pc_replay/{key}.png")).map(|im| im.to_rgba8());
+    // The icon is the only replay control in all six images.
+    for (key, round, field, bench, silvers) in [
+        ("s22-before", "2-2", 4, 1, 1),
+        ("s22-after", "2-2", 4, 2, 1),
+        ("s26", "2-6", 4, 5, 2),
+        ("s27", "2-7", 5, 5, 2),
+        ("s35", "3-5", 7, 2, 1),
+        ("s36", "3-6", 7, 5, 1),
+    ] {
+        let img = sample(key)?;
+        let f = reader.scan(px(&img), false)?;
+        assert!(
+            f.replay && f.matched && f.pc && !f.combat && !f.scout,
+            "{key}"
+        );
+        assert_eq!(f.round.as_deref(), Some(round), "{key}");
+        assert_eq!(f.pieces.len(), field + bench, "{key}");
+        assert_eq!(
+            f.pieces.iter().filter(|p| p.slot.is_some()).count(),
+            bench,
+            "{key}"
+        );
+        assert_eq!(
+            f.pieces.iter().filter(|p| p.star == 2).count(),
+            silvers,
+            "{key}"
+        );
+        assert!(
+            f.pieces
+                .iter()
+                .all(|p| p.star == 1 || p.slot.is_none() && p.star == 2),
+            "{key}"
+        );
+        assert!(f.events.is_empty() && f.inferred == 0 && f.strip.rail.is_some());
+        if round == "2-2" {
+            let purchased = key.ends_with("after");
+            assert_eq!(f.economy.gold, Some(if purchased { 14 } else { 15 }));
+            assert_eq!(f.strip.ids[2].as_deref(), (!purchased).then_some("1560"));
+            assert_eq!(f.pieces.iter().any(|p| p.slot == Some(0)), purchased);
+        }
+    }
+    let covered = reader.scan(px(&sample("s12")?), false)?;
+    assert!(covered.replay && covered.shop.is_empty() && covered.strip.rail.is_none());
+    assert_eq!((covered.economy.level, covered.economy.gold), (None, None));
+    let open = reader.scan(px(&sample("s22-before")?), false)?;
+    assert!(open.replay && open.shop.len() == 5 && open.economy.gold == Some(15));
+    let live = image::open("../.work/pc-reference-2.png")?.to_rgba8();
+    let game = reader.scan(px(&live), false)?;
+    assert!(!game.replay && game.matched && game.economy.gold == Some(63));
+    Ok(())
+}

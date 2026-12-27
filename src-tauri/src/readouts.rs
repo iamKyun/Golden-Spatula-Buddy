@@ -514,8 +514,22 @@ pub(super) fn desktop_timer(b: &Pixels) -> Option<u16> {
 pub(super) fn desktop_stage(b: &Pixels) -> Option<String> {
     let left = [125, 164, 200]
         .into_iter()
-        .find_map(|cut| parse(&run_digits(b, Region(402, 35, 411, 68), 9, 21, cut), 9))?;
-    let right = digit(b, Region(411, 35, 422, 68), 9, 21, 7)?;
+        .find_map(|cut| parse(&run_digits(b, Region(402, 35, 411, 68), 9, 21, cut), 9))
+        .or_else(|| digit(b, Region(403, 40, 410, 67), 9, 21, 9))?;
+    let right = digit(b, Region(411, 35, 422, 68), 9, 21, 7)
+        .or_else(|| digit(b, Region(412, 40, 419, 67), 9, 21, 7))?;
+    // In the bold desktop font a 5 touches the hyphen. Check for
+    // its flat top and open left stem before treating it as a 6.
+    let right = if right == 6 && b.width * 9 == b.height * 16 {
+        let sample = |x, y| b.gray((b.width * x + 1280) / 2560, (b.height * y + 720) / 1440);
+        if (66..=68).all(|y| sample(1057, y) > 159) && (77..=78).all(|y| sample(1057, y) < 105) {
+            5
+        } else {
+            6
+        }
+    } else {
+        right
+    };
     (left > 0 && right > 0).then(|| format!("{left}-{right}"))
 }
 
@@ -659,4 +673,37 @@ fn replay_needs_both_speed_controls() {
         bar(&mut data, 115, 940, 118, 961);
         assert!(!detects(&data));
     }
+}
+
+// PC replay, 16:9. When the timeline collapses, only a round play glyph
+// inside a dark square remains. Check both the disc and the cut-out.
+pub(super) fn replay_icon(b: &Pixels) -> bool {
+    let at = |x: usize, y: usize| b.gray((b.width * x + 1280) / 2560, (b.height * y + 720) / 1440);
+    if at(82, 1144) > 105 || at(71, 1144) < 148 || at(93, 1144) < 148 {
+        return false;
+    }
+    let light = [
+        (74, 1136),
+        (84, 1134),
+        (89, 1137),
+        (73, 1150),
+        (82, 1154),
+        (92, 1148),
+        (59, 1144),
+        (103, 1144),
+        (82, 1121),
+        (82, 1166),
+    ];
+    let dark = [
+        (51, 1144),
+        (113, 1144),
+        (82, 1111),
+        (82, 1174),
+        (78, 1142),
+        (79, 1146),
+        (64, 1144),
+        (99, 1144),
+    ];
+    light.into_iter().filter(|&(x, y)| at(x, y) > 142).count() >= 8
+        && dark.into_iter().filter(|&(x, y)| at(x, y) < 106).count() >= 7
 }

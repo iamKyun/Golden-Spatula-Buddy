@@ -57,6 +57,46 @@ fn crop(b: &Pixels, cx: usize, cy: usize, bench: bool) -> (String, Vec<u8>) {
     }
     (STANDARD.encode(buf), feature)
 }
+// The PC client draws a narrow metal strip between the chevron and the
+// health bar. Sampling the whole chevron also picks up the arena behind it.
+fn pc_badge(b: &Pixels, x: usize, y: usize) -> Option<u8> {
+    let mut votes = [0_usize; 3];
+    let rows = b.height * 5 / 1440;
+    for v in y + 1..=y + rows {
+        for u in x - b.width * 7 / 2560..x - b.width * 2 / 2560 {
+            let [r, g, blue] = rgb(b, u, v);
+            if r > 164 && g >= 147 && blue < 120 {
+                votes[2] += 1;
+            } else if r > 125 && r.saturating_sub(g) > 25 && g.saturating_sub(blue) > 18 {
+                votes[0] += 1;
+            } else if r > 105 && blue.saturating_sub(r) > 20 && g.saturating_sub(r) > 14 {
+                votes[1] += 1;
+            }
+        }
+    }
+    let best = (0..3).max_by_key(|&i| votes[i])?;
+    (votes[best] >= rows.max(2) && votes[best] * 2 > votes.iter().sum::<usize>())
+        .then_some(best as u8 + 1)
+}
+
+// The player's unsegmented health bar carries a navy square level plate.
+// Require both features so a partly hidden star is still an unknown piece.
+fn player_bar(b: &Pixels, x: usize, y: usize) -> bool {
+    let u = |n| b.width * n / 2560;
+    let v = |n| b.height * n / 1440;
+    // The detector can start a few columns inside the bar when the
+    // player is at the edge of the board or a detector box is clipped.
+    let mut left = x;
+    while x - left < u(28) && green(rgb(b, left - 1, y)) {
+        left -= 1;
+    }
+    let x = left;
+    let navy = |dx, dy| {
+        let [r, g, z] = rgb(b, x - u(dx), y + v(dy));
+        r < 24 && (18..=56).contains(&g) && z.saturating_sub(g) >= 9
+    };
+    navy(8, 2) && navy(22, 2) && navy(8, 5) && (x + 1..x + u(58)).all(|i| green(rgb(b, i, y)))
+}
 fn badge(b: &Pixels, x: usize, y: usize) -> Option<u8> {
     let a = b.width * 10 / 1000;
     let mut count = [0usize; 4];
@@ -80,7 +120,15 @@ fn badge(b: &Pixels, x: usize, y: usize) -> Option<u8> {
     let star = (1..4).max_by_key(|i| count[*i])?;
     (count[star] * 36 > a * a).then_some(star as u8)
 }
-pub fn detect(b: &Pixels, pc: bool) -> Vec<Piece> {
+pub(super) enum BarStyle {
+    Classic,
+    CompactPc,
+    Desktop,
+}
+
+pub(super) fn detect(b: &Pixels, style: BarStyle) -> Vec<Piece> {
+    let pc = !matches!(style, BarStyle::Classic);
+    let desktop = matches!(style, BarStyle::Desktop);
     let w = b.width;
     let h = b.height;
     let dx = (w / 1250).max(1);
@@ -125,7 +173,15 @@ pub fn detect(b: &Pixels, pc: bool) -> Vec<Piece> {
             if dark < 7 {
                 continue;
             }
-            let star = if let Some(n) = badge(b, start, y) {
+            let mark = if desktop && w >= 1280 && h >= 720 {
+                if player_bar(b, start, y) {
+                    continue;
+                }
+                pc_badge(b, start, y)
+            } else {
+                badge(b, start, y)
+            };
+            let star = if let Some(n) = mark {
                 n
             } else {
                 if !pc {
@@ -350,6 +406,7 @@ pub(super) fn recover(b: &Pixels, pieces: &mut Vec<Piece>, boxes: &[super::visio
             }
             if hits > rank
                 && hits * step >= w / 62
+                && !player_bar(b, first, y)
                 && last - first < w / 23
                 && hits * step * 2 > last - first
             {
@@ -390,4 +447,46 @@ pub(super) fn recover(b: &Pixels, pieces: &mut Vec<Piece>, boxes: &[super::visio
         });
     }
     pieces.sort_by_key(|p| (p.slot.map(|i| i + 1).unwrap_or(0), p.x));
+}
+
+#[test]
+fn pc_star_strip_and_player_plate() {
+    let (width, height) = (2560, 1440);
+    // Only the scan lines used by these local detectors need backing pixels.
+    let mut bytes = vec![0u8; width * 4 * 30];
+    let paint = |image: &mut [u8], x0: usize, x1: usize, color: [u8; 3]| {
+        for y in 10..=18 {
+            for x in x0..x1 {
+                let i: usize = (width * y + x) * 4;
+                image[i..i + 3].copy_from_slice(&color);
+            }
+        }
+    };
+    let inspect = |image: &[u8], x| {
+        let b = Pixels {
+            data: image,
+            width,
+            height,
+            stride: width * 4,
+            bgra: false,
+        };
+        (pc_badge(&b, x, 10), player_bar(&b, x, 10))
+    };
+    // A green arena and a brightly colored plant flank the thin badge.
+    paint(&mut bytes, 470, 495, [115, 185, 245]);
+    paint(&mut bytes, 501, 585, [112, 227, 85]);
+    for (rgb, star) in [
+        ([184, 125, 63], 1),
+        ([174, 222, 235], 2),
+        ([246, 195, 54], 3),
+    ] {
+        paint(&mut bytes, 496, 498, rgb);
+        assert_eq!(inspect(&bytes, 501), (Some(star), false));
+        assert_eq!(inspect(&bytes, 502), (Some(star), false));
+    }
+    paint(&mut bytes, 472, 501, [2, 28, 44]);
+    assert_eq!(inspect(&bytes, 501), (None, true));
+    assert!(inspect(&bytes, 513).1);
+    paint(&mut bytes, 538, 540, [10, 29, 38]);
+    assert!(!inspect(&bytes, 501).1);
 }

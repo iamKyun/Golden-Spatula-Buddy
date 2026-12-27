@@ -617,7 +617,7 @@ mod tests {
             ..b
         };
         let boxes = detect(&mut board, &real)?;
-        let mut pieces = pieces::detect(&real, false);
+        let mut pieces = pieces::detect(&real, pieces::BarStyle::Classic);
         let before = pieces.len();
         local.refine(&real, &mut pieces, true);
         assert!(pieces
@@ -651,7 +651,7 @@ mod tests {
             data: &damaged,
             ..real
         };
-        let mut partial = pieces::detect(&occluded, false);
+        let mut partial = pieces::detect(&occluded, pieces::BarStyle::Classic);
         let baseline = partial.len();
         let detections = detect(&mut board, &occluded)?;
         pieces::recover(&occluded, &mut partial, &detections);

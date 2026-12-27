@@ -172,6 +172,19 @@ pub struct Index {
     known: Vec<(Vec<u8>, Option<String>, u8)>,
     pub initial: usize,
 }
+fn reliable_match(score: f32, next: f32, corroborated: bool) -> bool {
+    (score >= 0.87 || score >= 0.84 && corroborated) && score - next > 0.065
+}
+
+#[test]
+fn weak_match_needs_texture_and_margin() {
+    assert!(!reliable_match(0.85, 0.72, false));
+    assert!(reliable_match(0.85, 0.72, true));
+    assert!(!reliable_match(0.85, 0.82, true));
+    assert!(!reliable_match(0.79, 0., true));
+    assert!(reliable_match(0.92, 0.74, false));
+}
+
 impl Index {
     pub fn open(db: &Value, icons: &Path) -> Self {
         let dir = icons.parent().unwrap_or(icons);
@@ -325,7 +338,10 @@ impl Index {
                     let mut top: Vec<_> = matches.into_iter().collect();
                     top.sort_by(|a, b| b.1.total_cmp(&a.1));
                     if let Some(&(id, score)) = top.first() {
-                        if score >= 0.84 && score - top.get(1).map_or(0., |v| v.1) > 0.065 {
+                        // Similar grass and shadows can dominate a small crop.
+                        // Require agreement with the local texture for weak matches.
+                        let corroborated = first.id == *id && best < 12.;
+                        if reliable_match(score, top.get(1).map_or(0., |v| v.1), corroborated) {
                             p.name = Some(id.clone());
                             p.confidence = (100. * score) as u8;
                         }

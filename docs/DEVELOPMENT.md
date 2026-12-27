@@ -67,7 +67,9 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 3. 如需生成 2K 模拟图，在 `.work/research/jinchan-tft-assistant/tests/images` 放入有权使用的 board_ingame、reward_balls、bench_forge、augment_choose 四个 PNG。开发辅助脚本通过 `npm install --prefix .work sharp@0.35.6` 安装图像处理依赖。运行 `node tools/game-2k.cjs`。再用 `./tools/task-fixtures.ps1` 在模拟图上生成左、右、中间任务栏、缩放、数字变化、遮挡和干扰图。它们用于测试 OCR 和去重，不能代替当前客户端实拍。样本齐全时 `./build-rust.ps1 -Test -CheckOnly` 会自动执行这两步并跑离线识别测试，不会覆盖正在使用的程序。
 4. 关闭助手，在可用的 2560 × 1440 桌面运行 `./build-rust.ps1 -Test -Smoke`。测试程序使用独立的 .work/smoke 目录。查看 smoke.json、各阶段窗口抓图和控制台断言。
 
-**PC 客户端回放**　单独运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::pc_replay -- --ignored --exact`。在上述资料外，还需本机的 `.work/pc_replay/s12.png`（原生 2560 × 1440，1-2，100 血，花式射手和五杀乐队各 1，倍速按钮可见）与 `.work/pc-reference-2.png`（PC 商店 4-2）。此用例离线核对正常画面切入回放、时间轴遮挡、返回正常商店、重复帧缓存和缩放画面。它不会控制游戏或调用在线服务。不要提交这些图片。
+**PC 客户端回放**　单独运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::pc_replay -- --ignored --exact`。在上述资料外，还需本机的 `.work/pc_replay/s12.png`（原生 2560 × 1440，1-2，100 血，花式射手和五杀乐队各 1，倍速按钮可见）与 `.work/pc-reference-2.png`（PC 商店 4-2）。此用例离线核对正常画面切入回放、时间轴遮挡、返回正常商店、重复帧缓存和缩放画面。
+
+同一命令去掉 `--exact` 会一并运行 `bench::pc_replay_playing`。另需 `.work/pc_replay/` 下六张收起时间轴的 2K 备战图。`s22-before.png`、`s22-after.png` 对应第三格塔里克购买前后，金币 15、14，备战席 1、2 名。`s26.png`、`s27.png`、`s35.png`、`s36.png` 分别核对场上和备战席数量 4+5、5+5、7+2、7+5，以及小小英雄遮挡、星级和 3-5 与 3-6 的区别。测试只在本机读图，不控制游戏或调用在线服务。不要提交这些图片。
 
 **决策与复盘测试**　`node tests/coach.cjs` 检查过渡与换人、任务保护、卖牌门槛、散件消耗、卡池版本隔离和站位。桌面测试的 `decisions.png`、`carousel.png`、`review.png` 分别展示追牌与装备、选秀和结算后复盘。另用合成的对手、选秀、结算、已选强化面板测试中文 OCR。仅用固定假数据验证场景切换，不能据此推断实战识别率。测试包禁止自动启动实时捕获，联调使用回环服务。
 

@@ -164,7 +164,7 @@ struct Observation {
     level: Option<u16>,
     shop: Vec<String>,
     slots: Vec<usize>,
-    field: usize,
+    field: Vec<(u16, u16, u8)>,
 }
 impl Observation {
     fn from_frame(f: &Frame) -> Self {
@@ -179,7 +179,12 @@ impl Observation {
             } else {
                 f.shop.clone()
             },
-            field: f.pieces.len() - slots.len(),
+            field: f
+                .pieces
+                .iter()
+                .filter(|p| p.slot.is_none())
+                .map(|p| (p.x, p.y, p.star))
+                .collect(),
             slots,
         }
     }
@@ -209,8 +214,14 @@ impl Observation {
             || self.round.is_none()
             || self.round != now.round
             || self.level != now.level
-            || self.field != now.field
-            || self.field == 0
+            // Buying and immediately swapping a unit can send a different
+            // piece to the newly occupied bench slot. Check the sorted
+            // board anchors, allowing only minor health-bar jitter.
+            || self.field.is_empty()
+            || self.field.len() != now.field.len()
+            || self.field.iter().zip(&now.field).any(|(&(x, y, star), &(u, v, rank))| {
+                x.abs_diff(u) > 8 || y.abs_diff(v) > 12 || star != rank
+            })
             || self.slots.len() + 1 != now.slots.len()
             || !self.slots.iter().all(|i| now.slots.contains(i))
             || self.shop.len() < 3
@@ -241,7 +252,7 @@ fn wrong_delta_does_not_teach_a_purchase() {
         level: Some(6),
         shop: vec!["1".into(), "2".into(), "3".into()],
         slots: vec![1],
-        field: 6,
+        field: vec![(403, 536, 1), (499, 308, 2)],
     };
     let mut after = Observation {
         round: Some("3-2".into()),
@@ -250,12 +261,17 @@ fn wrong_delta_does_not_teach_a_purchase() {
         level: Some(6),
         shop: vec!["1".into(), "2".into()],
         slots: vec![1, 2],
-        field: 6,
+        field: vec![(404, 534, 1), (499, 308, 2)],
     };
     let costs = BTreeMap::from([("3".to_string(), 2)]);
     assert_eq!(prev.purchase(&after, &costs), None);
     after.gold = Some(38);
     assert_eq!(prev.purchase(&after, &costs), Some((2, "3".into())));
+    after.field[0] = (385, 298, 1);
+    assert_eq!(prev.purchase(&after, &costs), None);
+    after.field[0] = (403, 536, 2);
+    assert_eq!(prev.purchase(&after, &costs), None);
+    after.field[0] = (403, 536, 1);
     after.round = Some("3-3".into());
     assert_eq!(prev.purchase(&after, &costs), None);
     after.round = Some("3-2".into());
@@ -270,7 +286,7 @@ fn one_purchase_after_a_roll_preserves_duplicates() {
         level: Some(7),
         gold: Some(52),
         shop: vec!["1".into(), "2".into(), "3".into()],
-        field: 4,
+        field: vec![(405, 350, 1)],
         ..Default::default()
     };
     let mut rolled = shop::Strip {
@@ -291,7 +307,7 @@ fn one_purchase_after_a_roll_preserves_duplicates() {
         gold: Some(46),
         shop: vec!["3".into(), "8".into(), "9".into(), "5".into()],
         slots: vec![2],
-        field: 4,
+        field: a.field.clone(),
     };
     assert_eq!(
         a.purchase(&b, &BTreeMap::from([("3".into(), 4)])),
@@ -761,11 +777,13 @@ impl Reader {
             shop::rail::locate(&src)
         };
         let replay = controls
+            || readouts::replay_icon(&src)
             || (!force
                 && self.cache.data.replay
                 && rail.is_none()
                 && !self.cache.menu
                 && !self.cache.header.result);
+        let hidden_shop = replay && rail.is_none();
         let changed_mode = replay != self.cache.data.replay;
         if changed_mode {
             self.fast = shop::Shop::default();
@@ -795,7 +813,7 @@ impl Reader {
                     .iter()
                     .any(|k| l.s.contains(k))
             });
-            self.cache.data.round = if replay {
+            self.cache.data.round = if controls {
                 lines
                     .iter()
                     .filter(|l| l.x < 150. && l.y < 110.)
@@ -806,7 +824,9 @@ impl Reader {
                     })
                     .or_else(|| readouts::replay_stage(&src))
             } else {
-                rail.and_then(|_| readouts::desktop_stage(&src))
+                (rail.is_some() || replay)
+                    .then(|| readouts::desktop_stage(&src))
+                    .flatten()
                     .or_else(|| readouts::stage(&src))
                     .or_else(|| readouts::pc_stage(&src))
                     .or_else(|| readouts::compact_stage(&src))
@@ -843,8 +863,18 @@ impl Reader {
             self.recognizer.clear_transient();
             return Ok(output);
         }
-        if replay {
+        if hidden_shop {
             self.cache.data.pc = true;
+            // Expanding the timeline covers all five cards and the wallet.
+            // Do not leave a prior visible shop in the preview or its caches.
+            self.cache.data.shop.clear();
+            self.cache.data.strip = Default::default();
+            self.cache.data.economy = readouts::Economy {
+                hp: self.cache.data.economy.hp,
+                ..Default::default()
+            };
+            self.cache.stamps[2] = None;
+            self.cache.stamps[4] = None;
         } else if self.cache.changed(
             4,
             Region(136, 746, 572, 847),
@@ -888,7 +918,7 @@ impl Reader {
                 readouts::health(&src)
             };
         }
-        self.cache.data.economy.timer = if replay {
+        self.cache.data.economy.timer = if controls {
             None
         } else if rail.is_some() {
             readouts::desktop_timer(&src)
@@ -1007,7 +1037,7 @@ impl Reader {
             output.season_mismatch = self.mismatch;
             return Ok(output);
         }
-        if !replay
+        if !hidden_shop
             && (self
                 .cache
                 .changed(2, SHOP, &src, force || self.cache.data.strip.rail != rail)
@@ -1107,11 +1137,18 @@ impl Reader {
             self.previous = Observation::default();
             self.tracks = tracking::Tracks::default();
         }
-        let changed = self
-            .cache
-            .changed(3, Region(165, 110, 833, 798), &src, force);
+        let changed =
+            self.cache
+                .changed(3, Region(165, 110, 833, 798), &src, force || layout_changed);
         if changed {
-            self.cache.data.pieces = pieces::detect(&src, pc);
+            let style = if replay || rail.is_some() {
+                pieces::BarStyle::Desktop
+            } else if pc {
+                pieces::BarStyle::CompactPc
+            } else {
+                pieces::BarStyle::Classic
+            };
+            self.cache.data.pieces = pieces::detect(&src, style);
             self.cache.enemy_bars = pieces::enemy_bars(&src);
         }
         let was_combat = self.cache.data.combat;
@@ -1225,7 +1262,11 @@ impl Reader {
                         }
                     }
                 }
-                self.find_heroes(lines, &mut units, false);
+                // PC reward animations show card names over the board.
+                // Keep only labels anchored to a piece in this layout.
+                if !replay && rail.is_none() {
+                    self.find_heroes(lines, &mut units, false);
+                }
                 if !units.is_empty() {
                     break;
                 }
