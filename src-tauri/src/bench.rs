@@ -14,6 +14,134 @@ fn px(im: &image::RgbaImage) -> Pixels<'_> {
     }
 }
 #[test]
+#[ignore = "requires private PC detail panels on D and Windows Chinese OCR"]
+fn archive_pc() -> anyhow::Result<()> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let dir = Path::new("../.work/sync-test");
+    let db = serde_json::from_slice(&std::fs::read(dir.join("library.json"))?)?;
+    let mut r = Reader::new(&db, &dir.join("img"))?;
+    let mut panels = vec![];
+    for i in 0..4 {
+        let img = image::open(format!("../.work/roster-pc-{i}.png"))?.to_rgba8();
+        for j in 0..3 {
+            let f = r.scan_game(px(&img), i == 0 && j == 0, Some(&db))?;
+            assert!(!f.matched);
+            let record = r.archive.take();
+            if j != 1 {
+                assert!(record.is_none());
+                continue;
+            }
+            let a = serde_json::to_value(record.unwrap())?;
+            panels.push(a);
+        }
+    }
+    for (i, a) in panels.iter().enumerate() {
+        let stage = &a["stage"];
+        assert_eq!(a["title"], "摇滚恶魔·薇恩");
+        assert_eq!(stage["index"], i.min(2));
+        assert_eq!(stage["population"], [4, 7, 9, 9][i]);
+        assert_eq!(stage["slots"].as_array().unwrap().len(), [5, 8, 10, 10][i]);
+        assert_eq!(
+            stage["priority"],
+            serde_json::json!(["2010", "2013", "2045"])
+        );
+        assert_eq!(
+            a["ids"],
+            match i {
+                0 => serde_json::json!(["1558", "2552", "3563", "1561"]),
+                1 => serde_json::json!(["1558", "2552", "3563", "4560", "4569", "1561", "4564"]),
+                _ => serde_json::json!([
+                    "4564", "1558", "2552", "3563", "4560", "4569", "5560", "1561", "5564"
+                ]),
+            }
+        );
+        if i < 2 {
+            assert!(stage["slots"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s["items"] == serde_json::json!([])));
+        } else {
+            assert_eq!(a["carry"], "4564");
+            assert_eq!(stage["slots"][9]["stars"], 3);
+            assert_eq!(stage["slots"][9]["items"], stage["priority"]);
+            assert_eq!(
+                stage["slots"][4]["items"],
+                serde_json::json!(["2029", "2032", "2019"])
+            );
+            assert_eq!(
+                stage["slots"][6]["items"],
+                serde_json::json!(["2001", "2007", "2039"])
+            );
+            assert_eq!(stage["slots"][3]["items"], serde_json::json!(["2044"]));
+        }
+        if i < 3 {
+            for (topic, word) in [
+                ("前期过渡", "佛耶戈"),
+                ("装备分析", "羊刀"),
+                ("搜牌节奏", "85金币"),
+            ] {
+                assert!(a["notes"][topic].as_str().is_some_and(|s| s.contains(word)));
+            }
+        } else {
+            assert!(a["tasks"]["5560"].as_str().unwrap().contains("85"));
+            assert!(a["tasks"]["4564"].as_str().unwrap().contains("花式射手"));
+        }
+    }
+    Ok(())
+}
+#[test]
+#[ignore = "requires simulated roster fixtures and Windows Chinese OCR"]
+fn archive_2k() -> anyhow::Result<()> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let dir = Path::new("../.work/sync-test");
+    let db = serde_json::from_slice(&std::fs::read(dir.join("library.json"))?)?;
+    let mut r = Reader::new(&db, &dir.join("img"))?;
+    for sample in ["names", "faces", "other", "tips", "board"] {
+        let filename = if sample == "board" {
+            "../.work/test-2560-1.png".into()
+        } else {
+            format!("../.work/roster-{sample}.png")
+        };
+        let img = image::open(filename)?.to_rgba8();
+        let begin = Instant::now();
+        for i in 0..3 {
+            let frame = r.scan_game(px(&img), i == 0, Some(&db))?;
+            let rec = r.archive.take();
+            println!(
+                "{sample} {i}: {:?}, board={} pending={} {:?}",
+                begin.elapsed(),
+                frame.matched,
+                r.archive.pending(),
+                rec
+            );
+            if i == 1 && !matches!(sample, "other" | "board") {
+                let v = serde_json::to_value(rec.unwrap())?;
+                assert_eq!(
+                    v["ids"],
+                    serde_json::json!([
+                        "4558", "1554", "1551", "1556", "3555", "4550", "4569", "5557"
+                    ])
+                );
+                assert_eq!(v["title"], "爵士天使");
+                assert_eq!(v["carry"], "4558");
+                assert_eq!(v["portraits"], sample == "faces");
+                assert!(v["notes"]["运营思路"].as_str().unwrap().contains("前排"));
+                assert!(v["notes"]["搜牌节奏"].as_str().unwrap().contains("主力"));
+                if sample == "tips" {
+                    assert!(v["notes"]["站位分析"].is_string());
+                }
+            } else {
+                assert!(rec.is_none());
+            }
+            if sample != "board" {
+                assert!(!frame.matched);
+            }
+        }
+    }
+    Ok(())
+}
+#[test]
 #[ignore = "requires .work/lineup-2k.png, S19 data and Windows Chinese OCR"]
 fn lineup_2k() -> anyhow::Result<()> {
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };

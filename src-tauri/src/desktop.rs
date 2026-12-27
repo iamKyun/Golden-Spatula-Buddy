@@ -216,6 +216,9 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                 read(&app, "start");
             }
         }
+        "archiveLineups" => {
+            let _ = state.tx.send(Task::ArchiveLineups(msg["enabled"] == true));
+        }
         "readLineup" => {
             state
                 .tx

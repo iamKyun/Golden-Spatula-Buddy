@@ -662,6 +662,69 @@
     q('#guideBar [data-do=forgetCode]')?.click();
     check.codeForget=!Lineup.remembered&&localStorage.getItem('buddySharedRosters1')==='[]'&&boardNow().lock==='imported';
     q('#guideBar [data-coach=lock]')?.click();
+    // Synthetic observations only. Never read the desktop, clipboard or live game here.
+    const rosterKey='buddyGameRosters1:'+db.set;
+    const rosterBackup=localStorage.getItem(rosterKey);
+    localStorage.setItem(rosterKey,'[]');Roster.load();
+    const observePage=data=>receive({type:'lineupSaved',data});
+    const makePage=(index,ids)=>({set:db.set,version:db.version,title:'星光阵容',ids,portraits:true,
+      carry:index===2?ids[0]:null,notes:{'前期过渡':'前期保留两星前排。','装备分析':'优先留攻速装。'},
+      stage:{index,population:ids.length,priority:['2010','2013'],slots:ids.map((id,j)=>({id,row:1+Math.floor(j/7),col:1+j%7,stars:j?1:3,items:j?[]:['2010','2013']}))}});
+    const earlyPage=makePage(0,['1558','2552','3563','1561']);
+    const finalPage=makePage(2,['4564','1558','2552','3563','4560','4569','5560','1561','5564']);
+    finalPage.stage.slots.push({id:null,row:3,col:1,stars:4,items:[]});
+    const middlePage=makePage(1,['1558','2552','3563','1561','4560','4569','4564']);
+    if(!q('#autoArchive').checked)q('#autoArchive').click();
+    q('#autoArchive').click();observePage(finalPage);q('#autoArchive').click();
+    observePage({...finalPage,set:16});observePage({...finalPage,version:'0'});observePage({...earlyPage,ids:['1','2','3','4']});
+    check.rosterReject=Roster.count===0;
+    const priorTarget=boardNow().lock;
+    observePage(earlyPage);observePage(finalPage);observePage(middlePage);
+    const withTasks={...finalPage,notes:{'搜牌节奏':'保留经济升八级。'},tasks:{'5560':'七级后留足金币。'}};
+    observePage(withTasks);
+    const beforeRepeat=localStorage.getItem(rosterKey);
+    observePage(withTasks);Roster.load();
+    check.rosterSave=beforeRepeat===localStorage.getItem(rosterKey)&&Roster.count===1&&boardNow().lock===priorTarget&&
+      Roster.search('升八级').length===1&&Roster.search('星光')[0]?.heroes.length===9&&Roster.search('薇恩')[0]?.equips.length===2;
+    showTab('library');q('.filter[data-id=mine]').click();
+    audit();await snap('myRosters');
+    check.rosterList=q('#title').textContent==='我的阵容'&&all('.rosterRow').length===1&&all('.rosterRow .hero').length===9&&
+      q('.rosterRow').scrollWidth<=q('.rosterRow').clientWidth;
+    q('.rosterRow').click();
+    q('#rosterStages [data-phase="2"] [data-id="0"]').click();
+    check.rosterGuide=guideOpen()&&q('#guideName').textContent==='星光阵容'&&all('.rosterNote').length===4&&
+      all('#rosterStages [data-phase="0"]:not([hidden]) .hex').length===28&&!!q('.rosterTasks')&&!q('#guideBar [data-do=copy]');
+    q('#rosterStages [data-phase="0"] [data-id="2"]').click();
+    audit();await snap('rosterPanel');
+    await selectTheme('ocean');
+    q('#guideBar [data-do=guideJump]').click();
+    await snap('rosterBoard');
+    const stageBox=q('#rosterStages [data-phase="2"] .battle').getBoundingClientRect();
+    check.rosterBoardFits=all('#rosterStages [data-phase="2"] .hex').every(el=>{
+      const b=el.getBoundingClientRect();return b.left>=stageBox.left&&b.right<=stageBox.right;
+    })&&q('#rosterStages').scrollWidth<=q('#rosterStages').clientWidth&&
+      q('#rosterStages [data-phase="2"] .battle').getBoundingClientRect().top<q('#guideScroll').getBoundingClientRect().bottom;
+    q('#guideBar [data-do=guideJump]').click();
+    await selectTheme('amber');
+    q('#guideBar [data-do=editRoster]').click();
+    q('#rosterTitle').value='自用目标';
+    q('#rosterFields [data-note="前期过渡"]').value='个人笔记 <b> 原样显示';
+    q('#rosterFaces [data-unit="5560"]').click();
+    audit();await snap('rosterEdit');
+    q('#rosterSave').click();
+    observePage(earlyPage);Roster.load();
+    check.rosterEditSaved=q('#guideName').textContent==='自用目标'&&Roster.count===1&&Roster.search('个人笔记').length===1&&
+      q('.rosterNote p').textContent.includes('<b>')&&!q('.rosterNote p b')&&!q('#rosterForm').matches(':popover-open');
+    q('#guideBar [data-do=useRoster]').click();
+    check.rosterTarget=boardNow().lock==='imported'&&Coach.current().context.lineup[0]==='5560'&&
+      !/个人笔记|自用目标|星光阵容|原样显示/.test(JSON.stringify(Coach.current().context))&&q('#miniCopy').disabled&&!!q('#matchPanel');
+    showTab('library');q('.filter[data-id=mine]').click();
+    q('[data-do=deleteRoster]').click();q('[data-do=deleteRoster]').click();
+    observePage(finalPage);
+    check.rosterRemove=Roster.count===0&&boardNow().lock==='imported'&&Lineup.custom.heroes.length===9;
+    if(rosterBackup===null)localStorage.removeItem(rosterKey);else localStorage.setItem(rosterKey,rosterBackup);
+    Roster.load();mode='all';showTab('live');Guide.open('imported');
+    q('#guideBar [data-coach=lock]')?.click();
     const pressure={...real,round:'3-3',units:['2563','2551','2567'],pieces:[],shop:[]};
     sendMock(pressure);
     Guide.open(kayle.compId);q('#guide [data-coach=lock]').click();

@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="guide.css">
 <link rel="stylesheet" href="arena.css">
 <link rel="stylesheet" href="match.css">
+<link rel="stylesheet" href="roster.css">
 <script src="actions.js" defer></script>
 <script src="engine.js" defer></script>
 <script src="playbook.js" defer></script>
@@ -22,6 +23,7 @@
 <script src="season.js" defer></script>
 <script src="timeline.js" defer></script>
 <script src="lineup.js" defer></script>
+<script src="roster.js" defer></script>
 <script src="coach.js" defer></script>
 <script src="settings.js" defer></script>
 <script src="match.js" defer></script>
@@ -45,6 +47,14 @@
     <button id="closeWindow" aria-label="关闭应用"><svg viewBox="0 0 16 16"><path d="M2.5 2.5 13.5 13.5M13.5 2.5 2.5 13.5"/></svg></button>
   </div>
 </header>
+<form id="rosterForm" popover="auto" aria-label="编辑我的阵容" autocomplete="off">
+  <div class="rosterBar"><strong id="rosterHeading">编辑阵容</strong><button type="button" data-glyph="close" id="rosterClose" aria-label="取消编辑"></button></div>
+  <label>阵容名<input id="rosterTitle" maxlength="40" required autofocus></label>
+  <label>弈子<input id="rosterUnits" maxlength="240" placeholder="用空格分隔弈子名" required spellcheck="false"></label>
+  <div id="rosterFaces" aria-label="点击头像选择主 C"></div>
+  <div id="rosterFields"></div>
+  <div class="rosterBar"><span role="status" id="rosterInfo"></span><button type="submit" class="primary" data-glyph="save" id="rosterSave" aria-label="保存阵容"></button></div>
+</form>
 <form id="lineupForm" popover="auto" aria-label="导入本局目标" autocomplete="off">
   <div><strong>导入阵容码</strong><button type="button" data-glyph="close" aria-label="关闭导入" id="lineupClose"></button></div>
   <select id="lineupChoices" aria-label="选择分享阵容" hidden></select>
@@ -154,6 +164,10 @@
         <label class="prefRow" for="autoRead">
           <span>启动后等待游戏<small>进入前台对局时自动读盘</small></span>
           <input id="autoRead" class="prefSwitch" type="checkbox" role="switch" checked>
+        </label>
+        <label class="prefRow" for="autoArchive">
+          <span>自动收录阵容<small>实时识别时，将游戏阵容详情保存在本机</small></span>
+          <input id="autoArchive" class="prefSwitch" type="checkbox" role="switch" checked>
         </label>
         <label class="prefRow" for="interval">
           <span>整盘间隔<small>战斗时自动降频</small></span>

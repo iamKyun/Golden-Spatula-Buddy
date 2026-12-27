@@ -107,8 +107,8 @@ function setStatus(){
   $('#resolution').textContent=res;
   const hint=live?'备战时展开羁绊栏':'';
   const ready=state?.board?.match;
-  $('#signal').textContent=mismatch?'赛季不符':signal?(live?'等待读盘':'未读到棋盘'):source==='paused'?'已暂停识别':ready?'已读盘':live?'等待游戏':'等待读盘';
-  $('#explain').textContent=signal?signal+(state?.held?' · 暂留上一帧结果':''):source==='paused'||ready?'':hint;
+  $('#signal').textContent=mismatch?'赛季不符':live&&signal.startsWith('阵容详情 · ')?'阵容详情':signal?(live?'等待读盘':'未读到棋盘'):source==='paused'?'已暂停识别':ready?'已读盘':live?'等待游戏':'等待读盘';
+  $('#explain').textContent=signal?signal.replace(/^阵容详情 · /,'')+(state?.held?' · 暂留上一帧结果':''):source==='paused'||ready?'':hint;
   $('#explain').hidden=!$('#explain').textContent;
   $('#start').classList.toggle('stop',live);
   Actions.set($('#start'),live?'pause':'play',live?'暂停识别':'开始实时识别');
@@ -184,6 +184,7 @@ function traitsHTML(c,b,all=false){
   }).join('')+'</div>';
 }
 function stats(c){
+  if(c.archive)return '<span class="smallnote">'+(c.archive.edited?'本机编辑':c.archive.portraits?'头像识别':'游戏识别')+' · '+esc(c.archive.version)+' · '+(c.archive.carry?'主 C '+esc(c.heroes[0].heroName):'主 C 待核对')+'</span>';
   if(c.imported)return '<span class="smallnote">本局自选</span>';
   return '<div class="stats"><div class="stat">前四 <strong>'+c.top4Rate.toFixed(1)+'%</strong></div><div class="stat">登顶 <strong>'+c.topRate.toFixed(1)+'%</strong></div><div class="stat">均排 <strong>'+c.avgPlacement.toFixed(2)+'</strong></div></div>';
 }
@@ -236,16 +237,17 @@ function card(r,index,b){
 function renderList(b,reset=false){
   const list=$('#list'),top=reset?0:list.scrollTop;
   const active=hasBoard(b);
-  const isLib=tab==='library';
+  const isLib=tab==='library',mine=isLib&&mode==='mine';
   const coded=db.comps.filter(c=>c.gameCode).length;
-  $('#title').textContent=isLib?'阵容库':(active?'对局推荐':'版本推荐');
-  $('#sub').textContent=isLib?db.comps.length+' 套 · '+coded+' 套有码':active?(b.units.length+' 弈子 · '+Object.keys(b.traits).length+' 羁绊'):coded+' 套';
+  $('#sort').hidden=mine;
+  $('#title').textContent=mine?'我的阵容':isLib?'阵容库':(active?'对局推荐':'版本推荐');
+  $('#sub').textContent=mine?'S'+db.set+' · 保存在本机':isLib?db.comps.length+' 套 · '+coded+' 套有码':active?(b.units.length+' 弈子 · '+Object.keys(b.traits).length+' 羁绊'):coded+' 套';
   $('#searchBox').hidden=!isLib;
   $('#sort option').textContent=isLib?'综合排序':active?'棋盘匹配':'综合排序';
   const sort=$('#sort').value;
   result=mismatch?[]:E.rank(db,b,{codesOnly:true,target:Lineup.custom});
-  let rows=isLib?E.rank(db,empty(),{sort}):mismatch?[]:sort==='fit'?result:E.rank(db,b,{codesOnly:true,sort,target:Lineup.custom});
-  let filters='';
+  let rows=mine?[]:isLib?E.rank(db,empty(),{sort}):mismatch?[]:sort==='fit'?result:E.rank(db,b,{codesOnly:true,sort,target:Lineup.custom});
+  let filters='',local='';
   if(isLib){
     const query=$('#search').value.trim().toLowerCase();
     rows=rows.filter(r=>{
@@ -253,7 +255,8 @@ function renderList(b,reset=false){
       return (mode==='all'||(mode==='code'&&c.gameCode)||(mode==='large'&&c.sampleCount>=50)||(mode==='other'&&!c.gameCode)) &&
         [c.name,...c.traits.map(t=>t.name),...c.heroes.flatMap(h=>[h.heroName,short(h.heroName),...(heroes[h.heroId]?.aliases||[])])].join(' ').toLowerCase().includes(query);
     });
-    filters='<div class="quick">'+[['all','grid','全部'],['code','copy','有阵容码'],['large','chart','样本 ≥ 50'],['other','noCopy','暂无阵容码']].map(([id,g,n])=>action('filter',g,n,id,'filter '+(mode===id?'active':''))).join('')+'<span class="smallnote">'+rows.length+' 套</span></div>';
+    if(mine){rows=Roster.search(query);local=Roster.html(rows,query);}
+    filters='<div class="quick">'+[['all','grid','全部'],['code','copy','有阵容码'],['large','chart','样本 ≥ 50'],['other','noCopy','暂无阵容码'],['mine','book','我的阵容']].map(([id,g,n])=>action('filter',g,n,id,'filter '+(mode===id?'active':''),id==='mine'&&Roster.count?Roster.count:null)).join('')+'<span class="smallnote">'+rows.length+' 套</span></div>';
   } else if(active&&sort==='fit'){
     const matched=rows.filter(r=>r.matched.length||r.overlap.length||b.lock===r.c.compId||r.gears.length||r.common.length||r.c.conditions.length>r.required.length);
     if(matched.length)rows=matched;
@@ -269,7 +272,7 @@ function renderList(b,reset=false){
       $('#title').textContent='已暂停推荐';
       $('#sub').textContent='当前阵容库 S'+db.set;
     }
-    const html=mismatch&&!isLib?'<div class="blank"><h2>疑似 S'+mismatch+' 对局</h2>读到 S'+db.set+' 羁绊后自动恢复</div>':filters+(rows.length?'<div class="cards">'+rows.map((r,i)=>card(r,i,b)).join('')+'</div>':'<div class="blank"><h2>未找到阵容</h2>换个弈子名，或调整筛选条件</div>');
+    const html=mismatch&&!isLib?'<div class="blank"><h2>疑似 S'+mismatch+' 对局</h2>读到 S'+db.set+' 羁绊后自动恢复</div>':filters+(mine?local:rows.length?'<div class="cards">'+rows.map((r,i)=>card(r,i,b)).join('')+'</div>':'<div class="blank"><h2>未找到阵容</h2>换个弈子名，或调整筛选条件</div>');
     if(list._html!==html){list.innerHTML=html;list._html=html;list.scrollTop=top;}
   }
   const chosen=(isLib||b.lock?result:rows).filter(r=>!active||r.matched.length||r.overlap.length||b.lock===r.c.compId||r.gears.length||r.common.length||r.c.conditions.length>r.required.length).slice(0,3);
@@ -289,7 +292,9 @@ function drawMini(chosen,hud){
     const member=c.heroes.find(h=>h.isCarry)||c.heroes[0];
     return '<div class="miniRow" tabindex="0" data-do="detail" data-comp="'+c.compId+'" data-id="'+c.compId+'" aria-label="'+esc(c.name)+' 详情">'+heroButton(member.heroId,image('h',member.heroId))+'<b>'+esc(c.name)+'</b><span>'+(c.imported?'本局自选':'前四 '+c.top4Rate.toFixed(1)+'%')+'</span><small>'+esc(hud.notes[i])+'</small></div>';
   }).join(''):mismatch?'<div class="miniEmpty">当前资料为 S'+db.set+'<br>赛季匹配后自动恢复</div>':'<div class="miniEmpty">等待棋盘信息<br>展开助手补充弈子，或等待下一帧</div>';
-  Actions.set($('#miniCopy'),chosen.length?'copy':'expand',chosen.length?'复制首选阵容码':'展开助手');
+  $('#miniCopy').disabled=!!chosen[0]?.c.imported&&!chosen[0].c.gameCode;
+  if($('#miniCopy').disabled)Actions.set($('#miniCopy'),'noCopy','本机阵容暂无阵容码');
+  else Actions.set($('#miniCopy'),chosen.length?'copy':'expand',chosen.length?'复制首选阵容码':'展开助手');
 }
 $('#mini').addEventListener('mousedown',e=>{
   if(e.button===0&&!e.target.closest('button,.miniRow')){e.preventDefault();send('drag');}
@@ -385,6 +390,7 @@ function showTab(id){
   if(Guide.active()&&tab===id){Guide.back();return;}
   Guide.leave();
   tab=id;
+  if(id==='library'&&$('nav [data-id="library"]').classList.contains('rosterNew')){mode='mine';$('#search').value='';}
   $('#review').hidden=tab!=='review';
   if(tab==='review')Journal.paint(true);
   else if(!Guide.active()){$('#heading').hidden=false;$('#list').hidden=false;}
@@ -408,6 +414,8 @@ document.addEventListener('click',e=>{
   const action=el.dataset.do,id=el.dataset.id;
   if(!db&&!['sync','settings','tab','source','close','expand','toggle','copyFirst','dock','mini','hud'].includes(action))return;
   switch(action){
+    case 'rosterStage':Roster.showStage(+id);break;
+    case 'useRoster':case 'editRoster':case 'deleteRoster':Roster.handle(action,id,el);break;
     case 'importCode':Lineup.read();break;
     case 'forgetCode':Lineup.forget(el);break;
     case 'hud':$('#hudEnabled').click();break;
@@ -455,6 +463,7 @@ document.addEventListener('change',e=>{
   }
 });
 Lineup.init();
+Roster.init();
 Settings.init();
 $('#sort').onchange=()=>{if(db)renderList(boardNow(),true);};
 $('#search').oninput=()=>{if(db)renderList(boardNow(),true);};
@@ -510,8 +519,8 @@ function frame(data){
   if(f.choices?.length)Coach.overlay(f,auto);
   if(data.source==='clipboard') {state=null;live=false;lastBoard='';}
   source=data.source;res=f.width+' × '+f.height;
-  state=E.stabilize(live&&source!=='replay'?state:null,f,Date.now());auto=state?.board||empty();
-  signal=f.match?'':(data.source==='clipboard'?'截图中未找到棋盘，请用完整的 PC 版备战画面。':'备战时展开羁绊栏');
+  state=E.stabilize(live&&source!=='replay'&&!f.lineupPage?state:null,f,Date.now());auto=state?.board||empty();
+  signal=f.lineupPage?'阵容详情 · '+({checking:'正在核对弈子和站位…',read:'已识别 · 阵容库 / 我的阵容',incomplete:'名单不完整，保持详情页清晰可见'})[f.lineupPage]:f.match?'':(data.source==='clipboard'?'截图中未找到棋盘，请用完整的 PC 版备战画面。':'备战时展开羁绊栏');
   if(tab==='library' && data.source==='clipboard')showTab('live');else render();
   if(live&&data.source==='live'&&f.match&&miniOnMatch&&!dialog.open&&!compact&&!Settings.visible()){
     miniOnMatch=false;send('mini');
@@ -521,6 +530,7 @@ function receive(msg){
   const {type,data}=msg;
   if(Coach.receive(type,data))return;
   switch(type){
+    case 'lineupSaved':if(live&&source==='live'&&!mismatch&&$('#autoArchive').checked)Roster.receive(data);break;
     case 'lineupRead':Lineup.receive(data);break;
     case 'appVersion':$('#appVersion').textContent='金铲铲搭子 v'+data;break;
     case 'mini':
@@ -543,6 +553,7 @@ function receive(msg){
       heroes=Object.fromEntries(db.heroes.map(h=>[h.id,h]));
       traitMap=Object.fromEntries(db.traits.map(h=>[h.name,h]));
       items=Object.fromEntries(db.items.map(h=>[h.id,h]));
+      Roster.load();
       $('#version').textContent='S'+db.set+'  ·  '+db.version;
       $('#source').textContent=num(db.battles)+' 局  ·  '+new Date(db.updated).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+' 更新';
       lastHUD='';render(true);Settings.refreshData();
@@ -589,8 +600,8 @@ function receive(msg){
 $('#list').innerHTML='<div class="blank"><h2>正在加载阵容</h2>可在「设置 → 数据与知识库」点击「更新数据」重试。</div>';
 setStatus();
 if(native){
-  native.event.listen('buddy-message',ev=>receive(ev.payload)).then(()=>{send('ready');Settings.syncOverlay();send('config');if(interval!==2)send('interval',{value:interval*1000});}).catch(e=>toast('连接失败 · '+String(e)));
+  native.event.listen('buddy-message',ev=>receive(ev.payload)).then(()=>{Roster.sync();send('ready');Settings.syncOverlay();send('config');if(interval!==2)send('interval',{value:interval*1000});}).catch(e=>toast('连接失败 · '+String(e)));
 }else{
   window.chrome.webview.addEventListener('message',ev=>receive(ev.data));
-  send('ready');
+  Roster.sync();send('ready');
 }

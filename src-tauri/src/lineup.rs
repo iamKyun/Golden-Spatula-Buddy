@@ -1,9 +1,13 @@
-//! One-shot OCR for the game's lineup editor. Never use a live board as a shared roster.
+//! Game editor recognition. Only structured, validated fields leave the reader.
+#[path = "lineup_watch.rs"]
+mod watch;
 use super::{normalize, Language, Line, OcrEngine, Pixels, Reader, Region};
 use anyhow::{ensure, Context, Result};
 use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
+pub(super) use watch::hint;
+pub(crate) use watch::Watch;
 use windows::core::h;
 
 pub(crate) fn read(src: Pixels<'_>, db: &Value, cropped: bool) -> Result<Vec<String>> {
@@ -14,7 +18,7 @@ pub(crate) fn read(src: Pixels<'_>, db: &Value, cropped: bool) -> Result<Vec<Str
     let lang = Language::CreateLanguage(h!("zh-Hans-CN"))?;
     let engine = OcrEngine::TryCreateFromLanguage(&lang)
         .context("缺少简体中文 OCR，请安装 Windows 中文文字识别")?;
-    let lines = Reader::ocr_text(&engine, &src, Region(0, 0, 1000, 1000), 2560, false)?;
+    let lines = Reader::ocr_text(&engine, &src, Region(0, 0, 1000, 1000), 2560, false, false)?;
     // Only a cropped list may omit the panel heading. A full PC screenshot
     // without one may contain five perfectly legible shop names.
     let full = src.width >= 960 && src.height >= 540 && src.width >= src.height * 3 / 2;

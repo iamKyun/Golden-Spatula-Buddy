@@ -13,8 +13,10 @@ const Guide=(()=>{
     return '<div class="battle">'+columns.map(row=>'<div class="brow">'+row.map(h=>{
       if(!h)return '<div class="hex"></div>';
       const id=h.heroId||h.heroBaseId, name=heroes[id]?.name||h.heroName;
+      if(h.archived&&!id)return '<div class="hex" title="额外占位，不参与搜牌"><span class="extraHex">占位</span></div>';
       const pic=heroes[id]?heroButton(id,image('h',id)):'';
-      return '<div class="hex" style="background:'+accent[heroes[id]?.price||0]+'">'+pic+'<small>'+esc(short(name||''))+'</small></div>';
+      const rank=h.archived&&[2,3,4].includes(h.heroStarNum)?'<span class="rosterRank">'+'★'.repeat(h.heroStarNum)+'</span>':'';
+      return '<div class="hex" style="background:'+accent[heroes[id]?.price||0]+'">'+pic+rank+'<small>'+esc(short(name||''))+'</small></div>';
     }).join('')+'</div>').join('')+'</div>';
   }
 
@@ -79,7 +81,7 @@ const Guide=(()=>{
         heroButton(h.heroId,image('h',h.heroId))+'<strong>'+esc(short(h.heroName))+'</strong>'+
         gear.map(item=>'<span title="'+esc(item.name)+'">'+image('i',item.id,'item')+'</span>').join('')+'</div>';
     }).join('');
-    return rows?section('核心出装','DataJ')+'<div class="equipment">'+rows+'</div>':'';
+    return rows?section('核心出装',c.archive?'游戏画面识别':'DataJ')+'<div class="equipment">'+rows+'</div>':'';
   }
   function taskRow(t,b,portrait=true){
     const h=heroes[t.id];
@@ -133,7 +135,7 @@ const Guide=(()=>{
     const wrap=$('#guideScroll'),header=$('#guideBar');
     const playing=tab==='live'&&Coach.inGame()&&Coach.current().r.c.compId===c.compId;
     const nextShop=b.shop.join(',');
-    const key=JSON.stringify([artRev,playing,c.compId,b.lock,b.units,!!b.shop.length,b.traits,b.economy.level,Season.forComp(c,b),b.tours]);
+    const key=JSON.stringify([artRev,playing,c.compId,c.archive?.updated,b.lock,b.units,!!b.shop.length,b.traits,b.economy.level,Season.forComp(c,b),b.tours]);
     if(!fresh&&lastView===key&&lastData===db){
       if(playing)Match.paint(Coach.current());
       if(nextShop!==shopKey){
@@ -157,7 +159,8 @@ const Guide=(()=>{
     const keyOf=el=>el.dataset.rule||el.querySelector('summary')?.textContent;
     const expanded=new Set(fresh?[]:$$('#guide details[open]').map(keyOf));
     shopKey=nextShop;lastView=key;lastData=db;
-    const locked=b.lock===c.compId;
+    const locked=b.lock===c.compId,mine=c.archive&&c.compId!=='imported';
+    const shownStage=fresh?undefined:$('#rosterStages [data-phase]:not([hidden])')?.dataset.phase;
     const units=E.playable(c),chase=units.filter(h=>h.heroStarNum===3);
     const unlocks=db.set===19?'':units.filter(h=>heroes[h.heroId]?.unlock).map(h=>'<p><b>'+esc(short(h.heroName))+'</b>　'+esc(heroes[h.heroId].unlock)+'</p>').join('');
     const target=b.economy.level||Math.max(4,b.units.length);
@@ -167,24 +170,27 @@ const Guide=(()=>{
     }
     $('#guide').dataset.comp=c.compId;
     header.innerHTML=action('guideBack','back',tab==='library'?'返回阵容库':'返回推荐列表')+
-      '<span class="tier '+esc(c.tier)+'">'+esc(c.tier||'–')+'</span><h1 id="guideName" title="'+esc(c.name)+'">'+esc(c.name)+'</h1>'+
-      (locked?'<small>已锁定</small>':'')+(c.imported?(Lineup.remembered?action('forgetCode','trash','忘记此分享码的本机名单，保留本局目标','','text'):''):action('guideJump','board','定位到成型站位与出装','','text')+
+      (c.archive?'<span class="rosterEmblem">'+icon('book')+'</span>':'<span class="tier '+esc(c.tier)+'">'+esc(c.tier||'–')+'</span>')+'<h1 id="guideName" title="'+esc(c.name)+'">'+esc(c.name)+'</h1>'+
+      (locked?'<small>已锁定</small>':'')+
+      (c.archive&&Object.keys(c.archive.stages).length?action('guideJump','board','定位到阶段站位与出装','','text'):'')+
+      (mine?action('editRoster','edit','编辑阵容和思路',c.compId,'text'):c.imported?(Lineup.remembered?action('forgetCode','trash','忘记此分享码的本机名单，保留本局目标','','text'):''):action('guideJump','board','定位到成型站位与出装','','text')+
       action('source','link','在 DataJ 查看原页',c.compId,'text'))+
-      ((c.gameCode||locked||Coach.inGame())?Actions.button('class="outline" data-coach="lock" data-id="'+esc(c.compId)+'" aria-pressed="'+locked+'"',locked?'unlock':'lock',locked?'取消锁定':Coach.inGame()?'本局使用 · '+c.name:'锁定阵容'):'')+copyButton(c,true);
+      (mine?action('useRoster','swords','本局使用 · '+c.name,c.compId,'primary'):(c.gameCode||locked||Coach.inGame())?Actions.button('class="outline" data-coach="lock" data-id="'+esc(c.compId)+'" aria-pressed="'+locked+'"',locked?'unlock':'lock',locked?'取消锁定':Coach.inGame()?'本局使用 · '+c.name:'锁定阵容'):'')+(c.archive?'':copyButton(c,true));
     wrap.innerHTML=(playing?'<section id="matchPanel" aria-label="本局决策"></section>':'')+
       '<div class="guideSummary"><div class="row">'+stats(c)+
       (c.imported?'':'<span class="smallnote">'+num(c.sampleCount)+' 局'+(c.sampleCount<50?' · 小样本':'')+'</span>')+'</div>'+
       '<div class="lineup">'+units.map(h=>face(h,b.units.includes(h.heroId),b.shop.includes(h.heroId),h.isCarry)).join('')+'</div>'+
       traitsHTML(c,b,true)+(c.conditions.length?'<div class="guideFlag">需强化　'+esc(requirements(c))+'</div>':'')+
       (chase.length?'<div class="guideFlag">追三星　'+esc(names(chase))+'</div>':'')+'</div>'+
-      '<div class="guideColumns"><div class="guidePlay">'+missions(c,b)+section('运营思路','本地推算',true)+planHint(c,b)+
+      '<div class="guideColumns"><div class="guidePlay">'+Roster.notes(c,section)+missions(c,b)+(c.archive&&!c.archive.carry?'':section('运营思路','本地推算',true)+planHint(c,b))+
       (c.imported?'':section('过渡与变阵','DataJ 对局样本')+'<div id="stage">'+(c.steps?.length?'':'暂无过渡样本')+'</div>')+'</div>'+
-      '<div class="guideBuild">'+(c.imported?'':section('成型站位','DataJ')+grid(c.heroes)+equipment(c,units))+
+      '<div class="guideBuild">'+(c.archive?Roster.positions(c,section,grid,equipment):c.imported?'':section('成型站位','DataJ')+grid(c.heroes)+equipment(c,units))+
       (c.augments?.length?section('常见强化','DataJ')+'<div class="chipwrap">'+c.augments.map(a=>'<span class="chip">'+esc(a)+'</span>').join('')+'</div>':'')+
       (unlocks?section('解锁条件','DataJ')+'<div class="describe">'+unlocks+'</div>':'')+mechanics(c,b)+
-      (c.gameCode?'<details class="guideCode"><summary>阵容码</summary><code>'+esc(c.gameCode)+'</code></details>':'<p class="smallnote">暂无阵容码</p>')+
+      (c.archive?'':c.gameCode?'<details class="guideCode"><summary>阵容码</summary><code>'+esc(c.gameCode)+'</code></details>':'<p class="smallnote">暂无阵容码</p>')+
       '</div></div>';
     if(playing)Match.paint(Coach.current());
+    if(shownStage!=null)Roster.showStage(+shownStage);
     route(!manualStage);
     $$('#guide details').forEach(el=>{el.open=expanded.has(keyOf(el));});
     wrap.scrollTop=top;

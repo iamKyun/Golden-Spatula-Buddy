@@ -83,6 +83,11 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 有上述素材时，`cargo test --release --locked --manifest-path src-tauri/Cargo.toml preview_hud_2k -- --ignored` 在屏幕外创建原生分层窗口，在 `.work/` 生成 `hud-preview-sim.png` 和 `hud-preview-board_ingame.png`。`bench::more::season_boundary` 将模拟的 S19 棋盘换成 S16 羁绊，再遮挡羁绊并恢复原图，检查隔离与自动恢复。
 
+**我的阵容**　普通测试覆盖异季、重复候选、混合界面、说明文字过滤和切源重置。`-Smoke` 使用合成的 `lineupSaved` 事件，核对阶段合并、暗色站位、编辑保护、删除、锁定及教练上下文隔离。桌面测试使用独立配置，避免触碰玩家资料。
+
+- `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::archive_pc -- --ignored --exact` 在本地读取 `.work/roster-pc-0.png` 至 `roster-pc-3.png`，依次为 S19「摇滚恶魔·薇恩」前期 4 人、中期 7 人、后期 9 人及后期解锁任务。保留原 1440 高度和两个完整页签，可将裁片按原尺寸放进 2560 × 1440 画布。需要本机 S19 测试库和头像、装备图标。断言包含额外占位、主 C、出装和攻略关键词。
+- 在已准备的 S19 测试库、模拟棋盘及 Pillow 环境运行 `python tools/vision/roster_fixtures.py`，再运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::archive_2k -- --ignored --exact`。模拟图覆盖姓名行、头像行、页面补充、跨季和普通棋盘。两组均不需要在线服务。不要上传测试图或玩家数据。
+
 **原生 PC 版浮层校准**　上面的 `board_ingame` 只用于旧布局回归，`full-sim` 是模拟棋盘。验证 PC 版请用完整客户区，保留顶部回合条、底部商店和左右边缘。运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::pc_sample -- --ignored --nocapture` 需要匹配的 S19 模型和四张本地授权图。按 [测试中的数据表](../src-tauri/src/bench.rs) 准备 `.work/pc-reference.png` 和 `pc-reference-1.png` 至 `pc-reference-3.png`，分别覆盖战斗开始、空槽与四张重复牌、五种来牌和相邻重复牌。测试分别检查整盘、遮挡己方血量与经验条、清空缓存后的商店快读和连续不变的画面，预览写入同目录的 `hud-pc-reference*.png`。行动文案为测试输入。源图及合成图都不入库。只有局部资料时可用 `preview_pc_shop` 单独检查 `.work/pc-public-0.png` 和 `.work/pc-public-1.png` 两张按测试坐标排好的商店裁片，不能用来推断全屏识别率。
 
 **单图回放**　在未运行金铲铲搭子时，可通过 `GoldenSpatulaBuddy.exe --preview-stdin` 从标准输入传入一张完整 PNG（原始字节，最多 40 MiB、4000 万像素，写入后关闭流）。仅首次启动时主动传入该参数才读取，复用剪贴板的本地预览，不会改写剪贴板、保存截图或调用模型。常规操作仍使用剪贴板按钮。测试图片须有使用授权，不能提交入库。

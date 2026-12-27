@@ -121,6 +121,8 @@ if(smoke.initial[0]>=1032&&smoke.initial[1]===815)assert.ok(smoke.visibleRows>=2
 assert.deepEqual(smoke.initial,smoke.expanded.slice(0,2));
 assert.deepEqual(smoke.compact,[310,244,'compact',3]);
 assert.ok(smoke.sharedLineup.width>=800);
+for(const k of ['myRosters','rosterPanel','rosterEdit','rosterBoard'])assert.ok(smoke[k].width>=800,k);
+for(const k of ['rosterReject','rosterSave','rosterList','rosterGuide','rosterBoardFits','rosterEditSaved','rosterTarget','rosterRemove'])assert.equal(smoke[k],true,k);
 assert.equal(smoke.board.width,2560);assert.equal(smoke.board.height,1440);
 assert.equal(smoke.board.frame.match,true);assert.equal(smoke.recommendation,'五杀摇滚');
 assert.equal(smoke.imported.title,smoke.recommendation);assert.equal(smoke.six,6);

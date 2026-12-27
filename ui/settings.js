@@ -31,11 +31,12 @@ const Settings=(()=>{
     }
     showOverlayState();
     $('#themeChoices').addEventListener('change',()=>queueMicrotask(syncOverlay));
-    for(const id of ['autoRead','fieldMarks','speakTips','autoScout','recordGames']){
+    for(const id of ['autoRead','autoArchive','fieldMarks','speakTips','autoScout','recordGames']){
       const el=$('#'+id);
       el.checked=id==='speakTips'?read(id)==='yes':read(id)!=='no';
       el.onchange=()=>{
         save(id,el.checked?'yes':'no');
+        if(id==='autoArchive')Roster.sync();
         if(id==='speakTips'&&!el.checked)send('voice');
         if(id==='recordGames'&&!el.checked)Journal.finish();
         if(db)render(true);

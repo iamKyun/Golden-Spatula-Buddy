@@ -1,9 +1,9 @@
 'use strict';
-// Targets belong to one game. Only a confirmed, opt-in ID → roster mapping can outlive it.
+// Temporary target and optional share-code binding. Game observations live in Roster.
 const Lineup=(()=>{
   let custom=null,remembered='',generation=0,pending=0,scanTimer;
   const form=()=>$('#lineupForm'),code=()=>$('#lineupCode'),names=()=>$('#lineupNames');
-  const find=id=>id==='imported'?custom:db?.comps.find(c=>c.compId===id);
+  const find=id=>id==='imported'?custom:db?.comps.find(c=>c.compId===id)||Roster.find(id);
   const listKey='buddySharedRosters1';
   function saved(){
     try{
@@ -194,9 +194,14 @@ const Lineup=(()=>{
     close();
     if(custom&&custom.heroes.some(u=>!next.heroes.some(h=>h.id===u.heroId&&h.name===u.heroName&&h.price===u.price)))release();
   }
-  function copy(id){
-    if(id==='imported'&&custom)send('copyImport',{code:custom.gameCode});
-    else send('copy',{id});
+  function useRoster(team){
+    if(!team?.archive||!team.archive.carry||!db||mismatch)return;
+    cancel();
+    apply({...team,compId:'imported'});
   }
-  return {init,read,open,find,reset,close,refresh,copy,forget,receive,release,get custom(){return custom;},get remembered(){return !!remembered;}};
+  function copy(id){
+    if(id!=='imported')send('copy',{id});
+    else if(custom?.gameCode)send('copyImport',{code:custom.gameCode});
+  }
+  return {init,read,open,find,useRoster,reset,close,refresh,copy,forget,receive,release,get custom(){return custom;},get remembered(){return !!remembered;}};
 })();

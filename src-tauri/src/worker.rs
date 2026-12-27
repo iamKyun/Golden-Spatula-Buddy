@@ -31,6 +31,7 @@ pub enum Task {
         epoch: u64,
         image: Option<arboard::ImageData<'static>>,
     },
+    ArchiveLineups(bool),
     Lineup {
         request: u64,
         paste: bool,
@@ -147,6 +148,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
     let mut pace = Schedule::default();
     let mut last_match = None;
     let mut model_pending = false;
+    let mut archive_enabled = false;
     loop {
         let task = if let Some(at) = next {
             match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
@@ -162,6 +164,13 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             t
         };
         let (epoch, force) = match task {
+            Task::ArchiveLineups(enabled) => {
+                archive_enabled = enabled;
+                if let Some(r) = &mut reader {
+                    r.archive.reset();
+                }
+                continue;
+            }
             Task::Interval(ms) => {
                 interval = ms;
                 if next.is_some() {
@@ -321,6 +330,9 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 suspended = true;
                 delay = 550;
                 if !pace.away {
+                    if let Some(r) = &mut reader {
+                        r.archive.reset();
+                    }
                     post(app, "suspended", "");
                 }
                 pace = Schedule {
@@ -372,7 +384,9 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 delay = pace.poll(Instant::now());
                 return Ok(None);
             }
-            let frame = c.read(|pixels| r.scan(pixels, force || pace.away))?;
+            let db =
+                (live && archive_enabled && !pace.ready).then(|| state.lib.read().unwrap().clone());
+            let frame = c.read(|pixels| r.scan_game(pixels, force || pace.away, db.as_deref()))?;
             if epoch != state.epoch.load(Ordering::SeqCst) {
                 return Ok(None);
             }
@@ -382,6 +396,12 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 pace.away = true;
                 post(app, "suspended", "");
                 return Ok(None);
+            }
+            if let Some(record) = r.archive.take() {
+                post(app, "lineupSaved", record);
+            }
+            if r.archive.pending() {
+                delay = delay.min(650);
             }
             pace.away = false;
             pace.dirty = false;

@@ -69,6 +69,8 @@ pub struct Frame {
     pub matched: bool,
     #[serde(rename = "seasonMismatch", skip_serializing_if = "Option::is_none")]
     pub season_mismatch: Option<u64>,
+    #[serde(rename = "lineupPage", skip_serializing_if = "Option::is_none")]
+    pub lineup_page: Option<&'static str>,
 }
 #[derive(Clone)]
 struct Line {
@@ -121,6 +123,7 @@ struct Cache {
     combat: bool,
     start_banner: bool,
     panels: bool,
+    lineup_hint: bool,
     icon_rows: Vec<(String, u16)>,
     task_scan: missions::Scan,
     left_tasks: Vec<missions::Reading>,
@@ -338,6 +341,7 @@ pub struct Reader {
     menu: Regex,
     panels: Regex,
     pub calls: usize,
+    pub(crate) archive: lineup::Watch,
 }
 impl Reader {
     pub fn new(db: &Value, icons: &Path) -> Result<Self> {
@@ -393,6 +397,7 @@ impl Reader {
                 .filter_map(|(id, s)| Some((normalize(s.as_str()?), id.clone())))
                 .collect(),
             calls: 0,
+            archive: lineup::Watch::new(icons),
             count: Regex::new(r"(?:^|[^0-9])([1-9]|1[0-5])[/\\][0-9]{1,2}")?,
             round: Regex::new(r"(?:^|\D)([1-9])[—一~–]?([1-7])(?:\D|$)")?,
             menu: Regex::new("设置|基础战斗|商城|藏品|排位赛|阵容推荐|战绩详情|对局结算|快捷键")?,
@@ -407,7 +412,7 @@ impl Reader {
         boost: bool,
     ) -> Result<Vec<Line>> {
         self.calls += 1;
-        Self::ocr_text(&self.engine, src, region, target, boost)
+        Self::ocr_text(&self.engine, src, region, target, boost, false)
     }
     fn ocr_text(
         engine: &OcrEngine,
@@ -415,6 +420,7 @@ impl Reader {
         region: Region,
         target: usize,
         boost: bool,
+        original: bool,
     ) -> Result<Vec<Line>> {
         let (x, y, w, h) = region.bounds(src);
         let scale = (target as f64 / src.width as f64)
@@ -502,8 +508,13 @@ impl Reader {
                     rect.Height += r.Height / n;
                 }
             }
+            let text = line.Text()?.to_string();
             lines.push(Line {
-                s: normalize(&line.Text()?.to_string()),
+                s: if original {
+                    text.split_whitespace().collect()
+                } else {
+                    normalize(&text)
+                },
                 x: rect.X,
                 y: rect.Y,
                 h: rect.Height,
@@ -774,6 +785,14 @@ impl Reader {
         self.previous.rolled(strip);
     }
     pub fn scan(&mut self, src: Pixels, force: bool) -> Result<Frame> {
+        self.scan_game(src, force, None)
+    }
+    pub(crate) fn scan_game(
+        &mut self,
+        src: Pixels,
+        force: bool,
+        archive_db: Option<&Value>,
+    ) -> Result<Frame> {
         let (w, h) = (src.width, src.height);
         ensure!(
             w >= 480 && h >= 270 && w >= h && w <= 16384 && h <= 8192,
@@ -817,6 +836,7 @@ impl Reader {
         let layout_changed = self.cache.data.strip.rail.is_some() != rail.is_some();
         if self.cache.changed(0, HEAD, &src, force || layout_changed) {
             let lines = self.read_text(&src, HEAD, 2800, false)?;
+            self.cache.lineup_hint = lineup::hint(&lines);
             self.cache.header = scenes::Cues::read(&lines, &self.augments);
             self.cache.menu = lines.iter().any(|l| self.menu.is_match(&l.s));
             self.cache.combat = lines.iter().any(|l| {
@@ -852,6 +872,36 @@ impl Reader {
                             })
                     })
             };
+        }
+        // Editor and imported lineup pages are outside the game board. Do not let
+        // champion text from those pages reach calibration, prompts or the HUD.
+        if force || changed_mode {
+            self.archive.reset();
+        }
+        if let Some(db) = archive_db.filter(|_| {
+            !replay
+                && rail.is_none()
+                && !self.cache.header.result
+                && !self.cache.header.scout
+                && !self.cache.header.draft
+                && !self.cache.combat
+                && self.cache.data.round.is_none()
+                && self.mismatch.is_none()
+        }) {
+            if self
+                .archive
+                .observe(&self.engine, &src, db, self.cache.lineup_hint)
+            {
+                self.previous = Observation::default();
+                self.tracks = tracking::Tracks::default();
+                self.recognizer.clear_transient();
+                output.lineup_page = Some(self.archive.status());
+                self.cache.data = output.clone();
+                self.cache.stamps[1..].fill(None);
+                return Ok(output);
+            }
+        } else {
+            self.archive.reset();
         }
         if self.cache.header.result || self.cache.menu {
             if self.mismatch.take().is_some() {
