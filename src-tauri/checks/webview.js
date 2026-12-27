@@ -421,7 +421,7 @@
     await submit({type:'smokeApi'});await pause(100);
     toggleSettings();pane('ai');
     q('#aiBase').value='http://127.0.0.1:'+window.__port+'/v1/chat/completions';
-    q('#aiModel').value='test';q('#aiSeconds').value='5';q('#aiBudget').value='5';
+    q('#aiModel').value='test';q('#aiSeconds').value='5';check.unlimited=!q('#aiBudget')&&!q('#aiForm').textContent.includes('每局调用上限');
     if(!q('#aiEnabled').checked)q('#aiEnabled').click();
     coach('saveConfig');await pause(180);
     check.saveUI=!!q('#aiForm [data-coach=disable]')&&!q('#aiKey').value;
@@ -514,7 +514,7 @@
     past.querySelector('summary').click();
     check.vitals=[q('#railRound').textContent,q('#railGold').textContent,q('#railHp').textContent];
     check.shopThumbs=all('.isCurrent .shopTarget img').filter(img=>img.naturalWidth).length;
-    check.actionFirst=q('.isCurrent .railMessage').classList.contains('ai');
+    check.actionLast=q('.isCurrent').lastElementChild.classList.contains('ai');
     const horizon=q('.isCurrent .turnPlan');
     check.horizon=!!horizon&&horizon.textContent.includes('再下一轮');
     check.spend=q('.isCurrent .spendSummary')?.textContent;
@@ -539,6 +539,22 @@
     await selectTheme('amber');
     q('#guide .guideSummary button[data-id="4558"]').click();await snap('championLight');closeHero();
     q('.railPin').click();await pause(360);
+    check.foldSize=[innerWidth,innerHeight,document.body.classList.contains('dockFold'),
+      q('#peekAction').textContent===q('.isCurrent .ai strong').textContent];
+    await snap('dockFold');
+    const beforeFold=window.__calls;
+    await submit({type:'smokeAnchor',show:true});await pause(310);
+    const badgeVisible=()=>document.body.classList.contains('dockBadge')&&innerWidth<=40&&innerWidth===innerHeight&&
+      q('.dockAvatar').offsetWidth===innerWidth&&!q('.railHead').offsetWidth&&!!q('.dockAvatar img').naturalWidth;
+    check.dockBadge=badgeVisible();
+    q('.dockAvatar').click();await pause(310);
+    check.dockOpen=innerWidth===344&&!document.body.classList.contains('dockFold')&&!!q('.isCurrent .ai')?.clientWidth;
+    q('.railHead [data-do=fold]').click();await pause(310);
+    check.dockBadge=check.dockBadge&&badgeVisible();
+    await submit({type:'smokeAnchor',show:false});await pause(310);
+    check.dockDetach=innerWidth===294&&!!q('#peekAction').clientWidth;
+    q('#dockPeek [data-glyph=openLog]').click();await pause(320);
+    check.foldNoRequest=beforeFold===window.__calls;
     check.dockSize=[innerWidth,innerHeight,document.body.classList.contains('docked'),!!q('#coachRail').clientHeight];
     const beforeHud=window.__calls,priorPlan=Coach.current(),priorState=state;
     check.hudDock=!!hudDock.clientWidth&&q('.railFoot').scrollWidth<=q('.railFoot').clientWidth+1&&await hover(hudDock);
@@ -603,10 +619,12 @@
     sendMock({...real,round:'1-2'});
     check.newGame=all('.roundGroup').length===1&&q('.roundStamp b').textContent==='1-2'&&!q('.railMessage.ai');
     for(let i=0;i<26;i++)sendMock({...real,round:'2-1',economy:{...real.economy,gold:10+i}});
-    check.capped=all('.roundGroup').length===20&&!q('.railMessage.ai');
+    check.historyBounded=all('.roundGroup').length===20&&!q('.railMessage.ai')&&
+      q('#railLog').lastElementChild.classList.contains('isCurrent')&&q('.roundStamp').title.includes('16 金');
     const historyLog=q('#railLog'),reading=historyLog.children[6];
     reading.open=true;
-    historyLog.scrollTop=reading.getBoundingClientRect().top-historyLog.getBoundingClientRect().top-25;
+    await pause(90);
+    historyLog.scrollTop+=reading.getBoundingClientRect().top-historyLog.getBoundingClientRect().top-25;
     await pause(130);
     const readingTop=reading.getBoundingClientRect().top;
     sendMock({...real,round:'2-2',shop:[],economy:{...real.economy,gold:47}});
@@ -614,7 +632,7 @@
     check.historyHeld=reading.open&&reading.isConnected&&!q('#railLatest').hidden&&
       Math.abs(reading.getBoundingClientRect().top-readingTop)<=2;
     q('#railLatest').click();
-    check.jumpBack=historyLog.scrollTop===0&&q('#railLatest').hidden;
+    check.jumpBack=historyLog.scrollHeight-historyLog.clientHeight-historyLog.scrollTop<2&&q('#railLatest').hidden;
     receive({type:'error',data:'等待金铲铲 PC 版启动'});
     check.gameExit=!q('#railEmpty').hidden&&!q('#railLog').childElementCount&&q('#railVitals').hidden;
     sendMock(real);

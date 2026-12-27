@@ -422,7 +422,7 @@ function start(){
 document.addEventListener('click',e=>{
   const el=e.target.closest('[data-do]');if(!el||el.disabled)return;
   const action=el.dataset.do,id=el.dataset.id;
-  if(!db&&!['sync','settings','tab','source','close','expand','toggle','copyFirst','dock','mini','hud'].includes(action))return;
+  if(!db&&!['sync','settings','tab','source','close','expand','toggle','copyFirst','dock','fold','dockOpen','mini','hud'].includes(action))return;
   switch(action){
     case 'rosterStage':Roster.showStage(+id);break;
     case 'newRoster':case 'starRoster':case 'pinRoster':case 'useRoster':case 'editRoster':case 'deleteRoster':Roster.handle(action,id,el);break;
@@ -455,7 +455,7 @@ document.addEventListener('click',e=>{
     case 'stage':case 'plan':Guide.choose(action,Number(id));break;
     case 'filter':mode=id;renderList(boardNow(),true);break;
     case 'once':TargetScan.cancel();send('once');break;
-    case 'mini':case 'dock':case 'expand':case 'toggle':send(action);break;
+    case 'mini':case 'dock':case 'dockOpen':case 'fold':case 'expand':case 'toggle':send(action);break;
     case 'copyFirst':if(miniRows.length)Lineup.copy(miniRows[0].c.compId);else send('expand');break;
     case 'paste':
       TargetScan.cancel();
@@ -566,16 +566,21 @@ function receive(msg){
       $('#appVersion').textContent='v'+data;
       $('#appVersion').title='金铲铲搭子 v'+data;
       break;
-    case 'mini':
+    case 'mini':{
+      const body=document.body.classList,docked=['dock','fold','badge'].includes(data);
+      body.toggle('dockBadge',data==='badge');
+      body.toggle('dockFold',data==='fold'||data==='badge');
+      if(docked&&body.contains('docked')){Timeline.resized();break;}
       Lineup.close();
       miniOnMatch=false;
       if(dialog.open)closeModal(true);
       Settings.close();
       compact=!!data;
       document.body.classList.toggle('compact',compact);
-      document.body.classList.toggle('docked',data==='dock');
+      body.toggle('docked',docked);
       $('#mini').hidden=data!==true;
       lastHUD='';render(true);Timeline.resized();if(!compact)Guide.resume();break;
+    }
     case 'rosterImport':Roster.prepare(data);break;
     case 'library':
       TargetScan.cancel();

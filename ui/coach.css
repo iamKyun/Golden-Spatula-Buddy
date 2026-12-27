@@ -44,8 +44,8 @@ aside{gap:15px;padding-top:18px}
 .sourceRow p{font-size:13px;margin-top:5px}
 .aiFields{display:grid;grid-template-columns:1fr 1fr;gap:11px 14px}
 .aiFields label:first-child{grid-column:1/-1}
-.aiFields label,.limits label,.editNumbers label{color:var(--muted);display:flex;flex-direction:column;gap:5px;font-size:12px}
-.limits{margin:15px 0}.limits label,.editNumbers label{flex:1}
+.aiFields label,.editNumbers label{color:var(--muted);display:flex;flex-direction:column;gap:5px;font-size:12px}
+.editNumbers label{flex:1}
 #testStatus{color:var(--gold);margin:8px 0;overflow-wrap:anywhere}
 .editNumbers{align-items:flex-end;gap:10px}
 .unitCrops,.itemGrid,.gearResult,.hexOptions{display:grid;gap:9px}

@@ -14,7 +14,31 @@ const Timeline=(()=>{
   }
   // Anchor only a visible history entry. The live / auto-follow path never
   // measures the list. Group synchronous tool events into one adjustment.
-  let anchor=null;
+  let anchor=null,scrollFrame=0,peekPending=false;
+  // Render the detached digest from the same validated message as the full rail.
+  function syncPeek(){
+    if(peekPending||!document.body.classList.contains('dockFold'))return;
+    peekPending=true;
+    queueMicrotask(()=>{
+      peekPending=false;
+      const active=current?.classList.contains('isCurrent')&&current;
+      const state=badge.textContent;
+      const action=active&&(active.querySelector('.ai strong')?.textContent||
+        active.querySelector('.local strong')?.textContent||
+        [...active.querySelectorAll('.shopTarget>span')].map(el=>el.textContent).join('、'));
+      byId('peekStatus').textContent=[active&&previous?.round,state].filter(Boolean).join(' · ');
+      byId('peekAction').textContent=action||(!empty.hidden?byId('emptyTitle').textContent:
+        !progress.hidden&&activity.textContent||'等待下一次读盘');
+    });
+  }
+  function followEnd(){
+    syncPeek();
+    if(!follow||scrollFrame||log.hidden||document.body.classList.contains('dockFold'))return;
+    scrollFrame=requestAnimationFrame(()=>{
+      scrollFrame=0;
+      if(follow&&!log.hidden)jump();
+    });
+  }
   function preserveHistory(){
     if(follow||anchor||!log.clientHeight)return;
     const bounds=log.getBoundingClientRect();
@@ -36,18 +60,29 @@ const Timeline=(()=>{
   }
   function jump(){
     anchor=null;
-    log.scrollTop=0;
+    log.scrollTop=log.scrollHeight;
     latest.hidden=true;
     follow=true;
   }
   latest.onclick=jump;
+  // Expanding a past entry is a reading action even without a wheel event.
+  log.addEventListener('click',ev=>{
+    const stamp=ev.target.closest('.roundStamp');
+    if(!stamp)return;
+    const opening=!stamp.parentElement.open;
+    if(opening)follow=false;
+    requestAnimationFrame(()=>{
+      if(!opening&&log.scrollHeight-log.scrollTop-log.clientHeight<24)follow=true;
+      latest.hidden=follow||log.scrollHeight<=log.clientHeight;
+    });
+  });
   log.addEventListener('scroll',()=>{
-    if(!log.clientHeight)return;
-    follow=log.scrollTop<24;
+    if(anchor||!log.clientHeight||document.body.classList.contains('dockFold'))return;
+    follow=log.scrollHeight-log.scrollTop-log.clientHeight<24;
     if(follow)latest.hidden=true;
   });
-  byId('coachRail').querySelector('.railHead').addEventListener('mousedown',ev=>{
-    if(ev.button===0&&document.body.classList.contains('docked')&&!ev.target.closest('button')){
+  byId('coachRail').addEventListener('mousedown',ev=>{
+    if(ev.button===0&&document.body.classList.contains('docked')&&ev.target.closest('.railHead,#dockPeek')&&!ev.target.closest('button')){
       ev.preventDefault();send('drag');
     }
   });
@@ -57,6 +92,7 @@ const Timeline=(()=>{
     log.replaceChildren();log.hidden=true;
     latest.hidden=true;follow=true;progress.hidden=true;empty.hidden=false;
     meter.hidden=true;vitals.hidden=true;
+    syncPeek();
   }
   function newGame(frame){
     const prior=Number(lastLiveRound.split('-')[0]);
@@ -66,6 +102,7 @@ const Timeline=(()=>{
   function status(label,mode=''){
     badge.textContent=label;
     badge.dataset.mode=mode;
+    syncPeek();
   }
   function showStep(done,text){
     if(activity.textContent!==text)preserveHistory();
@@ -77,10 +114,11 @@ const Timeline=(()=>{
       if(i===done)el.setAttribute('aria-current','step');else el.removeAttribute('aria-current');
     });
     activity.textContent=text;
+    followEnd();
   }
   function usage(config,calls,info){
     meter.hidden=!config.enabled||!log.childElementCount||kind!=='live';
-    const label=calls+' / '+config.budget+' 次';
+    const label=calls+' 次';
     if(meter.textContent!==label)meter.textContent=label;
     const tip='本局模型请求次数 · '+label+(info?'\n'+info:'');
     if(meter.dataset.tip!==tip)meter.dataset.tip=tip;
@@ -180,11 +218,12 @@ const Timeline=(()=>{
       const step=current.querySelector('.railTask.tracked small');
       if(step)step.hidden=body.includes(step.textContent);
       current.querySelector('.ai')?.remove();
-      current.querySelector('.roundStamp').after(message);
+      current.append(message);
     }else{
       current.querySelector('.railEvidence').append(message);
     }
-    if(follow)jump();else latest.hidden=false;
+    if(!follow)latest.hidden=false;
+    followEnd();
     return message;
   }
   function archive(){
@@ -202,6 +241,7 @@ const Timeline=(()=>{
     }
     summary.querySelector('span').textContent=takeaway||note;
     current.open=false;
+    followEnd();
   }
   function readings(b){
     const e=b.economy;
@@ -237,7 +277,12 @@ const Timeline=(()=>{
     readings(b);
     const replay=mode==='replay';
     const key=replay?JSON.stringify([b.round,b.combat,b.traits,b.units,b.pieces.map(p=>[p[0],p[1],p[2]]),b.choices]):plan.signature+JSON.stringify(b.events||[]);
-    if(key===signature&&current){current.classList.add('isCurrent');current.open=true;return;}
+    if(key===signature&&current){
+      if(!current.classList.contains('isCurrent')){
+        current.classList.add('isCurrent');current.open=true;followEnd();
+      }
+      return;
+    }
     preserveHistory();
     kind=mode;signature=key;
     empty.hidden=true;log.hidden=false;
@@ -263,8 +308,8 @@ const Timeline=(()=>{
     if(facts.length)heading.append(node('small','pastFacts',facts.join(' · ')));
     evidence.append(heading);
     current.append(head,evidence);
-    log.prepend(current);
-    while(log.children.length>20)log.lastElementChild.remove();
+    log.append(current);
+    while(log.children.length>20)log.firstElementChild.remove();
     if(replay){
       // Replay controls cover the shop and wallet. Only summarize visible evidence.
       previous=b;
@@ -418,7 +463,7 @@ const Timeline=(()=>{
     showStep(-1,reason);
   }
   function resized(){
-    if(follow)requestAnimationFrame(jump);
+    followEnd();
   }
   window.addEventListener('resize',resized);
   return {clear,stale,newGame,hasSession:()=>kind==='live'&&!!current,idle,observe,local,waiting,begin,update,finish,failure,usage,resized};

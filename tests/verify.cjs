@@ -42,24 +42,26 @@ for(const r of smoke.rig.replies){
   assert.equal(r.managed,false);
   for(const t of ['read_state','rank_comps','economy_plan','plan_rounds','lookup_guide','validate_action'])assert.ok(r.tools.includes(t));
 }
-assert.match(smoke.rig.meter,/5 \/ 5/);
+assert.equal(smoke.unlimited,true);
+assert.equal(smoke.rig.meter,'5 次');
 assert.match(smoke.rig.detail,/买完剩 48 金/);
 assert.deepEqual(smoke.rig.progressSteps,['compared','purchase','compared']);
-assert.deepEqual(smoke.rounds,['4-3','4-2']);
+assert.deepEqual(smoke.rounds,['4-2','4-3']);
 assert.ok(smoke.shopThumbs>=1);
 assert.match(smoke.spend,/52 → 48 金.*利息 5 → 4 金/);
 assert.equal(smoke.preferred,'4558');
 assert.deepEqual(smoke.vitals,['4-3','52 金','73 血']);
-for (const key of ['actionFits','dockFits','actionFirst','recap'])assert.equal(smoke[key],true,key);
+for (const key of ['actionFits','dockFits','actionLast','recap','dockBadge','dockDetach','dockOpen','foldNoRequest'])assert.equal(smoke[key],true,key);
 assert.equal(smoke.heldHistory,true);
 assert.equal(smoke.resumed,true);
 assert.equal(smoke.directSettings,true);
 assert.equal(smoke.newGame,true);
 assert.equal(smoke.gameExit,true);
 assert.equal(smoke.replayPreview,true);
-assert.equal(smoke.capped,true);
+assert.equal(smoke.historyBounded,true);
 assert.match(smoke.budget,/凯尔.*48/);
-assert.deepEqual(smoke.dockSize,[384,480,true,true]);
+assert.deepEqual(smoke.foldSize,[294,62,true,true]);
+assert.deepEqual(smoke.dockSize,[344,330,true,true]);
 for(const field of ['coachNormal','coachWide','coachDock','coachNarrow']){
   const layout=smoke[field];
   assert.ok(layout.fits&&layout.costRow,field+' '+JSON.stringify(layout));
@@ -67,7 +69,7 @@ for(const field of ['coachNormal','coachWide','coachDock','coachNarrow']){
 assert.ok(smoke.coachNormal.width>=Math.min(400,smoke.coachNormal.viewport*.30));
 assert.ok(smoke.coachNormal.center>=smoke.coachNormal.viewport*.47);
 assert.ok(smoke.coachWide.width>=smoke.coachNormal.width&&smoke.coachWide.width<=490);
-assert.equal(smoke.coachDock.width,384);
+assert.equal(smoke.coachDock.width,344);
 assert.equal(smoke.coachNarrow.width,304);
 for(const field of ['meterHint','historyHeld','jumpBack'])assert.equal(smoke[field],true,field);
 assert.deepEqual(smoke.fits,[true,true,true,true,true]);
@@ -159,4 +161,4 @@ for(const width of [1280,1920,2560])for(let i=0;i<4;i++){
   assert.equal(engine.stabilize(state,null,10100).held,true);
   assert.equal(engine.stabilize(state,null,17500),null);
 }
-console.log('PASS • 4 palettes + reload, 6 Rig tools, 3+2 requests, 9 matches, 3 non-matches, 2K capture, clipboard, overlay, no global shortcuts');
+console.log('PASS • 4 palettes + reload, 6 Rig tools, 3+2 requests, 9 matches, 3 non-matches, '+(smoke.board.fixture?'2K fixture (no WGC)':'2K capture')+', clipboard, overlay, no global shortcuts');

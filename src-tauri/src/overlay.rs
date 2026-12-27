@@ -81,7 +81,7 @@ fn short(v: &Value, limit: usize) -> String {
         .collect()
 }
 impl Hub {
-    pub fn launch(&self, dir: std::path::PathBuf) {
+    pub fn launch(&self, dir: std::path::PathBuf, app: tauri::AppHandle) {
         let (tx, rx) = sync_channel(1);
         if self.wake.set(tx).is_err() {
             return;
@@ -90,6 +90,7 @@ impl Hub {
         std::thread::spawn(move || {
             crate::low_priority();
             let mut hud = Windows::with_icons(dir);
+            let mut anchor = None;
             loop {
                 let delay = if hud.visible() { 48 } else { 900 };
                 if let Err(RecvTimeoutError::Disconnected) =
@@ -107,14 +108,16 @@ impl Hub {
                 let view = (s.enabled && s.until.is_some_and(|u| u > Instant::now()))
                     .then(|| s.view.clone());
                 drop(s);
-                if let Some(v) =
-                    view.filter(|v| !v.plan.title.is_empty() || !v.plan.heading.is_empty())
+                if !view
+                    .filter(|v| !v.plan.title.is_empty() || !v.plan.heading.is_empty())
+                    .is_some_and(|v| hud.present(&v).is_ok())
                 {
-                    if hud.present(&v).is_ok() {
-                        continue;
-                    }
+                    hud.hide();
                 }
-                hud.hide();
+                if anchor != hud.anchor {
+                    anchor = hud.anchor;
+                    crate::panel::follow(&app, anchor);
+                }
             }
         });
     }
@@ -456,6 +459,7 @@ struct Windows {
     top: Layer,
     shop: Layer,
     field: Layer,
+    anchor: Option<crate::panel::Anchor>,
     last: Option<(View, i32, i32)>,
 }
 impl Windows {
@@ -472,6 +476,7 @@ impl Windows {
         self.top.hide();
         self.shop.hide();
         self.field.hide();
+        self.anchor = None;
         self.last = None;
     }
     fn present(&mut self, v: &View) -> anyhow::Result<()> {
@@ -579,7 +584,14 @@ impl Windows {
                     caption.height,
                     |canvas| caption.paint(canvas, v, &mut self.art),
                 )?;
+                self.anchor = (!v.plan.heading.trim().is_empty()).then_some(crate::panel::Anchor {
+                    x: pos.x + x,
+                    y: pos.y + y,
+                    width: caption.width,
+                    height: caption.height,
+                });
             } else {
+                self.anchor = None;
                 self.top.hide();
             }
         }

@@ -55,7 +55,7 @@ impl AgentHook for TurnBudget {
             })
             .is_err()
         {
-            return HookAction::stop("已达调用上限");
+            return HookAction::stop("本次分析已完成工具调用");
         }
         let patch = RequestPatch::new();
         if event.turn == 1 {
@@ -169,7 +169,7 @@ async fn analyze(c: &Config, tools: Tools, limit: usize, meter: &mut Meter) -> R
             Err(e) => return Err(report(e)),
         }
     }
-    ensure!(meter.used() < limit, "本局调用额度已用完");
+    ensure!(meter.used() < limit, "本次分析已达请求上限，沿用本地建议");
     meter.managed = true;
     let observations = tools.read.run(json!({})).await?;
     let facts = observations.as_json().context("工具结果为空")?;

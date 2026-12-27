@@ -313,6 +313,18 @@ console.log('PASS • visible missions, actionable counts, shop evidence, correc
   strict.equal(inspect({units,pieces:[...onField,['3558',null,2,0,0,40]]}).value,8);
   strict.equal(inspect({units:[...left,'2553'],shop:['3558']}).ninth,'2553');
   strict.equal(inspect({shop:['3558']}).value,8);
+  const sett=(level,units=[])=>inspect({round:'2-3',units,pieces:[],shop:['1559'],economy:{level,gold:29,hp:95}});
+  for(const lv of [undefined,4,7,8]){
+    const early=sett(lv);
+    strict.ok(!early.recruit.includes('1559')&&!early.keep.includes('1559'));
+    strict.doesNotMatch(early.step,/瑟提/);
+  }
+  strict.ok(!sett(8,left.slice(0,6)).recruit.includes('1559'));
+  strict.equal(sett(8,left.slice(0,7)).ninth,'1559');
+  strict.equal(sett(8,left).ninth,'1559');
+  strict.match(sett(9,left).step,/留 瑟提.*替补心之钢/);
+  strict.equal(sett(9,units).ninth,'3558');
+  strict.ok(!sett(9,units).recruit.includes('1559'));
   strict.match(inspect({shop:['3558']}).step,/留 奎桑提 · 3 金/);
   for(const gold of [null,0,2])
     strict.doesNotMatch(inspect({shop:['3558'],economy:{level:9,gold}}).step,/留 奎桑提|买|拿下/);

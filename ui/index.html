@@ -103,11 +103,18 @@
     </section>
   </div>
   <section id="coachRail" aria-labelledby="railTitle">
+    <div id="dockPeek">
+      <button class="dockAvatar" data-do="dockOpen" aria-label="展开教练记录"><img src="coach-bot.png" alt="" draggable="false"></button>
+      <div class="peekText"><small id="peekStatus"></small><b id="peekAction"></b></div>
+      <button data-do="dockOpen" data-glyph="openLog" aria-label="展开教练记录"></button>
+      <button data-do="expand" data-glyph="expand" aria-label="返回主界面"></button>
+    </div>
     <div class="railHead">
       <h2 id="railTitle"><span class="railBadge"><i data-icon="spark"></i></span>AI 教练</h2>
       <span id="railState">待机</span>
       <small id="callCount" tabindex="0" aria-label="本局模型请求次数" hidden></small>
       <button class="railPin" data-do="dock" data-glyph="pin" aria-label="置顶教练"></button>
+      <button class="dockOnly" data-do="fold" data-glyph="fold" aria-label="收起教练记录"></button>
       <button class="dockOnly" data-do="expand" data-glyph="expand" aria-label="返回主界面"></button>
       <button class="dockOnly" data-do="toggle" data-glyph="minus" aria-label="最小化教练"></button>
     </div>
@@ -128,7 +135,7 @@
       <p id="emptyHint">读盘后自动分析</p>
     </div>
     <div id="railLog" role="log" aria-live="polite" aria-label="本局教练消息" tabindex="0" hidden></div>
-    <button id="railLatest" data-glyph="arrowUp" aria-label="回到最新建议" hidden></button>
+    <button id="railLatest" data-glyph="arrowDown" aria-label="回到最新建议" hidden></button>
     <div class="railFoot">
       <button class="dockOnly" data-do="mini" data-glyph="panel" aria-label="阵容小窗"></button>
       <button class="dockOnly" data-do="hud" data-glyph="eye" aria-label="局内浮层" aria-pressed="true"></button>
@@ -246,7 +253,7 @@
         <h3>查看建议</h3>
         <p><i data-icon="chart"></i> 查看本机复盘与版本变化。名次未知的对局不计入前四率。</p>
         <p>S19 备战时展开游戏的解锁任务，露出弈子名和进度。左侧列出读数，教练会提醒下一步。满进度需等游戏结算。识别有误可在英雄资料中撤销。</p>
-        <p>教练按回合更新。<i data-icon="pin"></i> 置顶教练，<i data-icon="panel"></i> 切换阵容小窗，<i data-icon="expand"></i> 返回主界面。独占全屏遮挡时可切换到无边框全屏。</p>
+        <p><i data-icon="pin"></i> 置顶教练后，点机器人头像展开记录。<i data-icon="panel"></i> 切换阵容小窗，<i data-icon="expand"></i> 返回主界面。独占全屏遮挡时可切换到无边框全屏。</p>
         <h3>阵容与校准</h3>
         <p><i data-icon="scanTeam"></i> 识别本局阵容。30 秒内回游戏打开「收藏阵容」，有展开箭头时进入「后期」。核对成功后锁定，再点可取消识别。</p>
         <p><i data-icon="route"></i> 在主窗口查看运营和站位。点英雄头像查看出装，点头像角标增删弈子。<i data-icon="copy"></i> 复制阵容码。用 <i data-icon="calibrate"></i> 校准读数，<i data-icon="plus"></i> 补充弈子或羁绊。新局点 <i data-icon="trash"></i> 清空上局记录。</p>

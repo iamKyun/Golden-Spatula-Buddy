@@ -81,7 +81,9 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 **任务与留牌**　运行 `node tests/coach.cjs` 核对临时上场、替补、过期读数、缺金与解锁时机。Rust 测试 `temporary_nine_is_checked_separately_from_the_locked_team` 复核解锁计划、可买名单和动作限制。桌面回归同时检查 8/9、满格等结算、明确解锁三种状态。
 
-**浮层测试**　`-Smoke` 检查主窗口、阵容小窗、置顶教练与设置页的开关同步、重启恢复和切换时保留对局状态。`-Test` 在有完整样本时检查 2K 商店首读、重复画面 OCR 次数、买牌后空槽和金币。`-Smoke` 使用独立的 2560 × 1440 客户区验证金翼教练浮层（480 × 114 像素）、机器人角标、透明边缘、商店标记尺寸、内嵌字体加载、原生窗口位置、鼠标命中、焦点和隐藏，输出 `.work/smoke/hud.png` 与 `smoke.json` 的 `board.hud`。图片只合成测试窗口与程序自己的绘制表面。若测试窗口没有获得前台，离屏检查不会验证命中游戏窗口，此时查看 `foreground` 和 `hitTest`。读图耗时不代表游戏帧率。
+**隔离桌面**　只有在非活动 Windows 桌面无法提供窗口捕获画面时，才在独立测试进程中设置 `BUDDY_SMOKE_FIXTURE=1`。此时验证窗口尺寸，并用固定的 2K 棋盘图验证读盘、商店分区和原生浮层。报告的 `board.fixture` 会标记为 `true`。该模式不生成窗口截图，不覆盖 Windows Graphics Capture 和前台鼠标命中测试，默认测试仍要求真实抓窗。
+
+**浮层测试**　`-Smoke` 检查主窗口、阵容小窗、置顶教练与设置页的开关同步、重启恢复和切换时保留对局状态。模拟 2K 金翼位置，检查置顶摘要、头像入口、展开记录和撤下金翼，核对按时间向下追加、回看与返回底部。摘要与展开截图为 `dockFold.png` 和 `dock.png`。`-Test` 在有完整样本时检查 2K 商店首读、重复画面 OCR 次数、买牌后空槽和金币。`-Smoke` 使用独立的 2560 × 1440 客户区验证金翼教练浮层（480 × 114 像素）、机器人角标、透明边缘、商店标记尺寸、内嵌字体加载、原生窗口位置、鼠标命中、焦点和隐藏，输出 `.work/smoke/hud.png` 与 `smoke.json` 的 `board.hud`。图片只合成测试窗口与程序自己的绘制表面。若测试窗口没有获得前台，离屏检查不会验证命中游戏窗口，此时查看 `foreground` 和 `hitTest`。读图耗时不代表游戏帧率。
 
 **浮层字体**　`-CheckOnly` 检查两款字体的实际选用、缺字回退、空文本和缓存命中，并在 720p、1080p、1440p 和 2160p 下核对换人、任务段数、读数来源和长标题。`overlay::wing::tests` 用临时图标检查头像裁切、缩放、缓存命中与赛季隔离。`node tests/coach.cjs` 检查上场目标、换人和商店动作对应的头像。`-Smoke` 同时检查 `board.hud.fonts`、`miniFonts` 和 `dockFonts`。更换字体时更新 [字体目录](../ui/fonts/)、原生字体名称、CSS 和 [分发声明](../tools/notices.cjs)。
 

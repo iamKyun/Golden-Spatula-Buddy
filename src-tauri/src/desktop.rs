@@ -313,7 +313,9 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                 .arg(link)
                 .spawn()?;
         }
-        "mini" | "dock" | "expand" | "toggle" | "drag" => panel::switch(&app, kind)?,
+        "mini" | "dock" | "dockOpen" | "fold" | "expand" | "toggle" | "drag" => {
+            panel::switch(&app, kind)?
+        }
         #[cfg(feature = "smoke")]
         "smoke" => crate::smoke::report(&app, &msg)?,
         #[cfg(feature = "smoke")]
@@ -336,6 +338,16 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                 let _ = window.eval(format!("document.body.dataset.minimized='{minimized}'"));
             });
         }
+        #[cfg(feature = "smoke")]
+        "smokeAnchor" => panel::follow(
+            &app,
+            (msg["show"] == true).then_some(panel::Anchor {
+                x: 1648,
+                y: 29,
+                width: 480,
+                height: 114,
+            }),
+        ),
         #[cfg(feature = "smoke")]
         "smokeResize" => {
             let w = app.get_webview_window("main").unwrap();
@@ -460,7 +472,7 @@ pub fn run(base: PathBuf) {
                 })
                 .build()?;
             crate::overlay::load_fonts(&handle);
-            state.hud.launch(state.dir.join("img"));
+            state.hud.launch(state.dir.join("img"), handle.clone());
             crate::vision_update::launch(handle.clone(), state.clone(), requests);
             worker::launch(handle, state, rx);
             Ok(())

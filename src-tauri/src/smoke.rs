@@ -54,12 +54,19 @@ pub fn mock_server(app: &AppHandle) -> Result<()> {
                         && result("state").contains("4-2")
                 }
                 2 => {
-                    result("cost").contains("剩余")
+                    payload["tool_choice"] == "none"
+                        && result("cost").contains("剩余")
                         && result("cost").contains("48")
                         && result("check").contains("valid")
                         && result("alt").contains("阵容")
                 }
-                4 => result("state").contains("4-3") && payload["tool_choice"] == "none",
+                // The second analysis gets its own full tool budget, even after three calls.
+                4 => {
+                    result("state").contains("4-3")
+                        && has("economy_plan")
+                        && has("validate_action")
+                        && payload["tool_choice"] != "none"
+                }
                 _ => false,
             };
             let _ = handle.get_webview_window("main").unwrap().eval(format!(
@@ -191,6 +198,7 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
             | "board"
             | "restored"
             | "coach"
+            | "dockFold"
             | "dock"
             | "timeline"
             | "night"
@@ -214,20 +222,40 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
             unsafe {
                 RoInitialize(RO_INIT_MULTITHREADED)?;
             }
-            let c = Capture::open(HWND(handle as _), 1000)?;
-            let b = c.read(|p: Pixels| {
-                let mut img = image::RgbaImage::new(p.width as u32, p.height as u32);
-                for (y, row) in img.rows_mut().enumerate() {
-                    for (x, pixel) in row.enumerate() {
-                        let i = y * p.stride + x * 4;
-                        *pixel = image::Rgba([p.data[i + 2], p.data[i + 1], p.data[i], 255]);
-                    }
+            // An inactive Windows desktop has no WGC surface. Opt in explicitly
+            // to testing geometry and the fixture reader, never hide capture errors.
+            let fixture = std::env::var("BUDDY_SMOKE_FIXTURE").as_deref() == Ok("1");
+            let b = if fixture {
+                let win = app.get_webview_window("main").context("test window")?;
+                let size = win.inner_size()?;
+                if stage != "board" {
+                    return Ok(json!({"width":size.width,"height":size.height,"fixture":true}));
                 }
-                Ok(img)
-            })?;
-            drop(c);
-            b.save(dir.join(format!("{stage}.png")))?;
-            let mut info = json!({"width":b.width(),"height":b.height()});
+                let img = image::open(dir.join("data/fixture.png"))?.to_rgba8();
+                anyhow::ensure!(
+                    img.dimensions() == (size.width, size.height),
+                    "测试窗口和棋盘尺寸不符"
+                );
+                img
+            } else {
+                let c = Capture::open(HWND(handle as _), 1000)?;
+                let b = c.read(|p: Pixels| {
+                    let mut img = image::RgbaImage::new(p.width as u32, p.height as u32);
+                    for (y, row) in img.rows_mut().enumerate() {
+                        for (x, pixel) in row.enumerate() {
+                            let i = y * p.stride + x * 4;
+                            *pixel = image::Rgba([p.data[i + 2], p.data[i + 1], p.data[i], 255]);
+                        }
+                    }
+                    Ok(img)
+                })?;
+                drop(c);
+                b
+            };
+            if !fixture {
+                b.save(dir.join(format!("{stage}.png")))?;
+            }
+            let mut info = json!({"width":b.width(),"height":b.height(),"fixture":fixture});
             if stage == "board" {
                 let state = app.state::<StateRef>();
                 let mut r = Reader::new(&state.lib.read().unwrap(), &state.dir.join("img"))?;
@@ -241,15 +269,30 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
                     },
                     true,
                 )?;
-                let quick = Capture::open(HWND(handle as _), 65)?;
-                for _ in 0..60 {
-                    if let Some(probe) = quick.shop(|p| r.probe(&p, f.pc))? {
-                        info["quick"] = json!(probe);
-                        break;
+                if fixture {
+                    let top = b.height() as usize * 730 / 1000;
+                    let stride = b.width() as usize * 4;
+                    info["quick"] = json!(r.probe(
+                        &Pixels {
+                            data: &b.as_raw()[top * stride..],
+                            width: b.width() as usize,
+                            height: b.height() as usize - top,
+                            stride,
+                            bgra: false,
+                        },
+                        f.pc
+                    )?);
+                } else {
+                    let quick = Capture::open(HWND(handle as _), 65)?;
+                    for _ in 0..60 {
+                        if let Some(probe) = quick.shop(|p| r.probe(&p, f.pc))? {
+                            info["quick"] = json!(probe);
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(15));
                     }
-                    thread::sleep(Duration::from_millis(15));
+                    drop(quick);
                 }
-                drop(quick);
                 post(&app, "frame", json!({"source":"file","frame":f}));
                 info["hud"] = crate::overlay::smoke(handle, &f, b, &dir)?;
                 info["frame"] = json!(f);

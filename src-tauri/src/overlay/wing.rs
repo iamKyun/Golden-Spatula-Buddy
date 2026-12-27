@@ -39,7 +39,7 @@ impl Skin {
         };
         Some(Self {
             wing: decode(include_bytes!("../../assets/overlay/wing.png"))?,
-            robot: decode(include_bytes!("../../assets/overlay/robot.png"))?,
+            robot: decode(include_bytes!("../../../ui/coach-bot.png"))?,
             coin: decode(include_bytes!("../../assets/overlay/coin.png"))?,
             spatula: decode(include_bytes!("../../assets/overlay/spatula.png"))?,
         })

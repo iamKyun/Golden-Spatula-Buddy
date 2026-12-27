@@ -1,6 +1,19 @@
 use super::*;
 use std::sync::Arc;
 
+#[test]
+fn legacy_quota_does_not_disable_or_reconfigure_the_coach() -> Result<()> {
+    let c: Config = serde_json::from_value(
+        json!({"budget":1,"seconds":12,"enabled":true,"model":"test","token":[3,4]}),
+    )?;
+    assert!(c.enabled);
+    assert_eq!(c.token, [3, 4]);
+    assert_eq!(c.seconds, 12);
+    assert!(public(&c).get("budget").is_none());
+    assert!(serde_json::to_value(c)?.get("budget").is_none());
+    Ok(())
+}
+
 fn board() -> Value {
     json!({"version":"test","round":"4-2","level":7,"gold":44,"hp":73,"xp":[24,48],"shop":["k"],
         "units":["s"],"traits":{"五杀乐队":4},"candidates":[
@@ -79,6 +92,25 @@ fn temporary_nine_is_checked_separately_from_the_locked_team() -> Result<()> {
         .build()?
         .block_on(async {
             let buy = r#"{"action":"buy","target":"芸阿娜","reason":"补解锁组"}"#;
+            let mut alt = input.clone();
+            alt["smeech"][8] = json!("1559");
+            alt["shop"] = json!(["1559"]);
+            alt["buyable"] = alt["shop"].clone();
+            alt["units"] = json!([]);
+            alt["pieces"] = json!([]);
+            let sett = r#"{"action":"buy","target":"瑟提","reason":"临时补心之钢"}"#;
+            for level in [4, 7, 8] {
+                alt["level"] = json!(level);
+                assert!(make(db.clone(), alt.clone())?.finish(sett).await.is_err());
+            }
+            let mut almost = alt.clone();
+            almost["units"] = json!(["1550", "2550", "2555", "3552", "4561", "1562", "2558"]);
+            assert!(make(db.clone(), almost)?
+                .finish(sett)
+                .await?
+                .contains("瑟提"));
+            alt["level"] = json!(9);
+            assert!(make(db.clone(), alt)?.finish(sett).await?.contains("瑟提"));
             let tools = make(db.clone(), input.clone())?;
             let s = tools.read.run(json!({})).await?;
             let state = &s.as_json().unwrap()["棋盘"];

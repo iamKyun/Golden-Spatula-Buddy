@@ -90,10 +90,8 @@ main {
 #railLog:focus-visible {outline-offset:-2px}
 #railLatest {position:absolute;bottom:16px;right:var(--inset);background:var(--s);color:var(--gold);border:1px solid var(--accent-line);border-radius:50%;box-shadow:0 2px 12px #13213c26}
 .roundGroup {padding:0;position:relative}
-.roundGroup:not(.isCurrent) {border-top:1px solid var(--line)}
+.roundGroup+.roundGroup {border-top:1px solid var(--line)}
 .roundGroup.isCurrent {padding-top:14px}
-.roundGroup.isCurrent + .roundGroup {margin-top:29px}
-.roundGroup.isCurrent + .roundGroup:before {content:"历史消息";position:absolute;top:-28px;font-size:13px;font-weight:600;color:var(--muted)}
 .roundStamp {list-style:none;cursor:pointer;gap:10px;font-size:13px;min-height:44px;color:var(--text)}
 .roundStamp::-webkit-details-marker {display:none}
 .roundStamp b {font:700 13px/22px "Segoe UI",var(--font);padding:0 7px;border-radius:6px;background:var(--tint);color:var(--gold);flex:none}
@@ -106,7 +104,7 @@ main {
 .railCaption:after {content:"";height:1px;flex:1;background:linear-gradient(90deg,var(--frame),transparent)}
 .pastFacts {order:1;font-size:11px;font-weight:400}
 
-/* The action is the first message. Archived actions drop back to the paper surface. */
+/* The final action closes each chronological group. */
 .railMessage {position:relative;overflow-wrap:anywhere}
 .messageMeta {min-height:22px;gap:6px;font-size:14px;font-weight:600;color:var(--light)}
 .messageMeta small {margin-left:auto;font-size:12px;font-weight:400;color:var(--muted)}
@@ -123,6 +121,7 @@ main {
   background:var(--s2);border:1px solid var(--line);margin-bottom:15px
 }
 .isCurrent>.ai {
+  margin:6px 0 0;
   --light:#fff9eb;--text:#e0ecf4;--gold:var(--foil);--warning:#ffc090;
   color:var(--text);border-color:var(--brass);
   background:linear-gradient(111deg,var(--ink),var(--bay) 72%,var(--gem) 112%);
@@ -212,7 +211,7 @@ body.docked #railVitals {padding:5px 9px;pointer-events:none}
 body.docked #railProgress {padding-top:9px}
 body.docked .railEvidence .railMessage {padding-bottom:10px}
 body.docked .roundGroup.isCurrent {padding-top:10px}
-body.docked .isCurrent .ai {--card-pad:13px;padding-top:10px;margin-bottom:12px}
+body.docked .isCurrent .ai {--card-pad:13px;padding-top:10px;margin-bottom:0}
 body.docked .isCurrent .ai strong {font-size:18px}
 body.docked .actionPortrait img {width:40px;height:40px}
 body.docked .spendSummary {margin-top:8px;padding-block:7px}

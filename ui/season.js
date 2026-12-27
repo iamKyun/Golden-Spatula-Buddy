@@ -305,7 +305,10 @@
     const value=panel?task.value:estimate;
     const count=value==null?'待识别':(panel?'任务 ':'估计 ')+Math.min(9,value)+'/9';
     const ready=task.ready,met=level>=9&&value>=9,need=!ready&&!met;
-    const available=ninth95.filter(id=>cards[id]&&(owned.has(id)||shop.has(id)));
+    // A one-unit breakpoint in a future nine-piece lineup is not an early buy.
+    // Count observed substitutes, but only look to the shop once the team is close.
+    const nearNine=level>=9||level===8&&setup95.slice(0,8).filter(id=>owned.has(id)).length>=7;
+    const available=ninth95.filter(id=>cards[id]&&(owned.has(id)||shop.has(id)&&(id===setup95[8]||nearNine)));
     const sort=id=>field.has(id)?0:owned.has(id)?1:shop.has(id)?2:3;
     const ninth=available.sort((a,b)=>sort(a)-sort(b)).find(id=>activeTraits(db,[...setup95.slice(0,8),id]).length>=9)||'3558';
     const ids=[...setup95.slice(0,8),ninth];
@@ -352,7 +355,9 @@
     const pool=recruit.filter(id=>shop.has(id)&&!owned.has(id)).sort((a,b)=>cards[a].price-cards[b].price);
     const buy=pool.find(id=>Number.isInteger(gold)&&gold>=cards[id].price);
     if(need&&buy&&!b.combat&&!(hp!=null&&hp<=32)){
-      step='留 '+cards[buy].name+' · '+cards[buy].price+' 金，补'+(buy===ninth?extra:'解锁组');
+      const substitute=buy===ninth&&buy!==setup95[8];
+      step='留 '+cards[buy].name+' · '+cards[buy].price+' 金，'+(substitute?'替补':'补')+(buy===ninth?extra:'解锁组');
+      if(substitute)detail=cards[buy].name+'可临时替代奎桑提，补'+extra+'。已能开满九羁绊就跳过，结算后换回成型牌。';
       focus={portrait:buy};
     }
     const transfer=ready?(!shop.has(hero.id)||owned.has(hero.id))&&transfer95(db,b,observed,ids,true):

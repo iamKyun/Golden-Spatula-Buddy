@@ -80,19 +80,58 @@ header:after {width:clamp(155px,29vw,360px);height:85%;left:50%;transform:transl
 #mini .miniRow span {font-size:11.5px;color:var(--mint)}
 #mini .miniRow small {font-size:12px;line-height:18px}
 #mini #miniCopy {height:31px;border-radius:8px}
-body.docked .railHead {padding-block:7px;margin-bottom:9px}
-body.docked .railHead h2 {font-size:19px;color:var(--foil)}
+/* The pinned rail shares the wing's portrait. Only its avatar remains over a live wing. */
+#dockPeek {display:none}
+body.docked.dockFold #coachRail {
+  border:1px solid #b59759;box-shadow:inset 0 0 0 2px #0c202a;
+  background:radial-gradient(ellipse at 2% 0%,#1d646c,transparent 58%),linear-gradient(112deg,#0c2838,#101e30 88%)
+}
+body.dockFold #coachRail>:not(#dockPeek) {display:none!important}
+body.dockFold #dockPeek {
+  display:grid;grid-template-columns:42px minmax(0,1fr) 26px 26px;
+  height:100%;gap:5px;align-items:center;padding:0 8px;cursor:move;
+  background:linear-gradient(90deg,transparent 8%,#dfb86494,transparent 90%) top 2px left / 100% 1px no-repeat
+}
+#dockPeek .peekText {min-width:0;margin-left:4px}
+#dockPeek b,#dockPeek small {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#peekStatus {font-size:11px;color:#90eaca;letter-spacing:.5px}
+#peekAction {font:400 16px/1.5 "Buddy Action","Buddy Text",var(--font);color:#fff3ce}
+#dockPeek button[data-glyph] {min-width:26px;width:26px;height:29px;color:#cadde8}
+#dockPeek button:hover {color:#ffd47d;background:#ffffff16}
+#dockPeek .dockAvatar,body.docked .railBadge {
+  display:grid;place-items:center;min-width:0;padding:0;
+  background:radial-gradient(circle,#1e4652,#071b28);border:1px solid #d5af67;border-radius:50%;
+  box-shadow:0 0 12px #61e4cf2e,inset 0 0 0 2px #0b2233
+}
+#dockPeek .dockAvatar {width:42px;height:42px}
+#dockPeek .dockAvatar img {display:block;width:100%;height:100%;object-fit:contain;pointer-events:none}
+#dockPeek .dockAvatar:hover {border-color:#9cffe9;filter:brightness(1.15)}
+body.dockBadge #dockPeek>:not(.dockAvatar),body.dockBadge #buttonTip,body.dockBadge #toast {display:none!important}
+body.docked.dockBadge #coachRail {border:none}
+body.dockBadge #dockPeek {display:block;padding:0;background:none}
+body.dockBadge #dockPeek .dockAvatar {width:100%;height:100%}
+body.docked .railHead {padding:4px 9px;margin-bottom:4px;min-height:39px;gap:7px}
+body.docked .railHead h2 {font-size:0;gap:0;letter-spacing:0}
+body.docked .railBadge {width:29px;height:29px;background:#0a1e2b url(coach-bot.png) center / contain no-repeat}
+body.docked .railBadge svg {display:none}
+body.docked .railHead button,body.docked .railFoot button {width:28px;min-width:28px;height:28px}
+body.docked .railFoot {padding-block:4px}
+body.docked .roundStamp {min-height:34px}
+body.docked #railLatest {bottom:43px}
 body.docked .railHead #callCount,body.docked .railHead #railState {color:#c6dbe9}
 body.docked .railHead #railState[data-mode=done] {color:#99ead4}
 body.docked .railHead #railState[data-mode=done]:before {background:#78dfc2;box-shadow:0 0 0 3px #78dfc21f}
 body.docked #railVitals {border:0;box-shadow:none;padding:2px 0;background:none}
 body.docked #railVitals .stagePill {font:400 18px/22px "Buddy Action",var(--font)}
 body.docked .isCurrent>.ai {border-radius:12px 4px}
-body.docked .isCurrent>.ai strong {font-size:22px;line-height:1.34;padding-right:3px}
+body.docked .isCurrent>.ai strong {font-size:20px;line-height:1.34;padding-right:3px}
 body.docked .isCurrent>.ai p {color:#d5e3ec;font-size:13px;line-height:1.65;margin-top:6px}
-body.docked #railProgress {padding-top:7px}
 body.docked .railFoot {border-top-color:var(--frame)}
-body.docked #railLog {scrollbar-width:thin}
+body.docked #railLog {scrollbar-width:thin;padding-bottom:8px}
+body.docked #railProgress {padding-top:4px}
+body.docked #railProgress #railActivity:not(:empty) {margin-top:3px;padding:3px 6px}
+body.docked #railEmpty {padding-bottom:0}
+body.docked .railArt {width:112px}
 .brand img {width:37px;height:37px;border-radius:10px;box-shadow:0 0 0 1px #f8d18499,0 3px 10px #06142359}
 .brand .tag {border-color:#e5bb754f;background:#191d243d;color:var(--foil);border-radius:4px;font:600 11px/1.4 "Segoe UI",sans-serif;letter-spacing:.35px}
 header nav button[data-glyph],header .tools button[data-glyph],header #settingsButton {color:var(--muted);border-radius:7px}

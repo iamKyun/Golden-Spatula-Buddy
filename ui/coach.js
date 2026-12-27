@@ -1,6 +1,6 @@
 'use strict';
 const Coach=(()=>{
-  let config={enabled:false,seconds:12,budget:60},book={entries:[],count:0},ui='',last=null,scout=0,scoutTimer=0,lookupTimer=0;
+  let config={enabled:false,seconds:12},book={entries:[],count:0},ui='',last=null,scout=0,scoutTimer=0,lookupTimer=0;
   let request=0,inflight=0,busy=false,clock=0,scheduled=0,errCount=0,lastSent='',answer='',answerFor='',report='',calls=0,elapsed=0;
   let runInfo='',cancelled=0;
   let chosenHero=-1,slot=0,category='基础装备',sample=[],totalLearned=null;
@@ -341,18 +341,16 @@ const Coach=(()=>{
     if(busy)return;
     if(lastSent===last.signature&&answerFor===last.signature&&answer){Timeline.finish(answer,elapsed);return;}
     if(!realtime()){Timeline.local('等待更新','等待下一帧棋盘');return;}
-    if(calls>=config.budget){Timeline.local('本地建议','已达本局请求上限');return;}
     if(errCount>=3){Timeline.failure('连续失败，已暂停。重新保存 AI 设置可恢复。');return;}
     const wait=Math.max(0,clock+config.seconds*1000-Date.now());
     if(wait>0){
       if(report)Timeline.failure(report);else Timeline.waiting();
       scheduled=setTimeout(autoAsk,wait+50);return;
     }
-    const remaining=config.budget-calls;
     busy=true;calls++;inflight=++request;lastSent=last.signature;clock=Date.now();report='';
     Timeline.begin();Timeline.usage(config,calls,'');
     const id=inflight;
-    invoke({type:'ask',context:last.context,request:id,auto:true,remaining}).catch(error=>{
+    invoke({type:'ask',context:last.context,request:id,auto:true}).catch(error=>{
       busy=false;
       if(inflight===id){calls=Math.max(0,calls-1);report=String(error);lastSent='';}
       autoAsk();
@@ -463,9 +461,8 @@ const Coach=(()=>{
   function settings(){
     return '<div class="prefBlock">'+
       '<label class="prefRow" for="aiEnabled"><span>启用实时 AI<small>局势变化时自动分析</small></span><input type="checkbox" class="prefSwitch" role="switch" id="aiEnabled" '+(config.enabled?'checked':'')+'></label>'+
-      '<div class="cRow limits"><label>最短间隔<select id="aiSeconds">'+[5,8,12,20,30,60,90].map(t=>'<option value="'+t+'" '+(config.seconds===t?'selected':'')+'>'+t+' 秒</option>').join('')+'</select></label>'+
-      '<label>每局调用上限<input type="number" value="'+config.budget+'" min="1" max="200" id="aiBudget"></label></div>'+
-      tip('每次分析最多 3 个请求，按请求计数。')+'</div>'+
+      '<label class="prefRow" for="aiSeconds"><span>最短间隔<small>每次分析最多 3 个请求，按局势变化触发</small></span><select id="aiSeconds">'+[5,8,12,20,30,60,90].map(t=>'<option value="'+t+'" '+(config.seconds===t?'selected':'')+'>'+t+' 秒</option>').join('')+'</select></label>'+
+      '</div>'+
       '<div class="prefHeading"><h3>模型接口</h3><small>兼容 OpenAI Chat Completions</small></div>'+
       '<div class="prefBlock"><div class="aiFields"><label>Base URL<input id="aiBase" type="url" autocomplete="off" spellcheck="false" placeholder="https://你的服务商地址/v1" value="'+esc(config.base)+'"></label>'+
       '<label>模型 ID<input id="aiModel" autocomplete="off" spellcheck="false" placeholder="填写模型名" value="'+esc(config.model)+'"></label>'+
@@ -559,7 +556,7 @@ const Coach=(()=>{
     return true;
   }
   function settingsForm(type){
-    return {type,base:$('#aiBase').value.trim(),key:$('#aiKey').value,model:$('#aiModel').value,enabled:$('#aiEnabled').checked,budget:Math.min(200,Math.max(1,Math.floor(+$('#aiBudget').value||60))),seconds:+$('#aiSeconds').value};
+    return {type,base:$('#aiBase').value.trim(),key:$('#aiKey').value,model:$('#aiModel').value,enabled:$('#aiEnabled').checked,seconds:+$('#aiSeconds').value};
   }
   document.addEventListener('input',ev=>{
     if(ev.target.id!=='lookup')return;

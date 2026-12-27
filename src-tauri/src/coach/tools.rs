@@ -530,6 +530,20 @@ impl Snapshot {
             return false;
         }
         if self.smeech_active() {
+            // A proposed ninth-slot substitute alone cannot justify banking a card on stage 2.
+            if b.smeech.get(8).is_some_and(|last| last == id)
+                && id != "3558"
+                && !(b.level.is_some_and(|lv| lv >= 9)
+                    || b.level == Some(8)
+                        && b.smeech
+                            .iter()
+                            .take(8)
+                            .filter(|key| b.units.contains(key))
+                            .count()
+                            >= 7)
+            {
+                return false;
+            }
             let need = if self.available("7552") {
                 id == "7552"
             } else {

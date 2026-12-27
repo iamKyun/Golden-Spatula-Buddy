@@ -26,7 +26,6 @@ struct Config {
     token: Vec<u8>,
     enabled: bool,
     seconds: u64,
-    budget: usize,
 }
 struct Flight {
     id: u64,
@@ -115,7 +114,6 @@ fn load(root: &Path) -> Config {
         .and_then(|d| serde_json::from_slice(&d).ok())
         .unwrap_or_else(|| Config {
             seconds: 12,
-            budget: 60,
             ..Default::default()
         })
 }
@@ -125,7 +123,7 @@ fn save(root: &Path, c: &Config) -> Result<()> {
     data::atomic(&file, &serde_json::to_vec(c)?)
 }
 fn public(c: &Config) -> Value {
-    json!({"base":c.base,"model":c.model,"hasKey":!c.token.is_empty(),"enabled":c.enabled,"seconds":c.seconds,"budget":c.budget})
+    json!({"base":c.base,"model":c.model,"hasKey":!c.token.is_empty(),"enabled":c.enabled,"seconds":c.seconds})
 }
 fn from_msg(old: &Config, msg: &Value) -> Result<Config> {
     let base = msg["base"]
@@ -149,14 +147,12 @@ fn from_msg(old: &Config, msg: &Value) -> Result<Config> {
     };
     let enabled = msg["enabled"].as_bool().unwrap_or(false);
     let seconds = msg["seconds"].as_u64().unwrap_or(12).clamp(5, 90);
-    let budget = msg["budget"].as_u64().unwrap_or(60).clamp(1, 200) as usize;
     Ok(Config {
         base,
         model,
         token,
         enabled,
         seconds,
-        budget,
     })
 }
 mod agent;
@@ -225,7 +221,8 @@ pub fn dispatch(app: &tauri::AppHandle, dir: &Path, msg: &Value) -> Result<()> {
     });
     drop(busy);
     let input = msg["context"].clone();
-    let limit = (msg["remaining"].as_u64().unwrap_or(3) as usize).min(c.budget);
+    // This bounds one Rig tool conversation. There is no match-wide quota.
+    const MAX_REQUESTS_PER_ANALYSIS: usize = 3;
     let db = app.state::<crate::StateRef>().lib.read().unwrap().clone();
     let dir = dir.to_owned();
     let client = app.clone();
@@ -246,7 +243,15 @@ pub fn dispatch(app: &tauri::AppHandle, dir: &Path, msg: &Value) -> Result<()> {
                 );
             });
         }
-        let response = agent::run(&c, dir, db, input, limit, test, &mut meter);
+        let response = agent::run(
+            &c,
+            dir,
+            db,
+            input,
+            MAX_REQUESTS_PER_ANALYSIS,
+            test,
+            &mut meter,
+        );
         *FLIGHT.lock().unwrap() = None;
         let mut data = json!({"request":id,"test":test,"ms":begin.elapsed().as_millis(),"calls":meter.used(),"tools":meter.trace.names(),"managed":meter.managed});
         match response {
