@@ -15,6 +15,8 @@ use windows::{
     Media::Ocr::OcrEngine,
     Win32::System::WinRT::IMemoryBufferByteAccess,
 };
+#[path = "lineup.rs"]
+pub(crate) mod lineup;
 #[path = "missions.rs"]
 pub mod missions;
 #[path = "pieces.rs"]
@@ -404,6 +406,16 @@ impl Reader {
         target: usize,
         boost: bool,
     ) -> Result<Vec<Line>> {
+        self.calls += 1;
+        Self::ocr_text(&self.engine, src, region, target, boost)
+    }
+    fn ocr_text(
+        engine: &OcrEngine,
+        src: &Pixels,
+        region: Region,
+        target: usize,
+        boost: bool,
+    ) -> Result<Vec<Line>> {
         let (x, y, w, h) = region.bounds(src);
         let scale = (target as f64 / src.width as f64)
             .min(3600. / h as f64)
@@ -471,8 +483,7 @@ impl Reader {
             reference.Close()?;
             bytes.Close()?;
         }
-        self.calls += 1;
-        let result = self.engine.RecognizeAsync(&bit)?.get()?;
+        let result = engine.RecognizeAsync(&bit)?.get()?;
         bit.Close()?;
         let mut lines = Vec::new();
         for line in result.Lines()? {

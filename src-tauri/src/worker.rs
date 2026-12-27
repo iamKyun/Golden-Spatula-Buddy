@@ -31,6 +31,10 @@ pub enum Task {
         epoch: u64,
         image: Option<arboard::ImageData<'static>>,
     },
+    Lineup {
+        request: u64,
+        paste: bool,
+    },
     Opponent {
         epoch: u64,
         paste: bool,
@@ -87,23 +91,28 @@ pub fn startup_preview(app: &AppHandle, state: &Shared) {
     });
 }
 
-fn import_picture(state: &Shared, image: arboard::ImageData<'_>) -> Result<Frame> {
+fn picture_pixels<'a>(image: &'a arboard::ImageData<'_>) -> Result<Pixels<'a>> {
     let (width, height) = (image.width, image.height);
     let count = width.checked_mul(height).context("截图尺寸过大")?;
     ensure!(
-        count <= 40_000_000 && image.bytes.len() == count * 4,
+        width >= 8 && height >= 8 && count <= 40_000_000 && image.bytes.len() == count * 4,
         "截图尺寸异常，请重新截图"
     );
-    // A separate reader preserves all live-region caches if the import fails.
-    let db = state.lib.read().unwrap().clone();
-    let mut reader = Reader::new(&db, &state.dir.join("img"))?;
-    let frame = reader.screenshot(Pixels {
+    Ok(Pixels {
         data: &image.bytes,
         width,
         height,
         stride: width * 4,
         bgra: false,
-    })?;
+    })
+}
+
+fn import_picture(state: &Shared, image: arboard::ImageData<'_>) -> Result<Frame> {
+    let pixels = picture_pixels(&image)?;
+    // A separate reader preserves all live-region caches if the import fails.
+    let db = state.lib.read().unwrap().clone();
+    let mut reader = Reader::new(&db, &state.dir.join("img"))?;
+    let frame = reader.screenshot(pixels)?;
     if let Some(season) = frame.season_mismatch {
         anyhow::bail!("疑似 S{season} 截图，与当前 S{} 资料不符", db["set"]);
     }
@@ -193,6 +202,27 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 continue;
             }
             Task::Read { epoch, force } => (epoch, force),
+            Task::Lineup { request, paste } => {
+                // Explicit one-shot read. No live frame, tracking, learning or AI event.
+                let db = state.lib.read().unwrap().clone();
+                let result = (|| {
+                    if paste {
+                        let image = get_picture()?;
+                        return crate::reader::lineup::read(picture_pixels(&image)?, &db, true);
+                    }
+                    #[cfg(feature = "smoke")]
+                    return crate::smoke::lineup(&db);
+                    #[cfg(not(feature = "smoke"))]
+                    Capture::refresh(&mut None, 1000)?
+                        .read(|px| crate::reader::lineup::read(px, &db, false))
+                })();
+                let data = match result {
+                    Ok(ids) => json!({"request":request, "ids":ids}),
+                    Err(e) => json!({"request":request, "error":e.to_string()}),
+                };
+                post(app, "lineupRead", data);
+                continue;
+            }
             Task::Opponent { epoch, paste } => {
                 let read = (|| -> Result<Frame> {
                     if paste {

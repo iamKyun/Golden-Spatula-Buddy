@@ -168,7 +168,7 @@ const Guide=(()=>{
     $('#guide').dataset.comp=c.compId;
     header.innerHTML=action('guideBack','back',tab==='library'?'返回阵容库':'返回推荐列表')+
       '<span class="tier '+esc(c.tier)+'">'+esc(c.tier||'–')+'</span><h1 id="guideName" title="'+esc(c.name)+'">'+esc(c.name)+'</h1>'+
-      (locked?'<small>已锁定</small>':'')+(c.imported?'':action('guideJump','board','定位到成型站位与出装','','text')+
+      (locked?'<small>已锁定</small>':'')+(c.imported?(Lineup.remembered?action('forgetCode','trash','忘记此分享码的本机名单，保留本局目标','','text'):''):action('guideJump','board','定位到成型站位与出装','','text')+
       action('source','link','在 DataJ 查看原页',c.compId,'text'))+
       ((c.gameCode||locked||Coach.inGame())?Actions.button('class="outline" data-coach="lock" data-id="'+esc(c.compId)+'" aria-pressed="'+locked+'"',locked?'unlock':'lock',locked?'取消锁定':Coach.inGame()?'本局使用 · '+c.name:'锁定阵容'):'')+copyButton(c,true);
     wrap.innerHTML=(playing?'<section id="matchPanel" aria-label="本局决策"></section>':'')+

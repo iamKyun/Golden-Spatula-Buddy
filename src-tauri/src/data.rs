@@ -19,20 +19,67 @@ const HOST: &str = "https://www.dataj.cc";
 static CODE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:【阵容码】|〖阵容码〗)#[^#\r\n]{0,100}#[A-Za-z0-9+/=_-]{8,200}$").unwrap()
 });
-// Explicit clipboard reads only. Do not forward surrounding chat or other clipboard text.
-pub fn share_text(text: &str) -> Option<&str> {
-    static SHARE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?:【阵容码】|〖阵容码〗)#[^#\r\n]{0,100}#[A-Za-z0-9+/=_-]{8,}").unwrap()
-    });
-    if text.len() > 12288
-        || text.matches("【阵容码】").count() + text.matches("〖阵容码〗").count() != 1
-    {
-        return None;
+// Only return the selected share blocks, never the surrounding chat.
+pub fn share_texts(text: &str) -> Vec<String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new("【阵容码】|〖阵容码〗").unwrap());
+    static PART: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9+/=_-]+").unwrap());
+    if text.len() > 12288 {
+        return Vec::new();
     }
-    SHARE
-        .find(text)
-        .map(|m| m.as_str())
-        .filter(|s| CODE.is_match(s))
+    let text = text
+        .replace(['\u{200b}', '\u{feff}', '\u{2060}'], "")
+        .replace('＃', "#");
+    let marks: Vec<_> = MARK.find_iter(&text).collect();
+    if !(1..=8).contains(&marks.len()) {
+        return Vec::new();
+    }
+    // Reject incomplete batches instead of silently locking the only valid entry.
+    let parse = |(i, mark): (usize, &regex::Match<'_>)| -> Option<String> {
+        let end = marks.get(i + 1).map_or(text.len(), |m| m.start());
+        let (title, tail) = text[mark.end()..end]
+            .trim_start()
+            .strip_prefix('#')?
+            .split_once('#')?;
+        let title = title.replace(['\r', '\n'], "");
+        let mut rest = tail.trim_start();
+        let mut token = PART.find(rest)?.as_str().to_owned();
+        // Rejoin soft-wrapped lines only when they form one complete 30-digit share ID.
+        let mut joined = token.clone();
+        while joined.len() < 40 {
+            rest = &rest[PART.find(rest)?.end()..];
+            if !rest.starts_with(char::is_whitespace) {
+                break;
+            }
+            rest = rest.trim_start();
+            let Some(part) = PART.find(rest) else { break };
+            joined.push_str(part.as_str());
+        }
+        if joined.len() == 40
+            && joined != token
+            && STANDARD
+                .decode(&joined)
+                .is_ok_and(|v| v.len() == 30 && v.iter().all(u8::is_ascii_digit))
+        {
+            token = joined;
+        }
+        let code = format!("{}#{}#{token}", mark.as_str(), title.trim());
+        CODE.is_match(&code).then_some(code)
+    };
+    marks
+        .iter()
+        .enumerate()
+        .map(parse)
+        .collect::<Option<_>>()
+        .unwrap_or_default()
+}
+pub fn share_text(text: &str) -> Option<String> {
+    let mut codes = share_texts(text);
+    if codes.len() == 1 {
+        codes.pop()
+    } else {
+        None
+    }
 }
 pub fn code(c: &V) -> Option<&str> {
     c["gameCode"].as_str().filter(|s| CODE.is_match(s))
@@ -581,7 +628,23 @@ mod tests {
         assert!(is_icon("19-h2563.png"));
         assert!(!is_icon("../19-h2563.png"));
         let share = "【阵容码】##abcdefghi";
-        assert_eq!(share_text(&format!("分享 {share} 快去试试")), Some(share));
+        assert_eq!(
+            share_text(&format!("分享 {share} 快去试试")).as_deref(),
+            Some(share)
+        );
+        let token = "MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw";
+        let chat = format!(
+            "群聊\n【阵容码】 ＃同名\r\n阵容＃\n{}\n{}\nw\n聊点别的",
+            &token[..19],
+            &token[19..39]
+        );
+        let expected = format!("【阵容码】#同名阵容#{token}");
+        assert_eq!(share_text(&chat), Some(expected.clone()));
+        assert_eq!(
+            share_texts(&format!("{chat}\n{share} 分享")),
+            [expected, share.into()]
+        );
+        assert!(share_texts(&format!("{chat}【阵容码】#截断")).is_empty());
         assert_eq!(share_text(&share.repeat(2)), None);
         assert_eq!(share_text("这是其他剪贴板内容"), None);
         assert_eq!(share_text(&format!("{share}{}", "x".repeat(200))), None);

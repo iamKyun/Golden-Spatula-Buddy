@@ -32,6 +32,17 @@ const E=require('../ui/engine');
   }
   strict.ok(E.resolveCode(code,{comps:[a,a]}).error);
   strict.equal(E.resolveCode(code,{comps:[]}).code,code);
+  const wrapped='来自群聊 【阵容码】 ＃6护\r\n卫＃\n'+payload.slice(0,19)+'\n'+payload.slice(19,39)+'\n'+payload.slice(-1)+'\n快去试试';
+  const other=code.replace(payload,btoa('9'.repeat(30)));
+  strict.equal(E.resolveCode(wrapped,lib).team,a);
+  strict.equal(E.resolveCode(wrapped,{comps:[]}).code,code);
+  strict.deepEqual(E.splitShares(wrapped+'\n'+other),[code,other]);
+  strict.equal(E.resolveCode(other,lib).code,other);
+  strict.deepEqual(E.splitShares(wrapped+'\n〖阵容码〗 #截断'),[]);
+  strict.deepEqual(E.splitShares(wrapped.repeat(9)),[]);
+  strict.ok(E.resolveCode(code.slice(0,-1),lib).error);
+  strict.ok(E.resolveCode(code+'A',lib).error);
+  strict.ok(E.resolveCode(other.replace('#6护卫#','#6护卫#\u200b'),lib).code);
   const custom=E.customTeam(code,'甲，Beta',lib).team;
   strict.equal(custom.heroes[0].isCarry,true);
   strict.equal(custom.traits[0].num,2);

@@ -259,23 +259,46 @@
       .map(h=>({h,score:h.traits.reduce((n,t)=>n+(remaining[t]>0?1+1/remaining[t]:.3),0)}))
       .sort((a,b)=>b.score-a.score).slice(0,5).map(row=>row.h);
   }
+  // Mirror data::share_texts for direct pastes into the import field.
+  function shareId(token){
+    if(!/^[A-Za-z0-9+/]{40}$/.test(token))return false;
+    try{return /^\d{30}$/.test(atob(token));}catch{return false;}
+  }
+  function splitShares(raw){
+    if(!raw||raw.length>12288)return [];
+    const s=raw.replace(/[\u200b\ufeff\u2060]/g,'').replaceAll('＃','#');
+    const marks=[...s.matchAll(/【阵容码】|〖阵容码〗/g)];
+    if(!marks.length||marks.length>8)return [];
+    const result=[];
+    for(const [i,m] of marks.entries()){
+      const block=s.slice(m.index+m[0].length,marks[i+1]?.index).trimStart();
+      const match=block.match(/^#([^#]*)#\s*([A-Za-z0-9+/=_-]+)/);
+      if(!match)return [];
+      const title=match[1].replace(/[\r\n]/g,'').trim();
+      let token=match[2],joined=token,rest=block.slice(match[0].length);
+      while(joined.length<40){
+        const part=rest.match(/^\s+([A-Za-z0-9+/=_-]+)/);
+        if(!part)break;
+        joined+=part[1];
+        rest=rest.slice(part[0].length);
+      }
+      if(shareId(joined))token=joined;
+      if([...title].length>100||token.length<8||token.length>200)return [];
+      result.push(m[0]+'#'+title+'#'+token);
+    }
+    return result;
+  }
   // Share payloads identify a remote lineup. Titles are editable and never identify a team.
   function resolveCode(raw,db){
-    const s=raw.trim();
-    if(!s||s.length>4096)return {error:'请粘贴一条完整阵容码'};
-    const marks=s.match(/【阵容码】|〖阵容码〗/g)||[];
-    const found=[...s.matchAll(/(?:【阵容码】|〖阵容码〗)#[^#\r\n]{0,100}#([A-Za-z0-9+/=_-]{8,200})(?![A-Za-z0-9+/=_-])/g)];
-    if(marks.length>1)return {error:'一次只能导入一套阵容'};
-    const token=found[0]?.[1]||(!marks.length&&/^[A-Za-z0-9+/=_-]{8,200}$/.test(s)?s:'');
-    if(!token)return {error:'请粘贴一条完整阵容码'};
+    const s=raw.trim(),found=splitShares(s);
+    if(found.length>1)return {error:'请选择一套阵容'};
+    const token=found[0]?.split('#').at(-1)||(/^[A-Za-z0-9+/=_-]{8,200}$/.test(s)?s:'');
+    if(!token)return {error:'请粘贴完整阵容码'};
     const options=db.comps.filter(c=>c.gameCode?.split('#').at(-1)===token);
     if(options.length===1)return {team:options[0]};
     if(options.length>1)return {error:'阵容库有重复编码，请先更新数据'};
-    // Only offer manual binding for a complete game share ID, never an arbitrary clipboard string.
-    if(found.length&&/^[A-Za-z0-9+/]{24,68}={0,2}$/.test(token)){
-      try{if(/^\d{18,50}$/.test(atob(token)))return {code:found[0][0]};}catch{}
-    }
-    return {error:'当前赛季未找到这条码，请核对完整分享文字'};
+    if(found.length&&shareId(token))return {code:found[0]};
+    return {error:'请核对完整的游戏分享码'};
   }
   function customTeam(code,raw,db){
     const words=raw.trim().split(/[\s,，、;；]+/).filter(Boolean);
@@ -294,7 +317,7 @@
     return {team:{imported:true,compId:'imported',name:heroes[0].heroName+' · 自选',gameCode:code,
       heroes,traits,conditions:[],steps:[],augments:[],equips:[],sampleCount:0,tier:'',top4Rate:null,topRate:null,avgPlacement:null}};
   }
-  const api={resolveCode,customTeam,recruits,reconsider,possible,route,age,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer};
+  const api={splitShares,resolveCode,customTeam,recruits,reconsider,possible,route,age,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer};
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   else root.Engine=api;
 })(globalThis);

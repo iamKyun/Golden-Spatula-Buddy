@@ -615,23 +615,53 @@
     q('#list [data-do=playComp]').click();
     check.matchReturn=!!q('#matchPanel')&&Coach.current().r.c.compId===boardNow().lock;
     const byCode=db.comps.find(c=>c.gameCode&&c.compId!==boardNow().lock);
-    Lineup.open('试试 '+byCode.gameCode);
+    await Lineup.open('试试 '+byCode.gameCode);
     check.codeLock=guideName()===byCode.name&&boardNow().lock===byCode.compId&&
       Coach.current().context.lock===byCode.compId&&miniRows[0].c===byCode&&!!q('#matchPanel');
-    Lineup.open('【阵容码】##bad');
+    await Lineup.open('【阵容码】##bad');
     check.codeInvalid=q('#lineupApply').disabled&&boardNow().lock===byCode.compId;
     q('#lineupClose').click();
-    Lineup.open('【阵容码】#外部#MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw');
+    const outside='【阵容码】#外部#MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw';
+    const otherCode='【阵容码】 #外部#'+btoa('9'.repeat(30));
+    localStorage.removeItem('buddySharedRosters1');
+    await Lineup.open(otherCode+'\n'+outside.replace('】#','】 #').replace('ODkw','ODk\nw'));
+    const picker=q('#lineupChoices');
+    check.codeBatch=!picker.hidden&&picker.options.length===3&&q('#lineupApply').disabled&&boardNow().lock===byCode.compId;
+    picker.selectedIndex=1;picker.dispatchEvent(new Event('change'));
+    q('#lineupScan').click();
+    picker.selectedIndex=2;picker.dispatchEvent(new Event('change'));
+    await pause(300);
+    check.codeSwap=q('#lineupCode').value===outside&&!q('#lineupNames').value&&q('#lineupApply').disabled;
+    q('#lineupPaste').click();
+    for(let i=0;i<80&&q('#lineupPaste').disabled;i++)await pause(50);
+    check.codeRejectBoard=!q('#lineupNames').value&&q('#lineupApply').disabled&&boardNow().lock===byCode.compId&&!!q('#lineupInfo').textContent;
+    q('#lineupScan').click();
+    for(let i=0;i<80&&q('#lineupScan').disabled;i++)await pause(50);
+    check.codeScan=q('#lineupNames').value==='凯尔 凯南 纳尔'&&boardNow().lock===byCode.compId&&q('#lineupTitle').textContent==='外部';
+    q('#lineupFaces [data-carry="1"]')?.click();
+    check.codeCarry=q('#lineupNames').value==='凯南 凯尔 纳尔';
     q('#lineupNames').value='凯尔 凯南 纳尔';
     q('#lineupNames').dispatchEvent(new Event('input'));
+    q('#lineupRemember').checked=true;
+    audit();await snap('sharedLineup');
     check.codeFits=q('#lineupForm').matches(':popover-open')&&
       q('#lineupForm').scrollWidth<=q('#lineupForm').clientWidth&&q('#lineupFaces img')?.getBoundingClientRect().width>0;
     q('#lineupApply').click();
+    for(let i=0;i<30&&boardNow().lock!=='imported';i++)await pause(25);
     check.codeCustom=boardNow().lock==='imported'&&miniRows[0].c.imported&&!!q('#matchPanel')&&
       Coach.current().context.lineup.join(',')==='4558,1554,1551'&&!JSON.stringify(Coach.current().context).includes('MTIzND')&&
       !db.comps.some(c=>c.imported)&&!q('#guideBar [data-do=source]');
     sendMock({...real,round:'1-2'});
     check.matchReset=!Lineup.custom&&!boardNow().lock&&!boardNow().augments.length&&!!q('#matchPanel .matchDirections');
+    await Lineup.open(otherCode);
+    check.codeSeparate=!boardNow().lock&&!q('#lineupNames').value;
+    q('#lineupClose').click();
+    await Lineup.open(outside.replace('外部','重命名'));
+    check.codeRemember=boardNow().lock==='imported'&&Lineup.remembered&&Coach.current().context.lineup.join(',')==='4558,1554,1551'&&
+      !/MTIzND|外部|重命名/.test(localStorage.getItem('buddySharedRosters1'));
+    q('#guideBar [data-do=forgetCode]')?.click();
+    check.codeForget=!Lineup.remembered&&localStorage.getItem('buddySharedRosters1')==='[]'&&boardNow().lock==='imported';
+    q('#guideBar [data-coach=lock]')?.click();
     const pressure={...real,round:'3-3',units:['2563','2551','2567'],pieces:[],shop:[]};
     sendMock(pressure);
     Guide.open(kayle.compId);q('#guide [data-coach=lock]').click();

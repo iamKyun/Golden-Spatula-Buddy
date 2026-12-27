@@ -3,13 +3,18 @@
   border:1px solid var(--frame);border-radius:12px;background:var(--surface);color:var(--light);
   box-shadow:0 12px 32px #07172b38;
 }
-#lineupForm:popover-open {display:grid;gap:10px}
-#lineupForm>div {display:flex;align-items:center;gap:8px;justify-content:space-between}
-#lineupForm input {width:100%;min-width:0;height:36px;border-radius:7px;padding:0 10px;background:var(--s);color:var(--light);border:1px solid var(--edge)}
-#lineupForm button {flex:none;width:34px;height:32px}
-#lineupForm #lineupFaces {justify-content:flex-start;gap:3px}
+#lineupForm:popover-open {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;max-height:calc(100vh - 80px);overflow:auto}
+#lineupForm>div:not(#buttonTip) {display:flex;align-items:center;gap:8px;justify-content:space-between}
+#lineupForm input:not([type=checkbox]),#lineupForm select {width:100%;min-width:0;height:36px;border-radius:7px;padding:0 10px;background:var(--s);color:var(--light);border:1px solid var(--edge)}
+#lineupForm button {flex:none;width:34px;height:32px;padding:0}
+#lineupTitle {min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+#lineupSave {display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer}
+#lineupRemember {accent-color:var(--primary);margin:0}
+#lineupForm>div#lineupFaces {justify-content:flex-start;gap:3px}
 #lineupForm #lineupFaces:empty {display:none}
-#lineupFaces img {width:min(30px,7%);aspect-ratio:1;border-radius:5px}
+#lineupForm #lineupFaces button {flex:0 1 32px;min-width:0;height:auto;aspect-ratio:1;border-radius:6px;overflow:hidden}
+#lineupFaces img {width:100%;display:block;aspect-ratio:1;border-radius:4px}
+#lineupFaces button:first-child {outline:2px solid var(--brass);outline-offset:0}
 #lineupInfo {font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 /* Static artwork and theme roles. No animation loop in the game or dock. */
 :root {

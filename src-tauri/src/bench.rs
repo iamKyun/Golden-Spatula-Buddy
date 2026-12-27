@@ -14,6 +14,22 @@ fn px(im: &image::RgbaImage) -> Pixels<'_> {
     }
 }
 #[test]
+#[ignore = "requires .work/lineup-2k.png, S19 data and Windows Chinese OCR"]
+fn lineup_2k() -> anyhow::Result<()> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let db = serde_json::from_slice(&std::fs::read("../.work/sync-test/library.json")?)?;
+    let img = image::open("../.work/lineup-2k.png")?.to_rgba8();
+    let ids = crate::reader::lineup::read(px(&img), &db, false)?;
+    println!("lineup 2k {ids:?}");
+    assert_eq!(ids, ["4558", "1554", "1551"]);
+    let names = image::imageops::crop_imm(&img, 450, 635, 1160, 125).to_image();
+    assert_eq!(crate::reader::lineup::read(px(&names), &db, true)?, ids);
+    let board = image::open("../.work/test-2560-1.png")?.to_rgba8();
+    assert!(crate::reader::lineup::read(px(&board), &db, true).is_err());
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires the 12 offline fixtures and Windows Chinese OCR"]
 fn offline() -> anyhow::Result<()> {
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };

@@ -216,6 +216,15 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                 read(&app, "start");
             }
         }
+        "readLineup" => {
+            state
+                .tx
+                .send(Task::Lineup {
+                    request: msg["request"].as_u64().context("缺少导入序号")?,
+                    paste: msg["paste"] == true,
+                })
+                .map_err(|_| anyhow!("识别服务不可用"))?;
+        }
         "scout" => {
             read(&app, "stop");
             let epoch = state.epoch.load(Ordering::SeqCst);
@@ -249,7 +258,7 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                 .as_str()
                 .and_then(data::share_text)
                 .context("阵容码格式不正确")?;
-            copy_code(&app, "imported", code.to_owned(), "本局阵容".into());
+            copy_code(&app, "imported", code, "本局阵容".into());
         }
         "heroSource" => {
             if let Some(n) = id.filter(|n| data::valid_id(n)) {
@@ -324,8 +333,9 @@ fn clipboard_code(app: AppHandle) -> Option<String> {
         "分享 {} 试试",
         data::list(&db["comps"]).iter().find_map(data::code)?
     );
-    if let Some(share) = data::share_text(&text) {
-        return Some(share.to_owned());
+    let shares = data::share_texts(&text);
+    if !shares.is_empty() {
+        return Some(shares.join("\n"));
     }
     // A bare token can be unrelated clipboard data. Only return an existing library code.
     let token = text.trim();

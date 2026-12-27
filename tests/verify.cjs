@@ -69,7 +69,7 @@ assert.equal(smoke.coachDock.width,384);
 assert.equal(smoke.coachNarrow.width,304);
 for(const field of ['meterHint','historyHeld','jumpBack'])assert.equal(smoke[field],true,field);
 assert.deepEqual(smoke.fits,[true,true,true,true,true]);
-for(const key of ['readOnlyHints','budgetSimulation','autoPick','autoScout','draftMode','summaries','purge','matchRefresh','oneRival','matchPivotOffer','matchSwitch','matchUnlock','matchEnter','matchLock','matchChoices','matchTaken','matchBrowse','matchReturn','codeBeforeMatch','codeFits','codeLock','codeInvalid','codeCustom','matchReset','matchPaused','idle','noPrematch','previewLocal','clipThumbs','clipEdit','readFirst','comparing','done','miniFromDock','dockRestored','paused','cleared'])assert.equal(smoke[key],true,key);
+for(const key of ['readOnlyHints','budgetSimulation','autoPick','autoScout','draftMode','summaries','purge','matchRefresh','oneRival','matchPivotOffer','matchSwitch','matchUnlock','matchEnter','matchLock','matchChoices','matchTaken','matchBrowse','matchReturn','codeBeforeMatch','codeFits','codeLock','codeInvalid','codeBatch','codeSwap','codeRejectBoard','codeScan','codeCarry','codeCustom','codeSeparate','codeRemember','codeForget','matchReset','matchPaused','idle','noPrematch','previewLocal','clipThumbs','clipEdit','readFirst','comparing','done','miniFromDock','dockRestored','paused','cleared'])assert.equal(smoke[key],true,key);
 assert.equal(smoke.demoRemoved,true);
 assert.equal(smoke.gearPlus,smoke.gear+1);assert.equal(smoke.rivalCount,1);
 assert.equal(smoke.hex,3);assert.equal(smoke.gold,37);
@@ -120,6 +120,7 @@ if(live.set===19){
 if(smoke.initial[0]>=1032&&smoke.initial[1]===815)assert.ok(smoke.visibleRows>=2);
 assert.deepEqual(smoke.initial,smoke.expanded.slice(0,2));
 assert.deepEqual(smoke.compact,[310,244,'compact',3]);
+assert.ok(smoke.sharedLineup.width>=800);
 assert.equal(smoke.board.width,2560);assert.equal(smoke.board.height,1440);
 assert.equal(smoke.board.frame.match,true);assert.equal(smoke.recommendation,'五杀摇滚');
 assert.equal(smoke.imported.title,smoke.recommendation);assert.equal(smoke.six,6);

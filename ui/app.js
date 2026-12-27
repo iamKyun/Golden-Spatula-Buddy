@@ -409,6 +409,7 @@ document.addEventListener('click',e=>{
   if(!db&&!['sync','settings','tab','source','close','expand','toggle','copyFirst','dock','mini','hud'].includes(action))return;
   switch(action){
     case 'importCode':Lineup.read();break;
+    case 'forgetCode':Lineup.forget(el);break;
     case 'hud':$('#hudEnabled').click();break;
     case 'watch':Coach.toggleWatch(id,el);break;
     case 'settings':if(Settings.visible())Settings.close();else Settings.open();break;
@@ -520,6 +521,7 @@ function receive(msg){
   const {type,data}=msg;
   if(Coach.receive(type,data))return;
   switch(type){
+    case 'lineupRead':Lineup.receive(data);break;
     case 'appVersion':$('#appVersion').textContent='金铲铲搭子 v'+data;break;
     case 'mini':
       Lineup.close();

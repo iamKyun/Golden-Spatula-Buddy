@@ -52,6 +52,9 @@ const Actions=(()=>{
     if(!el.isConnected||!el.getClientRects().length)return hide();
     const text=el.dataset.tip||el.getAttribute('aria-label');
     if(!text)return hide();
+    // A popover sits above every ordinary z-index, including the document tooltip.
+    const host=el.closest(':popover-open')||document.body;
+    if(tip.parentElement!==host)host.append(tip);
     tip.textContent=text;
     tip.hidden=false;
     const rect=el.getBoundingClientRect(),w=tip.offsetWidth,h=tip.offsetHeight;

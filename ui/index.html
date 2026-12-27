@@ -47,9 +47,17 @@
 </header>
 <form id="lineupForm" popover="auto" aria-label="导入本局目标" autocomplete="off">
   <div><strong>导入阵容码</strong><button type="button" data-glyph="close" aria-label="关闭导入" id="lineupClose"></button></div>
+  <select id="lineupChoices" aria-label="选择分享阵容" hidden></select>
   <input id="lineupCode" aria-label="阵容码" maxlength="4096" spellcheck="false" placeholder="粘贴完整分享文字或阵容码" autofocus>
+  <div id="lineupTools" hidden>
+    <strong id="lineupTitle"></strong>
+    <button type="button" id="lineupCopy" data-glyph="copy" aria-label="复制这条码，去游戏导入"></button>
+    <button type="button" id="lineupScan" data-glyph="scan" aria-label="从游戏阵容详情读取弈子名"></button>
+    <button type="button" id="lineupPaste" data-glyph="paste" aria-label="粘贴带弈子名的阵容详情截图"></button>
+  </div>
   <input id="lineupNames" aria-label="本局弈子，主 C 在前" maxlength="200" placeholder="主 C 在前，用空格分开弈子名" spellcheck="false" hidden>
   <div id="lineupFaces"></div>
+  <label id="lineupSave" hidden><input type="checkbox" id="lineupRemember">本机记住名单，下次导入直接锁定</label>
   <div><span role="status" id="lineupInfo"></span><button type="submit" class="primary" id="lineupApply" data-glyph="lock" aria-label="设为本局目标" disabled></button></div>
 </form>
 <main>

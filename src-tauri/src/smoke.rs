@@ -98,6 +98,28 @@ pub fn mock_server(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
+// Keep the smoke test isolated from any running game.
+pub fn lineup(db: &Value) -> Result<Vec<String>> {
+    let path = std::env::current_exe()?
+        .with_file_name("data")
+        .join("lineup-2k.png");
+    if !path.exists() {
+        return Ok(vec!["4558".into(), "1554".into(), "1551".into()]);
+    }
+    let img = image::open(path)?.to_rgba8();
+    crate::reader::lineup::read(
+        crate::capture::Pixels {
+            data: img.as_raw(),
+            width: img.width() as usize,
+            height: img.height() as usize,
+            stride: img.width() as usize * 4,
+            bgra: false,
+        },
+        db,
+        false,
+    )
+}
+
 // Feed the production import pipeline an empty clipboard, unrelated image, then a board.
 pub fn picture() -> std::result::Result<arboard::ImageData<'static>, arboard::Error> {
     use std::sync::atomic::{AtomicU8, Ordering};
@@ -152,6 +174,7 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
             | "guideSmall"
             | "match"
             | "matchHex"
+            | "sharedLineup"
             | "matchPick"
             | "matchPivot"
             | "decisions"
