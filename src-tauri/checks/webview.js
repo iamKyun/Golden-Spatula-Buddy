@@ -4,12 +4,18 @@
   const submit=fields=>window.__TAURI__.core.invoke('dispatch',{msg:{type:'smoke',...fields}});
   async function snap(step){
     await pause(330);
-    const captured=new Promise((ok,fail)=>{
-      window.__buddySnapshot=ok;
-      setTimeout(()=>fail(new Error('Timeout '+step)),6000);
-    });
-    await submit({step});
-    check[step]=await captured;
+    // A restored WebView can take a moment to resume producing WGC frames.
+    for(let attempt=0;attempt<2;attempt++){
+      const captured=new Promise((ok,fail)=>{
+        window.__buddySnapshot=ok;
+        setTimeout(()=>fail(new Error('Timeout '+step)),6000);
+      });
+      await submit({step});
+      check[step]=await captured;
+      if(!check[step].error)return;
+      await pause(350);
+    }
+    throw Error(step+' · '+check[step].error);
   }
   try{
     await pause(700);
@@ -269,6 +275,7 @@
     q('[data-do=mini]').click();
     await pause(500);
     check.compact=[innerWidth,innerHeight,document.body.className,all('.miniRow').length];
+    check.targetMini=!!q('#mini [data-do=scanTarget]').clientWidth&&q('.miniTop').scrollWidth<=q('.miniTop').clientWidth+1;
     check.creditsMiniHidden=!q('footer').clientHeight;
     check.miniCopy=name(q('#miniCopy'));
     check.miniTooltip=await hover(q('#miniCopy'));leave(q('#miniCopy'));
@@ -363,7 +370,7 @@
     fixture.style.cssText='position:fixed;inset:0;width:100vw;height:100vh;z-index:1200;object-fit:fill;';
     document.body.append(fixture);await pause(280);
     await snap('board');
-    check.slimHud=check.board.hud?.caption[1]<=44&&check.board.hud?.shopHeight<=29;
+    check.slimHud=check.board.hud?.caption[1]===66&&check.board.hud?.shopHeight<=29;
     check.pcPlate=check.board.hud?.rounded&&check.board.hud?.emblem>=40;
     fixture.remove();await pause(320);
     check.recommendation=guideName();
@@ -475,6 +482,11 @@
     check.rig={replies,steps:window.__steps,calls:window.__calls,progressSteps};
     check.rig.meter=q('#callCount').textContent;
     check.meterHint=!!q('.railHead #callCount')&&await hover(q('#callCount'));
+    // The initial focus change in a hidden WebView can dismiss the first hint.
+    if(!check.meterHint&&q('.railHead #callCount')){
+      leave(q('#callCount'));
+      check.meterHint=await hover(q('#callCount'));
+    }
     leave(q('#callCount'));
     const coachLayout=()=>{
       const fits=['.railHead','#railVitals','#railProgress ol','#railLog','.isCurrent .ai',
@@ -528,6 +540,7 @@
     check.hudDock=check.hudDock&&live&&hudSynced(false)&&!!q('.isCurrent .ai');
     hudDock.click();
     check.hudDock=check.hudDock&&live&&hudSynced(true)&&state===priorState&&Coach.current()===priorPlan&&window.__calls===beforeHud;
+    check.targetDock=!!q('.railFoot [data-do=scanTarget]').clientWidth&&q('.railFoot').scrollWidth<=q('.railFoot').clientWidth+1;
     check.coachDock=coachLayout();
     audit();await snap('dock');
     check.dockFits=q('.isCurrent .ai').getBoundingClientRect().bottom<=q('#railLog').getBoundingClientRect().bottom;
@@ -545,6 +558,7 @@
       &&q('#progress').getBoundingClientRect().right<q('.dataCredits').getBoundingClientRect().left;
     receive({type:'progress',data:''});
     check.guideFits=[q('#guide'),q('#guideBar'),q('#guideScroll'),q('.guideSummary'),q('.guidePlay'),q('.guideBuild')].every(n=>n.scrollWidth<=n.clientWidth+2);
+    check.targetSmall=!!q('#scanTarget').clientWidth&&q('.capture-row').scrollWidth<=q('.capture-row').clientWidth+1;
     await snap('guideSmall');
     q('#guide .guideSummary .heroHit').click();
     check.heroFits=q('#dialog').scrollWidth<=q('#dialog').clientWidth+2;closeHero();
@@ -602,6 +616,7 @@
     check.cleared=!q('#railEmpty').hidden&&!q('#railLog').childElementCount&&q('#railProgress').hidden;
     receive({type:'live',data:true});
     sendMock({...real,round:'3-2'});
+    check.targetUnpinned=!boardNow().lock&&q('#guideBar small')?.textContent==='推荐';
     const candidates=all('#matchPanel [data-do=playComp]');
     check.matchEnter=candidates.length===3&&!q('#dialog').open;
     audit();await snap('matchPick');
@@ -702,7 +717,7 @@
       Roster.search('升八级').length===1&&Roster.search('星光')[0]?.heroes.length===9&&Roster.search('薇恩')[0]?.equips.length===2;
     showTab('library');q('.filter[data-id=mine]').click();
     audit();await snap('myRosters');
-    check.rosterList=q('#title').textContent==='我的阵容'&&all('.rosterRow').length===1&&all('.rosterRow .hero').length===9&&
+    check.rosterList=q('#title').textContent==='自定义阵容'&&all('.rosterRow').length===1&&all('.rosterRow .hero').length===9&&
       q('.rosterRow').scrollWidth<=q('.rosterRow').clientWidth;
     q('.rosterRow').click();
     q('#rosterStages [data-phase="2"] [data-id="0"]').click();
@@ -736,9 +751,118 @@
     q('[data-do=deleteRoster]').click();q('[data-do=deleteRoster]').click();
     observePage(finalPage);
     check.rosterRemove=Roster.count===0&&boardNow().lock==='imported'&&Lineup.custom.heroes.length===9;
+    const rosterPinKey=rosterKey+':import:mine-regression';
+    localStorage.removeItem(rosterPinKey);
+    const customIds=['5564','4569','3566','3558','2556','4554','1551','5565','5567'];
+    const localPlan={schema:1,set:db.set,version:db.version,id:'mine-regression',title:'置顶阵容',carry:'5564',
+      units:customIds.map(id=>[id,heroes[id].name]),notes:{'九羁绊':'测试笔记'},pinned:true,favorite:true};
+    Roster.prepare({...localPlan,set:16});Roster.load();
+    const rejected=Roster.count===0;
+    Roster.prepare(localPlan);Roster.load();Roster.load();render(true);
+    check.rosterPin=rejected&&Roster.count===1&&q('.rosterRow.pinned h3')?.textContent==='置顶阵容'&&
+      all('.rosterRow .rosterFlag[aria-pressed=true]').length===2&&Coach.current().context.lineup[0]==='5560';
+    q('#newRoster').click();
+    q('#rosterTitle').value='临时自选';q('#rosterUnits').value=heroes['4558'].name+' '+heroes['5560'].name;
+    q('#rosterUnits').dispatchEvent(new Event('input',{bubbles:true}));
+    q('#rosterFaces [data-unit="4558"]').click();q('#rosterSave').click();
+    check.rosterCreate=Roster.count===2&&q('.rosterRow h3')?.textContent==='置顶阵容'&&Roster.search('临时自选')[0].archive.carry==='4558';
+    q('.rosterRow [data-do=pinRoster]').click();q('.rosterRow [data-do=starRoster]').click();
+    Roster.load();render(true);
+    check.rosterUnpin=!q('.rosterRow.pinned')&&!q('.rosterFlag[aria-pressed=true]')&&Roster.count===2;
+    const removePlan=()=>q('.rosterRow[data-id=mine-regression] [data-do=deleteRoster]').click();
+    removePlan();removePlan();Roster.load();
+    check.rosterNoRestore=Roster.count===1&&!Roster.find('mine-regression');
+    Roster.prepare(null);localStorage.removeItem(rosterPinKey);
     if(rosterBackup===null)localStorage.removeItem(rosterKey);else localStorage.setItem(rosterKey,rosterBackup);
     Roster.load();mode='all';showTab('live');Guide.open('imported');
     q('#guideBar [data-coach=lock]')?.click();
+    // Arm explicitly, keep the old target until the requested roster is complete.
+    const targetBtn=q('#scanTarget');
+    const targetPage=(request,record)=>receive({type:'frame',data:{source:'live',
+      frame:{match:false,lineupPage:'read',width:2560,height:1440},target:{request,record}}});
+    q('#autoArchive').click();
+    sendMock({...real,round:'3-2'});
+    Coach.select(byCode.compId);
+    const baseline=boardNow().units.join(),beforeTarget=localStorage.getItem(rosterKey);
+    targetBtn.click();
+    const oldToken=TargetScan.request;
+    check.targetArmed=oldToken>0&&all('[data-do=scanTarget]').every(b=>b.getAttribute('aria-pressed')==='true')&&
+      q('#explain').textContent.includes('收藏阵容')&&q('#railState').textContent==='识别阵容';
+    targetBtn.click();
+    targetPage(oldToken,finalPage);
+    targetBtn.click();
+    const token=TargetScan.request;
+    targetPage(oldToken,finalPage);
+    targetPage(token,{...finalPage,set:16});
+    targetPage(token,{...finalPage,version:'bad'});
+    targetPage(token,earlyPage);
+    check.targetWait=token!==oldToken&&boardNow().lock===byCode.compId&&TargetScan.pending&&
+      q('#explain').textContent.includes('后期')&&boardNow().units.join()===baseline&&state.held;
+    const split=makePage(2,['4569','3566','3558','2556','4554','1551','5565','5567','5564']);
+    split.carry=null;
+    const aux=['1550','2550','2555','3552','4561','1562','2558','3554'];
+    split.stage={index:2,population:17,temporary:aux,slots:[
+      ...split.ids.map((id,i)=>({id,row:1+Math.floor(i/3),col:5+i%3,stars:2,items:i>6?['2004','2001']:[]})),
+      ...aux.map((id,i)=>({id,row:1+Math.floor(i/3),col:1+i%3,stars:1,items:[]}))]};
+    const folded={...split,stage:null,ids:['5564','5567','1551','4554','5565','1550','1562','2550','2555','2556'],folded:true};
+    targetPage(token,folded);
+    targetPage(token,finalPage);
+    targetPage(token,{...split,stage:{...split.stage,population:16}});
+    check.targetFold=boardNow().lock===byCode.compId&&TargetScan.pending;
+    targetPage(token,split);
+    const captured=Lineup.custom;
+    check.targetApplied=!TargetScan.pending&&state.held&&boardNow().lock==='imported'&&
+      captured?.heroes.length===9&&captured.archive.estimated&&captured.heroes[0].heroId==='5564'&&
+      boardNow().units.join()===baseline&&localStorage.getItem(rosterKey)===beforeTarget;
+    sendMock({...real,round:'3-2',shop:['5564']});
+    Timeline.update({stage:'compared',details:{name:byCode.name,count:1}});
+    check.targetFollows=miniRows[0].c===captured&&Coach.current().r.c===captured&&
+      q('.isCurrent').dataset.comp==='imported'&&q('#guideName')?.textContent===split.title&&
+      q('#guideBar small')?.textContent==='已锁定'&&Coach.current().context.lineup.length===9&&
+      !Coach.current().context.lineup.some(id=>aux.includes(id))&&!JSON.stringify(Coach.current().context).includes(split.title);
+    const ninth='3558',group95=[...aux,ninth],pieces95=group95.map((id,i)=>({name:id,confidence:98,star:1,slot:i===8?0:null}));
+    const frame95={...real,round:'3-2',economy:{level:9,gold:30,hp:58},pieces:pieces95,units:group95,shop:[],traits:{},choices:[],missions:[]};
+    sendMock(frame95);
+    const plan95=Coach.current();
+    check.targetQuest=plan95.quest?.value===8&&plan95.quest.step.includes('奎桑提')&&plan95.quest.step.includes('心之钢')&&
+      plan95.context.smeech.join()===group95.join()&&q('.quest95')?.textContent.includes('8/9')&&
+      all('.questUnits [data-state="在场"]').length===8&&!plan95.play.move.sale&&!plan95.play.move.best;
+    audit();await snap('scanTarget');
+    const full95={id:'7552',current:9,total:9,done:false};
+    sendMock({...frame95,missions:[full95]});
+    check.targetPending=Coach.current().quest?.met&&!Coach.current().quest.ready&&
+      Coach.current().quest.line.includes('等结算')&&!Coach.current().recruits.some(x=>x.heroId==='7552');
+    sendMock({...frame95,missions:[{...full95,done:true}]});
+    check.targetCompleted=Coach.current().quest?.ready&&q('.quest95')?.textContent.includes('已解锁')&&
+      !q('.questUnits')&&!Coach.current().recruits.some(x=>aux.includes(x.heroId))&&Coach.current().recruits.some(x=>x.heroId==='7552');
+    targetBtn.click();targetPage(TargetScan.request,withTasks);
+    check.targetAgain=Lineup.custom!==captured&&Coach.current().context.lineup[0]==='4564'&&
+      !Lineup.custom.archive.estimated&&!TargetScan.pending;
+    targetBtn.click();
+    const superseded=TargetScan.request;
+    Coach.select(byCode.compId);targetPage(superseded,split);
+    check.targetOverride=boardNow().lock===byCode.compId&&!TargetScan.pending&&!Lineup.custom;
+    targetBtn.click();
+    const now=Date.now;
+    try{
+      Date.now=()=>now()+31000;
+      targetPage(TargetScan.request,split);
+    }finally{Date.now=now;}
+    check.targetTimeout=boardNow().lock===byCode.compId&&!Lineup.custom;
+    targetBtn.click();
+    targetBtn.click();
+    const direct={...folded,folded:false,ids:['5564','5567','1551','4554','5565','2556']};
+    targetPage(TargetScan.request,direct);
+    check.targetDirect=boardNow().lock==='imported'&&Lineup.custom?.heroes.length===6&&!TargetScan.pending;
+    sendMock({...real,round:'3-2'});
+    targetBtn.click();
+    const interrupted=TargetScan.request;
+    receive({type:'live',data:false});receive({type:'live',data:true});
+    targetPage(interrupted,split);
+    check.targetPaused=!TargetScan.pending&&Lineup.custom?.heroes.length===6;
+    sendMock({...real,round:'3-2'});
+    q('#guideBar [data-coach=lock]')?.click();
+    q('#autoArchive').click();
     const pressure={...real,round:'3-3',units:['2563','2551','2567'],pieces:[],shop:[]};
     sendMock(pressure);
     Guide.open(kayle.compId);q('#guide [data-coach=lock]').click();

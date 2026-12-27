@@ -171,9 +171,9 @@ const Guide=(()=>{
     $('#guide').dataset.comp=c.compId;
     header.innerHTML=action('guideBack','back',tab==='library'?'返回阵容库':'返回推荐列表')+
       (c.archive?'<span class="rosterEmblem">'+icon('book')+'</span>':'<span class="tier '+esc(c.tier)+'">'+esc(c.tier||'–')+'</span>')+'<h1 id="guideName" title="'+esc(c.name)+'">'+esc(c.name)+'</h1>'+
-      (locked?'<small>已锁定</small>':'')+
+      (locked?'<small>已锁定</small>':playing&&!b.lock?'<small>推荐</small>':'')+
       (c.archive&&Object.keys(c.archive.stages).length?action('guideJump','board','定位到阶段站位与出装','','text'):'')+
-      (mine?action('editRoster','edit','编辑阵容和思路',c.compId,'text'):c.imported?(Lineup.remembered?action('forgetCode','trash','忘记此分享码的本机名单，保留本局目标','','text'):''):action('guideJump','board','定位到成型站位与出装','','text')+
+      (mine?Roster.flags(c)+action('editRoster','edit','编辑阵容和思路',c.compId,'text'):c.imported?(Lineup.remembered?action('forgetCode','trash','忘记此分享码的本机名单，保留本局目标','','text'):''):action('guideJump','board','定位到成型站位与出装','','text')+
       action('source','link','在 DataJ 查看原页',c.compId,'text'))+
       (mine?action('useRoster','swords','本局使用 · '+c.name,c.compId,'primary'):(c.gameCode||locked||Coach.inGame())?Actions.button('class="outline" data-coach="lock" data-id="'+esc(c.compId)+'" aria-pressed="'+locked+'"',locked?'unlock':'lock',locked?'取消锁定':Coach.inGame()?'本局使用 · '+c.name:'锁定阵容'):'')+(c.archive?'':copyButton(c,true));
     wrap.innerHTML=(playing?'<section id="matchPanel" aria-label="本局决策"></section>':'')+
@@ -182,7 +182,7 @@ const Guide=(()=>{
       '<div class="lineup">'+units.map(h=>face(h,b.units.includes(h.heroId),b.shop.includes(h.heroId),h.isCarry)).join('')+'</div>'+
       traitsHTML(c,b,true)+(c.conditions.length?'<div class="guideFlag">需强化　'+esc(requirements(c))+'</div>':'')+
       (chase.length?'<div class="guideFlag">追三星　'+esc(names(chase))+'</div>':'')+'</div>'+
-      '<div class="guideColumns"><div class="guidePlay">'+Roster.notes(c,section)+missions(c,b)+(c.archive&&!c.archive.carry?'':section('运营思路','本地推算',true)+planHint(c,b))+
+      '<div class="guideColumns"><div class="guidePlay">'+Roster.notes(c,section)+missions(c,b)+(c.archive&&(!c.archive.carry||Season.blueprint95(db,c))?'':section('运营思路','本地推算',true)+planHint(c,b))+
       (c.imported?'':section('过渡与变阵','DataJ 对局样本')+'<div id="stage">'+(c.steps?.length?'':'暂无过渡样本')+'</div>')+'</div>'+
       '<div class="guideBuild">'+(c.archive?Roster.positions(c,section,grid,equipment):c.imported?'':section('成型站位','DataJ')+grid(c.heroes)+equipment(c,units))+
       (c.augments?.length?section('常见强化','DataJ')+'<div class="chipwrap">'+c.augments.map(a=>'<span class="chip">'+esc(a)+'</span>').join('')+'</div>':'')+
@@ -240,10 +240,16 @@ const Guide=(()=>{
     pending={kind,id,comp};
     send('expand');
   }
+  function followTarget(id){
+    if(tab!=='live'||dialog.open||Settings.visible())return;
+    if(compact){pending={kind:'target',id};return;}
+    open(id);
+  }
   function resume(){
     if(!pending)return;
     const {kind,id,comp}=pending;
     pending=null;
+    if(kind==='target'&&boardNow().lock!==id)return;
     if(kind==='hero')hero(id,comp);else open(id);
   }
   function recommend(id){
@@ -267,7 +273,7 @@ const Guide=(()=>{
     paint(c,b,true);
   }
   function observe(b,top){
-    if(top&&tab==='live'&&Coach.inGame()&&!dialog.open&&!Settings.visible()&&!state.held&&!pending){
+    if(!TargetScan.pending&&top&&tab==='live'&&Coach.inGame()&&!dialog.open&&!Settings.visible()&&!state.held&&!pending){
       if(!entered||(selected&&following&&!manualStage&&selected!==top.c.compId)){
         entered=true;suggested=true;open(top.c.compId,b,true);return;
       }
@@ -277,7 +283,7 @@ const Guide=(()=>{
       if(!c)leave();else paint(c,b);
       return;
     }
-    if(suggested||pending||!top||tab!=='live'||dialog.open||Settings.visible()||state?.held||source==='replay')return;
+    if(TargetScan.pending||suggested||pending||!top||tab!=='live'||dialog.open||Settings.visible()||state?.held||source==='replay')return;
     // A patch leaderboard by itself is never a match. Respect an explicit return to the list.
     const matched=top.matched.length||top.overlap.length||top.gears.some(e=>e.type!=='part')||top.common.length;
     if(b.lock||matched)open(top.c.compId,b);
@@ -342,5 +348,5 @@ const Guide=(()=>{
     pickerReturn=null;
     return true;
   }
-  return {open,back,choose,jump,rule,observe,leave,reset,hero,resume,recommend,returnToPicker,active:()=>!!selected};
+  return {open,back,choose,jump,rule,observe,leave,reset,hero,resume,followTarget,recommend,returnToPicker,active:()=>!!selected};
 })();

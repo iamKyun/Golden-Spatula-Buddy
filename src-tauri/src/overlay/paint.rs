@@ -86,6 +86,7 @@ fn spatula(c: &mut Canvas, x: f32, y: f32, u: f32) {
 
 pub(super) struct Caption {
     stage: Rc<canvas::Run>,
+    heading: Rc<canvas::Run>,
     line: Rc<canvas::Run>,
     pub width: i32,
     pub height: i32,
@@ -99,18 +100,16 @@ impl Caption {
         }
     }
     pub fn new(v: &View, w: i32, f: i32) -> Option<Self> {
-        let next = if v.plan.ai.trim().is_empty() {
-            v.plan.step.trim()
-        } else {
-            v.plan.ai.trim()
-        };
-        if next.is_empty() {
-            return None;
-        }
-        let height = f * 2;
+        let stacked = !v.plan.heading.trim().is_empty();
+        let next = [&v.plan.ai, &v.plan.step, &v.plan.watch]
+            .into_iter()
+            .map(|s| s.trim())
+            .find(|s| !s.is_empty())
+            .or_else(|| stacked.then_some("核对本轮局势…"))?;
+        let height = f * if stacked { 3 } else { 2 };
         let f = f as f32;
         // The native PC rail already displays the round beside our badge.
-        let stage = if v.strip.pc {
+        let stage = if v.strip.pc || stacked {
             Rc::default()
         } else {
             label(&v.plan.round, 0.90 * f, true, 3.3 * f)
@@ -122,54 +121,76 @@ impl Caption {
                 1.45
             };
         let limit = (w as f32 * 0.217).max(f * 15.).min(f * 25.);
+        let heading = if stacked {
+            label(&v.plan.heading, 0.79 * f, true, limit - padding)
+        } else {
+            Rc::default()
+        };
         let line = label(
             next,
-            if v.strip.pc { f } else { 0.90 * f },
+            if v.strip.pc && !stacked { f } else { 0.94 * f },
             true,
             limit - padding,
         );
         if line.width() == 0. {
             return None;
         }
-        let width = (padding + line.width()).ceil() as i32;
+        let width = (padding + line.width().max(heading.width()))
+            .max(4.3 * f)
+            .ceil() as i32;
         Some(Self {
             stage,
+            heading,
             line,
             width,
             height,
         })
     }
     pub fn paint(&self, c: &mut Canvas, v: &View) {
-        let (w, f) = (self.width as f32, self.height as f32 * 0.5);
+        let (w, mid) = (self.width as f32, self.height as f32 * 0.5);
+        let stacked = self.heading.width() > 0.;
+        let f = if stacked {
+            self.height as f32 / 3.
+        } else {
+            mid
+        };
         let u = f / 22.;
         let ink = accent(&v.theme);
         let ai = !v.plan.ai.trim().is_empty();
         let start = Self::start(self.stage.width(), f);
         // PC uses a round stage rail with inset tokens and a thin metal edge.
         c.pill(
-            [2. * u, f, w - 4. * u, 20. * u],
+            [2. * u, mid, w - 4. * u, mid - 2. * u],
             [0x282b3a, 0x10111c],
             [0xe5d9b8, 0x81715a],
             (1.35 * u).max(1.),
         );
         c.pill(
-            [6. * u, f, 32. * u, 16. * u],
+            [6. * u, mid, 32. * u, 16. * u],
             [0x403422, 0x171622],
             [ink, BRASS],
             (1.20 * u).max(1.),
         );
-        spatula(c, f, f + u, 0.83 * u);
+        spatula(c, f, mid + u, 0.83 * u);
         if self.stage.width() > 0. {
             c.write(&self.stage, 47. * u, f, ink);
             let x = start - 13. * u;
             c.poly(&diamond(x, f, 0.95 * u, 14. * u), LIGHT, 160);
             c.poly(&diamond(x, f, 2.6 * u, 3.4 * u), LIGHT, 248);
         }
-        c.write(&self.line, start, f, if ai { 0xd0f8ff } else { PEARL });
+        if stacked {
+            c.write(&self.heading, start, mid - 11.5 * u, ink);
+        }
+        c.write(
+            &self.line,
+            start,
+            if stacked { mid + 10. * u } else { mid },
+            if ai { 0xd0f8ff } else { PEARL },
+        );
         if ai {
             let x = w - 16. * u;
-            c.poly(&diamond(x, f, 2.8 * u, 6.4 * u), MINT, 252);
-            c.poly(&diamond(x, f, 5.1 * u, 1.9 * u), MINT, 252);
+            c.poly(&diamond(x, mid, 2.8 * u, 6.4 * u), MINT, 252);
+            c.poly(&diamond(x, mid, 5.1 * u, 1.9 * u), MINT, 252);
         }
     }
 }

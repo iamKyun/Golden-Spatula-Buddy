@@ -6,8 +6,8 @@ use anyhow::{ensure, Context, Result};
 use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
-pub(super) use watch::hint;
 pub(crate) use watch::Watch;
+pub(super) use watch::{covered, hint};
 use windows::core::h;
 
 pub(crate) fn read(src: Pixels<'_>, db: &Value, cropped: bool) -> Result<Vec<String>> {

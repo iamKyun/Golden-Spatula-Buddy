@@ -64,6 +64,8 @@ struct Board {
     progress: BTreeMap<String, String>,
     lock: String,
     lineup: Vec<String>,
+    smeech: Vec<String>,
+    deployment: Option<(String, Option<String>)>,
     swap: String,
     buyable: Vec<String>,
     goal: String,
@@ -174,6 +176,156 @@ impl Snapshot {
         self.db["set"] == 19
             && !self.available(id)
             && !text(&self.by_id("heroes", id)["unlock"]).is_empty()
+    }
+    // The named 9-unit PC plan is a temporary board, separate from the locked
+    // target. Verify the roster, season, identities and breakpoints locally.
+    fn smeech_active(&self) -> bool {
+        !self.b.smeech.is_empty()
+    }
+    // A deploy action is an advisory for one observed pair. It cannot
+    // manufacture a card, select a shop slot, sell a unit, or change the lock.
+    fn deployment(&self) -> Option<String> {
+        let b = &self.b;
+        if !self.smeech_active() || b.choices.iter().any(|s| !s.is_empty()) {
+            return None;
+        }
+        let (add, remove) = b.deployment.as_ref()?;
+        let level = b.level?;
+        let ready = self.available("7552");
+        let held = |id: &str, bench: bool| {
+            let mut seen = b.pieces.iter().filter(|(key, _, _)| key == id);
+            let (_, slot, star) = seen.next()?;
+            (seen.next().is_none()
+                && *slot == bench
+                && b.units.iter().any(|u| u == id)
+                && !self.name(id).is_empty()
+                && (1..=4).contains(&(*star)?))
+            .then_some((*star)?)
+        };
+        let add_star = held(add, true)?;
+        if ready {
+            if add != "7552" && !b.lineup.contains(add) {
+                return None;
+            }
+        } else if !b.smeech.contains(add) && !(level >= 9 && b.lineup.contains(add)) {
+            return None;
+        }
+        if !ready
+            && level >= 9
+            && self
+                .mission("7552")
+                .is_some_and(|m| !m.stale && m.row.current == Some(9))
+        {
+            return None;
+        }
+        let incoming = self.name(add);
+        if let Some(out) = remove {
+            let out_star = held(out, false)?;
+            if out_star > 2 || matches!(out.as_str(), "5564" | "5567") {
+                return None;
+            }
+            if ready {
+                if !b.smeech.contains(out)
+                    || b.lineup.contains(out)
+                    || (add_star < out_star && self.by_id("heroes", add)["price"].as_u64()? < 5)
+                {
+                    return None;
+                }
+            } else if level < 9 && !(level == 8 && add == "4561" && out == "1563") {
+                return None;
+            }
+            return Some(format!("下{}，上{incoming}", self.name(out)));
+        }
+        (b.pieces.iter().filter(|(_, bench, _)| !*bench).count() < usize::from(level))
+            .then(|| format!("有空位上{incoming}"))
+    }
+    fn smeech_plan(&self) -> Option<Value> {
+        if !self.smeech_active() {
+            return None;
+        }
+        const CORE: [&str; 9] = [
+            "4569", "3566", "3558", "2556", "4554", "1551", "5565", "5567", "5564",
+        ];
+        const SETUP: [(&str, &str); 8] = [
+            ("1550", "伊莉丝"),
+            ("2550", "安妮"),
+            ("2555", "俄洛伊"),
+            ("3552", "布隆"),
+            ("4561", "梅尔"),
+            ("1562", "芸阿娜"),
+            ("2558", "卢锡安"),
+            ("3554", "巴德"),
+        ];
+        let b = &self.b;
+        let h = self.by_id("heroes", "7552");
+        if self.imported.is_none()
+            || self.db["set"] != 19
+            || h["name"] != "史密奇"
+            || !text(&h["unlock"]).starts_with("9级起;激活9个及以上的非单人羁绊")
+            || b.lineup.len() != 9
+            || !b.lineup.iter().all(|id| CORE.contains(&id.as_str()))
+            || b.smeech.len() != 9
+            || !SETUP
+                .iter()
+                .zip(&b.smeech)
+                .all(|((key, name), id)| id == key && self.name(id) == *name)
+            || !matches!(
+                b.smeech[8].as_str(),
+                "3558" | "2553" | "1553" | "1559" | "1557" | "1561" | "3561"
+            )
+        {
+            return None;
+        }
+        let mut counts = BTreeMap::new();
+        let mut group = Vec::new();
+        for id in &b.smeech {
+            let card = self.by_id("heroes", id);
+            let name = card["name"].as_str()?;
+            let status = if !b.units.contains(id) {
+                "未见持有"
+            } else if b.pieces.iter().any(|(i, bench, _)| i == id && !bench) {
+                "场上"
+            } else {
+                "已持有，核对位置"
+            };
+            group.push((name, status));
+            for t in list(&card["traits"]) {
+                *counts.entry(t.as_str()?).or_insert(0_u8) += 1;
+            }
+        }
+        let traits = list(&self.db["traits"])
+            .iter()
+            .filter_map(|t| {
+                let name = t["name"].as_str()?;
+                let tier = t["numList"].as_str()?;
+                let min = tier.split('|').next()?.parse::<u8>().ok()?;
+                (name != "合奏" && (min > 1 || tier.contains('|')) && *counts.get(name)? >= min)
+                    .then_some(name)
+            })
+            .collect::<Vec<_>>();
+        if traits.len() < 9 {
+            return None;
+        }
+        let panel = self
+            .mission("7552")
+            .filter(|m| !m.seen && !m.stale)
+            .map(|m| json!([m.row.current, m.row.total]));
+        let step = if self.available("7552") {
+            "确认可用，停止留临时挂件，换回目标，预留买牌钱"
+        } else if b.level.is_none_or(|l| l < 9) {
+            "先稳血攒钱上9，沿途留任务牌，不提前拆战力"
+        } else {
+            "核对9个非单人羁绊，同场打一轮等结算。任务栏优先，未确认前不搜史密奇、不拆任务牌"
+        };
+        Some(
+            json!({"任务":"史密奇","条件":h["unlock"],"费用":h["price"],"临时九人":group,
+            "凑齐后预计羁绊":traits,"当前任务栏":panel,"已确认可用":self.available("7552"),"步骤":step,
+                "已核对换人":self.deployment(),
+                "节奏参考":"S19 相关九五攻略，3-2升6，3-5升7，4-2升8，4-5至5-1看钱血升9。低血先稳，优先经验经济，其次补装备。",
+                "过渡推算":"六级安妮、伊莉丝、俄洛伊、布隆、芸阿娜、吉格斯。七级补巴德，八级梅尔替吉格斯，再补卢锡安。九级上奎桑提补心之钢，伊泽瑞尔可兼开安可。",
+                "成型推算":"解锁后逐对接替，贾克斯接俄洛伊，盖伦接布隆。崔斯特接卢锡安，泽丽接芸阿娜。纳尔接巴德，约里克、佛耶戈、蔚依次接伊莉丝、安妮、梅尔。史密奇可先与巴德过渡，九人齐后留到十级配佛耶戈。",
+                "装备":"崔斯特鬼索、虚空之杖、珠光护手，泽丽朔极之矛、无尽、轻语。先确认星级与装备再下人，不建议卖牌。"}),
+        )
     }
     // All conditions and effects are re-read from the matching local dataset.
     // The display estimate alone can never grant an unlock.
@@ -332,7 +484,7 @@ impl Snapshot {
             .filter_map(|h| h["heroName"].as_str())
             .take(12)
             .collect();
-        json!({"版本":b.version,"回合":clip(&b.round,10),"等级":b.level,"金币":b.gold,"血量":b.hp,"经验":b.xp,
+        json!({"史密奇专项":self.smeech_plan(),"版本":b.version,"回合":clip(&b.round,10),"等级":b.level,"金币":b.gold,"血量":b.hp,"经验":b.xp,
             "赛季机制":self.season(),"持有":held,"已确认位置":pieces,"羁绊":traits,"商店和费用":shop,"阵容与过渡可拿":targets,"装备":items,"已选强化":chosen,
             "三选一":offers,"锁定":locked["name"],"目标弈子":goal,"偏好":clip(&b.goal,10),"本地建议":clip(&b.local,220),"换人装备与追牌参考":clip(&b.tactics,245)})
     }
@@ -376,6 +528,20 @@ impl Snapshot {
         let b = &self.b;
         if !b.buyable.iter().any(|v| v == id) || self.exclusive(id) {
             return false;
+        }
+        if self.smeech_active() {
+            let need = if self.available("7552") {
+                id == "7552"
+            } else {
+                let early = id == "1563"
+                    && self.name(id) == "吉格斯"
+                    && matches!(b.level, Some(4..=7))
+                    && !b.units.iter().any(|i| i == "4561");
+                (early || b.smeech.iter().any(|i| i == id)) && !b.units.iter().any(|i| i == id)
+            };
+            if need {
+                return true;
+            }
         }
         let c = self.target_comp();
         list(&c["heroes"]).iter().any(|u| u["heroId"] == id)
@@ -492,8 +658,11 @@ impl Snapshot {
             .and_then(|v| v.hp)
             .zip(b.hp)
             .is_some_and(|(old, hp)| old >= hp.saturating_add(12));
-        let now = if !b.choices.is_empty() {
+        let quest = self.smeech_active() && !self.available("7552");
+        let now = if b.choices.iter().any(|id| !id.is_empty()) {
             "先选强化"
+        } else if quest {
+            "优先按史密奇专项核对上场阵容，解锁后再换回目标"
         } else if gate {
             "完成解锁前不要搜主力"
         } else if b.hp.is_some_and(|h| h <= 35) || falling {
@@ -506,7 +675,7 @@ impl Snapshot {
             .zip(price)
             .map(|(g, p)| g.saturating_sub(self.reserve(g) + p) / 2);
         json!({"已观测回合":history,"本轮变动":changes,"当前":now,"下轮复核":{
-            "主力":self.name(id),"任务未确认":gate,"估算升级费用":self.level_cost(),"保留主力费用后可刷新":if gate{Some(0)}else{rolls},
+            "主力":self.name(id),"任务未确认":gate,"估算升级费用":self.level_cost(),"保留主力费用后可刷新":if gate || quest{Some(0)}else{rolls},
             "同行压力":rivals},"再下一轮":if rivals>=2{"同行仍多则两星停搜，复核备选"}else{"主力两星后再考虑升人口"},
             "未锁定时备选":pivot,"锁定后可建议转向":self.switch_option(),"限制":"预算只按当前金币推算，每轮重新核实，不能预支收入"})
     }
@@ -585,6 +754,13 @@ impl Snapshot {
             "先处理强化选项"
         );
         let title = match a.action.as_str() {
+            "deploy" => {
+                ensure!(
+                    target.is_empty() && a.amount.is_none(),
+                    "换人只采用工具核对结果"
+                );
+                self.deployment().context("当前没有可信的换人组合")?
+            }
             "buy" => {
                 let card = self.shop_card(target).context("商店里没有这张牌")?;
                 ensure!(
@@ -599,6 +775,10 @@ impl Snapshot {
                 format!("拿下{target} · {cost} 金")
             }
             "roll" => {
+                ensure!(
+                    !self.smeech_active() || self.available("7552"),
+                    "史密奇任务未确认，先留牌核对羁绊"
+                );
                 for u in list(&self.target_comp()["heroes"]) {
                     let id = text(&u["heroId"]);
                     if self.pending(id) {
@@ -747,12 +927,17 @@ impl Tools {
             "阵容版本已变，请等下一帧"
         );
         let imported = b.imported(&db)?;
-        let state = Arc::new(Snapshot {
+        let snapshot = Snapshot {
             dir,
             db,
             b,
             imported,
-        });
+        };
+        ensure!(
+            !snapshot.smeech_active() || snapshot.smeech_plan().is_some(),
+            "请核对史密奇解锁方案"
+        );
+        let state = Arc::new(snapshot);
         let s = state.clone();
         let rank = tool(
             trace,
@@ -791,7 +976,7 @@ impl Tools {
             "validate_action",
             "核对动作、实际来牌、预算、锁定和候选强化。",
             json!({"type":"object","required":["action","reason"],"additionalProperties":false,"properties":{
-                "action":{"type":"string","enum":["buy","roll","level","hold","pivot","augment"]},
+                "action":{"type":"string","enum":["buy","roll","level","hold","pivot","augment","deploy"]},
                 "target":{"type":["string","null"]},"amount":{"type":["integer","null"]},"reason":{"type":"string","maxLength":130}}}),
             move |a| match s.validate(a) {
                 Ok(line) => json!({"valid":true,"text":line}),

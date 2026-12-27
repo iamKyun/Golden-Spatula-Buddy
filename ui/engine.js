@@ -128,7 +128,8 @@
       if(options.sort==='top4') return b.c.top4Rate-a.c.top4Rate || b.c.sampleCount-a.c.sampleCount;
       if(options.sort==='win') return b.c.topRate-a.c.topRate || b.c.sampleCount-a.c.sampleCount;
       if(options.sort==='sample') return b.c.sampleCount-a.c.sampleCount;
-      return b.score-a.score || b.c.sampleCount-a.c.sampleCount;
+      const pinned=board.lock?Number(b.c.compId===board.lock)-Number(a.c.compId===board.lock):0;
+      return pinned || b.score-a.score || b.c.sampleCount-a.c.sampleCount;
     });
   }
 

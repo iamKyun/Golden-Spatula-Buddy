@@ -14,6 +14,99 @@ fn px(im: &image::RgbaImage) -> Pixels<'_> {
     }
 }
 #[test]
+#[ignore = "requires private 2K in-game formation screenshots on D and Windows Chinese OCR"]
+fn archive_target() -> anyhow::Result<()> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let dir = Path::new("../.work/sync-test");
+    let db = serde_json::from_slice(&std::fs::read(dir.join("library.json"))?)?;
+    let mut r = Reader::new(&db, &dir.join("img"))?;
+    for i in [1, 0, 2] {
+        let img = image::open(format!("../.work/pick-pc-{i}.png"))?.to_rgba8();
+        let cover = r.scan_game(px(&img), true, None, false)?;
+        assert!(!cover.matched && cover.lineup_page == Some("covered"));
+        for j in 0..3 {
+            let f = r.scan_game(px(&img), false, Some(&db), true)?;
+            assert!(!f.matched && f.lineup_page.is_some());
+            let record = r.archive.take();
+            if j != 1 {
+                assert!(record.is_none());
+                continue;
+            }
+            let a = serde_json::to_value(record.expect("two identical frames must confirm"))?;
+            match i {
+                1 => {
+                    assert_eq!(a["folded"], true);
+                    assert_eq!(
+                        a["ids"],
+                        serde_json::json!([
+                            "5564", "5567", "1551", "4554", "5565", "1550", "1562", "2550", "2555",
+                            "2556"
+                        ])
+                    );
+                }
+                0 => {
+                    assert_eq!(a["stage"]["index"], 0);
+                    assert_eq!(
+                        a["ids"],
+                        serde_json::json!(["2550", "2555", "1550", "3552", "1562", "1563"])
+                    );
+                }
+                _ => {
+                    let stage = &a["stage"];
+                    assert_eq!(stage["index"], 2);
+                    assert_eq!(stage["population"], 17);
+                    assert_eq!(
+                        stage["temporary"],
+                        serde_json::json!([
+                            "1550", "2550", "2555", "3552", "4561", "1562", "2558", "3554"
+                        ])
+                    );
+                    assert_eq!(
+                        a["ids"],
+                        serde_json::json!([
+                            "4569", "3566", "3558", "2556", "4554", "1551", "5565", "5567", "5564"
+                        ])
+                    );
+                    assert!(a["notes"]["前期过渡"].as_str().unwrap().contains("成型"));
+                    assert_eq!(
+                        stage["slots"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|s| s["items"].as_array().unwrap().len())
+                            .sum::<usize>(),
+                        6
+                    );
+                }
+            }
+        }
+    }
+    // Keep the gold ribbon and title but replace the button with another
+    // row's "Apply". A highlighted row alone is insufficient.
+    let mut row = image::open("../.work/pick-pc-1.png")?.to_rgba8();
+    let apply = image::imageops::crop_imm(&row, 2278, 437, 172, 51).to_image();
+    image::imageops::replace(&mut row, &apply, 2278, 137);
+    for n in 0..2 {
+        let f = r.scan_game(px(&row), n == 0, Some(&db), true)?;
+        assert!(!f.matched && r.archive.take().is_none());
+    }
+    // A full single row without an expand arrow can be selected directly.
+    let mut row = image::open("../.work/pick-pc-1.png")?.to_rgba8();
+    let fill = image::RgbaImage::from_pixel(50, 60, image::Rgba([76, 67, 57, 255]));
+    image::imageops::replace(&mut row, &fill, 2450, 256);
+    for n in 0..2 {
+        r.scan_game(px(&row), n == 0, Some(&db), true)?;
+    }
+    assert_eq!(serde_json::to_value(r.archive.take())?["folded"], false);
+    let board = image::open("../.work/test-2560-1.png")?.to_rgba8();
+    for n in 0..2 {
+        let f = r.scan_game(px(&board), n == 0, Some(&db), true)?;
+        assert!(f.matched && f.lineup_page.is_none() && r.archive.take().is_none());
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires private PC detail panels on D and Windows Chinese OCR"]
 fn archive_pc() -> anyhow::Result<()> {
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
@@ -24,7 +117,7 @@ fn archive_pc() -> anyhow::Result<()> {
     for i in 0..4 {
         let img = image::open(format!("../.work/roster-pc-{i}.png"))?.to_rgba8();
         for j in 0..3 {
-            let f = r.scan_game(px(&img), i == 0 && j == 0, Some(&db))?;
+            let f = r.scan_game(px(&img), i == 0 && j == 0, Some(&db), false)?;
             assert!(!f.matched);
             let record = r.archive.take();
             if j != 1 {
@@ -106,7 +199,7 @@ fn archive_2k() -> anyhow::Result<()> {
         let img = image::open(filename)?.to_rgba8();
         let begin = Instant::now();
         for i in 0..3 {
-            let frame = r.scan_game(px(&img), i == 0, Some(&db))?;
+            let frame = r.scan_game(px(&img), i == 0, Some(&db), false)?;
             let rec = r.archive.take();
             println!(
                 "{sample} {i}: {:?}, board={} pending={} {:?}",

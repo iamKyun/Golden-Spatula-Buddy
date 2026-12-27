@@ -67,14 +67,14 @@ const Lineup=(()=>{
       image('h',h.heroId)).join(''):'';
     return team;
   }
-  function apply(team,key=''){
+  function apply(team,key='',quiet=false){
     if(!team||mismatch||pending)return;
     close();
     custom=team.imported?team:null;
     remembered=key;
     lastHUD='';
-    Settings.close();
-    Coach.select(team.compId,true);
+    if(!quiet)Settings.close();
+    Coach.select(team.compId,true,quiet);
   }
   async function choose(text,auto=false){
     cancel();
@@ -107,6 +107,7 @@ const Lineup=(()=>{
     }
   }
   async function open(text='',auto=true){
+    TargetScan.cancel();
     if(!db||mismatch){toast(mismatch?'赛季不符，当前目标未更改':'请先同步阵容库');return;}
     clear();
     const shares=E.splitShares(text),picker=$('#lineupChoices');
@@ -194,10 +195,10 @@ const Lineup=(()=>{
     close();
     if(custom&&custom.heroes.some(u=>!next.heroes.some(h=>h.id===u.heroId&&h.name===u.heroName&&h.price===u.price)))release();
   }
-  function useRoster(team){
+  function useRoster(team,quiet=false){
     if(!team?.archive||!team.archive.carry||!db||mismatch)return;
     cancel();
-    apply({...team,compId:'imported'});
+    apply({...team,compId:'imported'},'',quiet);
   }
   function copy(id){
     if(id!=='imported')send('copy',{id});

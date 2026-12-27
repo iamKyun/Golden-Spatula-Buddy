@@ -79,12 +79,15 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 单独验证中文 OCR 时，在 `.work/lineup-2k.png` 准备一张 2560 × 1440 的模拟图，包含「S19 阵容详情」标题和从左到右的「凯尔」「凯南」「纳尔」名字。准备好 `.work/sync-test/library.json` 与模拟棋盘 `.work/test-2560-1.png` 后运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::lineup_2k -- --ignored --nocapture`。
 
-**浮层测试**　`-Smoke` 检查主窗口、阵容小窗、置顶教练与设置页的开关同步、重启恢复和切换时保留对局状态。`-Test` 在有完整样本时检查 2K 商店首读、重复画面 OCR 次数、买牌后空槽和金币。`-Smoke` 使用独立的 2560 × 1440 客户区验证单行提示与商店标记的尺寸、原生窗口位置、鼠标命中、焦点和隐藏，输出 `.work/smoke/hud.png` 与 `smoke.json` 的 `board.hud`。图片只合成测试窗口与程序自己的绘制表面。若测试窗口没有获得前台，离屏检查不会验证命中游戏窗口，此时查看 `foreground` 和 `hitTest`。读图耗时不代表游戏帧率。
+**任务与留牌**　运行 `node tests/coach.cjs` 核对临时上场、替补、过期读数、缺金与解锁时机。Rust 测试 `temporary_nine_is_checked_separately_from_the_locked_team` 复核解锁计划、可买名单和动作限制。桌面回归同时检查 8/9、满格等结算、明确解锁三种状态。
+
+**浮层测试**　`-Smoke` 检查主窗口、阵容小窗、置顶教练与设置页的开关同步、重启恢复和切换时保留对局状态。`-Test` 在有完整样本时检查 2K 商店首读、重复画面 OCR 次数、买牌后空槽和金币。`-Smoke` 使用独立的 2560 × 1440 客户区验证双行提示（高 66 像素）与商店标记的尺寸、原生窗口位置、鼠标命中、焦点和隐藏，输出 `.work/smoke/hud.png` 与 `smoke.json` 的 `board.hud`。图片只合成测试窗口与程序自己的绘制表面。若测试窗口没有获得前台，离屏检查不会验证命中游戏窗口，此时查看 `foreground` 和 `hitTest`。读图耗时不代表游戏帧率。
 
 有上述素材时，`cargo test --release --locked --manifest-path src-tauri/Cargo.toml preview_hud_2k -- --ignored` 在屏幕外创建原生分层窗口，在 `.work/` 生成 `hud-preview-sim.png` 和 `hud-preview-board_ingame.png`。`bench::more::season_boundary` 将模拟的 S19 棋盘换成 S16 羁绊，再遮挡羁绊并恢复原图，检查隔离与自动恢复。
 
 **我的阵容**　普通测试覆盖异季、重复候选、混合界面、说明文字过滤和切源重置。`-Smoke` 使用合成的 `lineupSaved` 事件，核对阶段合并、暗色站位、编辑保护、删除、锁定及教练上下文隔离。桌面测试使用独立配置，避免触碰玩家资料。
 
+- `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::archive_target -- --ignored --exact` 需要本机私有的三张 2560 × 1440 对局图 `.work/pick-pc-{0,1,2}.png`，依次为前期、带折叠名单的已应用行和左右分区的后期页。核对连续帧、遮挡隔离、成型与解锁参考分组、装备。WebView 测试另用合成事件验证请求过期、取消、同名不同名单、关闭自动收录和手动覆盖。
 - `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::archive_pc -- --ignored --exact` 在本地读取 `.work/roster-pc-0.png` 至 `roster-pc-3.png`，依次为 S19「摇滚恶魔·薇恩」前期 4 人、中期 7 人、后期 9 人及后期解锁任务。保留原 1440 高度和两个完整页签，可将裁片按原尺寸放进 2560 × 1440 画布。需要本机 S19 测试库和头像、装备图标。断言包含额外占位、主 C、出装和攻略关键词。
 - 在已准备的 S19 测试库、模拟棋盘及 Pillow 环境运行 `python tools/vision/roster_fixtures.py`，再运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::archive_2k -- --ignored --exact`。模拟图覆盖姓名行、头像行、页面补充、跨季和普通棋盘。两组均不需要在线服务。不要上传测试图或玩家数据。
 

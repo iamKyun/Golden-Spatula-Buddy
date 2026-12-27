@@ -109,6 +109,10 @@ function setStatus(){
   const ready=state?.board?.match;
   $('#signal').textContent=mismatch?'赛季不符':live&&signal.startsWith('阵容详情 · ')?'阵容详情':signal?(live?'等待读盘':'未读到棋盘'):source==='paused'?'已暂停识别':ready?'已读盘':live?'等待游戏':'等待读盘';
   $('#explain').textContent=signal?signal.replace(/^阵容详情 · /,'')+(state?.held?' · 暂留上一帧结果':''):source==='paused'||ready?'':hint;
+  if(TargetScan.pending){
+    $('#signal').textContent='识别本局阵容';
+    $('#explain').textContent=TargetScan.hint;
+  }
   $('#explain').hidden=!$('#explain').textContent;
   $('#start').classList.toggle('stop',live);
   Actions.set($('#start'),live?'pause':'play',live?'暂停识别':'开始实时识别');
@@ -184,7 +188,7 @@ function traitsHTML(c,b,all=false){
   }).join('')+'</div>';
 }
 function stats(c){
-  if(c.archive)return '<span class="smallnote">'+(c.archive.edited?'本机编辑':c.archive.portraits?'头像识别':'游戏识别')+' · '+esc(c.archive.version)+' · '+(c.archive.carry?'主 C '+esc(c.heroes[0].heroName):'主 C 待核对')+'</span>';
+  if(c.archive)return '<span class="smallnote">'+(c.archive.edited?'本机编辑':c.archive.portraits?'头像识别':'游戏识别')+' · '+esc(c.archive.version)+' · '+(c.archive.carry?(c.archive.estimated?'推测主 C ':'主 C ')+esc(c.heroes[0].heroName):'主 C 待核对')+'</span>';
   if(c.imported)return '<span class="smallnote">本局自选</span>';
   return '<div class="stats"><div class="stat">前四 <strong>'+c.top4Rate.toFixed(1)+'%</strong></div><div class="stat">登顶 <strong>'+c.topRate.toFixed(1)+'%</strong></div><div class="stat">均排 <strong>'+c.avgPlacement.toFixed(2)+'</strong></div></div>';
 }
@@ -240,7 +244,8 @@ function renderList(b,reset=false){
   const isLib=tab==='library',mine=isLib&&mode==='mine';
   const coded=db.comps.filter(c=>c.gameCode).length;
   $('#sort').hidden=mine;
-  $('#title').textContent=mine?'我的阵容':isLib?'阵容库':(active?'对局推荐':'版本推荐');
+  $('#newRoster').hidden=!mine;
+  $('#title').textContent=mine?'自定义阵容':isLib?'阵容库':(active?'对局推荐':'版本推荐');
   $('#sub').textContent=mine?'S'+db.set+' · 保存在本机':isLib?db.comps.length+' 套 · '+coded+' 套有码':active?(b.units.length+' 弈子 · '+Object.keys(b.traits).length+' 羁绊'):coded+' 套';
   $('#searchBox').hidden=!isLib;
   $('#sort option').textContent=isLib?'综合排序':active?'棋盘匹配':'综合排序';
@@ -256,7 +261,7 @@ function renderList(b,reset=false){
         [c.name,...c.traits.map(t=>t.name),...c.heroes.flatMap(h=>[h.heroName,short(h.heroName),...(heroes[h.heroId]?.aliases||[])])].join(' ').toLowerCase().includes(query);
     });
     if(mine){rows=Roster.search(query);local=Roster.html(rows,query);}
-    filters='<div class="quick">'+[['all','grid','全部'],['code','copy','有阵容码'],['large','chart','样本 ≥ 50'],['other','noCopy','暂无阵容码'],['mine','book','我的阵容']].map(([id,g,n])=>action('filter',g,n,id,'filter '+(mode===id?'active':''),id==='mine'&&Roster.count?Roster.count:null)).join('')+'<span class="smallnote">'+rows.length+' 套</span></div>';
+    filters='<div class="quick">'+[['all','grid','全部'],['code','copy','有阵容码'],['large','chart','样本 ≥ 50'],['other','noCopy','暂无阵容码'],['mine','book','自定义阵容']].map(([id,g,n])=>action('filter',g,n,id,'filter '+(mode===id?'active':''),id==='mine'&&Roster.count?Roster.count:null)).join('')+'<span class="smallnote">'+rows.length+' 套</span></div>';
   } else if(active&&sort==='fit'){
     const matched=rows.filter(r=>r.matched.length||r.overlap.length||b.lock===r.c.compId||r.gears.length||r.common.length||r.c.conditions.length>r.required.length);
     if(matched.length)rows=matched;
@@ -279,6 +284,7 @@ function renderList(b,reset=false){
   const label=mismatch?'疑似 S'+mismatch+' · 已暂停推荐':(source==='paused'?'暂停 · ':state?.held?'上一帧 · ':live&&!active?'等待棋盘 · ':'')+(active?(b.units.length+' 弈子 · '+Object.keys(b.traits).length+' 羁绊'):'版本推荐');
   const hud={ids:chosen.map(r=>r.c.compId),notes:chosen.map(r=>r.required.length?'需强化 · '+requirements(r.c):nextStep(r)),label};
   if(chosen.length&&chosen[0].c.compId===result[0].c.compId)Coach.mini(hud);
+  if(TargetScan.pending){hud.label='识别阵容中';hud.notes[0]=TargetScan.hint;}
   if(lastHUD!==JSON.stringify(hud)){
     lastHUD=JSON.stringify(hud);
     drawMini(chosen,hud);
@@ -287,7 +293,9 @@ function renderList(b,reset=false){
 let compact=false, lastBoard='', miniRows=[];
 function drawMini(chosen,hud){
   miniRows=chosen;
-  $('#miniLabel').textContent=hud.label;
+  const label=hud.label==='版本推荐'?'':hud.label;
+  $('.miniTop b').hidden=!!label;
+  $('#miniLabel').textContent=label;
   $('#miniList').innerHTML=chosen.length?chosen.map(({c},i)=>{
     const member=c.heroes.find(h=>h.isCarry)||c.heroes[0];
     return '<div class="miniRow" tabindex="0" data-do="detail" data-comp="'+c.compId+'" data-id="'+c.compId+'" aria-label="'+esc(c.name)+' 详情">'+heroButton(member.heroId,image('h',member.heroId))+'<b>'+esc(c.name)+'</b><span>'+(c.imported?'本局自选':'前四 '+c.top4Rate.toFixed(1)+'%')+'</span><small>'+esc(hud.notes[i])+'</small></div>';
@@ -302,7 +310,7 @@ $('#mini').addEventListener('mousedown',e=>{
 function render(reset=false){
   if(!db){setStatus();return;}
   const b=boardNow();
-  const key=JSON.stringify([{...b,tasks:undefined,tours:undefined,economy:{...b.economy,timer:undefined}},manual,tab,source,signal,live,res,interval,mismatch,state?.held,compact,artRev]);
+  const key=JSON.stringify([{...b,tasks:undefined,tours:undefined,economy:{...b.economy,timer:undefined}},manual,tab,source,signal,TargetScan.hint,live,res,interval,mismatch,state?.held,compact,artRev]);
   if(!reset&&lastBoard===key){Coach.tick();return;}
   lastBoard=key;
   if(!compact){setStatus();renderBoard(b);}
@@ -378,6 +386,7 @@ function toggleTrait(name){
   render(true);if(picker)drawPicker();
 }
 function clearBoard(){
+  TargetScan.cancel();
   Lineup.reset();
   Guide.reset();
   Coach.reset();
@@ -390,6 +399,7 @@ function showTab(id){
   if(Guide.active()&&tab===id){Guide.back();return;}
   Guide.leave();
   tab=id;
+  if(id==='library'&&Roster.firstPinned())mode='mine';
   if(id==='library'&&$('nav [data-id="library"]').classList.contains('rosterNew')){mode='mine';$('#search').value='';}
   $('#review').hidden=tab!=='review';
   if(tab==='review')Journal.paint(true);
@@ -415,14 +425,15 @@ document.addEventListener('click',e=>{
   if(!db&&!['sync','settings','tab','source','close','expand','toggle','copyFirst','dock','mini','hud'].includes(action))return;
   switch(action){
     case 'rosterStage':Roster.showStage(+id);break;
-    case 'useRoster':case 'editRoster':case 'deleteRoster':Roster.handle(action,id,el);break;
-    case 'importCode':Lineup.read();break;
+    case 'newRoster':case 'starRoster':case 'pinRoster':case 'useRoster':case 'editRoster':case 'deleteRoster':Roster.handle(action,id,el);break;
+    case 'scanTarget':TargetScan.toggle();break;
+    case 'importCode':TargetScan.cancel();Lineup.read();break;
     case 'forgetCode':Lineup.forget(el);break;
     case 'hud':$('#hudEnabled').click();break;
     case 'watch':Coach.toggleWatch(id,el);break;
     case 'settings':if(Settings.visible())Settings.close();else Settings.open();break;
     case 'tab':showTab(id);break;
-    case 'live':if(live)send('stop');else start();break;
+    case 'live':TargetScan.cancel();if(live)send('stop');else start();break;
     case 'reviewTurn':Journal.select(+id);break;
     case 'clearReview':
       if(!el.dataset.yes){el.dataset.yes='1';Actions.set(el,'check','再次点击清除所有本机复盘');Actions.hint(el,true);break;}
@@ -443,10 +454,11 @@ document.addEventListener('click',e=>{
     case 'hero':Guide.hero(id,el.closest('[data-comp]')?.dataset.comp);break;
     case 'stage':case 'plan':Guide.choose(action,Number(id));break;
     case 'filter':mode=id;renderList(boardNow(),true);break;
-    case 'once':send('once');break;
+    case 'once':TargetScan.cancel();send('once');break;
     case 'mini':case 'dock':case 'expand':case 'toggle':send(action);break;
     case 'copyFirst':if(miniRows.length)Lineup.copy(miniRows[0].c.compId);else send('expand');break;
     case 'paste':
+      TargetScan.cancel();
       el.disabled=true;
       Actions.set(el,'wait','识别中…');
       native.core.invoke('dispatch',{msg:{type:'paste'}}).catch(error=>{endImport();toast(String(error));});
@@ -503,24 +515,42 @@ function frame(data){
   }
   if(live&&data.source==='live'){
     if(f.finished){
-      if(Journal.active()||Coach.hasSession()){
+      TargetScan.cancel();
+      if(Journal.active()||Coach.hasSession()||Lineup.custom){
         Journal.finish(f.place);clearBoard();source='live';signal='已结算 · 复盘已更新';render(true);
       }
       return;
     }
-    if(f.scout){Coach.scouted(f);return;}
+    if(f.scout){TargetScan.cancel();Coach.scouted(f);return;}
     if(f.draft){
       if(source!=='live'||!state?.board?.match||(!Journal.active()&&!Coach.hasSession()))return;
       Object.assign(f,{...state.board,round:f.round||auto.round,shop:[],choices:[],events:[],combat:false,draft:true,missions:[]});
     }
     if(f.match&&Coach.newGame(f)){Journal.finish();clearBoard();}
   }
+  if(native&&live&&data.source==='live'&&f.match&&!f.lineupPage&&TargetScan.pending&&data.scanRequest===TargetScan.request&&data.serial){
+    send('targets',{serial:data.serial,title:'本局阵容',heading:'识别本局阵容',step:'打开收藏阵容，查看后期详情',targets:[]});
+  }
+  if(live&&data.source==='live'&&f.lineupPage){
+    // A guide is not an observation of any owned units or of the shop.
+    if(state)state.held=true;
+    source='live';res=f.width+' × '+f.height;
+    signal='阵容详情 · '+({checking:'正在核对弈子和站位…',read:'已识别阵容',covered:'返回棋盘后继续分析',incomplete:'名单不完整，保持详情页清晰可见'})[f.lineupPage];
+    const picking=TargetScan.pending&&data.scanRequest===TargetScan.request;
+    TargetScan.observe(f.lineupPage,data.target);
+    if(native&&picking&&data.serial){
+      const locked=!TargetScan.pending&&Lineup.custom;
+      send('targets',{serial:data.serial,title:'本局阵容',heading:locked?'已锁定 · '+locked.name:'识别本局阵容',
+        step:locked?'返回棋盘，继续跟阵':TargetScan.hint,targets:[]});
+    }
+    render();return;
+  }
   Coach.advance(data);
   if(f.choices?.length)Coach.overlay(f,auto);
-  if(data.source==='clipboard') {state=null;live=false;lastBoard='';}
+  if(data.source==='clipboard') {TargetScan.cancel();state=null;live=false;lastBoard='';}
   source=data.source;res=f.width+' × '+f.height;
   state=E.stabilize(live&&source!=='replay'&&!f.lineupPage?state:null,f,Date.now());auto=state?.board||empty();
-  signal=f.lineupPage?'阵容详情 · '+({checking:'正在核对弈子和站位…',read:'已识别 · 阵容库 / 我的阵容',incomplete:'名单不完整，保持详情页清晰可见'})[f.lineupPage]:f.match?'':(data.source==='clipboard'?'截图中未找到棋盘，请用完整的 PC 版备战画面。':'备战时展开羁绊栏');
+  signal=f.lineupPage?'截图中是阵容页，请使用对局棋盘':f.match?'':(data.source==='clipboard'?'截图中未找到棋盘，请用完整的 PC 版备战画面。':'备战时展开羁绊栏');
   if(tab==='library' && data.source==='clipboard')showTab('live');else render();
   if(live&&data.source==='live'&&f.match&&miniOnMatch&&!dialog.open&&!compact&&!Settings.visible()){
     miniOnMatch=false;send('mini');
@@ -546,7 +576,9 @@ function receive(msg){
       document.body.classList.toggle('docked',data==='dock');
       $('#mini').hidden=data!==true;
       lastHUD='';render(true);Timeline.resized();if(!compact)Guide.resume();break;
+    case 'rosterImport':Roster.prepare(data);break;
     case 'library':
+      TargetScan.cancel();
       if(db && (db.set!==data.set||db.version!==data.version)){Journal.finish();clearBoard();}
       if(dialog.open)closeModal(true);
       Lineup.refresh(data);
@@ -584,6 +616,7 @@ function receive(msg){
       break;
     case 'frame':frame(data);break;
     case 'live':
+      if(!data)TargetScan.cancel();
       live=!!data;mismatch=0;
       if(live){state=null;auto=empty();signal='';source='live';}
       else if(source==='live'||source==='replay'){source='paused';signal='';}

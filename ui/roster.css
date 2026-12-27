@@ -36,3 +36,17 @@ nav .rosterNew::before {content:"";position:absolute;right:5px;top:6px;backgroun
 #rosterFaces button {padding:0;flex:0 1 39px;min-width:0;aspect-ratio:1;height:auto;border-radius:6px;overflow:hidden}
 #rosterFaces img {width:100%;height:100%;display:block}
 #rosterFaces [aria-pressed=true] {outline:2px solid var(--brass);outline-offset:1px}
+
+.rosterRow.pinned {border-color:var(--accent-line);background:linear-gradient(110deg,var(--tint),var(--s) 60%)}
+.rosterFlag[aria-pressed=true] {color:var(--gold);background:var(--tint);border-color:var(--accent-line)}
+.rosterFlag[aria-pressed=true][data-do=starRoster] svg {fill:currentColor}
+.rosterRow .lineup:has(.hero:nth-child(9):last-child) {grid-template-columns:repeat(9,minmax(0,1fr))}
+#newRoster {width:32px;height:32px;padding:0;flex:none}
+.rosterSources {display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:3px 0 12px;color:var(--muted);font-size:12px}
+.rosterSources button {width:26px;height:26px;padding:0}
+@container (max-width:450px){
+  .rosterRow {padding:12px}
+  .rosterRow .rosterBar {gap:4px;flex-wrap:wrap}
+  .rosterRow .rosterBar button {width:29px;height:29px}
+  .rosterRow .rosterBar>:first-child {flex-basis:100%}
+}

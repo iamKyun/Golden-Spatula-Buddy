@@ -274,3 +274,67 @@ console.log('PASS • visible missions, actionable counts, shop evidence, correc
   strict.equal(P.scout(fixtureDb,{units:[],shop:['a','b']},'4-2'),null);
   console.log('PASS • bench safeguards, trait changes, item order, roll estimates, placement, rerolls and scouts');
 }
+
+{
+  // S19 PC split board. The temporary pieces must never become a new lock.
+  const db=require('./smeech.json');
+  const core=['5564','4569','3566','3558','2556','4554','1551','5565','5567'];
+  const left=['1550','2550','2555','3552','4561','1562','2558','3554'];
+  const team={imported:true,compId:'imported',heroes:core.map(heroId=>({heroId}))};
+  const make=(changes={})=>{
+    const b={lock:'imported',round:'5-1',economy:{level:9,gold:25,hp:61},
+      pieces:left.map(id=>[id,null,1,0,0,96]),units:left,shop:[],traits:{},readings:{},...changes};
+    Object.assign(b,Season.inspect(db,b));
+    return b;
+  };
+  const inspect=changes=>Season.smeech(db,make(changes),team);
+  strict.equal(Season.smeech(db,make({lock:''}),team),undefined);
+  strict.equal(Season.smeech(db,make(),{...team,heroes:team.heroes.slice(0,8)}),undefined);
+  strict.equal(Season.smeech({...db,set:16},make(),team),undefined);
+  strict.equal(Season.forComp(team,make())[0].id,'7552');
+  strict.equal(Season.activeTraits(db,[...left,...left,'5564']).length,8);
+  strict.equal(Season.activeTraits(db,[...left,'3558']).length,9);
+  strict.equal(Season.activeTraits(db,[...left,'2553']).length,10);
+  const onField=make().pieces,units=[...left,'3558'];
+  const bench=inspect({units,pieces:[...onField,['3558',0,2,0,0,99]]});
+  strict.equal(bench.value,8);
+  strict.match(bench.step,/上奎桑提，补心之钢/);
+  strict.equal(inspect({units,pieces:[...onField,['3558',null,2,0,0,40]]}).value,8);
+  strict.equal(inspect({units:[...left,'2553'],shop:['3558']}).ninth,'2553');
+  strict.equal(inspect({shop:['3558']}).value,8);
+  strict.match(inspect({shop:['3558']}).step,/留 奎桑提 · 3 金/);
+  for(const gold of [null,0,2])
+    strict.doesNotMatch(inspect({shop:['3558'],economy:{level:9,gold}}).step,/留 奎桑提|买|拿下/);
+  strict.match(inspect({economy:{level:8,hp:23,gold:17}}).step,/稳血/);
+  strict.match(inspect({economy:{level:8,hp:60,gold:46,xp:[28,68]}}).step,/升 9 约 40 金/);
+  const full={units,pieces:[...onField,['3558',null,2,0,0,99]]};
+  strict.equal(inspect(full).met,true);
+  strict.equal(inspect(full).ready,false);
+  const panel=(current,stale=false,done=false)=>({'7552':{source:'panel',current,total:9,stale,done}});
+  strict.equal(inspect({...full,readings:panel(6)}).value,6);
+  strict.equal(inspect({...full,readings:panel(6,true)}).value,9);
+  strict.equal(inspect({readings:panel(9)}).ready,false);
+  strict.equal(inspect({readings:panel(9),economy:{level:8}}).met,false);
+  strict.deepEqual(inspect({readings:panel(9)}).recruit,[]);
+  strict.deepEqual(inspect({readings:panel(9,false,true)}).recruit,['7552']);
+  strict.match(inspect({shop:['7552'],economy:{level:9,gold:0}}).step,/核对金币/);
+  strict.match(inspect({readings:panel(9),combat:true}).step,/等结算/);
+  const boardWith=(ids,bench,level=9,done=false)=>({
+    economy:{level,gold:27,hp:71},units:[...ids,...bench],
+    pieces:[...ids.map(id=>[id,null,1,0,0,98]),...bench.map((id,i)=>[id,i,1,0,0,97])],
+    readings:done?panel(9,false,true):{}
+  });
+  const six=['1550','2550','2555','3552','1562','1563'];
+  strict.match(inspect(boardWith(six,['3554'],7)).step,/巴德/);
+  strict.match(inspect(boardWith([...six,'3554'],['4561','2558'],8)).step,/下吉格斯，上梅尔/);
+  strict.match(inspect(boardWith([...left,'1563'],['3558'])).step,/下吉格斯，上奎桑提/);
+  strict.ok(!inspect({...boardWith([...left,'1563'],['3558']),readings:panel(9)}).transfer);
+  const after=boardWith(units,['2556'],9,true);
+  strict.match(inspect(after).step,/下俄洛伊，上贾克斯/);
+  strict.ok(!inspect({...after,combat:true}).transfer);
+  strict.ok(!inspect({...after,choices:['1']}).transfer);
+  strict.ok(!inspect({...after,pieces:after.pieces.slice(0,-1),shop:['2556']}).transfer);
+  strict.ok(!inspect({...after,pieces:after.pieces.map(p=>p[0]==='2555'?[p[0],null,3,0,0,94]:p)}).transfer);
+  strict.match(inspect(boardWith(core,['7552'],10,true)).step,/上史密奇/);
+  console.log('PASS • S19 temporary lineup, ninth-unit alternatives, mission evidence and spending limits');
+}

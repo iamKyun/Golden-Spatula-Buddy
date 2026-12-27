@@ -1,0 +1,33 @@
+{
+  "version": "test", "set": 19,
+  "heroes": [
+    {"id":"1550","name":"伊莉丝","price":1,"traits":["离子火花","主唱"]},
+    {"id":"2550","name":"安妮","price":2,"traits":["主宰","法师","离子火花"]},
+    {"id":"2555","name":"俄洛伊","price":2,"traits":["大触打击乐","主唱"]},
+    {"id":"3552","name":"布隆","price":3,"traits":["主宰","大触打击乐"]},
+    {"id":"4561","name":"梅尔","price":4,"traits":["法师","R&B"]},
+    {"id":"1562","name":"芸阿娜","price":1,"traits":["迅击鼓手","离子火花"]},
+    {"id":"2558","name":"卢锡安","price":2,"traits":["音乐制作人","安可","爵士乐"]},
+    {"id":"3554","name":"巴德","price":3,"traits":["迅击鼓手","爵士乐"]},
+    {"id":"3558","name":"奎桑提","price":3,"traits":["护卫","心之钢"]},
+    {"id":"2553","name":"伊泽瑞尔","price":2,"traits":["心之钢","安可"]},
+    {"id":"1563","name":"吉格斯","price":1,"traits":["迅击鼓手","法师"]},
+    {"id":"7552","name":"史密奇","price":5,"unlock":"9级起;激活9个及以上的非单人羁绊","traits":["爵士乐","舞者"]},
+    {"id":"5564","name":"崔斯特","price":5,"traits":["探戈"]},
+    {"id":"4569","name":"约里克","price":4},
+    {"id":"3566","name":"佛耶戈","price":3},
+    {"id":"2556","name":"贾克斯","price":2},
+    {"id":"4554","name":"盖伦","price":4},
+    {"id":"1551","name":"纳尔","price":1},
+    {"id":"5565","name":"蔚","price":5},
+    {"id":"5567","name":"泽丽","price":5}
+  ],
+  "traits": [
+    {"name":"离子火花","numList":"3|5|7"}, {"name":"主唱","numList":"2|4"},
+    {"name":"主宰","numList":"2|4"}, {"name":"法师","numList":"2|4"},
+    {"name":"大触打击乐","numList":"2|3"}, {"name":"R&B","numList":"1|2"},
+    {"name":"迅击鼓手","numList":"2|3"}, {"name":"爵士乐","numList":"2|3"},
+    {"name":"心之钢","numList":"1|3"}, {"name":"安可","numList":"2|4"},
+    {"name":"音乐制作人","numList":"2|4"}, {"name":"探戈","numList":"1"}
+  ]
+}

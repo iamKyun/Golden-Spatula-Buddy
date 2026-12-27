@@ -1,4 +1,4 @@
-//! Only active on foreground, non-gameplay frames. No persistent access to the clipboard.
+//! Foreground game pages. An explicit request also accepts the PC in-match drawer.
 use super::{labels, normalize, Line, OcrEngine, Pixels, Reader, Region};
 use crate::reader::{scenes, season_guard};
 use regex::Regex;
@@ -26,6 +26,9 @@ pub(crate) struct Record {
     notes: BTreeMap<String, String>,
     portraits: bool,
     stage: Option<pc::Stage>,
+    // Only present for the active row of the in-game collection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folded: Option<bool>,
     tasks: BTreeMap<String, String>,
 }
 
@@ -83,6 +86,9 @@ const TOPICS: &[(&str, &str)] = &[
     ("强化推荐", "强化符文"),
     ("海克斯推荐", "强化符文"),
 ];
+pub(crate) fn covered(src: &Pixels) -> bool {
+    pc::Panel::locate(src).is_some() || pc::Panel::applied(src).is_some()
+}
 pub(crate) fn hint(lines: &[Line]) -> bool {
     lines
         .iter()
@@ -203,9 +209,13 @@ fn read_notes(lines: &[Line]) -> BTreeMap<String, String> {
     notes
 }
 
-fn valid_panel(lines: &[Line], db: &Value) -> bool {
+fn other_set(text: &str, db: &Value) -> bool {
     static SET: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)(?:^|[^A-Za-z])S(\d{1,2})(?:[^0-9]|$)").unwrap());
+    SET.captures_iter(text)
+        .any(|m| m[1].parse::<u64>().ok() != db["set"].as_u64())
+}
+fn valid_panel(lines: &[Line], db: &Value) -> bool {
     let mut direct = false;
     let mut page = false;
     let mut strategy = false;
@@ -242,9 +252,7 @@ fn valid_panel(lines: &[Line], db: &Value) -> bool {
         ]
         .iter()
         .any(|v| s.contains(v))
-            || SET
-                .captures_iter(s)
-                .any(|m| m[1].parse::<u64>().ok() != db["set"].as_u64())
+            || other_set(s, db)
         {
             return false;
         }
@@ -370,6 +378,7 @@ fn parse(lines: &[Line], db: &Value, icons: impl FnOnce() -> Vec<String>) -> Opt
         notes: read_notes(lines),
         portraits,
         stage: None,
+        folded: None,
         tasks: BTreeMap::new(),
     })
 }
@@ -408,7 +417,9 @@ impl Watch {
         self.candidate.is_some()
     }
     pub(crate) fn status(&self) -> &'static str {
-        if self.pending() {
+        if self.panel && self.last.is_none() {
+            "covered"
+        } else if self.pending() {
             "checking"
         } else if self.sent.is_some() {
             "read"
@@ -440,9 +451,15 @@ impl Watch {
         src: &Pixels,
         db: &Value,
         header: bool,
+        targeted: bool,
     ) -> bool {
-        let pc = pc::Panel::locate(src);
-        if pc.is_none() && !header && !self.pending() {
+        let pc = pc::Panel::locate(src).or_else(|| pc::Panel::applied(src));
+        if !targeted && pc.as_ref().is_some_and(pc::Panel::collection) {
+            self.reset();
+            self.panel = true;
+            return true;
+        }
+        if pc.is_none() && (targeted || !header && !self.pending()) {
             self.reset();
             return false;
         }

@@ -48,6 +48,98 @@ fn import_validates_locked_ids_against_current_database() {
 }
 
 #[test]
+fn temporary_nine_is_checked_separately_from_the_locked_team() -> Result<()> {
+    let db: Value = serde_json::from_str(include_str!("../../../tests/smeech.json"))?;
+    let mut input = board();
+    input["lock"] = json!("imported");
+    input["candidates"][0]["id"] = json!("imported");
+    input["lineup"] =
+        json!(["5564", "4569", "3566", "3558", "2556", "4554", "1551", "5565", "5567"]);
+    input["smeech"] =
+        json!(["1550", "2550", "2555", "3552", "4561", "1562", "2558", "3554", "3558"]);
+    input["units"] = json!(["1550", "3558"]);
+    input["pieces"] = json!([["1550", false, 1], ["3558", true, 1]]);
+    input["level"] = json!(9);
+    input["gold"] = json!(70);
+    input["shop"] = json!(["1562", "2553"]);
+    input["buyable"] = input["shop"].clone();
+    let make = |data: Value, i: Value| {
+        tools::Tools::new(PathBuf::new(), Arc::new(data), i, &tools::Trace::default())
+    };
+    let mut wrong = input.clone();
+    wrong["smeech"][8] = json!("5564");
+    assert!(make(db.clone(), wrong).is_err());
+    let mut wrong = db.clone();
+    wrong["traits"][5]["numList"] = json!("1");
+    assert!(make(wrong, input.clone()).is_err());
+    let mut wrong = db.clone();
+    wrong["set"] = json!(16);
+    assert!(make(wrong, input.clone()).is_err());
+    tokio::runtime::Builder::new_current_thread()
+        .build()?
+        .block_on(async {
+            let buy = r#"{"action":"buy","target":"芸阿娜","reason":"补解锁组"}"#;
+            let tools = make(db.clone(), input.clone())?;
+            let s = tools.read.run(json!({})).await?;
+            let state = &s.as_json().unwrap()["棋盘"];
+            let plan = &state["史密奇专项"];
+            assert_eq!(plan["凑齐后预计羁绊"].as_array().unwrap().len(), 9);
+            assert_eq!(plan["临时九人"][0][1], "场上");
+            assert_ne!(plan["临时九人"][8][1], "场上");
+            assert!(!state["目标弈子"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("芸阿娜")));
+            assert!(tools.finish(buy).await?.contains("芸阿娜"));
+            assert!(tools
+                .finish(r#"{"action":"buy","target":"伊泽瑞尔","reason":"其他备选"}"#)
+                .await
+                .is_err());
+            input["readings"] = json!([{"id":"7552","current":9,"total":9,"done":false}]);
+            let pending = make(db.clone(), input.clone())?;
+            assert!(pending
+                .finish(r#"{"action":"roll","amount":1,"reason":"搜史密奇"}"#)
+                .await
+                .is_err());
+            input["gold"] = Value::Null;
+            assert!(make(db.clone(), input.clone())?.finish(buy).await.is_err());
+            input["gold"] = json!(5);
+            input["readings"][0]["done"] = json!(true);
+            let ready = make(db.clone(), input.clone())?;
+            assert!(ready.finish(buy).await.is_err());
+            let deploy = r#"{"action":"deploy","reason":"核对星级和装备再调换"}"#;
+            let mut swap = input.clone();
+            swap["units"] = json!(["1550", "4569"]);
+            swap["pieces"] = json!([["1550", false, 1], ["4569", true, 2]]);
+            swap["deployment"] = json!(["4569", "1550"]);
+            let advice = make(db.clone(), swap.clone())?.finish(deploy).await?;
+            assert!(advice.starts_with("下伊莉丝，上约里克"));
+            swap["pieces"][1][1] = json!(false);
+            assert!(make(db.clone(), swap.clone())?
+                .finish(deploy)
+                .await
+                .is_err());
+            swap["pieces"][1][1] = json!(true);
+            swap["pieces"][0][2] = json!(3);
+            assert!(make(db.clone(), swap.clone())?
+                .finish(deploy)
+                .await
+                .is_err());
+            swap["pieces"][0][2] = json!(1);
+            swap["units"] = json!(["1550"]);
+            swap["shop"] = json!(["4569"]);
+            assert!(make(db.clone(), swap)?.finish(deploy).await.is_err());
+            input["shop"] = json!(["7552"]);
+            input["buyable"] = input["shop"].clone();
+            assert!(make(db, input)?
+                .finish(r#"{"action":"buy","target":"史密奇","reason":"已解锁，商店来牌"}"#)
+                .await?
+                .contains("5 金"));
+            Ok(())
+        })
+}
+
+#[test]
 fn cancelled_snapshot_never_calls_model() {
     let (tx, rx) = futures::channel::oneshot::channel();
     let mut meter = agent::Meter {

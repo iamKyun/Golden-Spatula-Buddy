@@ -14,6 +14,8 @@ pub(super) struct Stage {
     population: usize,
     slots: Vec<Slot>,
     priority: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    temporary: Vec<String>,
 }
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 struct Slot {
@@ -28,6 +30,9 @@ pub(super) struct Panel<'a> {
     pixels: Pixels<'a>,
     stage: u8,
     tasks: bool,
+    // The player's in-match guide can have only two stages and a full-width notes tab.
+    personal: bool,
+    active_row: Option<usize>,
 }
 impl<'a> Panel<'a> {
     pub(super) fn locate(src: &Pixels<'a>) -> Option<Self> {
@@ -36,10 +41,11 @@ impl<'a> Panel<'a> {
         if src.height < 630 || src.width < px(1540.) {
             return None;
         }
-        // The underlines on the left and right have different lengths.
+        // The left tabs split a 921 px strip in halves or thirds. The right
+        // pane has one full-width tab or two separate tabs (notes, tasks).
         for y in px(158.)..=px(167.) {
             let mut start = None;
-            let mut left = None;
+            let mut left: Option<(usize, usize)> = None;
             for x in 0..src.width {
                 let [r, g, b] = rgb(src, x, y);
                 if r > 212 && (165..=231).contains(&g) && b < 146 && g > b + 48 {
@@ -48,12 +54,17 @@ impl<'a> Panel<'a> {
                 }
                 let Some(from) = start.take() else { continue };
                 let len = x - from;
-                if len.abs_diff(px(307.)) <= px(6.) {
-                    left = Some(from);
-                } else if len.abs_diff(px(227.)) <= px(6.) {
-                    let Some(first) = left else { continue };
-                    for stage in 0..3 {
-                        let offset = px(45. + 307. * stage as f32);
+                let personal = len.abs_diff(px(455.)) <= px(7.);
+                let prior = left;
+                if len.abs_diff(px(307.)) <= px(6.) || len.abs_diff(px(461.)) <= px(6.) {
+                    left = Some((from, len));
+                }
+                if len.abs_diff(px(227.)) <= px(6.) || personal {
+                    let Some((first, span)) = prior else { continue };
+                    let two = span.abs_diff(px(461.)) <= px(6.);
+                    let spacing = if two { 460.5 } else { 307. };
+                    for tab in 0..if two { 2 } else { 3 } {
+                        let offset = px(45. + spacing * tab as f32);
                         if first + px(5.) < offset {
                             continue;
                         }
@@ -63,7 +74,8 @@ impl<'a> Panel<'a> {
                             continue;
                         }
                         for (right, tasks) in [(1048., false), (1274., true)] {
-                            if (origin + px(right)).abs_diff(from) <= px(7.) {
+                            if !(personal && tasks) && (origin + px(right)).abs_diff(from) <= px(7.)
+                            {
                                 return Some(Self {
                                     pixels: Pixels {
                                         data: &src.data[4 * origin..],
@@ -72,8 +84,10 @@ impl<'a> Panel<'a> {
                                         stride: src.stride,
                                         bgra: src.bgra,
                                     },
-                                    stage,
+                                    stage: if two && tab == 1 { 2 } else { tab },
                                     tasks,
+                                    personal,
+                                    active_row: None,
                                 });
                             }
                         }
@@ -83,7 +97,126 @@ impl<'a> Panel<'a> {
         }
         None
     }
+    // A fully visible applied row has a gold ribbon across the left margin.
+    // Scroll offsets are variable. Colour only locates a candidate, never selects one.
+    pub(super) fn applied(src: &Pixels<'a>) -> Option<Self> {
+        let px = |n: usize| (n * src.height + 720) / 1440;
+        let width = px(1550);
+        if src.height < 630 || src.width < width {
+            return None;
+        }
+        let origin = src.width - width;
+        let mut found = None;
+        let mut start = None;
+        for y in px(95)..src.height {
+            let [r, g, b] = rgb(src, origin + px(24), y);
+            if r > 95 && r < 195 && g > b.saturating_add(20) && r > g && r - g < 45 {
+                start.get_or_insert(y);
+                continue;
+            }
+            let Some(top) = start.take() else { continue };
+            if (y - top).abs_diff(px(300)) <= px(7) && found.replace(top).is_some() {
+                return None;
+            }
+        }
+        Some(Self {
+            pixels: Pixels {
+                data: &src.data[4 * origin..],
+                width,
+                height: src.height,
+                stride: src.stride,
+                bgra: src.bgra,
+            },
+            stage: 2,
+            tasks: false,
+            personal: true,
+            active_row: Some(found?),
+        })
+    }
+    pub(super) fn collection(&self) -> bool {
+        self.active_row.is_some()
+    }
+    fn read_applied(
+        &self,
+        top: usize,
+        engine: &OcrEngine,
+        db: &Value,
+        cards: &mut Option<Cards>,
+        dir: &Path,
+    ) -> Option<Record> {
+        // Only the collection heading, selected name and its own button are read.
+        // Exclude the share-code field, other rows and underlying player names.
+        let y = (top * 1000 / self.pixels.height) as u16;
+        let text = |area| Reader::ocr_text(engine, &self.pixels, area, 2325, false, true).ok();
+        let heading = text(Region(17, 18, 150, 65))?;
+        let action = text(Region(818, y + 25, 941, y + 65))?;
+        let labels = text(Region(59, y + 22, 743, y + 67))?;
+        if !heading.iter().any(|l| l.s.contains("收藏阵容"))
+            || !action.iter().any(|l| l.s == "取消应用")
+        {
+            return None;
+        }
+        let title = labels
+            .first()?
+            .s
+            .trim_matches(['|', '丨', '《', '丿'])
+            .replace(['．', '.'], "·");
+        if unsafe_line(&title)
+            || super::other_set(&title, db)
+            || !(2..=40).contains(&title.chars().count())
+        {
+            return None;
+        }
+        let yc = top as f32 * 1440. / self.pixels.height as f32 + 190.;
+        let bank = cards.get_or_insert_with(|| Cards::load(db, dir));
+        let mut ids = Vec::new();
+        for col in 0..10 {
+            let xc = 101. + 143.3 * col as f32;
+            if let Some(id) = bank.heroes.identify(self, xc, yc, 94.) {
+                if col != ids.len() || ids.contains(&id) {
+                    return None;
+                }
+                ids.push(id);
+            } else if (-3..=3).any(|i| {
+                (-3..=3).any(|j| {
+                    let [r, g, b] = self.at(xc + i as f32 * 12., yc + j as f32 * 12.);
+                    r.max(g).max(b) > 170 || b > r.saturating_add(30)
+                })
+            }) {
+                return None;
+            }
+        }
+        if ids.len() < 3 {
+            return None;
+        }
+        let folded = (-10..=10)
+            .filter(|dx| {
+                (-2..=2).any(|dy| {
+                    let [r, g, b] =
+                        self.at(1468. + *dx as f32, yc + 4. - (*dx as f32).abs() + dy as f32);
+                    r > 180 && g > 160 && b > 125
+                })
+            })
+            .count()
+            > 13;
+        Some(Record {
+            set: db["set"].as_u64()?,
+            version: db["version"].as_str()?.into(),
+            title,
+            ids,
+            carry: None,
+            portraits: true,
+            notes: BTreeMap::new(),
+            tasks: BTreeMap::new(),
+            stage: None,
+            folded: Some(folded),
+        })
+    }
     pub(super) fn stamp(&self) -> Vec<u8> {
+        if let Some(top) = self.active_row {
+            let y = (top * 1000 / self.pixels.height) as u16;
+            return Region(20, y + 20, 970, y + 185).key(&self.pixels);
+        }
         // The underlying lobby may be animated. Only compare the open panel.
         let mut stamp = Region(0, 18, 990, 905).key(&self.pixels);
         stamp.extend([self.stage * 80, self.tasks as u8 * 80]);
@@ -152,6 +285,9 @@ impl<'a> Panel<'a> {
         cards: &mut Option<Cards>,
         dir: &Path,
     ) -> Option<Record> {
+        if let Some(top) = self.active_row {
+            return self.read_applied(top, engine, db, cards, dir);
+        }
         let top = Reader::ocr_text(
             engine,
             &self.pixels,
@@ -177,7 +313,12 @@ impl<'a> Panel<'a> {
             .iter()
             .filter(|l| l.x > 600. && l.x < 875. && l.y > 255.)
             .find_map(|l| l.s.strip_suffix("人口")?.parse::<usize>().ok())?;
-        if !(2..=12).contains(&population) {
+        let limit = if self.personal && self.stage == 2 {
+            28
+        } else {
+            12
+        };
+        if !(2..=limit).contains(&population) {
             return None;
         }
         let bank = cards.get_or_insert_with(|| Cards::load(db, dir));
@@ -234,6 +375,15 @@ impl<'a> Panel<'a> {
         } else {
             notes = read_notes(&side);
         }
+        let temporary = if self.stage == 2 && self.personal {
+            temporary_units(&slots, &notes)?
+        } else {
+            Vec::new()
+        };
+        ids.retain(|id| !temporary.contains(id));
+        if !(2..=12).contains(&ids.len()) || carry.as_ref().is_some_and(|id| !ids.contains(id)) {
+            return None;
+        }
         if let Some(id) = &carry {
             ids.sort_by_key(|unit| unit != id);
         }
@@ -254,10 +404,50 @@ impl<'a> Panel<'a> {
                 population,
                 slots,
                 priority,
+                temporary,
             }),
+            folded: None,
             tasks,
         })
     }
+}
+
+// Some shared guides use a completely empty middle column to separate an
+// unlock exercise from the actual lineup. Only trust an explicit note that
+// identifies both sides. The author's count may refer to the required level.
+// Never invent a missing piece to satisfy a number in free text.
+fn temporary_units(slots: &[Slot], notes: &BTreeMap<String, String>) -> Option<Vec<String>> {
+    for text in notes.values() {
+        let (left, right) = if let Some(parts) = text.split_once("右边") {
+            parts
+        } else if let Some(parts) = text.split_once("右侧") {
+            parts
+        } else {
+            continue;
+        };
+        if !left.contains("解锁")
+            || !left.contains("登场")
+            || !(left.contains("左边") || left.contains("左侧"))
+            || !right.contains("成型")
+        {
+            continue;
+        }
+        let temp: Vec<_> = slots
+            .iter()
+            .filter(|s| s.col < 4)
+            .filter_map(|s| s.id.clone())
+            .collect();
+        if slots.iter().any(|s| s.col == 4 || s.id.is_none())
+            || temp.is_empty()
+            || !right.contains("体系卡")
+            || !slots.iter().any(|s| s.col > 4 && !s.items.is_empty())
+            || slots.iter().any(|s| s.col < 4 && !s.items.is_empty())
+        {
+            return None;
+        }
+        return Some(temp);
+    }
+    Some(Vec::new())
 }
 
 fn unlock_text(lines: &[Line], db: &Value) -> BTreeMap<String, String> {

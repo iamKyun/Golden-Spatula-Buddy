@@ -238,7 +238,7 @@ function positioning(db,b,r,review,swap){
     const last=picks.at(-1);
     return last.score<13&&picks[0].score<25?last.i:null;
   }
-  function plan(db,b,r,rows,review,route,picks,history,watch){
+  function plan(db,b,r,rows,review,route,picks,history,watch,quest){
     const {h,i}=index(db),name=id=>h[id]?.name||'';
     const urgent=E.playable(r.c).map(u=>b.tasks[u.heroId]).filter(t=>t&&!t.ready)
       .sort((a,c)=>Number(!!c.fromPanel)-Number(!!a.fromPanel)||Number(!!c.deadline)-Number(!!a.deadline));
@@ -246,7 +246,17 @@ function positioning(db,b,r,review,swap){
       h[id]?.traits.some(trait=>h[t.id]?.unlock?.includes(trait))));
     const choices=rows.slice(0,3);
     if(!b.lock)for(const row of choices.slice(1))protect.push(...row.matched.map(u=>u.heroId));
+    if(quest)protect.push(...quest.keep);
     const move=swaps(db,b,r,review,watch,protect);
+    if(quest&&(!quest.ready||quest.transfer)){
+      // Never dismantle the temporary board or sell a unit mid-transition.
+      move.best=move.sale=null;
+      for(const p of move.bench){
+        if(quest.transfer?.add===p.id)p.flag='上场';
+        else if(!quest.ready&&quest.keep.includes(p.id))p.flag='解锁';
+        else if(p.flag==='上场'||p.flag==='可卖')p.flag='';
+      }
+    }
     if(b.combat||b.rolling||b.draft||b.choices.some(Boolean)){move.best=null;move.sale=null;move.bench=[];}
     const gear=equipment(db,b,r,review),money=chase(db,b,r,route,history);
     const layout=positioning(db,b,r,review,move.best);
@@ -257,8 +267,8 @@ function positioning(db,b,r,review,swap){
     const equip=g?i[g.equipId].name+' 给 '+name(g.heroId)+(g.temp?'，'+name(g.temp)+' 先打工':''):'';
     const aim=t?name(t.id)+(t.locked?' 待解锁':t.unknown?' 已见 '+t.have+' 张':' 还差 '+t.need+' 张'):'';
     const hex=pick?.score?'第 '+(pick.i+1)+' 项 · '+pick.name:'暂无明显偏好';
-    const quest=urgent.find(t=>t.fromPanel||t.deadline||t.min===b.economy.level+1||t.next?.includes('可上场'));
-    const mission=quest?name(quest.id)+' · '+(quest.next||quest.note):'';
+    const urgentTask=urgent.find(t=>t.fromPanel||t.deadline||t.min===b.economy.level+1||t.next?.includes('可上场'));
+    const mission=urgentTask?name(urgentTask.id)+' · '+(urgentTask.next||urgentTask.note):'';
     const choice=b.choices.some(Boolean);
     const immediate=choice?hex+(refresh!=null?' · 可刷第 '+(refresh+1)+' 格':''):
       b.draft?(draft.length?'优先 '+draft.join(' / '):'选秀 · 等待装备信息'):

@@ -21,12 +21,12 @@ const Match=(()=>{
         '<b>'+esc(pick?.name||'未读到')+'</b><span>'+esc(pick?.why||'')+'</span></section>';
     }).join('')+'</div>';
   }
-  function moves({b,r,swap,route,recruits,task,play}){
+  function moves({b,r,swap,route,recruits,task,play,quest}){
     const waiting=b.rolling||b.combat,offer=!waiting&&r.offer;
     const cards=offer?offer.targets:recruits.filter(h=>!b.tasks[h.heroId]||b.tasks[h.heroId].ready).slice(0,3);
     const row=cards.map(h=>'<div class="matchUnit" data-unit="'+esc(h.heroId)+'">'+heroButton(h.heroId,image('h',h.heroId))+
       '<div><b>'+esc(short(h.heroName))+'</b><small>'+esc(h.role)+' · '+h.price+' 金</small></div></div>').join('');
-    const next=task?.fromPanel&&task.next&&!task.ready?task.next:play.money.advice;
+    const next=quest?quest.step:task?.fromPanel&&task.next&&!task.ready?task.next:play.money.advice;
     const budget=route.floor==null?'':(b.economy.hp!=null&&b.economy.hp<=35?'留 ':'利息线 ')+route.floor+' 金';
     const pivot=swap?'<div class="matchPivot"><div><b>考虑转 '+esc(swap.name)+'</b><span>'+esc(swap.reason)+'</span></div>'+
       action('switchComp','swords','改用 '+swap.name,swap.id,'primary')+'</div>':'';
@@ -91,7 +91,15 @@ const Match=(()=>{
     return '<section class="playBlock deployment">'+rowTitle('board','站位与备战席',rivals.length?'已记录 '+rivals.length+' 家':'')+
       (grid?'<small>'+esc(note)+'</small>'+grid:'')+(play.move.bench.length?'<div class="benchLine">'+bench+'</div>':'')+rivalsView+'</section>';
   }
-  function decision({play,b,swap}){
+  function decision({play,b,swap,quest}){
+    if(quest&&!b.rolling){
+      const cards=quest.ready?'':'<div class="questUnits">'+quest.ids.map(id=>{
+        const state=quest.field.includes(id)?'在场':quest.bench.includes(id)?'备战席':b.units.includes(id)?'持有':b.shop.includes(id)?'商店':'缺少';
+        return '<span data-state="'+state+'" title="'+esc(heroes[id].name)+' · '+state+'">'+portrait(id)+'<small>'+state+'</small></span>';
+      }).join('')+'</div>';
+      return '<section class="quest95">'+rowTitle('flag','史密奇 · '+quest.phase,quest.ready?'成型阶段':quest.count)+cards+
+        '<p>'+esc(quest.detail)+'</p></section>';
+    }
     if(b.combat||b.rolling||b.draft||b.choices.some(Boolean)||swap)return '';
     const note=play.change||play.sell||play.mission||play.equip||play.preference;
     if(!note)return '';
@@ -103,7 +111,7 @@ const Match=(()=>{
     const {b,r}=plan,choosing=b.choices.some(Boolean);
     const phase=state.held?'上次读盘':b.draft?'选秀':choosing?'强化选择':b.combat?'战斗中':b.rolling?'商店刷新':'备战';
     const owned=r.matched.length,total=E.playable(r.c).length;
-    const progress=b.lock?'<div class="matchCount"><strong>已持有 '+owned+' / '+total+'</strong>'+
+    const progress=b.lock?'<div class="matchCount"><strong>'+(plan.quest?'成型 ':'已持有 ')+owned+' / '+total+'</strong>'+
       '<progress aria-label="目标阵容持有进度" max="'+total+'" value="'+owned+'"></progress></div>':'<strong>选择本局阵容</strong>';
     const html='<div class="matchHeader"><small>'+esc([b.round,phase].filter(Boolean).join(' · '))+'</small>'+
       progress+action('guideBack','grid','查看推荐阵容','','text')+'</div>'+

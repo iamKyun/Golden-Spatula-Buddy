@@ -32,6 +32,7 @@ pub enum Task {
         image: Option<arboard::ImageData<'static>>,
     },
     ArchiveLineups(bool),
+    ScanTarget(u64),
     Lineup {
         request: u64,
         paste: bool,
@@ -149,6 +150,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
     let mut last_match = None;
     let mut model_pending = false;
     let mut archive_enabled = false;
+    let mut target: Option<(u64, Instant)> = None;
     loop {
         let task = if let Some(at) = next {
             match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
@@ -164,6 +166,19 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             t
         };
         let (epoch, force) = match task {
+            Task::ScanTarget(request) => {
+                target = (request != 0 && state.live.load(Ordering::SeqCst))
+                    .then(|| (request, Instant::now() + Duration::from_secs(30)));
+                if let Some(r) = &mut reader {
+                    r.archive.reset();
+                }
+                if target.is_some() && next.is_some() {
+                    state.hud.reset();
+                    pace.full = None;
+                    next = Some(Instant::now());
+                }
+                continue;
+            }
             Task::ArchiveLineups(enabled) => {
                 archive_enabled = enabled;
                 if let Some(r) = &mut reader {
@@ -195,6 +210,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 continue;
             }
             Task::Stop => {
+                target = None;
                 last_match = None;
                 state.playing.store(false, Ordering::Relaxed);
                 pace = Schedule::default();
@@ -205,6 +221,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 continue;
             }
             Task::Library => {
+                target = None;
                 pace = Schedule::default();
                 state.hud.reset();
                 reader = None;
@@ -261,6 +278,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 continue;
             }
             Task::Import { epoch, image } => {
+                target = None;
                 let replay = image.is_some();
                 if epoch != state.epoch.load(Ordering::SeqCst) {
                     if !replay {
@@ -311,6 +329,10 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
         let from = if live { "live" } else { "once" };
         let begin = Instant::now();
         let mut delay = interval;
+        if force || !live || target.is_some_and(|(_, until)| begin >= until) {
+            target = None;
+        }
+        let mut selection = None;
         let mut suspended = false;
         let mut serial = 0;
         let mut rolling = false;
@@ -344,6 +366,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             }
             let game = c.target();
             if pace.game.is_some_and(|old| old != game) {
+                target = None;
                 reader = None;
                 state.hud.reset();
                 pace = Schedule::default();
@@ -379,14 +402,22 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                         }
                         pace.strip = strip.clone();
                     }
-                    state.hud.publish(game, pace.size, strip, false, 600);
+                    // A static shop can yield no new capture until the next full scan.
+                    let remaining = pace.full.map_or(0, |at| {
+                        at.saturating_duration_since(Instant::now()).as_millis() as u64
+                    });
+                    state
+                        .hud
+                        .publish(game, pace.size, strip, false, remaining + 650);
                 }
                 delay = pace.poll(Instant::now());
                 return Ok(None);
             }
-            let db =
-                (live && archive_enabled && !pace.ready).then(|| state.lib.read().unwrap().clone());
-            let frame = c.read(|pixels| r.scan_game(pixels, force || pace.away, db.as_deref()))?;
+            let picking = target.is_some();
+            let db = (live && (picking || archive_enabled && !pace.ready))
+                .then(|| state.lib.read().unwrap().clone());
+            let frame =
+                c.read(|pixels| r.scan_game(pixels, force || pace.away, db.as_deref(), picking))?;
             if epoch != state.epoch.load(Ordering::SeqCst) {
                 return Ok(None);
             }
@@ -398,7 +429,13 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 return Ok(None);
             }
             if let Some(record) = r.archive.take() {
-                post(app, "lineupSaved", record);
+                if let Some((request, until)) = target {
+                    if Instant::now() < until {
+                        selection = Some(json!({"request":request,"record":record}));
+                    }
+                } else if archive_enabled {
+                    post(app, "lineupSaved", record);
+                }
             }
             if r.archive.pending() {
                 delay = delay.min(650);
@@ -407,9 +444,24 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             pace.dirty = false;
             pace.size = (frame.width, frame.height);
             pace.game = Some(game);
-            let show = live && !frame.replay && !frame.scout && (frame.matched || frame.draft);
+            if frame.finished || frame.replay || frame.season_mismatch.is_some() {
+                target = None;
+            }
+            let show = live
+                && !picking
+                && !frame.replay
+                && !frame.scout
+                && !frame.finished
+                && frame.season_mismatch.is_none()
+                && (frame.matched || frame.draft);
             pace.ready = show && !frame.combat && !frame.draft && frame.choices.is_empty();
-            if frame.combat {
+            if picking {
+                // Speed up only while the drawer is visible. No extra board
+                // inference before it opens, and no OCR on fast shop probes.
+                if frame.lineup_page.is_some() {
+                    delay = delay.min(850);
+                }
+            } else if frame.combat {
                 delay = interval.max(3200);
             } else if fast && pace.ready {
                 if pace.strip.ids != frame.strip.ids && pace.strip.ids.iter().any(Option::is_some) {
@@ -430,7 +482,30 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                     pace.size,
                     frame.strip.clone(),
                     frame.combat,
-                    if fast && pace.ready { 750 } else { delay + 600 },
+                    if fast && pace.ready {
+                        interval + 650
+                    } else {
+                        delay + 600
+                    },
+                );
+                state.hud.prime(serial, &frame);
+            } else if live
+                && target.is_some()
+                && (frame.lineup_page.is_some() || frame.matched)
+                && !frame.scout
+            {
+                // Give the drawer its own epoch. It can carry only the scan status,
+                // never the last buy action, board labels or shop fingerprints.
+                state.hud.reset();
+                serial = state.hud.publish(
+                    game,
+                    pace.size,
+                    Strip {
+                        pc: true,
+                        ..Default::default()
+                    },
+                    false,
+                    delay + 650,
                 );
             } else {
                 state.hud.reset();
@@ -484,7 +559,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 Ok(Some(frame)) => post(
                     app,
                     "frame",
-                    json!({"source":from,"frame":frame,"serial":serial,"rolling":rolling}),
+                    json!({"source":from,"frame":frame,"serial":serial,"rolling":rolling,"target":selection,"scanRequest":target.map(|(id,_)| id)}),
                 ),
                 Ok(None) => {}
                 Err(e) => post(app, "error", format!("{e}")),

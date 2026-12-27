@@ -178,6 +178,7 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
             | "myRosters"
             | "rosterPanel"
             | "rosterBoard"
+            | "scanTarget"
             | "rosterEdit"
             | "matchPick"
             | "matchPivot"

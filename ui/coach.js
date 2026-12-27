@@ -49,26 +49,27 @@ const Coach=(()=>{
   }
   function updateOverlay(){
     if(!native||!last||!onBoard())return;
-    const {b,r,route,task,recruits,picks,swap,play}=last,targets=[],hints=[];
+    const {b,r,route,task,recruits,picks,swap,play,quest}=last,targets=[],hints=[];
+    const heading=quest?.line||((b.lock?'已锁定 · ':'推荐 · ')+r.c.name);
     if(b.draft){
-      send('targets',{serial,title:r.c.name,round:b.round,step:play.immediate,ai:'',targets});
+      send('targets',{serial,heading,title:r.c.name,round:b.round,step:play.immediate,ai:'',targets});
       return;
     }
     if(b.choices.some(Boolean)||auto.choices?.length){
       const pick=picks[0];
       const step=pick?.score?'第 '+(pick.i+1)+' 项 · '+pick.name:'';
-      send('targets',{serial,title:r.c.name,round:b.round,step:play.refresh!=null?play.immediate:step,ai:'',targets});
+      send('targets',{serial,heading,title:r.c.name,round:b.round,step:play.refresh!=null?play.immediate:step,ai:'',targets});
       return;
     }
     function add(id,priority){
       const h=heroes[id];
-      if(h&&!targets.some(t=>t.id===id))targets.push({id,price:h.price,priority});
+      if(h&&!targets.some(t=>t.id===id))targets.push({id,name:label(id),price:h.price,priority});
     }
     for(const id of watch)add(id,true);
-    for(const h of recruits)add(h.heroId,!!E.core(h));
+    for(const h of recruits)add(h.heroId,!!E.core(h)||h.role==='解锁'||h.role==='已解锁');
     if($('#fieldMarks').checked&&!b.combat&&!b.rolling){
-      for(const m of play.move.bench)if(m.flag==='上场'||m.flag==='可卖')hints.push({x:261+Math.round(m.slot*58.8),y:734,label:m.flag,key:m.flag==='上场'});
-      const p=play.layout.positions.find(p=>p.carry);
+      for(const m of play.move.bench)if(m.flag==='上场'||m.flag==='可卖'||m.flag==='解锁')hints.push({x:261+Math.round(m.slot*58.8),y:734,label:m.flag,key:m.flag==='上场'});
+      const p=(!quest||quest.ready)&&play.layout.positions.find(p=>p.carry);
       if(p){
         const x=500+(p.col-4)*(57+p.row*2)+(p.row%2?-14:14);
         hints.push({x,y:361+65*p.row,label:label(p.id),key:true});
@@ -76,9 +77,15 @@ const Coach=(()=>{
     }
     const step=swap?'考虑 '+swap.name+' · '+swap.reason:task?.fromPanel&&!task.ready?label(task.id)+' · '+(task.next||task.note):
       (r.pressure>=1.5?route.later:b.combat?'下轮 · '+route.next:route.next);
-    const ai=answer&&answerFor===last.signature&&realtime()?answer.split('\n')[0]:'';
+    const [title,why]=answer&&answerFor===last.signature&&realtime()?answer.split('\n'):[];
+    const ai=title==='先留钱，不刷新'&&why?'留钱 · '+why.split(/[，。]/)[0]:title||'';
+    const watchNames=targets.filter(t=>t.priority).concat(targets.filter(t=>!t.priority)).slice(0,3).map(t=>label(t.id));
+    const watchLine=!b.combat&&watchNames.length?'留意 · '+watchNames.join('、'):'';
     const important=swap||task?.fromPanel&&!task.ready||b.combat||b.rolling;
-    send('targets',{serial,title:r.c.name,round:b.round,step:important?step:play.immediate,ai:swap?'':ai,targets,hints});
+    const action=b.rolling&&watchLine?watchLine:quest&&(!quest.ready||quest.transfer)?quest.step:important?step:play.immediate;
+    const taskBuy=quest?.recruit.some(id=>ai.startsWith('拿下'+heroes[id].name+' · '));
+    const showAI=!swap&&(quest?.transfer?ai===quest.transfer.step:!quest||quest.ready||taskBuy);
+    send('targets',{serial,title:r.c.name,heading,watch:watchLine,rolling:b.rolling,round:b.round,step:action,ai:showAI?ai:'',targets,hints});
   }
   function cancelPending(){
     if(!busy||!inflight||cancelled===inflight)return;
@@ -162,7 +169,22 @@ const Coach=(()=>{
     const chase=E.playable(r.c).filter(h=>h.heroStarNum===3&&h.price<=3);
     const route=E.route(b,r,rows),target=route.target;
     const low=hp!=null&&hp<=35,review=E.transition(db,b,r);
-    const recruits=E.recruits(db,b,r,review),swap=E.reconsider(b,r,rows);
+    const quest=Season.smeech(db,b,r.c);
+    const recruits=E.recruits(db,b,r,review),swap=quest&&!quest.ready?null:E.reconsider(b,r,rows);
+    if(quest){
+      if(!quest.ready){
+        route.next=quest.met?'等结算，确认史密奇已解锁':level>=9?'核对任务栏与场上羁绊':'保留任务牌，稳血上 9';
+        route.later='确认解锁后再换回成型牌';
+        route.rolls=0;
+      }
+      for(const id of quest.recruit){
+        const existing=recruits.find(h=>h.heroId===id);
+        if(existing){existing.role='解锁';continue;}
+        if(!b.units.includes(id))recruits.push({heroId:id,heroName:heroes[id].name,price:heroes[id].price,role:id==='7552'?'已解锁':id==='1563'?'过渡':'解锁'});
+      }
+      const priority=h=>Number(quest.recruit.includes(h.heroId))*3+Number(h.isCarry===true);
+      recruits.sort((a,b)=>priority(b)-priority(a));
+    }
     const availableCards=recruits.filter(h=>b.shop.includes(h.heroId));
     r.offer=E.shopOffer(availableCards,gold);
     const floor=gold==null?null:Math.min(low?10:50,Math.floor(gold/10)*10);
@@ -172,21 +194,27 @@ const Coach=(()=>{
     const contested=r.contested.length,alts=lock?[]:rows.slice(1).filter(k=>!k.contested.length).sort((a,b)=>b.gears.length-a.gears.length||b.score-a.score);
     const picks=E.choose(db,b,r,b.choices);
     const lead=picks[0];
-    const play=Playbook.plan(db,b,r,rows,review,route,picks,history,watch);
+    const play=Playbook.plan(db,b,r,rows,review,route,picks,history,watch,quest);
+    if(quest&&!b.draft&&!picks.length){
+      play.mission=quest.step;
+      if(quest.transfer||!quest.ready||!r.offer)play.immediate=quest.step;
+      play.memory=[quest.line,quest.step,quest.detail,play.memory].join('。').slice(0,235);
+    }
     play.preference=$('#recordGames').checked?Journal.preference(r.c.compId):'';
     const mission=Season.focus(r.c,b);
     const goals=Season.forComp(r.c,b);
     const outside=!!mission&&!goals.includes(mission);
     if(outside)goals.push(mission);
     const gate=b.tasks[carry.heroId];
-    const task=mission&&(!mission.ready||mission.reading?.fresh&&mission.next)?mission:null;
+    const task=quest?{...b.tasks['7552'],next:quest.step,note:quest.detail}:
+      mission&&(!mission.ready||mission.reading?.fresh&&mission.next)?mission:null;
     const tracked=task&&(task.fromPanel||task.reading?.fresh);
-    const focus=r.offer?r.offer.focus:low?'先稳血，补两星前排':
+    const focus=quest&&(!quest.ready||quest.transfer)?quest.step:r.offer?r.offer.focus:low?'先稳血，补两星前排':
       tracked?label(task.id)+' · '+task.label:gate&&!gate.ready?label(gate.id)+' · '+gate.label:levels||nextStep(r);
     const primary=b.draft?play.immediate:lead&&lead.score>0?'优先选第 '+(lead.i+1)+' 项 · '+lead.name:lead?'暂无明显强化偏好':focus;
     const spare=alts.find(a=>a.matched.length||a.gears.some(e=>e.type!=='part'));
     const economy=gold==null?'金币未知，可在棋盘页补录。':(low?'血量偏低，允许打破利息。':'按常规利息估算，')+'留 '+floor+' 金，可用 '+canSpend+' 金，约够刷新 '+roll+' 次，另留买牌钱。';
-    const operate=tracked?(task.ready?task.next:task.note):gate&&!gate.ready?gate.note+'。'+(low?'先补现有前排稳血。':gate.blocked?'考虑换阵。':'等解锁后再搜主力。'):low?'优先把前排和主力升到两星，质量够用就停搜。':level!=null&&level<target?'先用两星棋子过渡，目标 '+target+' 级再集中搜牌。':chase.length?'先补两星，'+(contested?'同行也在追牌，牌少时别硬追三。':'来牌顺再慢搜 '+names(chase.slice(0,2))+'。'):'先补前排质量，主力两星再考虑升人口。';
+    const operate=quest?quest.detail:tracked?(task.ready?task.next:task.note):gate&&!gate.ready?gate.note+'。'+(low?'先补现有前排稳血。':gate.blocked?'考虑换阵。':'等解锁后再搜主力。'):low?'优先把前排和主力升到两星，质量够用就停搜。':level!=null&&level<target?'先用两星棋子过渡，目标 '+target+' 级再集中搜牌。':chase.length?'先补两星，'+(contested?'同行也在追牌，牌少时别硬追三。':'来牌顺再慢搜 '+names(chase.slice(0,2))+'。'):'先补前排质量，主力两星再考虑升人口。';
     const available=review?.need.filter(id=>b.shop.includes(id))||[];
     const step=review?(level+' 人口参考 · '+(available.length?'商店有 '+unitList(available):review.need.length?'还差 '+unitList(review.need.slice(0,4)):'已集齐过渡阵容')+'（'+review.sample+' 个样本）'):'';
     const competition=contested?'可能有 '+contested+' 家同行。'+(spare?'备选 '+spare.c.name+'，可以复用'+(spare.matched.length?names(spare.matched.slice(0,2)):'现有装备')+'。':'观察主力来牌，必要时先保两星。'):rivals.some(Boolean)?'已记录的对手里未发现明显同行。':'还没有记录对手。';
@@ -198,6 +226,7 @@ const Coach=(()=>{
       history:history.filter(h=>h.round!==b.round).slice(-2),events:b.events.filter(e=>e.kind!=='move'),
       round:b.round||'',level,gold,hp,xp,units:b.units,shop:b.shop,traits:b.traits,items:b.items,
       augments:b.augments,choices:b.choices,lock,goal:b.goal,version:db.version,
+      smeech:quest?.ids,deployment:quest?.transfer?[quest.transfer.add,quest.transfer.remove]:undefined,
       lineup:r.c.imported?E.playable(r.c).map(h=>h.heroId):undefined,
       // Seeing the same shop card twice confirms future availability. While the
       // card is still visible the shop/units already supply that evidence.
@@ -210,11 +239,11 @@ const Coach=(()=>{
       candidates:rows.slice(0,5).map(x=>({id:x.c.compId,score:x.score,rivals:Math.round(x.pressure),needs:x.required.length})),
       tactics:play.memory,
       swap:swap?.id||'',buyable:availableCards.map(h=>h.heroId),
-      local:join([primary,lead?.why,operate,step,item,swap&&('可考虑 '+swap.name+'，'+swap.reason)]),pieces:b.pieces.filter(p=>p[0]&&held.includes(p[0])).map(p=>[p[0],p[1]!=null,p[2]])
+      local:join([primary,lead?.why,operate,step,item,swap&&('可考虑 '+swap.name+'，'+swap.reason)]),pieces:b.pieces.filter(p=>p[0]&&held.includes(p[0])&&(!quest||p[5]>=82)).map(p=>[p[0],p[1]!=null,p[2]])
     };
     // Ignore the clock and movement. Invalidate a spend recommendation if the available budget changes.
     const signature=JSON.stringify({...context,hp:hp==null?null:Math.floor(hp/10)});
-    return {b,r,rows,route,recruits,swap,play,primary,focus,economy,operate,competition,item,step,records,picks,context,signature,review,task,outside};
+    return {b,r,rows,route,recruits,swap,play,quest,primary,focus,economy,operate,competition,item,step,records,picks,context,signature,review,task,outside};
   }
   function hasEvidence(b){
     return !!(b.units.length||Object.keys(b.traits).length||b.items.length||b.augments.length||
@@ -228,16 +257,17 @@ const Coach=(()=>{
   }
   function validFrame(){return matchFrame()&&!state.held;}
   function inGame(){return live&&source==='live'&&matchFrame();}
-  function select(id,fromCode=false){
+  function select(id,fromCode=false,quiet=false){
     if(mismatch||(!fromCode&&!inGame())||!valid(id))return;
+    TargetScan.cancel();
     if(id!=='imported')Lineup.release();
     lock=id;
     $('#sort').value='fit';
-    if(tab!=='live')showTab('live');else render(true);
-    Guide.open(id);
+    if(!quiet&&tab!=='live')showTab('live');else render(true);
+    if(quiet)Guide.followTarget(id);else Guide.open(id);
     toast('本局阵容 · '+valid(id).name);
   }
-  function onBoard(){return !dirty&&live&&source==='live'&&validFrame();}
+  function onBoard(){return !TargetScan.pending&&!dirty&&live&&source==='live'&&validFrame();}
   function realtime(){
     return onBoard()&&!last.b.combat&&!last.b.rolling&&!last.b.draft&&
       (!auto.choices?.length||last.b.choices.some(Boolean))&&Date.now()-state.time<=6500;
@@ -260,7 +290,7 @@ const Coach=(()=>{
       quiet();
       clearTimeout(scheduled);
       if(dirty&&live&&state&&!state.held){Timeline.stale();return;}
-      const interrupted=live&&source==='live'&&(!state||state.held);
+      const interrupted=live&&source==='live'&&(!state||state.held||TargetScan.pending);
       if(!interrupted&&source!=='paused'){answer='';answerFor='';if(!busy)lastSent='';}
       Timeline.idle(interrupted?'hold':source,config.enabled);
       return;
@@ -560,6 +590,7 @@ const Coach=(()=>{
           break;
         }
         case 'lock':
+          TargetScan.cancel();
           if(lock!==id&&inGame()){select(id);break;}
           lock=lock===id?'':id;
           if(lock!=='imported')Lineup.release();

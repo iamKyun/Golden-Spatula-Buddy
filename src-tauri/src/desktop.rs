@@ -19,6 +19,19 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 pub fn post(app: &AppHandle, kind: &str, data: impl serde::Serialize) {
     let _ = app.emit_to("main", "buddy-message", json!({"type":kind,"data":data}));
 }
+// Optional player-owned lineup. No profile enumeration, URLs or tool calls.
+fn roster_import(dir: &std::path::Path) -> Option<Value> {
+    use std::io::Read;
+    let file =
+        std::fs::File::open(dir.parent()?.join("profile").join("roster-import.json")).ok()?;
+    let mut bytes = Vec::new();
+    file.take(32_769).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > 32_768 {
+        return None;
+    }
+    let row: Value = serde_json::from_slice(&bytes).ok()?;
+    (row["schema"] == 1 && row["units"].is_array()).then_some(row)
+}
 fn read(app: &AppHandle, mode: &str) {
     let state = app.state::<StateRef>();
     let live = mode == "start" || (mode == "once" && state.live.load(Ordering::SeqCst));
@@ -119,6 +132,9 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
     match kind {
         "ready" => {
             post(&app, "appVersion", env!("CARGO_PKG_VERSION"));
+            if let Some(row) = roster_import(&state.dir) {
+                post(&app, "rosterImport", row);
+            }
             let lib = state.lib.read().unwrap().clone();
             if !lib.is_null() {
                 post(&app, "library", lib.as_ref());
@@ -216,6 +232,16 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                 read(&app, "start");
             }
         }
+        "scanTarget" => {
+            let request = msg["request"].as_u64().context("缺少阵容识别序号")?;
+            if request != 0 && !cfg!(feature = "smoke") && !state.live.load(Ordering::SeqCst) {
+                read(&app, "start");
+            }
+            state
+                .tx
+                .send(Task::ScanTarget(request))
+                .map_err(|_| anyhow!("识别服务不可用"))?;
+        }
         "archiveLineups" => {
             let _ = state.tx.send(Task::ArchiveLineups(msg["enabled"] == true));
         }
@@ -271,9 +297,14 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
             }
         }
         "source" => {
-            let link = match id.filter(|x| data::valid_id(x)) {
-                Some(n) => format!("https://www.dataj.cc/comp/{n}"),
-                None => "https://www.dataj.cc/comp".to_owned(),
+            let link = match id {
+                Some("smeech-rule") => "https://jcc.np5.top/tools/s19-smeech".to_owned(),
+                Some("smeech-tempo") => {
+                    "https://www.18183.com/gonglue/202612/7q0fe591.html".to_owned()
+                }
+                Some("smeech-bench") => "https://www.yxss.com/gl/159132.html".to_owned(),
+                Some(n) if data::valid_id(n) => format!("https://www.dataj.cc/comp/{n}"),
+                _ => "https://www.dataj.cc/comp".to_owned(),
             };
             #[cfg(feature = "smoke")]
             post(&app, "smokeLink", &link);

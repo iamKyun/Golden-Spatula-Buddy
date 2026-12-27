@@ -86,7 +86,7 @@ assert.ok(hud.mousePass&&hud.noActivate&&hud.hidden&&hud.aligned&&hud.blended,JS
 assert.deepEqual(hud.centers,[449,555]);
 assert.equal(smoke.slimHud,true);
 assert.equal(smoke.pcPlate,true,JSON.stringify(hud));
-assert.ok(hud.caption[0]>150&&hud.caption[0]<520&&hud.caption[1]>=36&&hud.shopHeight>=25,JSON.stringify(hud));
+assert.ok(hud.caption[0]>150&&hud.caption[0]<520&&hud.caption[1]===66&&hud.shopHeight>=25,JSON.stringify(hud));
 if(hud.foreground)assert.equal(hud.hitTest,3);
 assert.deepEqual(smoke.board.frame.economy,{gold:52,hp:73,level:7,xp:[24,48],timer:19});
 assert.equal(smoke.board.frame.round,'4-2');
@@ -123,8 +123,10 @@ if(smoke.initial[0]>=1032&&smoke.initial[1]===815)assert.ok(smoke.visibleRows>=2
 assert.deepEqual(smoke.initial,smoke.expanded.slice(0,2));
 assert.deepEqual(smoke.compact,[310,244,'compact',3]);
 assert.ok(smoke.sharedLineup.width>=800);
-for(const k of ['myRosters','rosterPanel','rosterEdit','rosterBoard'])assert.ok(smoke[k].width>=800,k);
-for(const k of ['rosterReject','rosterSave','rosterList','rosterGuide','rosterBoardFits','rosterEditSaved','rosterTarget','rosterRemove'])assert.equal(smoke[k],true,k);
+for(const k of ['myRosters','rosterPanel','rosterEdit','rosterBoard','scanTarget'])assert.ok(smoke[k].width>=800,k);
+for(const k of ['rosterReject','rosterSave','rosterList','rosterGuide','rosterBoardFits','rosterEditSaved','rosterTarget','rosterRemove','rosterPin','rosterCreate','rosterUnpin','rosterNoRestore'])assert.equal(smoke[k],true,k);
+for(const k of ['targetMini','targetDock','targetSmall','targetUnpinned','targetArmed','targetWait','targetFold',
+  'targetApplied','targetFollows','targetQuest','targetPending','targetCompleted','targetAgain','targetOverride','targetTimeout','targetDirect','targetPaused'])assert.equal(smoke[k],true,k);
 assert.equal(smoke.board.width,2560);assert.equal(smoke.board.height,1440);
 assert.equal(smoke.board.frame.match,true);assert.equal(smoke.recommendation,'五杀摇滚');
 assert.equal(smoke.imported.title,smoke.recommendation);assert.equal(smoke.six,6);

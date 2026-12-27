@@ -19,6 +19,7 @@ use windows::{
 
 #[derive(Clone, Default, PartialEq, Debug)]
 struct Target {
+    name: String,
     id: String,
     price: u16,
     priority: bool,
@@ -34,6 +35,8 @@ struct Hint {
 struct Plan {
     hints: Vec<Hint>,
     title: String,
+    heading: String,
+    watch: String,
     round: String,
     step: String,
     ai: String,
@@ -98,7 +101,9 @@ impl Hub {
                 let view = (s.enabled && s.until.is_some_and(|u| u > Instant::now()))
                     .then(|| s.view.clone());
                 drop(s);
-                if let Some(v) = view.filter(|v| !v.plan.title.is_empty()) {
+                if let Some(v) =
+                    view.filter(|v| !v.plan.title.is_empty() || !v.plan.heading.is_empty())
+                {
                     if hud.present(&v).is_ok() {
                         continue;
                     }
@@ -146,6 +151,44 @@ impl Hub {
         self.state.lock().unwrap().until = None;
         self.signal();
     }
+    // The WebView can be throttled under a fullscreen game. Until its first
+    // plan arrives, the native strip can show facts from a valid board alone.
+    pub fn prime(&self, serial: u64, frame: &crate::reader::Frame) {
+        if !frame.matched
+            || frame.replay
+            || frame.scout
+            || frame.finished
+            || frame.draft
+            || frame.lineup_page.is_some()
+            || frame.season_mismatch.is_some()
+        {
+            return;
+        }
+        let mut s = self.state.lock().unwrap();
+        if !s.enabled || s.serial != serial || !s.view.plan.title.is_empty() {
+            return;
+        }
+        let plan = &mut s.view.plan;
+        let stage =
+            frame
+                .round
+                .as_deref()
+                .unwrap_or(if frame.combat { "战斗" } else { "备战" });
+        plan.heading = format!("对局教练 · {stage}");
+        let e = &frame.economy;
+        plan.step = if !frame.choices.is_empty() {
+            "正在核对强化选项".into()
+        } else if let (Some(level), Some([have, next])) =
+            (e.level, e.xp.filter(|[a, b]| a < b && *b <= 200))
+        {
+            format!("{level} 级 · 升级还差 {} 经验", next - have)
+        } else if let (Some(level), Some(gold)) = (e.level, e.gold) {
+            format!("{level} 级 · {gold} 金")
+        } else {
+            "正在核对棋盘".into()
+        };
+        self.signal();
+    }
     pub fn targets(&self, v: &Value) {
         let mut s = self.state.lock().unwrap();
         if v["serial"].as_u64() != Some(s.serial) {
@@ -153,6 +196,8 @@ impl Hub {
         }
         s.view.plan = Plan {
             title: short(&v["title"], 26),
+            heading: short(&v["heading"], 32),
+            watch: short(&v["watch"], 32),
             round: short(&v["round"], 8),
             step: short(&v["step"], 38),
             ai: short(&v["ai"], 38),
@@ -176,11 +221,12 @@ impl Hub {
                 .collect(),
             targets: crate::data::list(&v["targets"])
                 .iter()
-                .take(24)
+                .take(32)
                 .filter_map(|t| {
                     let id = short(&t["id"], 18);
                     let price = t["price"].as_u64()?;
                     (crate::data::valid_id(&id) && (1..=99).contains(&price)).then(|| Target {
+                        name: short(&t["name"], 12),
                         id,
                         price: price as u16,
                         priority: t["priority"] == true,
@@ -188,6 +234,12 @@ impl Hub {
                 })
                 .collect(),
         };
+        if v["rolling"] == true && !s.view.combat {
+            if let Some(note) = shop_notice(&s.view.strip, &s.view.plan.targets) {
+                s.view.plan.step = note;
+                s.view.plan.ai.clear();
+            }
+        }
         self.signal();
     }
     pub fn publish(
@@ -199,10 +251,24 @@ impl Hub {
         ttl: u64,
     ) -> u64 {
         let mut s = self.state.lock().unwrap();
-        if s.view.strip != strip || s.view.combat != combat || s.view.hwnd != game.0 {
+        if (s.view.hwnd, s.view.pid) != game || (s.view.width, s.view.height) != size {
             s.serial = s.serial.wrapping_add(1);
+            s.view.plan = Plan::default();
+        } else if s.view.strip != strip || s.view.combat != combat {
+            s.serial = s.serial.wrapping_add(1);
+            // Keep the objective and names. Re-evaluate the new shop from scratch.
+            // In particular, a sale or buy from the last frame is no longer safe.
             s.view.plan.ai.clear();
             s.view.plan.step.clear();
+            s.view.plan.hints.clear();
+            if s.view.combat != combat {
+                s.view.plan.watch.clear();
+            } else if !combat && !s.view.plan.heading.is_empty() {
+                // Fast scans only read the current slots. Do not revive a previous action.
+                if let Some(note) = shop_notice(&strip, &s.view.plan.targets) {
+                    s.view.plan.step = note;
+                }
+            }
         }
         let v = &mut s.view;
         v.hwnd = game.0;
@@ -251,6 +317,25 @@ struct Mark {
     note: String,
     color: Ink,
     priority: bool,
+}
+// Summarize only observed cards. Prefer an affordable priority hit, with
+// the same order as the coach. All duplicates still have their own marks.
+fn shop_notice(strip: &Strip, targets: &[Target]) -> Option<String> {
+    let (slot, t) = targets
+        .iter()
+        .filter(|t| !t.name.is_empty())
+        .filter_map(|t| {
+            let slot = strip.ids.iter().position(|id| id.as_ref() == Some(&t.id))?;
+            Some((slot, t))
+        })
+        .min_by_key(|(_, t)| (strip.gold.is_some_and(|g| g < t.price), !t.priority))?;
+    let note = match strip.gold {
+        None => format!("{} 费，核对金币", t.price),
+        Some(g) if g < t.price => format!("差 {} 金", t.price - g),
+        Some(g) if (g / 10).min(5) > ((g - t.price) / 10).min(5) => format!("{} 金，掉息", t.price),
+        _ => format!("{} 金", t.price),
+    };
+    Some(format!("第 {} 格 · {} · {note}", slot + 1, t.name))
 }
 fn marks(v: &View) -> Vec<Mark> {
     if v.combat {
@@ -379,6 +464,8 @@ impl Windows {
         if !prior.is_some_and(|old| {
             old.strip.pc == v.strip.pc
                 && (v.strip.pc || old.plan.round == v.plan.round)
+                && old.plan.heading == v.plan.heading
+                && old.plan.watch == v.plan.watch
                 && old.plan.ai == v.plan.ai
                 && old.plan.step == v.plan.step
         }) {
@@ -386,7 +473,7 @@ impl Windows {
                 // Sit alongside the native PC stage rail, clear of the
                 // announcement banner below and the controls on the right.
                 let (x, y) = if v.strip.pc && w * 22 / 100 >= caption.width {
-                    (w * 630 / 1000, h * 52 / 1000 - caption.height / 2)
+                    (w * 645 / 1000, h * 52 / 1000 - caption.height / 2)
                 } else {
                     (w * 831 / 1000 - caption.width, h * 87 / 1000)
                 };
@@ -518,6 +605,8 @@ pub fn smoke(
     let mut bars = Windows::default();
     let plan = Plan {
         title: "五杀摇滚".into(),
+        heading: "已锁定 · 五杀摇滚".into(),
+        watch: String::new(),
         round: "4-2".into(),
         hints: vec![
             Hint {
@@ -537,6 +626,7 @@ pub fn smoke(
         ai: String::new(),
         targets: [("4558", 4), ("2557", 2)]
             .map(|(id, price)| Target {
+                name: String::new(),
                 id: id.into(),
                 price,
                 priority: id == "4558",
@@ -614,7 +704,7 @@ pub fn smoke(
         .enumerate_pixels()
         .filter(|(x, y, p)| {
             (12..32).contains(x)
-                && (12..32).contains(y)
+                && y.abs_diff(caption.1 / 2) < 11
                 && p[0] > 200
                 && p[1] > 130
                 && p[2] < 180
@@ -651,6 +741,12 @@ pub(crate) fn preview_pc(
     };
     v.plan.round = frame.round.clone().unwrap_or_default();
     // Only the recommendation is synthetic. Positions and names are real reads.
+    v.plan.heading = if frame.combat {
+        "战斗中 · 下轮计划"
+    } else {
+        "已锁定 · 卡奇丽95"
+    }
+    .into();
     v.plan.step = if frame.combat {
         "下轮 · 先看对手站位".into()
     } else if frame.strip.ids[0].is_none() {
@@ -670,6 +766,7 @@ pub(crate) fn preview_pc(
         ("4554", 4, true),
     ] {
         v.plan.targets.push(Target {
+            name: String::new(),
             id: id.to_string(),
             price,
             priority,
@@ -727,6 +824,101 @@ mod tests {
         assert!(hud.state.lock().unwrap().view.plan.title.is_empty());
         hud.configure(&serde_json::json!({"enabled":false}));
         assert!(!hud.fast());
+    }
+    #[test]
+    fn local_strip_needs_a_current_board_and_yields_to_the_coach() {
+        let hud = Hub::default();
+        hud.configure(&serde_json::json!({"enabled":true}));
+        let serial = hud.publish((1, 2), (2560, 1440), Strip::default(), false, 2500);
+        let mut f = crate::reader::Frame {
+            matched: true,
+            scout: true,
+            ..Default::default()
+        };
+        f.economy.level = Some(8);
+        f.economy.xp = Some([28, 68]);
+        hud.prime(serial, &f);
+        assert!(hud.state.lock().unwrap().view.plan.heading.is_empty());
+        f.scout = false;
+        hud.prime(serial, &f);
+        assert_eq!(
+            hud.state.lock().unwrap().view.plan.step,
+            "8 级 · 升级还差 40 经验"
+        );
+        hud.targets(&serde_json::json!({"serial":serial,"title":"已选择","step":"攒钱升 9"}));
+        hud.prime(serial, &f);
+        assert_eq!(hud.state.lock().unwrap().view.plan.step, "攒钱升 9");
+        hud.reset();
+        hud.prime(serial, &f);
+        assert!(hud.state.lock().unwrap().view.plan.heading.is_empty());
+    }
+    #[test]
+    fn fast_shop_summarizes_the_current_slot_without_reusing_old_actions() {
+        let hud = Hub::default();
+        hud.configure(&serde_json::json!({"enabled":true}));
+        let mut strip = Strip {
+            pc: true,
+            gold: Some(2),
+            ..Default::default()
+        };
+        let publish = |strip: &Strip| hud.publish((1, 2), (2560, 1440), strip.clone(), false, 1100);
+        let serial = publish(&strip);
+        let targets = serde_json::json!({"serial":serial,"title":"阵容","heading":"解锁组","ai":"旧动作",
+            "targets":[{"id":"3558","price":3,"name":"奎桑提","priority":true},{"id":"1562","price":1,"name":"芸阿娜"}]});
+        hud.targets(&targets);
+        let step = || hud.state.lock().unwrap().view.plan.step.clone();
+        strip.ids[2] = Some("3558".into());
+        publish(&strip);
+        assert_eq!(step(), "第 3 格 · 奎桑提 · 差 1 金");
+        strip.ids[4] = Some("1562".into());
+        publish(&strip);
+        assert!(step().contains("第 5 格 · 芸阿娜"));
+        strip.gold = Some(21);
+        publish(&strip);
+        assert_eq!(step(), "第 3 格 · 奎桑提 · 3 金，掉息");
+        strip.gold = None;
+        publish(&strip);
+        assert!(step().ends_with("核对金币"));
+        strip.ids.fill(None);
+        publish(&strip);
+        hud.targets(&targets);
+        assert!(step().is_empty() && hud.state.lock().unwrap().view.plan.ai.is_empty());
+    }
+    #[test]
+    fn coach_plate_keeps_only_the_watch_list_across_a_shop_change() -> anyhow::Result<()> {
+        let hud = Hub::default();
+        hud.configure(&serde_json::json!({"enabled":true,"fast":true}));
+        let mut strip = Strip {
+            pc: true,
+            ..Default::default()
+        };
+        strip.ids[0] = Some("3558".into());
+        let serial = hud.publish((1, 2), (2560, 1440), strip.clone(), false, 2650);
+        let heading = "史密奇 · 凑齐羁绊 · 估计 8/9";
+        let msg = serde_json::json!({"serial":serial,"title":"卡奇丽95","heading":heading,
+            "step":"上奎桑提，补心之钢","ai":"拿下奎桑提 · 3 金","watch":"留意 · 奎桑提、布隆",
+            "hints":[{"x":465,"y":726,"label":"上场"}]});
+        hud.targets(&msg);
+        for refreshed in [false, true] {
+            if refreshed {
+                strip.ids[0] = None;
+                hud.publish((1, 2), (2560, 1440), strip.clone(), false, 1300);
+                hud.targets(&msg);
+            }
+            let v = hud.state.lock().unwrap().view.clone();
+            assert_eq!(v.plan.heading, heading);
+            assert_eq!(v.plan.ai.is_empty(), refreshed);
+            assert_eq!(v.plan.step.is_empty(), refreshed);
+            assert_eq!(v.plan.hints.is_empty(), refreshed);
+            assert!(v.plan.watch.starts_with("留意"));
+            let plate = Caption::new(&v, 2560, 22).unwrap();
+            assert!(plate.width <= 556 && plate.height == 66);
+            let mut canvas = Canvas::new(plate.width, plate.height)?;
+            plate.paint(&mut canvas, &v);
+        }
+        hud.publish((2, 3), (2560, 1440), strip, false, 1300);
+        assert!(hud.state.lock().unwrap().view.plan.heading.is_empty());
+        Ok(())
     }
     #[test]
     fn toggling_overlay_requires_current_targets_and_preserves_slow_mode() {
@@ -791,6 +983,7 @@ mod tests {
                 view.strip.gold = Some(43);
                 view.strip.ids = std::array::from_fn(|_| Some("4".into()));
                 view.plan.targets.push(Target {
+                    name: String::new(),
                     id: "4".into(),
                     price: 4,
                     priority: true,
@@ -861,11 +1054,13 @@ mod tests {
             v.strip.pc = true;
             v.strip.gold = Some(if source == "pc-public-0" { 7 } else { 22 });
             v.plan.round = "2-5".into();
-            v.plan.ai = "先补两星前排，下一轮再升人口".into();
+            v.plan.heading = "史密奇 · 凑齐羁绊 · 估计 8/9".into();
+            v.plan.step = "上奎桑提，补心之钢".into();
             for (i, price) in [(1, 1), (2, 1), (4, 3)] {
                 let id = i.to_string();
                 v.strip.ids[i] = Some(id.clone());
                 v.plan.targets.push(Target {
+                    name: String::new(),
                     id,
                     price,
                     priority: i == 1,
@@ -926,6 +1121,7 @@ mod tests {
                 let id = i.to_string();
                 view.strip.ids[i] = Some(id.clone());
                 view.plan.targets.push(Target {
+                    name: String::new(),
                     id,
                     price,
                     priority: i < 2,
@@ -962,6 +1158,7 @@ mod tests {
         let mut v = View::default();
         v.strip.ids[1] = Some("4".into());
         v.plan.targets.push(Target {
+            name: String::new(),
             id: "4".into(),
             price: 4,
             priority: true,
@@ -1005,6 +1202,7 @@ mod tests {
                 v.strip.gold = Some(62);
                 v.strip.ids[2] = Some("1".into());
                 v.plan.targets.push(Target {
+                    name: String::new(),
                     id: "1".into(),
                     price: 1,
                     priority: false,
@@ -1039,6 +1237,7 @@ mod tests {
         v.strip.ids[1] = Some("4".into());
         v.strip.ids[4] = Some("4".into());
         v.plan.targets.push(Target {
+            name: String::new(),
             id: "4".into(),
             price: 4,
             priority: true,

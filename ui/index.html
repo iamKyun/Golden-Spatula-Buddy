@@ -47,7 +47,7 @@
     <button id="closeWindow" aria-label="关闭应用"><svg viewBox="0 0 16 16"><path d="M2.5 2.5 13.5 13.5M13.5 2.5 2.5 13.5"/></svg></button>
   </div>
 </header>
-<form id="rosterForm" popover="auto" aria-label="编辑我的阵容" autocomplete="off">
+<form id="rosterForm" popover="auto" aria-label="自定义阵容" autocomplete="off">
   <div class="rosterBar"><strong id="rosterHeading">编辑阵容</strong><button type="button" data-glyph="close" id="rosterClose" aria-label="取消编辑"></button></div>
   <label>阵容名<input id="rosterTitle" maxlength="40" required autofocus></label>
   <label>弈子<input id="rosterUnits" maxlength="240" placeholder="用空格分隔弈子名" required spellcheck="false"></label>
@@ -80,6 +80,7 @@
         <button class="primary" data-do="live" id="start" data-glyph="play" aria-label="开始实时识别"></button>
         <button class="outline" data-do="paste" id="importShot" data-glyph="paste" aria-label="从剪贴板导入截图"></button>
         <button class="outline" data-do="once" data-glyph="camera" aria-label="识别一帧"></button>
+        <button class="outline" id="scanTarget" data-do="scanTarget" data-glyph="scanTeam" aria-pressed="false" aria-label="识别游戏内阵容并设为本局目标"></button>
       </div>
     </section>
     <div class="board-head"><h3><i data-icon="board"></i>我的棋盘</h3><button class="editBoard" data-coach="board" data-glyph="calibrate" aria-label="校准棋盘"></button><button data-do="clear" data-glyph="trash" aria-label="清空本局棋盘和记录"></button></div>
@@ -91,6 +92,7 @@
       <div><h1 id="title">版本推荐</h1><div id="sub"></div></div>
       <div id="filters">
         <div id="searchBox" hidden><i data-icon="search"></i><input id="search" maxlength="36" placeholder="搜阵容、英雄、羁绊"></div>
+        <button id="newRoster" class="primary" type="button" data-do="newRoster" data-glyph="plus" aria-label="新建自定义阵容" hidden></button>
         <select id="sort" aria-label="排序方式"><option value="fit">综合排序</option><option value="top4">前四率</option><option value="win">登顶率</option><option value="sample">样本数</option></select>
       </div>
     </div>
@@ -130,6 +132,7 @@
     <div class="railFoot">
       <button class="dockOnly" data-do="mini" data-glyph="panel" aria-label="阵容小窗"></button>
       <button class="dockOnly" data-do="hud" data-glyph="eye" aria-label="局内浮层" aria-pressed="true"></button>
+      <button class="dockOnly" data-do="scanTarget" data-glyph="scanTeam" aria-pressed="false" aria-label="识别游戏内阵容并设为本局目标"></button>
       <button class="dockOnly" id="dockStart" data-do="live" data-glyph="play" aria-label="开始识别"></button>
     </div>
   </section>
@@ -245,6 +248,7 @@
         <p>S19 备战时展开游戏的解锁任务，露出弈子名和进度。左侧列出读数，教练会提醒下一步。满进度需等游戏结算。识别有误可在英雄资料中撤销。</p>
         <p>教练按回合更新。<i data-icon="pin"></i> 置顶教练，<i data-icon="panel"></i> 切换阵容小窗，<i data-icon="expand"></i> 返回主界面。独占全屏遮挡时可切换到无边框全屏。</p>
         <h3>阵容与校准</h3>
+        <p><i data-icon="scanTeam"></i> 识别本局阵容。30 秒内回游戏打开「收藏阵容」，有展开箭头时进入「后期」。核对成功后锁定，再点可取消识别。</p>
         <p><i data-icon="route"></i> 在主窗口查看运营和站位。点英雄头像查看出装，点头像角标增删弈子。<i data-icon="copy"></i> 复制阵容码。用 <i data-icon="calibrate"></i> 校准读数，<i data-icon="plus"></i> 补充弈子或羁绊。新局点 <i data-icon="trash"></i> 清空上局记录。</p>
         <h3>设置与隐私</h3>
         <p><i data-icon="settings"></i> 调整识别间隔和主题。<i data-icon="spark"></i> 配置教练，<i data-icon="plug"></i> 测试连接，<i data-icon="save"></i> 保存。测试和实时分析可能产生接口费用，截图保留在本机。</p>
@@ -268,6 +272,7 @@
     <img src="mark.svg" width="22" height="22" draggable="false" alt="">
     <b>金铲铲搭子</b><span id="miniLabel"></span>
     <button data-do="hud" data-glyph="eye" aria-label="局内浮层" aria-pressed="true"></button>
+    <button data-do="scanTarget" data-glyph="scanTeam" aria-pressed="false" aria-label="识别游戏内阵容并设为本局目标"></button>
     <button data-do="dock" data-glyph="spark" aria-label="切换到教练"></button>
     <button data-do="expand" data-glyph="expand" aria-label="返回主界面"></button>
     <button data-do="toggle" data-glyph="minus" aria-label="最小化小窗"></button>

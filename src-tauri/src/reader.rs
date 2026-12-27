@@ -785,13 +785,14 @@ impl Reader {
         self.previous.rolled(strip);
     }
     pub fn scan(&mut self, src: Pixels, force: bool) -> Result<Frame> {
-        self.scan_game(src, force, None)
+        self.scan_game(src, force, None, false)
     }
     pub(crate) fn scan_game(
         &mut self,
         src: Pixels,
         force: bool,
         archive_db: Option<&Value>,
+        targeted: bool,
     ) -> Result<Frame> {
         let (w, h) = (src.width, src.height);
         ensure!(
@@ -873,35 +874,36 @@ impl Reader {
                     })
             };
         }
-        // Editor and imported lineup pages are outside the game board. Do not let
-        // champion text from those pages reach calibration, prompts or the HUD.
+        // A PC drawer can cover only part of the live board. Never feed its
+        // guide portraits to ownership tracking, training or AI.
         if force || changed_mode {
             self.archive.reset();
         }
-        if let Some(db) = archive_db.filter(|_| {
-            !replay
-                && rail.is_none()
-                && !self.cache.header.result
-                && !self.cache.header.scout
-                && !self.cache.header.draft
-                && !self.cache.combat
-                && self.cache.data.round.is_none()
-                && self.mismatch.is_none()
+        let allow_page = !replay
+            && !self.cache.header.result
+            && !self.cache.header.scout
+            && !self.cache.header.draft
+            && self.mismatch.is_none();
+        let status = if let Some(db) = archive_db.filter(|_| {
+            allow_page
+                && (targeted
+                    || (rail.is_none() && !self.cache.combat && self.cache.data.round.is_none()))
         }) {
-            if self
-                .archive
-                .observe(&self.engine, &src, db, self.cache.lineup_hint)
-            {
-                self.previous = Observation::default();
-                self.tracks = tracking::Tracks::default();
-                self.recognizer.clear_transient();
-                output.lineup_page = Some(self.archive.status());
-                self.cache.data = output.clone();
-                self.cache.stamps[1..].fill(None);
-                return Ok(output);
-            }
+            self.archive
+                .observe(&self.engine, &src, db, self.cache.lineup_hint, targeted)
+                .then(|| self.archive.status())
         } else {
             self.archive.reset();
+            (allow_page && lineup::covered(&src)).then_some("covered")
+        };
+        if let Some(status) = status {
+            self.previous = Observation::default();
+            self.tracks = tracking::Tracks::default();
+            self.recognizer.clear_transient();
+            output.lineup_page = Some(status);
+            self.cache.data = output.clone();
+            self.cache.stamps[1..].fill(None);
+            return Ok(output);
         }
         if self.cache.header.result || self.cache.menu {
             if self.mismatch.take().is_some() {

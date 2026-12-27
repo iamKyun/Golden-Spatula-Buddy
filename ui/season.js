@@ -138,7 +138,14 @@
       const knownLevel=Number.isInteger(level)&&level>0;
       const low=min&&knownLevel&&level<min;
       let value=null,target=0,unit='',hint='',partial=false,next='';
-      if(stars||count){
+      const special=id==='7552'&&h.name==='史密奇'&&h.unlock.startsWith('9级起;激活9个及以上的非单人羁绊');
+      if(special){
+        target=9;
+        const field95=deployed(db,b);
+        value=field95.count;
+        hint='同场激活 9 个非单人羁绊';
+        if(value!=null)next=value>=9?'核对任务栏，等战斗结算':'估计还差 '+(9-value)+' 个羁绊';
+      }else if(stars||count){
         target=stars||count;unit=stars?'星':'人';
         for(const [unitId,rank] of field){
           if(!cat.cards[unitId].traits?.some(t=>groups.includes(t)))continue;
@@ -184,7 +191,7 @@
         deadline?'核对第 2 阶段选秀前的刷新任务':low?'先到 '+min+' 级，'+check:
         value!=null&&value>=target?'核对任务是否已完成 · '+check:check;
       tasks[id]={id,reading,fromPanel,full,ready,blocked:status==='形态互斥',marked:marked.has(id),label,note,next,
-        min,low:!!low,level:knownLevel?level:null,value,target,progress,deadline};
+        min,low:!!low,level:knownLevel?level:null,value,target,progress,deadline,special};
     }
     for(const id of b.augments||[]){
       const item=cat.tours.get(String(id));
@@ -192,10 +199,172 @@
     }
     return {tasks,tours};
   }
+  // The PC guide splits its unlock board and finished core across the same
+  // grid. Bind the plan to a player-selected roster, never an OCR title.
+  const core95=['4569','3566','3558','2556','4554','1551','5565','5567','5564'];
+  const setup95=['1550','2550','2555','3552','4561','1562','2558','3554','3558'];
+  const signature95=['伊莉丝','安妮','俄洛伊','布隆','梅尔','芸阿娜','卢锡安','巴德','奎桑提'];
+  const ninth95=['3558','2553','1553','1559','1557','1561','3561'];
+  function is95(c,b){
+    return c?.imported&&c.compId==='imported'&&b.lock===c.compId&&b.tasks?.['7552']?.special&&
+      c.heroes.length===core95.length&&core95.every(id=>c.heroes.some(u=>u.heroId===id));
+  }
+  function enabled(t,count){
+    const tiers=String(t.numList||'').split('|'),min=Number(tiers[0]);
+    return min>0&&(min>1||tiers.length>1)&&count>=min;
+  }
+  function deployed(db,b){
+    const owned=new Set(b.units),field=new Map(),bench=new Set();
+    for(const [id,slot,star,,,confidence] of b.pieces||[]){
+      if(!owned.has(id)||!Number.isFinite(confidence)||confidence<82)continue;
+      if(slot==null)field.set(id,Math.max(field.get(id)||1,star||1));else bench.add(id);
+    }
+    const placed=[...field.keys()],traits=activeTraits(db,placed,Object.fromEntries(field));
+    const bar=db.traits.filter(t=>enabled(t,b.traits?.[t.name]));
+    // These observations can cover the same units. Never add their counts.
+    const count=bar.length||placed.length?Math.max(bar.length,traits.length):null;
+    return {count,placed,field,bench};
+  }
+  function activeTraits(db,ids,stars={}){
+    const {cards}=index(db),counts={};
+    for(const id of new Set(ids))for(const name of cards[id]?.traits||[])
+      counts[name]=(counts[name]||0)+(name==='K/DA'?stars[id]||1:1);
+    // Multi-tier R&B and Heartsteel count even at their one-unit breakpoint.
+    // Exclude one-off traits and conditional Ensemble without active evidence.
+    return db.traits.filter(t=>t.name!=='合奏'&&enabled(t,counts[t.name])).map(t=>t.name);
+  }
+  function blueprint95(db,c){
+    return db?.set===19&&c?.imported&&c.heroes.length===core95.length&&
+      core95.every(id=>c.heroes.some(u=>u.heroId===id))&&index(db).cards['7552']?.name==='史密奇'&&
+      index(db).cards['7552']?.unlock?.startsWith('9级起;激活9个及以上的非单人羁绊')&&
+      setup95.every((id,i)=>index(db).cards[id]?.name===signature95[i])&&activeTraits(db,setup95).length>=9;
+  }
+  // Only propose a swap between two confirmed locations. The roster diagram
+  // is not an observation and a shop card cannot be the incoming unit.
+  function transfer95(db,b,observed,ids,ready){
+    const {field,bench,placed}=observed,{cards}=index(db),level=b.economy?.level;
+    if(!level||b.combat||b.rolling||b.draft||b.choices?.some(Boolean))return;
+    const trusted=new Map();
+    for(const [id,slot,star,,,confidence] of b.pieces||[]){
+      if(!cards[id]||!b.units.includes(id)||!(confidence>=82)||!Number.isInteger(star)||star<1||star>4)continue;
+      trusted.set(id,trusted.has(id)?null:{slot,star});
+    }
+    const on=id=>bench.has(id)&&!field.has(id)&&trusted.get(id)?.slot!=null;
+    const off=id=>field.has(id)&&!bench.has(id)&&trusted.get(id)?.star<=2;
+    const move=(add,remove,reason)=>({add,remove,step:(remove?'下'+cards[remove].name+'，上':'有空位上')+cards[add].name,
+      detail:reason+'。先核对装备和星级，换下的牌留在备战席。'});
+    if(ready){
+      // Transfer in pairs where possible, keeping a working frontline and carry.
+      const swaps=[['3558','2550','保留心之钢'],['2556','2555','配奎桑提开护卫'],['4554','3552','盖伦接前排'],
+        ['4569','1550','补五杀乐队前排'],['3566','2550','与盖伦凑编舞师'],['5565','4561','与贾克斯凑电子舞曲'],
+        ['5567','1562','泽丽接物理装'],['5564','2558','崔斯特接鬼索和法强装'],['1551','3554','纳尔配崔斯特开花式射手']];
+      if(on('7552')&&!field.has('4554')&&(field.has('2558')||field.has('3554')||field.has('3566'))){
+        const tmp=['1550','2550','2555'].find(id=>off(id)&&trusted.get(id).star===1);
+        if(tmp)return move('7552',tmp,'史密奇先和'+(field.has('3566')?'佛耶戈开舞者':'爵士乐弈子过渡')+'，成型牌没齐先稳住');
+      }
+      if(level>=10&&on('7552')&&placed.length===9)return move('7552',null,'保留原九人，史密奇配佛耶戈开舞者');
+      for(const [add,remove,why] of swaps){
+        if(!on(add)||!off(remove)||trusted.get(add).star<trusted.get(remove).star&&cards[add].price<5)continue;
+        if(add==='1551'&&!field.has('5564'))continue;
+        return move(add,remove,why);
+      }
+      return;
+    }
+    if(level<9){
+      if(level>=7&&on('3554')&&placed.length<level&&field.has('1562'))return move('3554',null,'巴德配芸阿娜，保留迅击鼓手');
+      if(level>=8&&on('4561')&&off('1563')&&field.has('3554')&&field.has('1562')&&field.has('2550'))
+        return move('4561','1563','梅尔与安妮保法师，巴德与芸阿娜保迅击鼓手');
+      if(level>=8&&on('2558')&&field.has('3554')&&placed.length<level)return move('2558',null,'卢锡安配巴德开爵士乐');
+      return;
+    }
+    // A one-for-one alternative can finish the task without rebuilding all nine.
+    // Limit enumeration to the current nine slots and trusted bench pieces.
+    if(placed.length!==9||!placed.every(id=>trusted.get(id)))return;
+    let best;
+    const stars=Object.fromEntries(field);
+    const before=activeTraits(db,placed,stars);
+    for(const add of bench){
+      if(!on(add)||!(ids.includes(add)||core95.includes(add)))continue;
+      for(const remove of placed){
+        if(!off(remove)||['5564','5567'].includes(remove))continue;
+        const after=activeTraits(db,[...placed.filter(id=>id!==remove),add],{...stars,[add]:trusted.get(add).star});
+        if(after.length<9||after.length<=before.length)continue;
+        const gain=after.filter(n=>!before.includes(n));
+        const score=Number(ids.includes(add))*4-Number(ids.includes(remove))*4-trusted.get(remove).star;
+        if(!best||score>best.score)best={score,...move(add,remove,'预计开'+gain.join('、')+'，核对任务栏后再结算')};
+      }
+    }
+    return best;
+  }
+  function smeech(db,b,c){
+    if(!is95(c,b)||!blueprint95(db,c))return;
+    const {cards}=index(db),task=b.tasks['7552'],hero=cards['7552'];
+    const {level,gold,xp,hp}=b.economy||{},owned=new Set(b.units),shop=new Set(b.shop);
+    const observed=deployed(db,b),{field,bench,placed,count:estimate}=observed;
+    const panel=task.fromPanel&&!task.reading.stale;
+    const value=panel?task.value:estimate;
+    const count=value==null?'待识别':(panel?'任务 ':'估计 ')+Math.min(9,value)+'/9';
+    const ready=task.ready,met=level>=9&&value>=9,need=!ready&&!met;
+    const available=ninth95.filter(id=>cards[id]&&(owned.has(id)||shop.has(id)));
+    const sort=id=>field.has(id)?0:owned.has(id)?1:shop.has(id)?2:3;
+    const ninth=available.sort((a,b)=>sort(a)-sort(b)).find(id=>activeTraits(db,[...setup95.slice(0,8),id]).length>=9)||'3558';
+    const ids=[...setup95.slice(0,8),ninth];
+    const missing=ids.filter(id=>!owned.has(id)),deploy=ids.filter(id=>bench.has(id)&&!field.has(id));
+    const names=list=>list.slice(0,3).map(id=>cards[id].name).join('、');
+    const cost=xp?.length===2&&xp[1]>xp[0]&&xp[1]<=200?Math.ceil((xp[1]-xp[0])/4)*4:null;
+    const base=activeTraits(db,setup95.slice(0,8));
+    const extra=activeTraits(db,ids).filter(n=>!base.includes(n)).join('、');
+    const price=hero.price;
+    let phase,step,detail;
+    if(ready){
+      phase=owned.has(hero.id)?'已持有':'已解锁';
+      step=owned.has(hero.id)?'换回成型牌，补崔斯特和泽丽':
+        shop.has(hero.id)?(gold>=price?'商店有史密奇，留 '+price+' 金拿牌':'商店有史密奇，先核对金币'):
+        '换回成型牌，留 '+price+' 金看下次商店';
+      detail='停止留解锁挂件，按战力分批换回成型阵容。';
+    }else if(met){
+      phase=panel?'等结算':'待核对';
+      step=panel?'保持阵容打一轮，留 '+price+' 金':'核对任务栏，等战斗结算';
+      detail='满进度不代表已解锁。结算前别拆，也别为史密奇刷牌。';
+    }else if(!level||level<9){
+      phase=level?level+' 级 → 9 级':'先到 9 级';
+      step=hp!=null&&hp<=32?'先补两星稳血，暂缓换阵':
+        level===8&&cost&&Number.isInteger(gold)?(gold>=cost+price?'升 9 约 '+cost+' 金，留 '+price+' 金':'升 9 并留牌钱还差 '+(cost+price-gold)+' 金'):
+        level&&level>=7?'攒钱上 9，留解锁牌':'先用两星稳血，保利息上 9';
+      detail=missing.length?'解锁组还缺 '+names(missing)+(missing.length>3?' 等 '+missing.length+' 张':'')+'，不专门刷牌。':'解锁组已持有，到 9 级再上场核对。';
+    }else{
+      phase='凑齐羁绊';
+      step=deploy.length?'从备战席上'+names(deploy.slice(0,2)):
+        missing.length?'解锁组缺 '+names(missing.slice(0,2)):
+        '核对上场名单，展开任务栏';
+      if(ids.slice(0,8).every(id=>field.has(id))&&!field.has(ninth))
+        step=(bench.has(ninth)?'上':owned.has(ninth)?'核对':'找')+cards[ninth].name+'，补'+extra;
+      detail='9 人同场打一轮。'+(missing.length?'优先找缺牌，成型主力先留着。':'先核对场上与备战席，结算前不要拆。');
+    }
+    const line='史密奇 · '+phase+(ready?'':' · '+count);
+    const early=!ready&&level>=4&&level<=7&&cards['1563']?.name==='吉格斯'&&!owned.has('1563')&&!owned.has('4561');
+    const keep=ready?[hero.id]:[...ids,...(early?['1563']:[])];
+    const recruit=ready?[hero.id]:need?[...missing,...(early?['1563']:[])]:[];
+    const pool=recruit.filter(id=>shop.has(id)&&!owned.has(id)).sort((a,b)=>cards[a].price-cards[b].price);
+    const buy=pool.find(id=>Number.isInteger(gold)&&gold>=cards[id].price);
+    if(need&&buy&&!b.combat&&!(hp!=null&&hp<=32))step='留 '+cards[buy].name+' · '+cards[buy].price+' 金，补'+(buy===ninth?extra:'解锁组');
+    const transfer=ready?(!shop.has(hero.id)||owned.has(hero.id))&&transfer95(db,b,observed,ids,true):
+      !met&&!(level<9&&hp!=null&&hp<=32)&&transfer95(db,b,observed,ids,false);
+    if(transfer){
+      step=transfer.step;detail=transfer.detail;
+    }else if(ready&&owned.has(hero.id)&&level===9&&core95.every(id=>field.has(id))){
+      step='九人已齐，留史密奇等 10 级';
+      detail='想留史密奇可暂换无装备的一星盖伦，少编舞师、补舞者。前排不稳时别换。';
+    }
+    if(b.combat)step=ready?'下轮补成型牌':met?'等结算，确认后再换回成型牌':level>=9?'下一轮核对解锁组':'下一轮保经济上 9';
+    return {ids,keep,recruit,transfer,field:placed,bench:[...bench],ready,met,step,detail,line,count,value,ninth,phase};
+  }
   function forComp(c,b){
-    return c.heroes.filter(h=>!h.heroType&&b.tasks?.[h.heroId])
+    const rows=c.heroes.filter(h=>!h.heroType&&b.tasks?.[h.heroId])
       .sort((a,z)=>Number(!!z.isCarry)-Number(!!a.isCarry)||Number(!!z.isCore)-Number(!!a.isCore))
       .map(h=>b.tasks[h.heroId]);
+    if(is95(c,b))rows.unshift(b.tasks['7552']);
+    return rows;
   }
   function priority(c,b){
     const rows=forComp(c,b);
@@ -216,7 +385,7 @@
   function progressLabel(n,target,unit,partial){
     return (partial?'至少 ':'')+n+'/'+target+(unit?' '+unit:'');
   }
-  const api={tracker,inspect,forComp,priority,focus,describe,opposite};
+  const api={tracker,inspect,smeech,blueprint95,activeTraits,forComp,priority,focus,describe,opposite};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   else root.Season=api;
 })(globalThis);

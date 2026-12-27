@@ -92,6 +92,28 @@ const Timeline=(()=>{
     vitals.hidden=true;
     const showPast=kind==='live'&&log.childElementCount&&(paused||hold);
     if(!showPast&&log.childElementCount)clear();
+    if(TargetScan.pending){
+      status('识别阵容','on');
+      if(showPast){archive();showStep(-1,TargetScan.hint);}
+      else {
+        empty.hidden=false;log.hidden=true;meter.hidden=true;
+        byId('emptyTitle').textContent='等待游戏内阵容';
+        byId('emptyHint').textContent=TargetScan.hint;
+      }
+      return;
+    }
+    if(live&&signal.startsWith('阵容详情 · ')){
+      const team=Coach.current()?.b.lock&&Coach.current().r.c;
+      const text=team?'已锁定 '+team.name:'返回棋盘后继续分析';
+      status('阵容页');
+      if(showPast){archive();showStep(-1,text);}
+      else{
+        empty.hidden=false;log.hidden=true;meter.hidden=true;
+        byId('emptyTitle').textContent=team?'已锁定本局阵容':'正在查看阵容';
+        byId('emptyHint').textContent=team?team.name:text;
+      }
+      return;
+    }
     if(showPast){
       status(paused?'已暂停':'画面中断');
       archive();
@@ -259,7 +281,7 @@ const Timeline=(()=>{
     const targets=r.offer?.targets||[];
     let title=b.draft?'选秀 · '+plan.play.draft.join(' / '):picks.length?primary:r.offer?r.offer.title:relevant?primary:
       b.shop.length?'已识别 '+b.shop.length+' 张商店牌':'已读取棋盘';
-    const detail=b.draft?'按阵容缺件排序，先看可立即合成的装备。':picks.length?picks[0].why:!relevant?'等待更多弈子或羁绊信息。':
+    const detail=plan.quest&&!picks.length&&!b.draft&&!r.offer?plan.quest.detail:b.draft?'按阵容缺件排序，先看可立即合成的装备。':picks.length?picks[0].why:!relevant?'等待更多弈子或羁绊信息。':
       r.offer?r.offer.detail:item||plan.operate;
     if(changed&&note==='持有变化'){
       const newly=b.units.filter(id=>!previous.units.includes(id)).map(id=>short(heroes[id]?.name||'')).filter(Boolean);
@@ -273,8 +295,8 @@ const Timeline=(()=>{
       const btn=node('div','railTask');
       btn.dataset.do=plan.outside?'hero':'detail';btn.dataset.id=plan.outside?task.id:r.c.compId;
       const source=tracked?(task.ready?'已解锁':task.reading.stale?'上次读数':'任务栏'):'';
-      const heading=tour?tour.name:short(heroes[task.id].name)+' · '+(source||task.progress||task.label);
-      const body=tour?tour.goal:tracked?(task.ready?task.next:task.note):task.next&&!task.next.startsWith('场上已识别')?task.next:
+      const heading=plan.quest?plan.quest.line:tour?tour.name:short(heroes[task.id].name)+' · '+(source||task.progress||task.label);
+      const body=plan.quest?plan.quest.step:tour?tour.goal:tracked?(task.ready?task.next:task.note):task.next&&!task.next.startsWith('场上已识别')?task.next:
         task.blocked?'同名形态无法同时解锁':detail.startsWith(task.note)?'解锁后留 '+heroes[task.id].price+' 金等刷新':task.note;
       if(tracked&&!targets.length&&title===short(heroes[task.id].name)+' · '+task.label){
         msg.classList.add('taskOnly');
@@ -363,18 +385,20 @@ const Timeline=(()=>{
     if(!current)return;
     const d=event.details;
     if(event.stage==='compared'){
-      const comp=db.comps.find(c=>c.name===d.name);
+      const pinned=previous?.lock&&Lineup.find(previous.lock);
+      const comp=pinned||db.comps.find(c=>c.name===d.name);
       const traits=Object.entries(previous.traits).filter(([name,n])=>n>0&&comp?.traits.some(t=>t.name===name)).sort((a,b)=>b[1]-a[1]).slice(0,2).map(([name,n])=>n+' '+name);
       const evidence=[...traits,d.matched?'已持有 '+d.matched+' 名':'',d.contested?d.contested+' 家同行':''].filter(Boolean);
-      const caption=d.count&&d.name?(previous?.lock?'已锁定 ':'优先考虑 ')+d.name:'暂无合适的阵容';
-      const message=append('compare',caption,evidence.join(' · '),d.facts?d.facts+' 条参考资料':'');
+      const caption=pinned?'已锁定 '+pinned.name:d.count&&d.name?'优先考虑 '+d.name:'暂无合适的阵容';
+      const same=!pinned||pinned.name===d.name;
+      const message=append('compare',caption,same?evidence.join(' · '):'',same&&d.facts?d.facts+' 条参考资料':'');
       if(message&&comp&&d.count){
         current.dataset.comp=comp.compId;
         const title=message.querySelector('strong');
         title.dataset.do='detail';title.dataset.id=comp.compId;title.tabIndex=0;
         title.insertAdjacentHTML('beforeend',icon('arrow'));
         title.setAttribute('aria-label','查看 '+comp.name+' 玩法');
-        Guide.recommend(comp.compId);
+        if(!pinned)Guide.recommend(comp.compId);
       }
       showStep(2,'正在生成并核对行动建议…');
     }else if(event.stage==='purchase'&&d.name){
