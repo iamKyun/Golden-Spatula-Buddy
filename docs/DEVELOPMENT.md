@@ -73,6 +73,8 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 有上述素材时，`cargo test --release --locked --manifest-path src-tauri/Cargo.toml preview_hud_2k -- --ignored` 在屏幕外创建原生分层窗口，在 `.work/` 生成 `hud-preview-sim.png` 和 `hud-preview-board_ingame.png`。`bench::more::season_boundary` 将模拟的 S19 棋盘换成 S16 羁绊，再遮挡羁绊并恢复原图，检查隔离与自动恢复。
 
+**原生 PC 版浮层校准**　上面的 `board_ingame` 只用于旧布局回归，`full-sim` 是模拟棋盘。验证 PC 版请用完整客户区，保留顶部回合条、底部商店和左右边缘。运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::pc_sample -- --ignored --nocapture` 需要匹配的 S19 模型和四张本地授权图。按 [测试中的数据表](../src-tauri/src/bench.rs) 准备 `.work/pc-reference.png` 和 `pc-reference-1.png` 至 `pc-reference-3.png`，分别覆盖战斗开始、空槽与四张重复牌、五种来牌和相邻重复牌。测试分别检查整盘、遮挡己方血量与经验条、清空缓存后的商店快读和连续不变的画面，预览写入同目录的 `hud-pc-reference*.png`。行动文案为测试输入。源图及合成图都不入库。只有局部资料时可用 `preview_pc_shop` 单独检查 `.work/pc-public-0.png` 和 `.work/pc-public-1.png` 两张按测试坐标排好的商店裁片，不能用来推断全屏识别率。
+
 **单图回放**　在未运行金铲铲搭子时，可通过 `GoldenSpatulaBuddy.exe --preview-stdin` 从标准输入传入一张完整 PNG（原始字节，最多 40 MiB、4000 万像素，写入后关闭流）。仅首次启动时主动传入该参数才读取，复用剪贴板的本地预览，不会改写剪贴板、保存截图或调用模型。常规操作仍使用剪贴板按钮。测试图片须有使用授权，不能提交入库。
 
 仅在明确要用本机真实接口联调且接受费用时，才设置 `GOLDEN_SPATULA_BUDDY_LIVE_PROVIDER_TEST=1` 并单独运行被忽略的 provider_probe。日常检查不要批量运行全部被忽略的测试。

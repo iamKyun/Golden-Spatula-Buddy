@@ -105,7 +105,7 @@ impl Region {
 #[derive(Default)]
 struct Cache {
     data: Frame,
-    stamps: [Option<(Instant, Vec<u8>)>; 10],
+    stamps: [Option<(Instant, Vec<u8>)>; 11],
     header: scenes::Cues,
     right: scenes::Cues,
     left: scenes::Cues,
@@ -115,6 +115,7 @@ struct Cache {
     enemy_bars: bool,
     menu: bool,
     combat: bool,
+    start_banner: bool,
     panels: bool,
     icon_rows: Vec<(String, u16)>,
     task_scan: missions::Scan,
@@ -274,6 +275,7 @@ fn one_purchase_after_a_roll_preserves_duplicates() {
         ids: ["3", "3", "8", "9", "5"].map(|s| Some(s.into())),
         gold: Some(48),
         pc: true,
+        rail: None,
     };
     a.rolled(&rolled);
     assert_eq!(a.gold, Some(52));
@@ -539,7 +541,7 @@ impl Reader {
             }
         }
     }
-    fn pc_health(&mut self, src: &Pixels) -> Result<Option<u16>> {
+    fn pc_health(&mut self, src: &Pixels, desktop: bool) -> Result<Option<u16>> {
         let rows = self.read_text(src, Region(853, 85, 966, 710), 2650, true)?;
         self.cache.right = scenes::Cues::read(&rows, &self.augments);
         self.cache.right_tasks = self.catalog.parse(&rows);
@@ -548,6 +550,9 @@ impl Reader {
         }
         if rows.iter().any(|l| l.s.contains("伤害")) {
             return Ok(None);
+        }
+        if desktop {
+            return Ok(readouts::desktop_health(src));
         }
         let mut numbers = rows
             .iter()
@@ -708,6 +713,10 @@ impl Reader {
             }
         }
     }
+    #[cfg(test)]
+    pub(crate) fn reset_fast_cache(&mut self) {
+        self.fast = shop::Shop::default();
+    }
     pub fn observe_roll(&mut self, strip: &shop::Strip) {
         self.previous.rolled(strip);
     }
@@ -729,7 +738,9 @@ impl Reader {
         };
         self.cache.data.width = w;
         self.cache.data.height = h;
-        if self.cache.changed(0, HEAD, &src, force) {
+        let rail = shop::rail::locate(&src);
+        let layout_changed = self.cache.data.strip.rail.is_some() != rail.is_some();
+        if self.cache.changed(0, HEAD, &src, force || layout_changed) {
             let lines = self.read_text(&src, HEAD, 2800, false)?;
             self.cache.header = scenes::Cues::read(&lines, &self.augments);
             self.cache.menu = lines.iter().any(|l| self.menu.is_match(&l.s));
@@ -738,7 +749,9 @@ impl Reader {
                     .iter()
                     .any(|k| l.s.contains(k))
             });
-            self.cache.data.round = readouts::stage(&src)
+            self.cache.data.round = rail
+                .and_then(|_| readouts::desktop_stage(&src))
+                .or_else(|| readouts::stage(&src))
                 .or_else(|| readouts::pc_stage(&src))
                 .or_else(|| readouts::compact_stage(&src))
                 .or_else(|| {
@@ -773,19 +786,25 @@ impl Reader {
             self.recognizer.clear_transient();
             return Ok(output);
         }
-        if self
-            .cache
-            .changed(4, Region(136, 746, 572, 847), &src, force)
-        {
+        if self.cache.changed(
+            4,
+            Region(136, 746, 572, 847),
+            &src,
+            force || self.cache.data.strip.rail.map(|r| r.edge) != rail.map(|r| r.edge),
+        ) {
             readouts::wallet(&src, &mut self.cache.classic_wallet);
             self.cache.pc_wallet = readouts::pc_wallet(&src);
             if self.cache.pc_wallet.xp.is_none() && readouts::compact_stage(&src).is_some() {
                 readouts::compact_wallet(&src, &mut self.cache.pc_wallet);
             }
+            if let Some(r) = rail {
+                readouts::desktop_wallet(&src, r, &mut self.cache.pc_wallet);
+            }
             let a = &self.cache.classic_wallet;
             let p = &self.cache.pc_wallet;
-            let pc = (p.level.is_some() && p.gold.is_some())
-                && (a.level.is_none() || a.gold.is_none() || p.xp.is_some() && a.xp.is_none());
+            let pc = rail.is_some()
+                || (p.level.is_some() && p.gold.is_some())
+                    && (a.level.is_none() || a.gold.is_none() || p.xp.is_some() && a.xp.is_none());
             if pc != self.cache.data.pc {
                 self.cache.stamps[5] = None;
                 self.cache.stamps[1] = None;
@@ -798,17 +817,19 @@ impl Reader {
         let pc = self.cache.data.pc;
         if self
             .cache
-            .changed(5, Region(853, 81, 995, 823), &src, force)
+            .changed(5, Region(853, 81, 995, 823), &src, force || layout_changed)
         {
             self.cache.data.economy.hp = if pc {
-                self.pc_health(&src)?
+                self.pc_health(&src, rail.is_some())?
             } else {
                 self.cache.right_tasks.clear();
                 self.cache.right = scenes::Cues::default();
                 readouts::health(&src)
             };
         }
-        self.cache.data.economy.timer = if pc {
+        self.cache.data.economy.timer = if rail.is_some() {
+            readouts::desktop_timer(&src)
+        } else if pc {
             readouts::pc_timer(&src)
         } else {
             readouts::timer(&src)
@@ -903,31 +924,48 @@ impl Reader {
             output.season_mismatch = self.mismatch;
             return Ok(output);
         }
-        if self.cache.changed(2, SHOP, &src, force) || self.cache.data.strip.pc != pc {
+        if self
+            .cache
+            .changed(2, SHOP, &src, force || self.cache.data.strip.rail != rail)
+            || self.cache.data.strip.pc != pc
+        {
             let mut strip = shop::Strip {
                 pc,
+                rail,
                 ..Default::default()
             };
             let mut shop = Vec::new();
-            let boosted = self.read_text(&src, Region(95, 940, 963, 1000), 3750, true)?;
-            shop::parse(
-                &boosted,
-                Region(95, 940, 963, 1000),
-                3750,
-                pc,
-                &self.hero_keys,
-                &mut strip,
-            );
-            self.find_heroes(boosted, &mut shop, true);
-            if shop.len() < 5 {
-                let lines = self.read_text(&src, SHOP, 3600, false)?;
-                shop::parse(&lines, SHOP, 3600, pc, &self.hero_keys, &mut strip);
+            if rail.is_some() {
+                self.pc_names(&src, &mut strip, false)?;
+            } else {
+                let boosted = self.read_text(&src, Region(95, 940, 963, 1000), 3750, true)?;
+                shop::parse(
+                    &boosted,
+                    Region(95, 940, 963, 1000),
+                    3750,
+                    pc,
+                    &self.hero_keys,
+                    &mut strip,
+                );
+                self.find_heroes(boosted, &mut shop, true);
+            }
+            if shop.len() < 5 && strip.ids.iter().any(Option::is_none) {
+                let (area, res) = if rail.is_some() {
+                    (Region(246, 958, 886, 999), 4850)
+                } else {
+                    (SHOP, 3600)
+                };
+                let lines = self.read_text(&src, area, res, false)?;
+                shop::parse(&lines, area, res, pc, &self.hero_keys, &mut strip);
                 self.find_heroes(lines, &mut shop, true);
             }
             let hud = self.cache.data.economy.level.is_some()
                 && self.cache.data.economy.gold.is_some()
                 && (self.cache.data.round.is_some() || !self.cache.data.traits.is_empty());
-            if !self.cache.panels && !self.cache.menu && (!shop.is_empty() || hud) {
+            if !self.cache.panels
+                && !self.cache.menu
+                && (!shop.is_empty() || strip.ids.iter().any(Option::is_some) || hud)
+            {
                 self.local
                     .fill_shop(&src, &mut strip, &self.hero_keys, false);
             }
@@ -938,6 +976,7 @@ impl Reader {
             }
             shop.truncate(5);
             self.cache.data.shop = shop;
+            self.prime_shop(&src, &strip);
             self.cache.data.strip = strip;
         }
         // A missing shop alone is never a scout or an end-of-game signal.
@@ -992,7 +1031,20 @@ impl Reader {
             self.cache.enemy_bars = pieces::enemy_bars(&src);
         }
         let was_combat = self.cache.data.combat;
-        self.cache.data.combat = self.cache.combat || self.cache.enemy_bars;
+        // The native transition banner is below the stage bar. Gate OCR by
+        // its blue plate, and only re-read that small crop when it changes.
+        let banner = Region(448, 113, 556, 155);
+        if !pc || self.cache.combat || self.cache.enemy_bars || !readouts::blue_banner(&src) {
+            self.cache.start_banner = false;
+            self.cache.stamps[10] = None;
+        } else if self.cache.changed(10, banner, &src, force) {
+            self.cache.start_banner = self
+                .read_text(&src, banner, 3850, false)?
+                .iter()
+                .any(|l| l.s.contains("战斗开始"));
+        }
+        self.cache.data.combat =
+            self.cache.combat || self.cache.enemy_bars || self.cache.start_banner;
         let changed = changed || was_combat != self.cache.data.combat;
         let c = &self.cache.data;
         output.matched = !self.cache.panels

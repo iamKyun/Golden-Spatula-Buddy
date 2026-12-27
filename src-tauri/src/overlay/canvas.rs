@@ -1,7 +1,10 @@
 //! Premultiplied BGRA for UpdateLayeredWindow. GDI only sees nonempty, owned glyph buffers.
 use super::*;
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
-use tiny_skia::{Color, FillRule, Paint, PathBuilder, PixmapMut, Transform};
+use tiny_skia::{
+    Color, FillRule, GradientStop, LinearGradient, Paint, Path, PathBuilder, PixmapMut, Point,
+    SpreadMode, Stroke, Transform,
+};
 
 pub(super) type Ink = u32; // 0xRRGGBB
 fn color(ink: Ink, alpha: u8) -> Color {
@@ -77,47 +80,86 @@ impl Canvas {
         let (w, h) = (self.w, self.h);
         PixmapMut::from_bytes(self.bytes(), w as u32, h as u32).expect("32-bit DIB")
     }
-    fn fill(&mut self, path: PathBuilder, ink: Ink, alpha: u8) {
-        let Some(path) = path.finish() else { return };
-        let mut paint = Paint::default();
-        paint.set_color(color(ink, alpha));
-        self.pixmap().fill_path(
-            &path,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
+    pub fn poly(&mut self, points: &[(f32, f32)], ink: Ink, alpha: u8) {
+        self.shade(points, ink, ink, alpha);
+    }
+
+    pub fn shade(&mut self, points: &[(f32, f32)], top: Ink, bottom: Ink, alpha: u8) {
+        self.draw(Self::polygon(points).as_ref(), top, bottom, alpha, None);
+    }
+    pub fn rim(&mut self, points: &[(f32, f32)], width: f32, top: Ink, bottom: Ink, alpha: u8) {
+        self.draw(
+            Self::polygon(points).as_ref(),
+            top,
+            bottom,
+            alpha,
+            Some(width),
         );
     }
-    pub fn poly(&mut self, points: &[(f32, f32)], ink: Ink, alpha: u8) {
-        let Some(&(x, y)) = points.first() else {
-            return;
-        };
+    fn polygon(points: &[(f32, f32)]) -> Option<Path> {
+        let &(x, y) = points.first()?;
         let mut p = PathBuilder::new();
         p.move_to(x, y);
         for &(x, y) in &points[1..] {
             p.line_to(x, y)
         }
         p.close();
-        self.fill(p, ink, alpha);
+        p.finish()
     }
-    pub fn rounded(&mut self, [l, t, r, b]: [f32; 4], radius: f32, ink: Ink, alpha: u8) {
-        let d = radius.min((b - t) * 0.5).min((r - l) * 0.5);
-        if d <= 0. {
+    // A width of two radii gives a circle for the spatula bezel.
+    pub fn pill(&mut self, [x, y, w, r]: [f32; 4], fill: [Ink; 2], edge: [Ink; 2], stroke: f32) {
+        let mut p = PathBuilder::new();
+        let a = x + r;
+        let b = x + w - r;
+        let k = 0.5522848 * r;
+        p.move_to(a, y - r);
+        p.line_to(b, y - r);
+        p.cubic_to(b + k, y - r, b + r, y - k, b + r, y);
+        p.cubic_to(b + r, y + k, b + k, y + r, b, y + r);
+        p.line_to(a, y + r);
+        p.cubic_to(a - k, y + r, a - r, y + k, a - r, y);
+        p.cubic_to(a - r, y - k, a - k, y - r, a, y - r);
+        p.close();
+        let shape = p.finish();
+        self.draw(shape.as_ref(), fill[0], fill[1], 244, None);
+        self.draw(shape.as_ref(), edge[0], edge[1], 255, Some(stroke));
+    }
+    fn draw(&mut self, path: Option<&Path>, top: Ink, bottom: Ink, alpha: u8, width: Option<f32>) {
+        let Some(path) = path else { return };
+        let b = path.bounds();
+        let mut paint = Paint::default();
+        if top == bottom {
+            paint.set_color(color(top, alpha));
+        } else if let Some(shader) = LinearGradient::new(
+            Point::from_xy(b.left(), b.top()),
+            Point::from_xy(b.left(), b.bottom()),
+            vec![
+                GradientStop::new(0., color(top, alpha)),
+                GradientStop::new(1., color(bottom, alpha)),
+            ],
+            SpreadMode::Pad,
+            Transform::identity(),
+        ) {
+            paint.shader = shader;
+        } else {
             return;
         }
-        let mut p = PathBuilder::new();
-        p.move_to(l + d, t);
-        p.line_to(r - d, t);
-        p.quad_to(r, t, r, t + d);
-        p.line_to(r, b - d);
-        p.quad_to(r, b, r - d, b);
-        p.line_to(l + d, b);
-        p.quad_to(l, b, l, b - d);
-        p.line_to(l, t + d);
-        p.quad_to(l, t, l + d, t);
-        p.close();
-        self.fill(p, ink, alpha);
+        if let Some(width) = width {
+            self.pixmap().stroke_path(
+                path,
+                &paint,
+                &Stroke {
+                    width,
+                    line_join: tiny_skia::LineJoin::Round,
+                    ..Stroke::default()
+                },
+                Transform::identity(),
+                None,
+            );
+        } else {
+            self.pixmap()
+                .fill_path(path, &paint, FillRule::Winding, Transform::identity(), None);
+        }
     }
 
     pub fn write(&mut self, run: &Run, x: f32, center_y: f32, ink: Ink) {
@@ -142,7 +184,7 @@ impl Canvas {
     #[cfg(any(feature = "smoke", test))]
     pub fn image(&mut self) -> image::RgbaImage {
         let mut out = image::RgbaImage::new(self.w as u32, self.h as u32);
-        for (p, src) in out.pixels_mut().zip(self.bytes().chunks_exact(4)) {
+        for (p, src) in out.pixels_mut().zip(self.bytes().as_chunks::<4>().0) {
             let a = src[3] as u32;
             if a == 0 {
                 continue;
@@ -223,7 +265,7 @@ impl Run {
             let src = dst.bytes();
             let mut alpha = Vec::with_capacity((w * h) as usize);
             for row in src.chunks_exact(limit as usize * 4).take(h as usize) {
-                alpha.extend(row.chunks_exact(4).take(w as usize).map(|p| p[1]));
+                alpha.extend(row.as_chunks::<4>().0.iter().take(w as usize).map(|p| p[1]));
             }
             Some(Self { w, h, alpha })
         }

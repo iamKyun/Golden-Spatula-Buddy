@@ -225,7 +225,15 @@ use canvas::{label, Canvas, Ink};
 use paint::{paint_hint, paint_shop, Caption};
 
 fn shop_height(f: i32) -> i32 {
-    (f * 17 + 9) / 10
+    (f * 13 + 9) / 10
+}
+
+fn shop_top(v: &View, h: i32, f: i32) -> i32 {
+    let rim = v
+        .strip
+        .rail
+        .map_or(h * if v.strip.pc { 860 } else { 812 } / 1000, |r| r.top);
+    rim - shop_height(f)
 }
 
 const MINT: Ink = 0x75efdb;
@@ -237,6 +245,7 @@ fn accent(theme: &str) -> Ink {
         _ => 0xffd078,
     }
 }
+#[derive(Debug, PartialEq, Eq)]
 struct Mark {
     center: usize,
     note: String,
@@ -265,7 +274,10 @@ fn marks(v: &View) -> Vec<Mark> {
                 None => (format!("{}费", t.price), 0xd0dce3),
             };
             Some(Mark {
-                center: center(v.strip.pc, i),
+                center: v
+                    .strip
+                    .rail
+                    .map_or_else(|| center(v.strip.pc, i), |r| r.centers[i]),
                 note,
                 color,
                 priority: t.priority,
@@ -365,14 +377,22 @@ impl Windows {
             )?;
         }
         if !prior.is_some_and(|old| {
-            old.plan.round == v.plan.round
+            old.strip.pc == v.strip.pc
+                && (v.strip.pc || old.plan.round == v.plan.round)
                 && old.plan.ai == v.plan.ai
                 && old.plan.step == v.plan.step
         }) {
             if let Some(caption) = Caption::new(v, w, f) {
+                // Sit alongside the native PC stage rail, clear of the
+                // announcement banner below and the controls on the right.
+                let (x, y) = if v.strip.pc && w * 22 / 100 >= caption.width {
+                    (w * 630 / 1000, h * 52 / 1000 - caption.height / 2)
+                } else {
+                    (w * 831 / 1000 - caption.width, h * 87 / 1000)
+                };
                 self.top.update(
-                    pos.x + w * 831 / 1000 - caption.width,
-                    pos.y + h * 87 / 1000,
+                    pos.x + x,
+                    pos.y + y,
                     caption.width,
                     caption.height,
                     |canvas| caption.paint(canvas, v),
@@ -385,9 +405,11 @@ impl Windows {
             let list = marks(v);
             if list.is_empty() {
                 self.shop.hide();
-            } else {
-                // Put the tip at the classic card rim and leave its cost gem visible.
-                let y = h * if v.strip.pc { 845 } else { 794 } / 1000;
+            } else if !prior
+                .is_some_and(|old| shop_top(old, h, f) == shop_top(v, h, f) && marks(old) == list)
+            {
+                // A gold change or unrelated roll can leave every painted badge unchanged.
+                let y = shop_top(v, h, f);
                 self.shop.update(
                     pos.x + w / 5,
                     pos.y + y,
@@ -568,7 +590,7 @@ pub fn smoke(
         }
         if layer.hwnd == bars.shop.hwnd {
             aligned = rect.left - origin.x == 512
-                && rect.top - origin.y == 1216
+                && rect.bottom - origin.y == 1238
                 && (rect.right - rect.left) == 1792;
         }
         let image = layer
@@ -582,12 +604,23 @@ pub fn smoke(
             (rect.top - origin.y) as i64,
         );
     }
-    let blended = bars
-        .top
-        .pixels
-        .as_ref()
-        .is_some_and(|p| p.pixels().any(|px| (8..245).contains(&px.0[3])));
-    let caption = bars.top.pixels.as_ref().unwrap().dimensions();
+    let plate = bars.top.pixels.as_ref().unwrap();
+    let blended = plate.pixels().any(|px| (8..245).contains(&px.0[3]));
+    let caption = plate.dimensions();
+    let rounded = [4, caption.0 - 5]
+        .into_iter()
+        .all(|x| plate.get_pixel(x, 3).0[3] == 0 && plate.get_pixel(x, caption.1 / 2).0[3] >= 220);
+    let emblem = plate
+        .enumerate_pixels()
+        .filter(|(x, y, p)| {
+            (12..32).contains(x)
+                && (12..32).contains(y)
+                && p[0] > 200
+                && p[1] > 130
+                && p[2] < 180
+                && p[3] > 200
+        })
+        .count();
     let shop_height = bars.shop.pixels.as_ref().unwrap().height();
     let same = before == unsafe { GetForegroundWindow() };
     bars.hide();
@@ -598,9 +631,77 @@ pub fn smoke(
     };
     b.save(dir.join("hud.png"))?;
     Ok(
-        serde_json::json!({"aligned":aligned,"mousePass":pass,"noActivate":same,"hidden":hidden,"blended":blended,"caption":caption,"shopHeight":shop_height,
+        serde_json::json!({"aligned":aligned,"mousePass":pass,"noActivate":same,"hidden":hidden,"blended":blended,"rounded":rounded,"emblem":emblem,"caption":caption,"shopHeight":shop_height,
       "foreground":before==game,"hitTest":hits,"centers":marks(&v).iter().map(|v|v.center).collect::<Vec<_>>()}),
     )
+}
+
+#[cfg(test)]
+pub(crate) fn preview_pc(
+    frame: &crate::reader::Frame,
+    mut img: image::RgbaImage,
+    path: &std::path::Path,
+) -> anyhow::Result<()> {
+    let mut v = View {
+        width: frame.width,
+        height: frame.height,
+        strip: frame.strip.clone(),
+        combat: frame.combat,
+        ..Default::default()
+    };
+    v.plan.round = frame.round.clone().unwrap_or_default();
+    // Only the recommendation is synthetic. Positions and names are real reads.
+    v.plan.step = if frame.combat {
+        "下轮 · 先看对手站位".into()
+    } else if frame.strip.ids[0].is_none() {
+        "先拿崔斯特，留意备战席".into()
+    } else if frame.economy.level == Some(8) {
+        v.plan.ai = "先拿卡莎，再补前排".into();
+        String::new()
+    } else {
+        v.plan.ai = "先拿崔斯特，补满人口".into();
+        String::new()
+    };
+    for (id, price, priority) in [
+        ("5564", 5, true),
+        ("3559", 3, true),
+        ("2554", 2, false),
+        ("4550", 4, false),
+        ("4554", 4, true),
+    ] {
+        v.plan.targets.push(Target {
+            id: id.to_string(),
+            price,
+            priority,
+        });
+    }
+    let mut hud = Windows::default();
+    let origin = POINT {
+        x: -30000,
+        y: -30000,
+    };
+    hud.at(&v, origin, frame.width as i32, frame.height as i32)?;
+    let list = marks(&v);
+    assert_eq!(list.is_empty(), frame.combat);
+    for layer in [&hud.top, &hud.shop] {
+        if layer.hwnd.0.is_null() {
+            continue;
+        }
+        let mut rect = RECT::default();
+        unsafe { GetWindowRect(layer.hwnd, &mut rect)? };
+        if layer.hwnd == hud.shop.hwnd {
+            assert!(rect.bottom - origin.y <= v.strip.rail.unwrap().top);
+        }
+        image::imageops::overlay(
+            &mut img,
+            layer.pixels.as_ref().unwrap(),
+            (rect.left - origin.x) as i64,
+            (rect.top - origin.y) as i64,
+        );
+    }
+    hud.hide();
+    img.save(path)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -694,7 +795,7 @@ mod tests {
                     price: 4,
                     priority: true,
                 });
-                let sh = h - h * if pc { 845 } else { 794 } / 1000;
+                let sh = h - shop_top(&view, h, (h / 63).clamp(13, 32));
                 let mut c = Canvas::new(w * 7 / 10, sh)?;
                 let list = marks(&view);
                 paint_shop(&mut c, w, (h / 63).clamp(13, 32) as f32, &list);
@@ -710,6 +811,86 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    // Public PC crops reconstructed onto a test canvas, not full screenshots.
+    #[test]
+    #[ignore = "requires .work/pc-public-{0,1}.png"]
+    fn preview_pc_shop() -> anyhow::Result<()> {
+        let work = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.work");
+        let mut found = false;
+        for source in ["pc-public-0", "pc-public-1"] {
+            let path = work.join(format!("{source}.png"));
+            if !path.exists() {
+                continue;
+            }
+            found = true;
+            let mut img = image::open(path)?.to_rgba8();
+            let (w, h) = img.dimensions();
+            let pixels = crate::capture::Pixels {
+                width: w as usize,
+                height: h as usize,
+                data: img.as_raw(),
+                stride: w as usize * 4,
+                bgra: false,
+            };
+            let rail = crate::reader::shop::rail::locate(&pixels);
+            eprintln!("{source} {w}x{h} {rail:?}");
+            {
+                let detected = rail.expect("missing PC rail");
+                let (top, centers) = if source == "pc-public-0" {
+                    (1244, [879, 1150, 1421, 1692, 1963])
+                } else {
+                    (1238, [914, 1192, 1470, 1748, 2026])
+                };
+                assert!(detected.top.abs_diff(top) <= 4);
+                for (u, x) in detected.centers.into_iter().zip(centers) {
+                    assert!((u * w as usize / 1000).abs_diff(x) <= 6);
+                }
+            }
+            let mut v = View {
+                width: w as usize,
+                height: h as usize,
+                strip: Strip {
+                    rail,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            v.strip.pc = true;
+            v.strip.gold = Some(if source == "pc-public-0" { 7 } else { 22 });
+            v.plan.round = "2-5".into();
+            v.plan.ai = "先补两星前排，下一轮再升人口".into();
+            for (i, price) in [(1, 1), (2, 1), (4, 3)] {
+                let id = i.to_string();
+                v.strip.ids[i] = Some(id.clone());
+                v.plan.targets.push(Target {
+                    id,
+                    price,
+                    priority: i == 1,
+                });
+            }
+            let mut hud = Windows::default();
+            let origin = POINT {
+                x: -30000,
+                y: -30000,
+            };
+            hud.at(&v, origin, w as i32, h as i32)?;
+            for layer in [&hud.top, &hud.shop] {
+                let mut rect = RECT::default();
+                unsafe { GetWindowRect(layer.hwnd, &mut rect)? };
+                image::imageops::overlay(
+                    &mut img,
+                    layer.pixels.as_ref().unwrap(),
+                    (rect.left - origin.x) as i64,
+                    (rect.top - origin.y) as i64,
+                );
+            }
+            hud.hide();
+            img.save(work.join(format!("hud-{source}.png")))?;
+        }
+        anyhow::ensure!(found, "缺少 PC 版商店样本");
         Ok(())
     }
 
@@ -802,6 +983,51 @@ mod tests {
                 let (min, max) = lit.fold((first, first), |(lo, hi), x| (lo.min(x), hi.max(x)));
                 assert!(((min + max) / 2 - x).abs() <= 2);
                 assert!(max - min < 90);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn primary_badge_is_distinct_without_color() -> anyhow::Result<()> {
+        for theme in ["amber", "jade", "violet", "ocean"] {
+            for f in [13, 17, 22, 32] {
+                let mut v = View {
+                    theme: theme.into(),
+                    ..Default::default()
+                };
+                v.strip.pc = true;
+                v.plan.step = "先补前排".into();
+                v.plan.round = "4-2".into();
+                let width = Caption::new(&v, 2560, f).unwrap().width;
+                v.plan.round.clear();
+                assert_eq!(width, Caption::new(&v, 2560, f).unwrap().width);
+                v.strip.gold = Some(62);
+                v.strip.ids[2] = Some("1".into());
+                v.plan.targets.push(Target {
+                    id: "1".into(),
+                    price: 1,
+                    priority: false,
+                });
+                let mut spans = Vec::new();
+                for priority in [false, true] {
+                    v.plan.targets[0].priority = priority;
+                    let mut c = Canvas::new(1792, shop_height(f))?;
+                    let list = marks(&v);
+                    paint_shop(&mut c, 2560, f as f32, &list);
+                    let img = c.image();
+                    let mut xs = img
+                        .enumerate_pixels()
+                        .filter(|(_, _, p)| p[3] > 180)
+                        .map(|(x, _, _)| x);
+                    let x = xs.next().unwrap();
+                    let (l, r) = xs.fold((x, x), |(a, b), x| (a.min(x), b.max(x)));
+                    spans.push(r - l);
+                    assert!(img.rows().next().unwrap().all(|p| p[3] < 125));
+                    v.strip.gold = Some(63);
+                    assert_eq!(marks(&v), list);
+                }
+                assert!(spans[1] > 2 * spans[0]);
             }
         }
         Ok(())

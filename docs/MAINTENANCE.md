@@ -34,7 +34,7 @@ flowchart LR
 | 任务 | 文件 | 改动后重点检查 |
 | --- | --- | --- |
 | 窗口、事件、悬浮模式 | [desktop.rs](../src-tauri/src/desktop.rs)、[panel.rs](../src-tauri/src/panel.rs) | 小窗与主窗切换、置顶与焦点恢复、重复启动 |
-| 局内浮层 | [overlay.rs](../src-tauri/src/overlay.rs)、[shop.rs](../src-tauri/src/shop.rs)、[tracking.rs](../src-tauri/src/tracking.rs) | 原生点击穿透、前台与尺寸检查、重复来牌、跨帧身份与过期 |
+| 局内浮层 | [overlay.rs](../src-tauri/src/overlay.rs)、[shop.rs](../src-tauri/src/shop.rs)、[shop/rail.rs](../src-tauri/src/shop/rail.rs)、[tracking.rs](../src-tauri/src/tracking.rs) | 原生点击穿透、前台与尺寸检查、重复来牌、跨帧身份与过期 |
 | 游戏窗口与采样 | [capture.rs](../src-tauri/src/capture.rs)、[worker.rs](../src-tauri/src/worker.rs) | 切窗、暂停、丢帧和换局，旧帧不覆盖新状态 |
 | OCR、读数与外观 | [reader.rs](../src-tauri/src/reader.rs)、[readouts.rs](../src-tauri/src/readouts.rs)、[pieces.rs](../src-tauri/src/pieces.rs)、[appearance.rs](../src-tauri/src/appearance.rs) | 羁绊、商店、回合、金币、手动校准和购买推断 |
 | 版本同步 | [data.rs](../src-tauri/src/data.rs)、[knowledge.rs](../src-tauri/src/knowledge.rs) | 版本一致、空结果保护、图标及跨版本淘汰 |
@@ -61,7 +61,9 @@ flowchart LR
 
 - 以游戏客户区和物理屏幕坐标定位。原生透明窗口在独立低优先级线程绘制。进程、前台、尺寸或有效期不符时隐藏，顶部提示、商店和站位三层都不激活窗口、不接收鼠标。暂停时以 `epoch` 隔离旧任务，商店变动和重置时以 `serial` 拒收旧计划。
 - 主窗口、阵容小窗和置顶教练的眼睛按钮复用通用设置的 `hudEnabled`。关闭时立即撤下浮层，商店快读停用，保留识别和教练会话。重新开启时丢弃旧计划并递增 `serial`，仅在实时识别已运行时通过 `Task::RefreshOverlay` 提前读盘。暂停期间切换不会启动识别。
-- [绘图表面](../src-tauri/src/overlay/canvas.rs) 使用预乘 BGRA 与逐像素透明度，[排版](../src-tauri/src/overlay/paint.rs) 按客户区尺寸计算。右上角单行提示按文字宽度绘制，空动作隐藏整行，空文本和零宽标签都在调用 Windows 字形接口前返回。商店层只覆盖卡槽上沿，站位层按主 C 和备战席标记的实际范围分配。各层分别检查变动并复用字形。
+- [绘图表面](../src-tauri/src/overlay/canvas.rs) 使用预乘 BGRA 与逐像素透明度，[排版](../src-tauri/src/overlay/paint.rs) 按客户区尺寸计算。PC 单行提示紧邻回合栏，按文字宽度绘制，空动作隐藏整行，空文本和零宽标签都在调用 Windows 字形接口前返回。商店层只覆盖卡槽上沿，站位层按主 C 和备战席标记的实际范围分配。各层分别检查变动并复用字形。商店标记位置、样式和内容不变时跳过重绘。
+- PC 版整盘识别同时检查卡面上沿与四条等距卡槽缝隙。校验通过后，卡名、金币与浮层共用同组坐标。商店快读沿用整盘位置和已读卡名，未命中时使用原有布局。浅色字和金色底纹分开处理，模型复核不降低置信度。战斗开始横幅在回合条下方，只有蓝色背景且区域变化时才补读文字。
+- PC 版右侧排名栏只取独占一行的大号斜体血量，跳过带昵称的对手行。经验值按斜线拆分后再与蓝色进度条比对。多个血量候选、读数模糊或经验比例不符时保留未知。
 - 快读从 Windows 图形捕获帧中只回读底部 27%，常态目标间隔 165 毫秒，变化后 1.4 秒内缩至 65 毫秒。帧池无新图时跳过。二值名字掩码完全相同可跨槽复用，最多 128 个。完整识别仍按用户间隔运行，单格消失提前核对购买，战斗期间整盘间隔至少 3.2 秒。以上为调度参数，实际延迟受帧池、OCR 和渲染影响。
 - 同帧按槽位保留重复来牌，阵容评分前才去重。快速刷新仅在五格全读到且少 2 金时替换购买前的商店基准。姓名与外观在两次识别中吻合才生成临时样本。相邻帧追踪按外观双向匹配，冲突保留未知。跨回合、遮挡和战斗时不推断买卖。
 - 对局页、时间线、浮层共用 `Coach.plan`。目标取锁定阵容或当前首选。过渡牌要匹配当前人口，升星依赖已读星级。强化三选一保留原始序号并隐藏商店建议。只有实时画面首次有效时进入对局页，换局重置，浏览其他阵容不改锁定。

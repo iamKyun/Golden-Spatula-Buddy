@@ -106,3 +106,112 @@ fn offline() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+// Only run on explicitly supplied PC samples. Never include source frames in git.
+#[test]
+#[ignore = "requires four private PC fixtures, Chinese OCR and the matching S19 model"]
+fn pc_sample() -> anyhow::Result<()> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let dir = Path::new("../.work/sync-test");
+    let db = crate::data::load(dir).unwrap();
+    let mut reader = Reader::new(&db, &dir.join("img"))?;
+    for (source, stage, level, gold, hp, xp, timer, combat, ids, expected_top) in [
+        (
+            "pc-reference",
+            "6-1",
+            10,
+            50,
+            64,
+            None,
+            4,
+            true,
+            ["2553", "2561", "4554", "", "5561"],
+            1245,
+        ),
+        (
+            "pc-reference-1",
+            "6-2",
+            10,
+            88,
+            48,
+            None,
+            2,
+            false,
+            ["", "5564", "5564", "5564", "5564"],
+            1222,
+        ),
+        (
+            "pc-reference-2",
+            "4-2",
+            8,
+            63,
+            77,
+            Some([28, 68]),
+            42,
+            false,
+            ["2554", "2560", "3559", "4553", "5566"],
+            1222,
+        ),
+        (
+            "pc-reference-3",
+            "6-2",
+            10,
+            109,
+            48,
+            None,
+            17,
+            false,
+            ["1556", "4552", "4550", "5564", "5564"],
+            1222,
+        ),
+    ] {
+        let img = image::open(format!("../.work/{source}.png"))?.to_rgba8();
+        let frame = reader.scan(px(&img), true)?;
+        let rail = frame.strip.rail.expect("missing PC shop");
+        assert!(frame.matched && frame.pc && !frame.scout);
+        assert_eq!(frame.combat, combat);
+        assert_eq!(
+            (frame.economy.hp, frame.economy.xp),
+            (Some(hp), xp),
+            "{source} hp and xp"
+        );
+        assert_eq!(frame.round.as_deref(), Some(stage));
+        assert_eq!(frame.economy.timer, Some(timer), "{source} timer");
+        assert_eq!(
+            (frame.economy.level, frame.economy.gold),
+            (Some(level), Some(gold))
+        );
+        assert!(rail.top.abs_diff(expected_top) <= 3);
+        let expected = ids.map(|id| (!id.is_empty()).then(|| id.to_owned()));
+        assert_eq!(frame.strip.ids, expected, "{source} full");
+        let calls = reader.calls;
+        let start = Instant::now();
+        for _ in 0..30 {
+            assert_eq!(reader.shop_frame(&px(&img), true)?, frame.strip);
+        }
+        let micros = start.elapsed().as_micros() / 30;
+        assert_eq!(calls, reader.calls);
+        reader.reset_fast_cache();
+        let fresh = reader.shop_frame(&px(&img), true)?;
+        assert_eq!(fresh, frame.strip, "{source} fast");
+        let path = dir.parent().unwrap().join(format!("hud-{source}.png"));
+        if xp.is_some() {
+            // Remove only the local score and the blue XP gauge. Leave all seven
+            // opponent scores and the XP text in place. Neither is enough on its own.
+            let mut masked = img.clone();
+            for (x, y, p) in masked.enumerate_pixels_mut() {
+                if (2360..2445).contains(&x) && (426..475).contains(&y)
+                    || (531..763).contains(&x) && (1195..1214).contains(&y)
+                {
+                    *p = image::Rgba([30, 34, 43, 255]);
+                }
+            }
+            let hidden = reader.scan(px(&masked), false)?;
+            assert!(hidden.matched && hidden.strip.rail.is_some());
+            assert_eq!((hidden.economy.hp, hidden.economy.xp), (None, None));
+        }
+        crate::overlay::preview_pc(&frame, img, &path)?;
+        eprintln!("PC {source} {stage} level {level} gold {gold} hp {hp} xp {xp:?} combat {combat} timer {timer} stable shop {micros} us");
+    }
+    Ok(())
+}

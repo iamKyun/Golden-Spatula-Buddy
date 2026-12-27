@@ -1,5 +1,5 @@
 //! Optional CPU-only inference. Models stay local and live for the duration of a reader.
-use super::{normalize, pieces, readouts::rgb, shop, Pixels, Region};
+use super::{normalize, pieces, readouts::rgb, shop, Pixels};
 use anyhow::{ensure, Context, Result};
 use ort::{session::Session, value::Tensor};
 use serde::Deserialize;
@@ -205,20 +205,19 @@ fn title_key(b: &Pixels, r: Rect) -> Vec<u8> {
     key
 }
 
-fn title(b: &Pixels, pc: bool, i: usize, band: bool) -> Option<Rect> {
-    let pitch = if pc { 106 } else { 122 };
-    let left = shop::center(pc, i) - pitch / 2;
-    let area = Region(
-        left as u16,
-        if band { 839 } else { 957 },
-        (left + pitch * 4 / 5) as u16,
-        if band { 997 } else { 999 },
-    );
+fn title(
+    b: &Pixels,
+    pc: bool,
+    rail: Option<shop::rail::Rail>,
+    i: usize,
+    band: bool,
+) -> Option<Rect> {
+    let area = shop::name_region(pc, rail, i, band);
     let (x, y, w, h) = area.bounds(b);
     let (mut l, mut t, mut r, mut d, mut n) = (w, h, 0, 0, 0);
     for v in 0..h {
         for u in 0..w {
-            if b.gray(x + u, y + v) >= 175 {
+            if shop::name_light(b, x + u, y + v) >= 175 {
                 l = l.min(u);
                 t = t.min(v);
                 r = r.max(u);
@@ -243,12 +242,18 @@ fn title(b: &Pixels, pc: bool, i: usize, band: bool) -> Option<Rect> {
         h: d - t + 1,
     })
 }
-fn name(net: &mut Session, b: &Pixels, rect: Rect, r: &Roster) -> Result<String> {
+fn name(net: &mut Session, b: &Pixels, rect: Rect, r: &Roster, gold_retry: bool) -> Result<String> {
     let mut a = vec![0.0f32; 32 * 128];
     let w = ((rect.w * 24 + rect.h / 2) / rect.h).clamp(1, 120);
     for j in 0..24 {
         for i in 0..w {
-            if b.gray(rect.x + i * rect.w / w, rect.y + j * rect.h / 24) >= 175 {
+            let (x, y) = (rect.x + i * rect.w / w, rect.y + j * rect.h / 24);
+            let lit = if gold_retry {
+                rgb(b, x, y)[2] >= 105
+            } else {
+                shop::name_light(b, x, y) >= 175
+            };
+            if lit {
                 a[(j + 4) * 128 + i + 4] = 1.;
             }
         }
@@ -339,11 +344,29 @@ impl Local {
             if slot.is_some() {
                 continue;
             }
-            let Some(rect) = title(b, strip.pc, i, band) else {
+            let Some(rect) = title(b, strip.pc, strip.rail, i, band) else {
                 continue;
             };
             if let (Some(r), Some(Some(net))) = (&self.roster, self.names.get_mut()) {
-                if let Ok(id) = name(net, b, rect, r) {
+                // Gold panels have almost no blue in the background. Only
+                // retry ambiguous names there, with the same confidence gate.
+                let guess = name(net, b, rect, r, false).or_else(|e| {
+                    let [red, green, blue] = rgb(
+                        b,
+                        (rect.x + rect.w + b.width / 160).min(b.width - 1),
+                        rect.y + rect.h / 2,
+                    );
+                    if strip.rail.is_some()
+                        && red > 128
+                        && green > 75
+                        && red.saturating_sub(blue) > 95
+                    {
+                        name(net, b, rect, r, true)
+                    } else {
+                        Err(e)
+                    }
+                });
+                if let Ok(id) = guess {
                     *slot = Some(id);
                     continue;
                 }
@@ -523,8 +546,8 @@ mod tests {
         let mut ocr_hits = 0;
         let expected = ["约里克", "凯尔", "卡尔萨斯", "安妮", "布隆"];
         for (i, &label) in expected.iter().enumerate() {
-            let rect = title(&b, true, i, false).context("商店区域")?;
-            if let Ok(id) = name(&mut net, &b, rect, names) {
+            let rect = title(&b, true, None, i, false).context("商店区域")?;
+            if let Ok(id) = name(&mut net, &b, rect, names, false) {
                 assert_eq!(
                     names.labels.iter().find(|(v, _)| *v == id).unwrap().1,
                     label

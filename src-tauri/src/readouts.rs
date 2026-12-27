@@ -1,4 +1,4 @@
-use super::{Pixels, Region};
+use super::{shop::rail::Rail, Pixels, Region};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::Path;
@@ -22,14 +22,44 @@ pub fn rgb(b: &Pixels, x: usize, y: usize) -> [u8; 3] {
     }
 }
 
+const DESKTOP_TIMER: Region = Region(592, 38, 613, 66);
+
 // Segment the light foreground and compare just the occupied glyph rectangle.
 // This avoids launching WinRT OCR for every tick of the stage timer.
 fn run_digits(b: &Pixels, r: Region, min_h: usize, max_h: usize, cut: u8) -> Vec<(usize, u16)> {
     let (x, y, w, h) = r.bounds(b);
     let light = |u: usize, v: usize| {
+        if r == DESKTOP_TIMER {
+            // The italic digits touch across columns. Undo the slant before
+            // segmenting them, and accept the warm final-seconds tint.
+            let Some(u) = u.checked_sub(v / 4) else {
+                return false;
+            };
+            let [r, g, z] = rgb(b, x + u, y + v);
+            return r.min(g) > cut && z > cut.saturating_sub(67);
+        }
         let [r, g, z] = rgb(b, x + u, y + v);
         r.min(g) > cut && z > cut.saturating_sub(54) && z.abs_diff(r) < 85
     };
+
+    segment(
+        w,
+        h,
+        min_h * b.height,
+        max_h * b.height,
+        r.0 == 247 && b.height >= 1080,
+        light,
+    )
+}
+
+fn segment(
+    w: usize,
+    h: usize,
+    min_height: usize,
+    max_height: usize,
+    denoise: bool,
+    light: impl Fn(usize, usize) -> bool,
+) -> Vec<(usize, u16)> {
     let mut cols = Vec::with_capacity(w);
     for u in 0..w {
         let mut lo = h;
@@ -42,7 +72,7 @@ fn run_digits(b: &Pixels, r: Region, min_h: usize, max_h: usize, cut: u8) -> Vec
                 count += 1;
             }
         }
-        if r.0 == 247 && count == 1 && b.height >= 1080 {
+        if denoise && count == 1 {
             hi = 0;
         }
         cols.push((lo, hi));
@@ -63,37 +93,41 @@ fn run_digits(b: &Pixels, r: Region, min_h: usize, max_h: usize, cut: u8) -> Vec
         }
         let height = end - top;
         let width = a - start;
-        if height * 1000 < min_h * b.height
-            || height * 1000 > max_h * b.height
+        if height * 1000 < min_height
+            || height * 1000 > max_height
             || width * 4 < height
             || width * 100 > height * 96
         {
             continue;
         }
-        let aspect = width * 100 / height;
-        let mut patch = [0u8; 192];
-        for (k, p) in patch.iter_mut().enumerate() {
-            let sx = start + (2 * (k % 12) + 1) * width / 24;
-            let sy = top + (2 * (k / 12) + 1) * height / 32;
-            *p = if light(sx, sy) { 255 } else { 0 };
-        }
-        let mut dist = [u32::MAX; 10];
-        for (i, cell) in include_bytes!("digits.bin").chunks_exact(193).enumerate() {
-            let penalty = aspect.abs_diff(cell[0] as usize) as u32 * 102;
-            let d = patch
-                .iter()
-                .zip(&cell[1..])
-                .map(|(&a, &b)| a.abs_diff(b) as u32)
-                .sum::<u32>()
-                + penalty;
-            dist[i % 10] = dist[i % 10].min(d);
-        }
-        let (digit, d) = dist.iter().enumerate().min_by_key(|k| k.1).unwrap();
-        if *d < 14300 {
-            digits.push((start, digit as u16));
+        if let Some(digit) = glyph(width, height, |u, v| light(start + u, top + v)) {
+            digits.push((start, digit));
         }
     }
     digits
+}
+
+fn glyph(width: usize, height: usize, light: impl Fn(usize, usize) -> bool) -> Option<u16> {
+    let aspect = width * 100 / height;
+    let mut patch = [0u8; 192];
+    for (k, p) in patch.iter_mut().enumerate() {
+        let sx = (2 * (k % 12) + 1) * width / 24;
+        let sy = (2 * (k / 12) + 1) * height / 32;
+        *p = if light(sx, sy) { 255 } else { 0 };
+    }
+    let mut dist = [u32::MAX; 10];
+    for (i, cell) in include_bytes!("digits.bin").chunks_exact(193).enumerate() {
+        let penalty = aspect.abs_diff(cell[0] as usize) as u32 * 102;
+        let d = patch
+            .iter()
+            .zip(&cell[1..])
+            .map(|(&a, &b)| a.abs_diff(b) as u32)
+            .sum::<u32>()
+            + penalty;
+        dist[i % 10] = dist[i % 10].min(d);
+    }
+    let (digit, d) = dist.iter().enumerate().min_by_key(|k| k.1).unwrap();
+    (*d < 14300).then_some(digit as u16)
 }
 fn parse(a: &[(usize, u16)], max: u16) -> Option<u16> {
     if a.is_empty() || a.len() > 3 || (a.len() > 1 && a[0].1 == 0) {
@@ -254,13 +288,199 @@ pub fn pc_timer(b: &Pixels) -> Option<u16> {
 }
 // Map absolute wallet coordinates into the cropped WGC strip. Height bounds
 // in run_digits are expressed in thousandths of the *current* buffer height.
-pub(super) fn strip_gold(b: &Pixels, pc: bool) -> Option<u16> {
+pub(super) fn strip_gold(b: &Pixels, pc: bool, rail: Option<Rail>) -> Option<u16> {
+    if let Some(rail) = rail {
+        return desktop_gold(b, rail, true);
+    }
     if pc {
         digit(b, Region(508, 222, 570, 430), 36, 120, 999)
     } else {
         digit(b, Region(487, 81, 524, 193), 40, 83, 999)
     }
 }
+fn desktop_gold(b: &Pixels, rail: Rail, band: bool) -> Option<u16> {
+    let r = Region(541, rail.line(-39, band), 564, rail.line(-11, band));
+    if band {
+        digit(b, r, 31, 95, 999)
+    } else {
+        digit(b, r, 8, 26, 999)
+    }
+}
+
+// Adjacent cyan digits sometimes touch. Separate the two groups at the
+// slash, then check the decoded ratio against the independent blue gauge.
+fn desktop_xp(b: &Pixels, rail: Rail) -> Option<[u16; 2]> {
+    let (x, y, w, h) = Region(253, rail.line(-39, false), 296, rail.line(-20, false)).bounds(b);
+    let cyan = |u: usize, v: usize| {
+        let [r, g, z] = rgb(b, x + u, y + v);
+        g > 125 && z > 145 && z.saturating_sub(r) > 39
+    };
+    let active = |u| (0..h).any(|v| cyan(u, v));
+    let start = (0..w).find(|&u| active(u))?;
+    let end = (start..w).rfind(|&u| active(u))? + 1;
+    let has_ink = |v| (start..end).any(|u| cyan(u, v));
+    let top = (0..h).find(|&v| has_ink(v))?;
+    let bottom = (top..h).rfind(|&v| has_ink(v))? + 1;
+    let height = bottom - top;
+    if !(7 * b.height..=13 * b.height).contains(&(height * 1000)) {
+        return None;
+    }
+    let number = |from: usize, to: usize| -> Option<u16> {
+        let width = to - from;
+        // At this font size the advance of a digit is roughly 5/7 of its height.
+        let count = (width * 7 + height * 2) / (height * 5);
+        if !(1..=3).contains(&count) {
+            return None;
+        }
+        let mut value = 0;
+        for i in 0..count {
+            let a = from + i * width / count;
+            let z = from + (i + 1) * width / count;
+            let filled = |v| (a..z).any(|u| cyan(u, v));
+            let t = (top..bottom).find(|&v| filled(v))?;
+            let d = (top..bottom).rfind(|&v| filled(v))? + 1;
+            if (d - t) * 4 < height * 3 {
+                return None;
+            }
+            let n = glyph(z - a, d - t, |u, v| cyan(a + u, t + v))?;
+            if i == 0 && count > 1 && n == 0 {
+                return None;
+            }
+            value = value * 10 + n;
+        }
+        Some(value)
+    };
+    let (gx, gy, gw, _) = Region(210, rail.line(-13, false), 296, rail.line(-8, false)).bounds(b);
+    let filled = (0..gw)
+        .rfind(|&i| {
+            let [r, _, z] = rgb(b, gx + i, gy);
+            z > 95 && z.saturating_sub(r) > 69
+        })
+        .map_or(0, |i| i + 1);
+    for a in start + 1..end {
+        if !active(a) || active(a - 1) {
+            continue;
+        }
+        let Some(z) = (a..end).find(|&u| !active(u)) else {
+            break;
+        };
+        let mid = (a + z) / 2;
+        let upper = top + height / 4;
+        let lower = bottom - height / 4 - 1;
+        if (z - a) * 3 > height * 2
+            || !(mid..z).any(|u| cyan(u, upper))
+            || !(a..mid).any(|u| cyan(u, lower))
+            || cyan(a, upper)
+            || cyan(z - 1, lower)
+        {
+            continue;
+        }
+        let left = (start..a).rfind(|&u| active(u))? + 1;
+        let right = (z..end).find(|&u| active(u))?;
+        let (Some(cur), Some(goal)) = (number(start, left), number(right, end)) else {
+            continue;
+        };
+        if (4..=150).contains(&goal)
+            && goal % 2 == 0
+            && cur <= goal
+            && (cur as usize * gw).abs_diff(goal as usize * filled) * 100 <= 5 * goal as usize * gw
+        {
+            return Some([cur, goal]);
+        }
+    }
+    None
+}
+
+// The PC standings show the local player's HP on a single line. Other
+// players have two shorter lines (HP and name). Never pick the first rank.
+pub(super) fn desktop_health(b: &Pixels) -> Option<u16> {
+    let (x, y, w, h) = Region(923, 143, 955, 750).bounds(b);
+    let light = |u: usize, v: usize| {
+        let [r, g, z] = rgb(b, x + u, y + v);
+        r.min(g) > 188 && z > 128 && z.abs_diff(r) < 80
+    };
+    let row = |v| (0..w).filter(|&u| light(u, v)).nth(1).is_some();
+    let mut found = None;
+    let mut v = 0;
+    while v < h {
+        if !row(v) {
+            v += 1;
+            continue;
+        }
+        let a = v;
+        while v < h && row(v) {
+            v += 1;
+        }
+        let line = v - a;
+        if !(15 * b.height..=21 * b.height).contains(&(1000 * line)) {
+            continue;
+        }
+        // Require space both above and below the number, and two matching
+        // edges. A missing or fused digit must not turn 48 into 4.
+        let space = line / 2;
+        if a < space || v + space > h || (a - space..a).chain(v..v + space).any(row) {
+            continue;
+        }
+        let ink = |u: usize, t: usize| u.checked_sub(t / 4).is_some_and(|col| light(col, a + t));
+        let digits = segment(w, line, 14 * b.height, 21 * b.height, false, ink);
+        let first = digits.first()?.0;
+        let last = digits.last()?.0;
+        if last + line * 3 / 2 < w
+            || first < line / 4
+            || (0..first).any(|u| (0..line).filter(|&t| ink(u, t)).count() > line / 4)
+        {
+            return None;
+        }
+        if digits
+            .windows(2)
+            .any(|pair| (pair[1].0 - pair[0].0) * 5 > line * 6)
+        {
+            return None;
+        }
+        let hp = parse(&digits, 100)?;
+        if found.replace(hp).is_some() {
+            return None;
+        }
+    }
+    found
+}
+
+pub(super) fn desktop_wallet(b: &Pixels, rail: Rail, e: &mut Economy) {
+    e.gold = desktop_gold(b, rail, false);
+    e.xp = desktop_xp(b, rail);
+    let level = |x, z| Region(x, rail.line(-41, false), z, rail.line(-14, false));
+    let shift = if rail.edge > 858 { 2 } else { 0 };
+    // The level suffix touches the last digit, particularly at level 10.
+    let a = digit(b, level(210 + shift, 217 + shift), 8, 21, 9);
+    let z = digit(b, level(216 + shift, 222 + shift), 8, 21, 9);
+    if let Some(n) = a.filter(|n| *n > 0) {
+        e.level = Some(if n == 1 && z == Some(0) { 10 } else { n });
+    }
+}
+
+pub(super) fn desktop_timer(b: &Pixels) -> Option<u16> {
+    // The narrow end cap also contains an illuminated ring. Exclude it.
+    let mut best = None;
+    for cut in [160, 205, 135] {
+        let row = run_digits(b, DESKTOP_TIMER, 9, 24, cut);
+        if let Some(n) = parse(&row, 99) {
+            if n >= 10 {
+                return Some(n);
+            }
+            best.get_or_insert(n);
+        }
+    }
+    best
+}
+
+pub(super) fn desktop_stage(b: &Pixels) -> Option<String> {
+    let left = [125, 164, 200]
+        .into_iter()
+        .find_map(|cut| parse(&run_digits(b, Region(402, 35, 411, 68), 9, 21, cut), 9))?;
+    let right = digit(b, Region(411, 35, 422, 68), 9, 21, 7)?;
+    (left > 0 && right > 0).then(|| format!("{left}-{right}"))
+}
+
 pub fn pc_wallet(b: &Pixels) -> Economy {
     let level = digit(b, Region(198, 791, 246, 841), 10, 30, 11).filter(|n| *n > 0);
     let gold = digit(b, Region(508, 790, 570, 846), 10, 32, 999);
@@ -354,4 +574,19 @@ pub(super) fn compact_wallet(b: &Pixels, e: &mut Economy) {
         e.level = Some(n);
         e.xp = Some([left.1, goal]);
     }
+}
+
+pub(super) fn blue_banner(b: &Pixels) -> bool {
+    let count = (0..5)
+        .flat_map(|i| (0..9).map(move |j| (i, j)))
+        .filter(|(i, j)| {
+            let [r, g, z] = rgb(
+                b,
+                b.width * (458 + 11 * j) / 1000,
+                b.height * (115 + 7 * i) / 1000,
+            );
+            z > 128 && z.saturating_sub(r) > 65 && g.saturating_sub(r) > 24 && z > g
+        })
+        .count();
+    count >= 24
 }
