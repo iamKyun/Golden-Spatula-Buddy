@@ -532,7 +532,10 @@ function receive(msg){
   switch(type){
     case 'lineupSaved':if(live&&source==='live'&&!mismatch&&$('#autoArchive').checked)Roster.receive(data);break;
     case 'lineupRead':Lineup.receive(data);break;
-    case 'appVersion':$('#appVersion').textContent='金铲铲搭子 v'+data;break;
+    case 'appVersion':
+      $('#appVersion').textContent='v'+data;
+      $('#appVersion').title='金铲铲搭子 v'+data;
+      break;
     case 'mini':
       Lineup.close();
       miniOnMatch=false;

@@ -2,14 +2,14 @@
 #settingsButton {height:35px;padding:0 11px;gap:6px;border-radius:8px;color:var(--text);font-size:13px}
 #settingsButton:hover,#settingsButton[aria-expanded="true"] {background:var(--tint);color:var(--gold)}
 .tools:has(#settingsButton[aria-expanded="true"]) > :not(#settingsButton) {display:none}
-#settingsPage {display:grid;grid-template-columns:94px minmax(0,1fr);min-height:0}
-.settingsSide {background:var(--s);border-right:1px solid var(--line);padding:30px 13px;overflow-y:auto;text-align:center}
-.settingsSide h1 {margin-bottom:22px;font-size:16px;line-height:33px}
-.settingsSide button[data-pane] {display:flex;justify-content:center;width:46px;height:42px;margin:0 auto 9px;padding:0;color:var(--text);border-radius:9px}
-.settingsSide button[data-pane] svg {width:20px;height:20px}
+#settingsPage {display:grid;grid-template-columns:clamp(168px,16vw,188px) minmax(0,1fr);min-height:0}
+.settingsSide {background:var(--s);border-right:1px solid var(--line);padding:30px 12px;overflow-y:auto}
+.settingsSide h1 {margin:0 12px 22px;font-size:17px;line-height:33px}
+.settingsSide button[data-pane] {display:flex;justify-content:flex-start;width:100%;height:42px;gap:10px;margin-bottom:6px;padding:0 12px;color:var(--text);border-radius:8px;font-size:14px}
+.settingsSide button[data-pane] svg {width:18px;height:18px}
 .settingsSide button:hover {color:var(--gold);background:var(--s2)}
 .settingsSide button[data-pane][aria-current] {background:var(--tint);color:var(--gold);font-weight:600}
-.settingsSide button:last-child {margin-top:14px}
+.settingsSide button:last-child {margin-bottom:0}
 .settingsBody {overflow:auto;min-width:0;scrollbar-gutter:stable both-edges;padding:30px clamp(22px,4.5vw,70px)}
 .settingsBody>section {max-width:800px;margin-inline:auto}
 .settingsBody h2 {font-size:22px;line-height:33px;margin-bottom:22px}

@@ -138,15 +138,15 @@
   <div class="settingsSide">
     <h1 id="settingsTitle">设置</h1>
     <div role="navigation" aria-label="设置分类">
-      <button data-pane="general" aria-current="page" data-glyph="settings" aria-label="通用"></button>
-      <button data-pane="ai" data-glyph="spark" aria-label="AI 教练"></button>
-      <button data-pane="data" data-glyph="book" aria-label="数据与知识库"></button>
-      <button data-pane="help" data-glyph="help" aria-label="使用说明"></button>
+      <button data-pane="general" aria-controls="generalPane" aria-current="page" data-glyph="settings" aria-label="通用"></button>
+      <button data-pane="ai" aria-controls="aiPane" data-glyph="spark" aria-label="AI 教练"></button>
+      <button data-pane="data" aria-controls="dataPane" data-glyph="book" aria-label="数据与知识库"></button>
+      <button data-pane="help" aria-controls="helpPane" data-glyph="help" aria-label="使用说明"></button>
     </div>
   </div>
   <div class="settingsBody">
     <section id="generalPane" aria-labelledby="generalTitle">
-      <h2 id="generalTitle">通用 <small id="appVersion"></small></h2>
+      <h2 id="generalTitle">通用</h2>
       <div class="prefBlock">
         <h3 id="themeHeading">主题色 <small id="themeName"></small></h3>
         <div id="themeChoices" role="radiogroup" aria-labelledby="themeHeading"></div>
@@ -255,6 +255,7 @@
   </div>
 </section>
 <footer>
+  <span id="appVersion"></span>
   <span id="source"></span>
   <span id="progress" role="status"></span>
   <div class="dataCredits" role="group" aria-label="数据来源">

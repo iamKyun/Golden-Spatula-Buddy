@@ -69,6 +69,7 @@ const Settings=(()=>{
       render(true);
     };
     for(const button of $$('.settingsSide [data-pane]')){
+      button.append(button.getAttribute('aria-label'));
       button.onclick=()=>select(button.dataset.pane);
     }
   }

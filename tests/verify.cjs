@@ -9,7 +9,9 @@ const db=fs.existsSync(path.join(root,'app/library.json'))?read('app/library.jso
 const live=read('.work/sync-test/library.json');
 const smoke=read('.work/smoke/smoke.json');
 assert.deepEqual(smoke.brand,['金铲铲搭子 - Golden Spatula Buddy','金铲铲搭子','金铲铲搭子']);
-assert.equal(smoke.appVersion,'金铲铲搭子 v'+read('src-tauri/tauri.conf.json').version);
+assert.equal(smoke.appVersion,'v'+read('src-tauri/tauri.conf.json').version);
+assert.equal(smoke.versionFits,true);
+assert.deepEqual(smoke.settingsLabels,['通用','AI 教练','数据与知识库','使用说明']);
 assert.equal(smoke.error,undefined,smoke.error);
 assert.deepEqual(smoke.sourceLinks,['https://www.dataj.cc/comp']);
 for(const key of ['creditsTip','creditPlacement','creditsMiniHidden','creditsFit'])assert.equal(smoke[key],true,key);

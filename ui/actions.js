@@ -75,7 +75,7 @@ const Actions=(()=>{
   function install(){
     tip=$('#buttonTip');
     for(const button of $$('button[data-glyph]'))button.innerHTML=icon(button.dataset.glyph);
-    const target=e=>e.target.closest('button[aria-label],label[data-tip],#callCount[data-tip],.dataCredits a');
+    const target=e=>e.target.closest('button[aria-label]:not([data-pane]),label[data-tip],#callCount[data-tip],.dataCredits a');
     document.addEventListener('pointerover',e=>{
       const el=target(e);
       if(el)hint(el);

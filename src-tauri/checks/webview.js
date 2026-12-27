@@ -18,8 +18,9 @@
     const audit=()=>{
       for(const b of all('button')){
         const glyph=b.querySelector('svg,img,canvas');
-        if(!name(b)||!glyph||glyph.querySelector('path[d="undefined"]')||/[a-zA-Z\u4e00-\u9fff]/.test(b.textContent))
-          throw Error('unlabelled or text button '+b.outerHTML.slice(0,115));
+        const invalidText=b.matches('.settingsSide button[data-pane]')?b.textContent.trim()!==name(b):/[a-zA-Z\u4e00-\u9fff]/.test(b.textContent);
+        if(!name(b)||!glyph||glyph.querySelector('path[d="undefined"]')||invalidText)
+          throw Error('unexpected button label or glyph '+b.outerHTML.slice(0,115));
       }
       check.buttonChecks=(check.buttonChecks||0)+1;
     };
@@ -40,7 +41,14 @@
       return q('#toast').textContent;
     };
     check.loaded=all('article').length;
-    check.appVersion=q('#appVersion').textContent;
+    const version=q('footer #appVersion');
+    check.appVersion=version.textContent;
+    const versionFits=()=>{
+      const box=version.getBoundingClientRect();
+      return box.width>0&&box.left>=0&&box.left<30&&innerHeight-box.bottom<16&&
+        box.right<q('#source').getBoundingClientRect().left&&version.scrollWidth<=version.clientWidth+1;
+    };
+    check.versionFits=versionFits();
     check.brand=[document.title,q('.brand b').textContent,q('.miniTop b').textContent];
     check.logo=q('.brand img').naturalWidth;
     check.portraits=all('.face img').filter(i=>i.naturalWidth>0).length;
@@ -101,6 +109,8 @@
     check.overlayOff=hudSynced(false)&&rapid.disabled&&q('#fieldMarks').disabled&&localStorage.getItem('hudEnabled')==='no';
     overlaySwitch.click();rapid.click();rapid.click();
     check.overlayOn=hudSynced(true)&&!rapid.disabled&&!q('#fieldMarks').disabled&&rapid.checked&&localStorage.getItem('rapidShop')==='yes';
+    check.settingsLabels=all('.settingsSide [data-pane]').map(b=>b.textContent.trim());
+    check.versionFits=check.versionFits&&versionFits();
     await snap('palette');
     toggleSettings();
     check.hudMain=!!hudMain.clientWidth&&await hover(hudMain);
@@ -530,6 +540,7 @@
     sendMock({...real,round:'4-3',economy:{...real.economy,timer:10}});
     await submit({type:'smokeResize',width:800});await pause(400);
     receive({type:'progress',data:'更新攻略与对局知识库…'});
+    check.versionFits=check.versionFits&&versionFits();
     check.creditsFit=['footer','#source','#progress','.dataCredits'].every(sel=>q(sel).scrollWidth<=q(sel).clientWidth+1)
       &&q('#progress').getBoundingClientRect().right<q('.dataCredits').getBoundingClientRect().left;
     receive({type:'progress',data:''});
@@ -545,7 +556,10 @@
     toggleSettings();
     check.settingsFit=['general','ai','data','help'].map(name=>{
       pane(name);
-      return q('.settingsBody').scrollWidth<=q('.settingsBody').clientWidth+2;
+      const current=q('.settingsSide [aria-current="page"]');
+      return current?.dataset.pane===name&&!q('#'+current.getAttribute('aria-controls')).hidden&&
+        ['.settingsSide','.settingsBody','.settingsSide [aria-current="page"]'].every(s=>q(s).scrollWidth<=q(s).clientWidth+1)&&
+        current.querySelector('svg').getBoundingClientRect().width>0&&versionFits();
     });
     pane('general');await snap('preferencesSmall');
     check.smallTooltip=await hover(q('#forgetSamples'));leave(q('#forgetSamples'));
