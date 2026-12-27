@@ -71,6 +71,8 @@ assert.deepEqual(smoke.board.quick,{ids:['4569','4558','2557','2550','3552'],pc:
 const hud=smoke.board.hud;
 assert.ok(hud.mousePass&&hud.noActivate&&hud.hidden&&hud.aligned&&hud.blended,JSON.stringify(hud));
 assert.deepEqual(hud.centers,[449,555]);
+assert.equal(smoke.slimHud,true);
+assert.ok(hud.caption[0]>150&&hud.caption[0]<520&&hud.caption[1]>=36&&hud.shopHeight>=30,JSON.stringify(hud));
 if(hud.foreground)assert.equal(hud.hitTest,3);
 assert.deepEqual(smoke.board.frame.economy,{gold:52,hp:73,level:7,xp:[24,48],timer:19});
 assert.equal(smoke.board.frame.round,'4-2');

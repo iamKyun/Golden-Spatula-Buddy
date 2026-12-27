@@ -91,9 +91,9 @@
     if(!overlaySwitch.checked)overlaySwitch.click();
     if(!rapid.checked)rapid.click();
     overlaySwitch.click();
-    check.overlayOff=rapid.disabled&&localStorage.getItem('hudEnabled')==='no';
+    check.overlayOff=rapid.disabled&&q('#fieldMarks').disabled&&localStorage.getItem('hudEnabled')==='no';
     overlaySwitch.click();rapid.click();rapid.click();
-    check.overlayOn=!rapid.disabled&&rapid.checked&&localStorage.getItem('rapidShop')==='yes';
+    check.overlayOn=!rapid.disabled&&!q('#fieldMarks').disabled&&rapid.checked&&localStorage.getItem('rapidShop')==='yes';
     await snap('palette');
     toggleSettings();
     check.unified=!!q('#settingsPage #sync')&&!!q('#settingsPage #forgetSamples')&&!!q('#settingsPage #interval')&&
@@ -331,6 +331,7 @@
     fixture.style.cssText='position:fixed;inset:0;width:100vw;height:100vh;z-index:1200;object-fit:fill;';
     document.body.append(fixture);await pause(280);
     await snap('board');
+    check.slimHud=check.board.hud?.caption[1]<=44&&check.board.hud?.shopHeight<=38;
     fixture.remove();await pause(320);
     check.recommendation=guideName();
     await submit({type:'smokeResize',width:check.initial[0]});await pause(360);

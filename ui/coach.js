@@ -44,41 +44,41 @@ const Coach=(()=>{
     else if(watch.size<10)watch.add(id);
     else return toast('最多关注 10 个弈子');
     button.classList.toggle('watching',watch.has(id));
-    Actions.set(button,'star',watch.has(id)?'取消本局关注':'本局关注 · 商店亮框');
+    Actions.set(button,'star',watch.has(id)?'取消本局关注':'本局关注 · 商店标记');
     render(true);
   }
   function updateOverlay(){
     if(!native||!last||!onBoard())return;
     const {b,r,route,task,recruits,picks,swap,play}=last,targets=[],hints=[];
     if(b.draft){
-      send('targets',{serial,title:r.c.name,round:b.round,aim:'选秀参考',step:play.immediate,ai:'',targets});
+      send('targets',{serial,title:r.c.name,round:b.round,step:play.immediate,ai:'',targets});
       return;
     }
     if(b.choices.some(Boolean)||auto.choices?.length){
       const pick=picks[0];
-      const step=pick?.score?'第 '+(pick.i+1)+' 项 · '+pick.name+'　'+pick.why:picks.length?'没有明显偏好，先看强化效果':'等待返回棋盘';
-      send('targets',{serial,title:r.c.name,round:b.round,aim:'强化选择',step:play.refresh!=null?play.immediate:step,ai:'',targets});
+      const step=pick?.score?'第 '+(pick.i+1)+' 项 · '+pick.name:'';
+      send('targets',{serial,title:r.c.name,round:b.round,step:play.refresh!=null?play.immediate:step,ai:'',targets});
       return;
     }
     function add(id,priority){
       const h=heroes[id];
-      if(h&&!targets.some(t=>t.id===id))targets.push({id,name:label(id),price:h.price,priority});
+      if(h&&!targets.some(t=>t.id===id))targets.push({id,price:h.price,priority});
     }
     for(const id of watch)add(id,true);
     for(const h of recruits)add(h.heroId,!!E.core(h));
     if($('#fieldMarks').checked&&!b.combat&&!b.rolling){
-      for(const m of play.move.bench)if(m.flag)hints.push({x:261+Math.round(m.slot*58.8),y:734,label:m.flag,key:m.flag!=='保留'});
-      for(const p of play.layout.positions){
+      for(const m of play.move.bench)if(m.flag==='上场'||m.flag==='可卖')hints.push({x:261+Math.round(m.slot*58.8),y:734,label:m.flag,key:m.flag==='上场'});
+      const p=play.layout.positions.find(p=>p.carry);
+      if(p){
         const x=500+(p.col-4)*(57+p.row*2)+(p.row%2?-14:14);
-        hints.push({x,y:361+65*p.row,label:label(p.id),key:p.carry});
+        hints.push({x,y:361+65*p.row,label:label(p.id),key:true});
       }
     }
-    const aim=play.aim||(watch.size?'关注 '+watch.size+' 张':'');
     const step=swap?'考虑 '+swap.name+' · '+swap.reason:task?.fromPanel&&!task.ready?label(task.id)+' · '+(task.next||task.note):
       (r.pressure>=1.5?route.later:b.combat?'下轮 · '+route.next:route.next);
     const ai=answer&&answerFor===last.signature&&realtime()?answer.split('\n')[0]:'';
     const important=swap||task?.fromPanel&&!task.ready||b.combat||b.rolling;
-    send('targets',{serial,title:r.c.name,round:b.round,aim,step:important?step:play.immediate,ai:swap?'':ai,targets,hints});
+    send('targets',{serial,title:r.c.name,round:b.round,step:important?step:play.immediate,ai:swap?'':ai,targets,hints});
   }
   function cancelPending(){
     if(!busy||!inflight||cancelled===inflight)return;

@@ -20,7 +20,6 @@ use windows::{
 #[derive(Clone, Default, PartialEq, Debug)]
 struct Target {
     id: String,
-    name: String,
     price: u16,
     priority: bool,
 }
@@ -36,7 +35,6 @@ struct Plan {
     hints: Vec<Hint>,
     title: String,
     round: String,
-    aim: String,
     step: String,
     ai: String,
     targets: Vec<Target>,
@@ -147,7 +145,6 @@ impl Hub {
         s.view.plan = Plan {
             title: short(&v["title"], 26),
             round: short(&v["round"], 8),
-            aim: short(&v["aim"], 28),
             step: short(&v["step"], 38),
             ai: short(&v["ai"], 38),
             hints: crate::data::list(&v["hints"])
@@ -176,7 +173,6 @@ impl Hub {
                     let price = t["price"].as_u64()?;
                     (crate::data::valid_id(&id) && (1..=99).contains(&price)).then(|| Target {
                         id,
-                        name: short(&t["name"], 12),
                         price: price as u16,
                         priority: t["priority"] == true,
                     })
@@ -217,7 +213,11 @@ impl Hub {
 mod canvas;
 mod paint;
 use canvas::{label, Canvas, Ink};
-use paint::{paint_hint, paint_shop, paint_top, top_height};
+use paint::{paint_hint, paint_shop, Caption};
+
+fn shop_height(f: i32) -> i32 {
+    (f * 17 + 9) / 10
+}
 
 const MINT: Ink = 0x75efdb;
 fn accent(theme: &str) -> Ink {
@@ -228,14 +228,13 @@ fn accent(theme: &str) -> Ink {
         _ => 0xffd078,
     }
 }
-struct Mark<'a> {
+struct Mark {
     center: usize,
-    name: &'a str,
-    cost: String,
+    note: String,
     color: Ink,
     priority: bool,
 }
-fn marks(v: &View) -> Vec<Mark<'_>> {
+fn marks(v: &View) -> Vec<Mark> {
     if v.combat {
         return vec![];
     }
@@ -245,21 +244,20 @@ fn marks(v: &View) -> Vec<Mark<'_>> {
         .enumerate()
         .filter_map(|(i, k)| {
             let t = v.plan.targets.iter().find(|t| Some(&t.id) == k.as_ref())?;
-            let (cost, color) = match v.strip.gold {
-                Some(g) if g < t.price => (format!("差{}金", t.price - g), 0xbccbd6),
+            let (note, color) = match v.strip.gold {
+                Some(g) if g < t.price => (format!("差{}金", t.price - g), 0xd0dce3),
                 Some(g) if (g / 10).min(5) > ((g - t.price) / 10).min(5) => {
-                    ("掉息".into(), 0xffac71)
+                    ("掉息".into(), 0xffb275)
                 }
                 Some(_) => (
-                    format!("{}金", t.price),
+                    String::new(),
                     if t.priority { accent(&v.theme) } else { MINT },
                 ),
-                None => (format!("{}费", t.price), 0xbccbd6),
+                None => (format!("{}费", t.price), 0xd0dce3),
             };
             Some(Mark {
                 center: center(v.strip.pc, i),
-                name: &t.name,
-                cost,
+                note,
                 color,
                 priority: t.priority,
             })
@@ -317,8 +315,6 @@ impl Windows {
         }
         let f = (h / 63).clamp(13, 32);
 
-        let tw = (w * 219 / 1000).max(f * 17);
-        let th = top_height(f, v);
         let prior = self
             .last
             .as_ref()
@@ -335,42 +331,61 @@ impl Windows {
         if v.combat || v.plan.hints.is_empty() {
             self.field.hide();
         } else if !prior.is_some_and(|old| old.plan.hints == v.plan.hints) {
-            let left = w * 18 / 100;
-            let top = h * 30 / 100;
-            self.field
-                .update(pos.x + left, pos.y + top, w * 66 / 100, h / 2, |canvas| {
+            // A single carry or bench tag should only allocate a label-sized layer.
+            let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
+            for hint in &v.plan.hints {
+                let x = w * hint.x / 1000;
+                let y = h * hint.y / 1000;
+                left = left.min(x - 3 * f);
+                top = top.min(y - f);
+                right = right.max(x + 3 * f);
+                bottom = bottom.max(y + f);
+            }
+            self.field.update(
+                pos.x + left,
+                pos.y + top,
+                right - left,
+                bottom - top,
+                |canvas| {
                     for hint in &v.plan.hints {
                         let x = w * hint.x / 1000 - left;
                         let y = h * hint.y / 1000 - top;
                         paint_hint(canvas, x as f32, y as f32, f as f32, w, hint, &v.theme);
                     }
-                })?;
+                },
+            )?;
         }
         if !prior.is_some_and(|old| {
-            old.plan.title == v.plan.title
-                && old.plan.round == v.plan.round
-                && old.plan.aim == v.plan.aim
+            old.plan.round == v.plan.round
                 && old.plan.ai == v.plan.ai
                 && old.plan.step == v.plan.step
         }) {
-            self.top.update(
-                pos.x + w * 831 / 1000 - tw,
-                pos.y + h * 87 / 1000,
-                tw,
-                th,
-                |canvas| paint_top(canvas, f as f32, v),
-            )?;
+            if let Some(caption) = Caption::new(v, w, f) {
+                self.top.update(
+                    pos.x + w * 831 / 1000 - caption.width,
+                    pos.y + h * 87 / 1000,
+                    caption.width,
+                    caption.height,
+                    |canvas| caption.paint(canvas, v),
+                )?;
+            } else {
+                self.top.hide();
+            }
         }
         if !prior.is_some_and(|old| old.strip == v.strip && old.plan.targets == v.plan.targets) {
             let list = marks(v);
             if list.is_empty() {
                 self.shop.hide();
             } else {
-                let y = h * if v.strip.pc { 845 } else { 810 } / 1000;
-                self.shop
-                    .update(pos.x + w / 5, pos.y + y, w * 7 / 10, h - y, |canvas| {
-                        paint_shop(canvas, w, f as f32, v, &list)
-                    })?;
+                // Put the tip at the classic card rim and leave its cost gem visible.
+                let y = h * if v.strip.pc { 845 } else { 794 } / 1000;
+                self.shop.update(
+                    pos.x + w / 5,
+                    pos.y + y,
+                    w * 7 / 10,
+                    shop_height(f),
+                    |canvas| paint_shop(canvas, w, f as f32, &list),
+                )?;
             }
         }
         self.last = Some((v.clone(), pos.x, pos.y));
@@ -473,27 +488,25 @@ pub fn smoke(
     let plan = Plan {
         title: "五杀摇滚".into(),
         round: "4-2".into(),
-        aim: "凯尔差 1 张".into(),
         hints: vec![
             Hint {
                 x: 378,
                 y: 420,
-                label: "前排".into(),
-                key: false,
+                label: "凯尔".into(),
+                key: true,
             },
             Hint {
                 x: 261,
                 y: 720,
-                label: "保留".into(),
+                label: "上场".into(),
                 key: true,
             },
         ],
         step: "先补两星前排  ·  升一级约 24 金".into(),
         ai: String::new(),
-        targets: [("4558", "凯尔", 4), ("2557", "卡尔萨斯", 2)]
-            .map(|(id, name, price)| Target {
+        targets: [("4558", 4), ("2557", 2)]
+            .map(|(id, price)| Target {
                 id: id.into(),
-                name: name.into(),
                 price,
                 priority: id == "4558",
             })
@@ -565,6 +578,8 @@ pub fn smoke(
         .pixels
         .as_ref()
         .is_some_and(|p| p.pixels().any(|px| (8..245).contains(&px.0[3])));
+    let caption = bars.top.pixels.as_ref().unwrap().dimensions();
+    let shop_height = bars.shop.pixels.as_ref().unwrap().height();
     let same = before == unsafe { GetForegroundWindow() };
     bars.hide();
     let hidden = unsafe {
@@ -574,7 +589,7 @@ pub fn smoke(
     };
     b.save(dir.join("hud.png"))?;
     Ok(
-        serde_json::json!({"aligned":aligned,"mousePass":pass,"noActivate":same,"hidden":hidden,"blended":blended,
+        serde_json::json!({"aligned":aligned,"mousePass":pass,"noActivate":same,"hidden":hidden,"blended":blended,"caption":caption,"shopHeight":shop_height,
       "foreground":before==game,"hitTest":hits,"centers":marks(&v).iter().map(|v|v.center).collect::<Vec<_>>()}),
     )
 }
@@ -622,10 +637,14 @@ mod tests {
                 let pending = hud.state.lock().unwrap().view.clone();
                 assert_eq!(pending.plan.title, "五杀摇滚");
                 assert!(pending.plan.ai.is_empty() && pending.plan.step.is_empty());
-                let mut canvas = Canvas::new(560, top_height(22, &pending))?;
-                paint_top(&mut canvas, 22., &pending);
+                assert!(Caption::new(&pending, 2560, 22).is_none());
             }
             hud.targets(&serde_json::json!({"serial":serial,"title":"五杀摇滚","step":"补前排","ai":"拿凯尔"}));
+            let ready = hud.state.lock().unwrap().view.clone();
+            let caption = Caption::new(&ready, 2560, 22).unwrap();
+            assert!(caption.width < 150 && caption.height <= 44);
+            let mut c = Canvas::new(caption.width, caption.height)?;
+            caption.paint(&mut c, &ready);
             last = serial;
         }
         Ok(())
@@ -640,15 +659,16 @@ mod tests {
                 view.strip.ids = std::array::from_fn(|_| Some("4".into()));
                 view.plan.targets.push(Target {
                     id: "4".into(),
-                    name: "卡西奥佩娅".into(),
                     price: 4,
                     priority: true,
                 });
-                let sh = h - h * if pc { 845 } else { 810 } / 1000;
+                let sh = h - h * if pc { 845 } else { 794 } / 1000;
                 let mut c = Canvas::new(w * 7 / 10, sh)?;
                 let list = marks(&view);
-                paint_shop(&mut c, w, (h / 63).clamp(13, 32) as f32, &view, &list);
+                paint_shop(&mut c, w, (h / 63).clamp(13, 32) as f32, &list);
                 let im = c.image();
+                let max_height = shop_height((h / 63).clamp(13, 32)) as usize;
+                assert!(im.rows().skip(max_height).flatten().all(|p| p.0[3] == 0));
                 for m in list {
                     let x = (w * m.center as i32 / 1000 - w / 5) as u32;
                     assert_eq!(im.get_pixel(x, sh as u32 / 2).0[3], 0);
@@ -677,7 +697,6 @@ mod tests {
             view.strip.gold = Some(if pc { 52 } else { 103 });
             view.plan.title = if pc { "五杀摇滚" } else { "黑玫瑰" }.into();
             view.plan.round = if pc { "4-2" } else { "3-6" }.into();
-            view.plan.aim = if pc { "凯尔差 1 张" } else { "5 人口" }.into();
             view.plan.ai = if pc {
                 "先补两星前排，别掉利息"
             } else {
@@ -687,20 +706,14 @@ mod tests {
             view.plan.hints.push(Hint {
                 x: 261,
                 y: 717,
-                label: "保留".into(),
-                key: false,
+                label: "上场".into(),
+                key: true,
             });
-            let units = if pc {
-                [(1, "凯尔", 4), (2, "卡尔萨斯", 2)]
-            } else {
-                [(1, "沃里克", 2), (2, "卡西奥佩娅", 3)]
-            };
-            for (i, name, price) in units {
+            for (i, price) in [(1, if pc { 4 } else { 2 }), (2, if pc { 2 } else { 3 })] {
                 let id = i.to_string();
                 view.strip.ids[i] = Some(id.clone());
                 view.plan.targets.push(Target {
                     id,
-                    name: name.into(),
                     price,
                     priority: i < 2,
                 });
@@ -723,9 +736,41 @@ mod tests {
             }
             view.plan.ai.clear();
             hud.at(&view, origin, 2560, 1440)?;
-            assert!(hud.top.pixels.as_ref().unwrap().height() < 70);
+            assert!(!unsafe { IsWindowVisible(hud.top.hwnd) }.as_bool());
+            assert!(unsafe { IsWindowVisible(hud.shop.hwnd) }.as_bool());
             hud.hide();
             img.save(work.join(format!("hud-preview-{source}.png")))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn budget_notes_are_centered_on_their_shop_slot() -> anyhow::Result<()> {
+        let mut v = View::default();
+        v.strip.ids[1] = Some("4".into());
+        v.plan.targets.push(Target {
+            id: "4".into(),
+            price: 4,
+            priority: true,
+        });
+        for pc in [true, false] {
+            v.strip.pc = pc;
+            for gold in [Some(1), Some(52), None, Some(62)] {
+                v.strip.gold = gold;
+                let list = marks(&v);
+                let x = (2560 * list[0].center / 1000 - 512) as i32;
+                let mut c = Canvas::new(1792, shop_height(22))?;
+                paint_shop(&mut c, 2560, 22., &list);
+                let img = c.image();
+                let mut lit = img
+                    .enumerate_pixels()
+                    .filter(|(_, _, p)| p.0[0] > 140 && p.0[3] > 150)
+                    .map(|(x, _, _)| x as i32);
+                let first = lit.next().expect("visible marker");
+                let (min, max) = lit.fold((first, first), |(lo, hi), x| (lo.min(x), hi.max(x)));
+                assert!(((min + max) / 2 - x).abs() <= 2);
+                assert!(max - min < 90);
+            }
         }
         Ok(())
     }
@@ -737,15 +782,18 @@ mod tests {
         v.strip.ids[4] = Some("4".into());
         v.plan.targets.push(Target {
             id: "4".into(),
-            name: "凯尔".into(),
             price: 4,
             priority: true,
         });
         v.strip.gold = Some(52);
         assert_eq!(marks(&v).len(), 2);
-        assert!(marks(&v)[0].cost.contains("掉息"));
+        assert!(marks(&v)[0].note.contains("掉息"));
         v.strip.gold = Some(1);
-        assert!(marks(&v)[1].cost.contains("差3金"));
+        assert!(marks(&v)[1].note.contains("差3金"));
+        v.strip.gold = None;
+        assert_eq!(marks(&v)[0].note, "4费");
+        v.strip.gold = Some(57);
+        assert!(marks(&v)[0].note.is_empty());
         v.combat = true;
         assert!(marks(&v).is_empty());
     }

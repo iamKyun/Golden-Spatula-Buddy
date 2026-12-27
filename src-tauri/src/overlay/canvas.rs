@@ -1,10 +1,7 @@
 //! Premultiplied BGRA for UpdateLayeredWindow. GDI only sees nonempty, owned glyph buffers.
 use super::*;
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
-use tiny_skia::{
-    Color, FillRule, GradientStop, LinearGradient, Paint, PathBuilder, PixmapMut, Point,
-    SpreadMode, Stroke, Transform,
-};
+use tiny_skia::{Color, FillRule, Paint, PathBuilder, PixmapMut, Transform};
 
 pub(super) type Ink = u32; // 0xRRGGBB
 fn color(ink: Ink, alpha: u8) -> Color {
@@ -80,76 +77,47 @@ impl Canvas {
         let (w, h) = (self.w, self.h);
         PixmapMut::from_bytes(self.bytes(), w as u32, h as u32).expect("32-bit DIB")
     }
-    fn path(points: &[(f32, f32)], closed: bool) -> Option<tiny_skia::Path> {
+    fn fill(&mut self, path: PathBuilder, ink: Ink, alpha: u8) {
+        let Some(path) = path.finish() else { return };
+        let mut paint = Paint::default();
+        paint.set_color(color(ink, alpha));
+        self.pixmap().fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+    pub fn poly(&mut self, points: &[(f32, f32)], ink: Ink, alpha: u8) {
+        let Some(&(x, y)) = points.first() else {
+            return;
+        };
         let mut p = PathBuilder::new();
-        let &(x, y) = points.first()?;
         p.move_to(x, y);
         for &(x, y) in &points[1..] {
             p.line_to(x, y)
         }
-        if closed {
-            p.close()
+        p.close();
+        self.fill(p, ink, alpha);
+    }
+    pub fn rounded(&mut self, [l, t, r, b]: [f32; 4], radius: f32, ink: Ink, alpha: u8) {
+        let d = radius.min((b - t) * 0.5).min((r - l) * 0.5);
+        if d <= 0. {
+            return;
         }
-        p.finish()
-    }
-    pub fn poly(&mut self, points: &[(f32, f32)], ink: Ink, alpha: u8) {
-        let Some(path) = Self::path(points, true) else {
-            return;
-        };
-        let mut paint = Paint::default();
-        paint.set_color(color(ink, alpha));
-        self.pixmap().fill_path(
-            &path,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
-    }
-    pub fn shade(&mut self, points: &[(f32, f32)], top: Ink, bottom: Ink, alpha: u8) {
-        let Some(path) = Self::path(points, true) else {
-            return;
-        };
-        let b = path.bounds();
-        let Some(shader) = LinearGradient::new(
-            Point::from_xy(b.left(), b.top()),
-            Point::from_xy(b.left(), b.bottom()),
-            vec![
-                GradientStop::new(0., color(top, alpha)),
-                GradientStop::new(1., color(bottom, alpha)),
-            ],
-            SpreadMode::Pad,
-            Transform::identity(),
-        ) else {
-            return;
-        };
-        let paint = Paint {
-            shader,
-            ..Paint::default()
-        };
-        self.pixmap().fill_path(
-            &path,
-            &paint,
-            FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
-    }
-    pub fn stroke(&mut self, points: &[(f32, f32)], closed: bool, width: f32, ink: Ink, alpha: u8) {
-        let Some(path) = Self::path(points, closed) else {
-            return;
-        };
-        let mut paint = Paint::default();
-        paint.set_color(color(ink, alpha));
-        let stroke = Stroke {
-            width,
-            ..Stroke::default()
-        };
-        self.pixmap()
-            .stroke_path(&path, &paint, &stroke, Transform::identity(), None);
-    }
-    pub fn line(&mut self, points: &[(f32, f32)], width: f32, ink: Ink, alpha: u8) {
-        self.stroke(points, false, width, ink, alpha)
+        let mut p = PathBuilder::new();
+        p.move_to(l + d, t);
+        p.line_to(r - d, t);
+        p.quad_to(r, t, r, t + d);
+        p.line_to(r, b - d);
+        p.quad_to(r, b, r - d, b);
+        p.line_to(l + d, b);
+        p.quad_to(l, b, l, b - d);
+        p.line_to(l, t + d);
+        p.quad_to(l, t, l + d, t);
+        p.close();
+        self.fill(p, ink, alpha);
     }
 
     pub fn write(&mut self, run: &Run, x: f32, center_y: f32, ink: Ink) {

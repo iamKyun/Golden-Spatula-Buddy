@@ -69,7 +69,7 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 **决策与复盘测试**　`node tests/coach.cjs` 检查过渡与换人、任务保护、卖牌门槛、散件消耗、卡池版本隔离和站位。桌面测试的 `decisions.png`、`carousel.png`、`review.png` 分别展示追牌与装备、选秀和结算后复盘。另用合成的对手、选秀、结算、已选强化面板测试中文 OCR。仅用固定假数据验证场景切换，不能据此推断实战识别率。测试包禁止自动启动实时捕获，联调使用回环服务。
 
-**浮层测试**　`-Test` 在有完整样本时检查 2K 商店首读、重复画面 OCR 次数、买牌后空槽和金币。`-Smoke` 使用独立的 2560 × 1440 客户区验证原生窗口位置、鼠标命中、焦点和隐藏，输出 `.work/smoke/hud.png` 与 `smoke.json` 的 `board.hud`。图片只合成测试窗口与程序自己的绘制表面。若测试窗口没有获得前台，离屏检查不会验证命中游戏窗口，此时查看 `foreground` 和 `hitTest`。读图耗时不代表游戏帧率。
+**浮层测试**　`-Test` 在有完整样本时检查 2K 商店首读、重复画面 OCR 次数、买牌后空槽和金币。`-Smoke` 使用独立的 2560 × 1440 客户区验证单行提示与商店标记的尺寸、原生窗口位置、鼠标命中、焦点和隐藏，输出 `.work/smoke/hud.png` 与 `smoke.json` 的 `board.hud`。图片只合成测试窗口与程序自己的绘制表面。若测试窗口没有获得前台，离屏检查不会验证命中游戏窗口，此时查看 `foreground` 和 `hitTest`。读图耗时不代表游戏帧率。
 
 有上述素材时，`cargo test --release --locked --manifest-path src-tauri/Cargo.toml preview_hud_2k -- --ignored` 在屏幕外创建原生分层窗口，在 `.work/` 生成 `hud-preview-sim.png` 和 `hud-preview-board_ingame.png`。`bench::more::season_boundary` 将模拟的 S19 棋盘换成 S16 羁绊，再遮挡羁绊并恢复原图，检查隔离与自动恢复。
 
