@@ -69,7 +69,7 @@ assert.equal(smoke.coachDock.width,384);
 assert.equal(smoke.coachNarrow.width,304);
 for(const field of ['meterHint','historyHeld','jumpBack'])assert.equal(smoke[field],true,field);
 assert.deepEqual(smoke.fits,[true,true,true,true,true]);
-for(const key of ['readOnlyHints','budgetSimulation','autoPick','autoScout','draftMode','summaries','purge','matchRefresh','oneRival','matchPivotOffer','matchSwitch','matchUnlock','matchEnter','matchLock','matchChoices','matchTaken','matchBrowse','matchReturn','matchReset','matchPaused','idle','noPrematch','previewLocal','clipThumbs','clipEdit','readFirst','comparing','done','miniFromDock','dockRestored','paused','cleared'])assert.equal(smoke[key],true,key);
+for(const key of ['readOnlyHints','budgetSimulation','autoPick','autoScout','draftMode','summaries','purge','matchRefresh','oneRival','matchPivotOffer','matchSwitch','matchUnlock','matchEnter','matchLock','matchChoices','matchTaken','matchBrowse','matchReturn','codeBeforeMatch','codeFits','codeLock','codeInvalid','codeCustom','matchReset','matchPaused','idle','noPrematch','previewLocal','clipThumbs','clipEdit','readFirst','comparing','done','miniFromDock','dockRestored','paused','cleared'])assert.equal(smoke[key],true,key);
 assert.equal(smoke.demoRemoved,true);
 assert.equal(smoke.gearPlus,smoke.gear+1);assert.equal(smoke.rivalCount,1);
 assert.equal(smoke.hex,3);assert.equal(smoke.gold,37);

@@ -8,9 +8,9 @@
 | --- | --- | --- |
 | 桌面与窗口 | `src-tauri/src/desktop.rs`、`panel.rs` | `ui/app.js` 的 dispatch 消息、窗口恢复与单实例行为 |
 | 局内浮层 | `overlay.rs`、`overlay/canvas.rs`、`overlay/paint.rs`、`shop.rs`、`shop/rail.rs`、`worker.rs`、`voice.rs` | `ui/coach.js` 的目标与时效、`settings.js`、`smoke.rs` 的 2K 定位与穿透验证 |
-| 画面识别 | `capture.rs`、`worker.rs`、`clipboard_image.rs`、`reader.rs` | `season_guard.rs`、`scenes.rs`、`missions.rs`、`readouts.rs`、`pieces.rs`、`appearance.rs`、`tracking.rs`、`vision.rs`、`vision_update.rs`、`symbols.rs` |
+| 画面识别 | `capture.rs`、`worker.rs`、`clipboard_image.rs`、`reader.rs` | `season_guard.rs`、`scenes.rs`、`missions.rs`、`readouts.rs`、`pieces.rs`、`appearance.rs`、`identity.rs`、`tracking.rs`、`vision.rs`、`vision_update.rs`、`symbols.rs` |
 | 数据与知识库 | `data.rs`、`knowledge.rs`、`retrieval.rs` | `ui/season.js` 的任务判断、`ui/engine.js` 的数据结构和 `ui/guide.js` 的版本来源 |
-| 玩法与交互 | `ui/index.html`、`app.js`、`guide.js`、`match.js`、`playbook.js`、`journal.js` | `arena.css` 与对应模块 CSS、`actions.js`、`settings.js`、`theme.js` |
+| 玩法与交互 | `ui/index.html`、`app.js`、`lineup.js`、`guide.js`、`match.js`、`playbook.js`、`journal.js` | `arena.css` 与对应模块 CSS、`actions.js`、`settings.js`、`theme.js` |
 | 实时 AI | `ui/coach.js`、`ui/timeline.js`、`ui/timeline.css` | `src-tauri/src/coach.rs`、`coach/agent.rs`、`coach/tools.rs`、`panel.rs` |
 
 表内省略的 Rust 文件路径相对 `src-tauri/src/`，前端文件相对 `ui/`。保持 Rust + Tauri 2、原生前端和 Rig 多工具架构。Tauri 直接嵌入 `ui/`。本机可能保留未跟踪的旧版 `src/`、`app/` 和 `build.ps1`，发布流程使用 `build-rust.ps1`。
@@ -18,9 +18,9 @@
 ## 产品行为
 
 - **界面**　少字、图标按钮、中文悬停与键盘聚焦提示。优先复用 `Actions` 和主题变量，检查亮色与深海蓝。教练侧栏和置顶教练共用时间线，调整布局时检查窄窗、买牌预算和历史滚动位置。主题、识别偏好、AI、更新与知识库集中在设置。保持剪贴板导入，不添加示例牌局、全局快捷键或提问框。
-- **玩法**　阵容详情放在主窗口中栏。首次有效实时读盘进入对局页，返回列表后同局不抢回页面。只有玩家选择才能改变本局锁定阵容。对齐中栏、侧栏和浮层的目标与强化原始位置。保留搜索、滚动和人口方案。英雄头像打开资料，角标增删弈子。分开标明本阵容出装和版本常用装备。
+- **玩法**　阵容详情放在主窗口中栏。首次有效实时读盘进入对局页，返回列表后同局不抢回页面。只有玩家选择才能改变本局锁定阵容。阵容码按分享编号精确查找，标题不能用于自动匹配。手动补全的阵容只在本局生效，教练只接收校验过的弈子 ID，不传分享文字。对齐中栏、侧栏和浮层的目标与强化原始位置。保留搜索、滚动和人口方案。英雄头像打开资料，角标增删弈子。分开标明本阵容出装和版本常用装备。
 - **识别**　2K 指游戏客户区 2560 × 1440 的实际像素。只处理游戏窗口或用户主动导入的图片。剪贴板和显式 `--preview-stdin` 回放共用本地预览，视频遮挡重试仅限截图。游戏内回放识别到倍速控件或收起后的播放图标时只做本地预览，隔离实战的商店快读、浮层、语音、模型请求和战绩。未知弈子只显示待核对位置。沿用低优先级、分区缓存与帧去重，避免在读盘循环做网络请求、反复加载模型或全量刷新 UI。暂停、切窗和换局时检查旧帧是否会覆盖新状态。
-- **本地模型**　训练入口在 `tools/vision/train.ps1`，详见 [训练和验证](docs/VISION.md)。样本、权重和开发依赖放在 D 盘的 `.work/`。赛季、ID、名字不匹配时停用卡名分类。定位框需独立血条验证。商店快读只调用已预热的小模型，完整推理和 OCR 补读放在低优先级读盘线程。增强模型作为独立 Vision 附件分发。`vision_update.rs` 在读盘线程外按赛季、名单和格式自动更新。对局中推迟安装。保留手动安装目录，验证压缩包、内置运行库摘要、模型与名单后才能切换。
+- **本地模型**　训练入口在 `tools/vision/train.ps1`，详见 [训练和验证](docs/VISION.md)。样本、权重和开发依赖放在 D 盘的 `.work/`。赛季、ID、名字不匹配时停用卡名分类。定位框需独立血条验证。`-IdentityRecords` 单独训练场上与备战席分类器，按录像分组留出验证与测试。`models/identity` 只补全未知身份，不作自动校准或卖牌依据。商店快读只调用已预热的小模型，完整推理和 OCR 补读放在低优先级读盘线程。增强模型作为独立 Vision 附件分发。`vision_update.rs` 在读盘线程外按赛季、名单和格式自动更新。对局中推迟安装。保留手动安装目录，验证压缩包、内置运行库摘要、模型与名单后才能切换。
 - **局内提示**　透明窗口只跟随前台游戏客户区，不抢焦点、拦截输入或代操作。主窗口、阵容小窗、置顶教练的显隐按钮共用设置页的浮层开关，切换时保留读盘和 AI 会话。商店快读保留空位和重复牌，仅在备战按需加速，不直接触发 AI 或整盘渲染。切窗、换盘和暂停时清理浮层，商店改变要撤回旧动作。PC 版提示贴近回合栏，只显示一条行动，空动作隐藏。读牌和浮层共用商店卡槽定位，金翼标主力和关注牌，青色菱形标其他目标，仅在掉息、缺金或余额未知时补文字。局内只标主 C 站位、上场和可卖，完整站位保留在对局页。空文本不传给系统绘字接口，保留商店换帧和卡面透明区域的回归检查。买牌前后要核对场上站位与星级，同时换位时不把购买身份套给新增备战席。跟踪推测不得写入持久校准。
 - **局内判断**　识别到对手标识时隔离己方棋盘、校准、语音和 AI 请求。保留侦察来源与时效。备战席留卖必须核对身份、星级、任务与阵容。站位用游戏客户区归一坐标。概率表标明来源及适用版本，版本不匹配时不估卡池。
 - **复盘**　仅保存实时对局摘要，最多 40 局。未确认名次不参与前四率。复盘与长期偏好只在本机使用，不发送对手标识、历史原文或截图。设置里的语音仅用本机语音引擎。

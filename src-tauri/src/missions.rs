@@ -244,6 +244,7 @@ pub(super) struct Scan {
     stamp: Option<(Instant, Region, Vec<u8>)>,
     hits: Vec<Reading>,
     panel: Option<Region>,
+    body_mask: Option<Region>,
 }
 
 impl Scan {
@@ -256,9 +257,62 @@ impl Scan {
             super::BOARD.1 as f32 + 1000. * line.y * src.width as f32 / (scale * src.height) as f32;
         (r.0 as f32..=r.2 as f32).contains(&x) && (r.1 as f32..=r.3 as f32).contains(&y)
     }
+    // The scan region includes the heading and margins around the text. Exclude
+    // the full body crop and a small safety margin, not the entire arena.
+    pub(super) fn covers_piece(&self, x: u16, y: u16) -> bool {
+        self.body_mask
+            .or(self.panel)
+            .is_some_and(|Region(l, t, r, b)| {
+                x.saturating_add(45) >= l
+                    && x <= r.saturating_add(45)
+                    && y.saturating_add(152) >= t
+                    && y <= b.saturating_add(20)
+            })
+    }
     pub(super) fn panel_visible(&self) -> bool {
         self.panel.is_some()
     }
+}
+
+// OCR's search box can span unrelated text on the opposite side of the
+// board. Narrow the exclusion only for a confirmed, tall navy PC task panel.
+// Keep the original, conservative box on skins without this signature.
+fn panel_body(src: &Pixels, area: Region) -> Option<Region> {
+    let Region(l, t, r, b) = area;
+    if b.saturating_sub(t) < 235 {
+        return None;
+    }
+    let mut cols = Vec::new();
+    for x in (0..1000usize).step_by(8) {
+        let hits = (0..36usize)
+            .filter(|i| {
+                let y = t as usize + (2 * i + 1) * (b - t) as usize / 72;
+                let [red, green, blue] =
+                    super::readouts::rgb(src, x * src.width / 1000, y * src.height / 1000);
+                red < 41 && green < 48 && blue < 72 && blue > red + 7 && green + 5 >= red
+            })
+            .count();
+        if hits >= 16 {
+            cols.push(x as u16);
+        }
+    }
+    let mut groups = cols.chunk_by(|a, b| b - a <= 32).filter(|g| {
+        let left = g[0];
+        let right = g[g.len() - 1];
+        g.len() >= 16
+            && (150..=360).contains(&(right - left))
+            && right.min(r).saturating_sub(left.max(l)) >= 85
+    });
+    let one = groups.next()?;
+    if groups.next().is_some() {
+        return None;
+    }
+    Some(Region(
+        one[0].saturating_sub(32),
+        t,
+        (one[one.len() - 1] + 32).min(1000),
+        b,
+    ))
 }
 
 // Sample a sparse grid for small, bright strokes against a dark HUD. Bound
@@ -372,9 +426,11 @@ impl Reader {
                 }
             }
         }
+        let panel = (header || !hits.is_empty()).then_some(region);
         self.cache.task_scan = Scan {
             stamp: Some((Instant::now(), region, key)),
-            panel: (header || !hits.is_empty()).then_some(region),
+            panel,
+            body_mask: panel.and_then(|area| panel_body(src, area)),
             hits: hits.clone(),
         };
         hits
@@ -396,6 +452,18 @@ mod tests {
                 h: 22.,
             })
             .collect()
+    }
+    #[test]
+    fn mask_only_overlapping_body_crops() {
+        let scan = Scan {
+            panel: Some(Region(540, 410, 810, 790)),
+            ..Default::default()
+        };
+        assert!(!scan.covers_piece(432, 642));
+        assert!(!scan.covers_piece(588, 234));
+        assert!(scan.covers_piece(522, 326));
+        assert!(scan.covers_piece(720, 687));
+        assert!(!Scan::default().covers_piece(720, 687));
     }
     #[test]
     fn task_rows_are_scoped_and_checked() {

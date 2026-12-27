@@ -68,6 +68,7 @@
     const observed = Object.entries(board.traits || {});
     const hasBoard = !!(have.size || observed.length);
     const pool = db.comps.filter(c => !options.codesOnly || c.gameCode || c.compId===board.lock);
+    if(options.target?.imported&&board.lock===options.target.compId)pool.push(options.target);
     const items = board.items?.length?Object.fromEntries(db.items.map(i=>[i.id,i])):{};
     const count = (f) => Math.max(1,db.comps.filter(f).length);
     const frequency = Object.fromEntries(observed.map(([name])=>[name,count(c=>c.traits.some(t=>t.name===name))]));
@@ -258,7 +259,42 @@
       .map(h=>({h,score:h.traits.reduce((n,t)=>n+(remaining[t]>0?1+1/remaining[t]:.3),0)}))
       .sort((a,b)=>b.score-a.score).slice(0,5).map(row=>row.h);
   }
-  const api={recruits,reconsider,possible,route,age,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer};
+  // Share payloads identify a remote lineup. Titles are editable and never identify a team.
+  function resolveCode(raw,db){
+    const s=raw.trim();
+    if(!s||s.length>4096)return {error:'请粘贴一条完整阵容码'};
+    const marks=s.match(/【阵容码】|〖阵容码〗/g)||[];
+    const found=[...s.matchAll(/(?:【阵容码】|〖阵容码〗)#[^#\r\n]{0,100}#([A-Za-z0-9+/=_-]{8,200})(?![A-Za-z0-9+/=_-])/g)];
+    if(marks.length>1)return {error:'一次只能导入一套阵容'};
+    const token=found[0]?.[1]||(!marks.length&&/^[A-Za-z0-9+/=_-]{8,200}$/.test(s)?s:'');
+    if(!token)return {error:'请粘贴一条完整阵容码'};
+    const options=db.comps.filter(c=>c.gameCode?.split('#').at(-1)===token);
+    if(options.length===1)return {team:options[0]};
+    if(options.length>1)return {error:'阵容库有重复编码，请先更新数据'};
+    // Only offer manual binding for a complete game share ID, never an arbitrary clipboard string.
+    if(found.length&&/^[A-Za-z0-9+/]{24,68}={0,2}$/.test(token)){
+      try{if(/^\d{18,50}$/.test(atob(token)))return {code:found[0][0]};}catch{}
+    }
+    return {error:'当前赛季未找到这条码，请核对完整分享文字'};
+  }
+  function customTeam(code,raw,db){
+    const words=raw.trim().split(/[\s,，、;；]+/).filter(Boolean);
+    if(words.length<2||words.length>12)return {error:'填入 2 至 12 名弈子，主 C 放第一位'};
+    const heroes=[],counts=new Map();
+    for(const word of words){
+      const exact=db.heroes.filter(h=>h.name===word);
+      const matches=exact.length?exact:db.heroes.filter(h=>[h.baseName,...(h.aliases||[])].some(a=>a&&a.toLowerCase()===word.toLowerCase()));
+      const h=matches[0];
+      if(matches.length!==1)return {error:'请核对本赛季弈子名或形态 · '+word};
+      if(heroes.some(u=>u.heroId===h.id))return {error:'重复弈子 · '+h.name};
+      for(const name of h.traits)counts.set(name,(counts.get(name)||0)+1);
+      heroes.push({heroId:h.id,heroName:h.name,price:h.price,isCarry:!heroes.length,isCore:!heroes.length,heroType:0});
+    }
+    const traits=Array.from(counts,([name,num])=>({name,num})).sort((a,b)=>b.num-a.num);
+    return {team:{imported:true,compId:'imported',name:heroes[0].heroName+' · 自选',gameCode:code,
+      heroes,traits,conditions:[],steps:[],augments:[],equips:[],sampleCount:0,tier:'',top4Rate:null,topRate:null,avgPlacement:null}};
+  }
+  const api={resolveCode,customTeam,recruits,reconsider,possible,route,age,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer};
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   else root.Engine=api;
 })(globalThis);

@@ -3,7 +3,7 @@ const Guide=(()=>{
   let shopKey='',selected='', stepIndex=0, buildIndex=0;
   let entered=false,following=false,suggested=false, returnTop=0, pending=null, lastView='', lastData=null, manualStage=false;
   let pickerReturn=null;
-  const current=()=>db?.comps.find(c=>c.compId===selected);
+  const current=()=>Lineup.find(selected);
   function grid(lineup){
     const columns=Array.from({length:4},()=>Array(7).fill(null));
     for(const h of lineup){
@@ -38,11 +38,11 @@ const Guide=(()=>{
     const reason=gate&&!gate.ready?'任务完成后下次商店刷新会出现该弈子。':chase.length?('这套阵容要追三星的低费核心里，'+names(chase.filter(h=>h.price===targetCost))+'是 '+targetCost+' 费卡，建议在 '+level+' 级左右慢搜。'):
       (carry.price>=4?'主力'+short(carry.heroName)+'是 '+carry.price+' 费卡，建议先升人口。':'这套阵容没有标记需要追三星的低费核心，建议优先补两星。');
     return '<div class="strategy">'+[['开局',early],['搜牌',mid],['成型',late+(c.traits[0]?'主羁绊目标为 '+c.traits[0].num+' '+c.traits[0].name+'。':'')]].map(([l,t])=>'<div><b>'+l+'</b><span>'+esc(t)+'</span></div>').join('')+'</div>'+
-      '<details class="reason"><summary>推算依据</summary><p>'+esc(reason)+'开局留牌参考 DataJ 过渡样本，成型补牌会对照你已持有的弈子。推算未计入当前金币、血量和同行数量。</p></details>';
+      '<details class="reason"><summary>推算依据</summary><p>'+esc(reason)+(c.imported?'':'开局留牌参考 DataJ 过渡样本，')+'成型补牌会对照你已持有的弈子。推算未计入当前金币、血量和同行数量。</p></details>';
   }
 
   function route(chooseBest=true){
-    const c=db.comps.find(q=>q.compId===selected);
+    const c=Lineup.find(selected);
     const b=boardNow();
     const s=c?.steps?.[stepIndex]; if(!s?.builds?.length)return;
     const choices=s.builds;
@@ -168,18 +168,18 @@ const Guide=(()=>{
     $('#guide').dataset.comp=c.compId;
     header.innerHTML=action('guideBack','back',tab==='library'?'返回阵容库':'返回推荐列表')+
       '<span class="tier '+esc(c.tier)+'">'+esc(c.tier||'–')+'</span><h1 id="guideName" title="'+esc(c.name)+'">'+esc(c.name)+'</h1>'+
-      (locked?'<small>已锁定</small>':'')+action('guideJump','board','定位到成型站位与出装','','text')+
-      action('source','link','在 DataJ 查看原页',c.compId,'text')+
+      (locked?'<small>已锁定</small>':'')+(c.imported?'':action('guideJump','board','定位到成型站位与出装','','text')+
+      action('source','link','在 DataJ 查看原页',c.compId,'text'))+
       ((c.gameCode||locked||Coach.inGame())?Actions.button('class="outline" data-coach="lock" data-id="'+esc(c.compId)+'" aria-pressed="'+locked+'"',locked?'unlock':'lock',locked?'取消锁定':Coach.inGame()?'本局使用 · '+c.name:'锁定阵容'):'')+copyButton(c,true);
     wrap.innerHTML=(playing?'<section id="matchPanel" aria-label="本局决策"></section>':'')+
       '<div class="guideSummary"><div class="row">'+stats(c)+
-      '<span class="smallnote">'+num(c.sampleCount)+' 局'+(c.sampleCount<50?' · 小样本':'')+'</span></div>'+
+      (c.imported?'':'<span class="smallnote">'+num(c.sampleCount)+' 局'+(c.sampleCount<50?' · 小样本':'')+'</span>')+'</div>'+
       '<div class="lineup">'+units.map(h=>face(h,b.units.includes(h.heroId),b.shop.includes(h.heroId),h.isCarry)).join('')+'</div>'+
       traitsHTML(c,b,true)+(c.conditions.length?'<div class="guideFlag">需强化　'+esc(requirements(c))+'</div>':'')+
       (chase.length?'<div class="guideFlag">追三星　'+esc(names(chase))+'</div>':'')+'</div>'+
       '<div class="guideColumns"><div class="guidePlay">'+missions(c,b)+section('运营思路','本地推算',true)+planHint(c,b)+
-      section('过渡与变阵','DataJ 对局样本')+'<div id="stage">'+(c.steps?.length?'':'暂无过渡样本')+'</div></div>'+
-      '<div class="guideBuild">'+section('成型站位','DataJ')+grid(c.heroes)+equipment(c,units)+
+      (c.imported?'':section('过渡与变阵','DataJ 对局样本')+'<div id="stage">'+(c.steps?.length?'':'暂无过渡样本')+'</div>')+'</div>'+
+      '<div class="guideBuild">'+(c.imported?'':section('成型站位','DataJ')+grid(c.heroes)+equipment(c,units))+
       (c.augments?.length?section('常见强化','DataJ')+'<div class="chipwrap">'+c.augments.map(a=>'<span class="chip">'+esc(a)+'</span>').join('')+'</div>':'')+
       (unlocks?section('解锁条件','DataJ')+'<div class="describe">'+unlocks+'</div>':'')+mechanics(c,b)+
       (c.gameCode?'<details class="guideCode"><summary>阵容码</summary><code>'+esc(c.gameCode)+'</code></details>':'<p class="smallnote">暂无阵容码</p>')+
@@ -248,7 +248,7 @@ const Guide=(()=>{
   function open(id,b=boardNow(),follow=false){
     if(tab==='review')showTab('live');
     if(compact){expand('detail',id);return;}
-    const c=db.comps.find(c=>c.compId===id);
+    const c=Lineup.find(id);
     if(!c){toast('当前版本暂无这套阵容');return;}
     if(dialog.open)closeModal();
     if(!selected)returnTop=$('#list').scrollTop;
@@ -285,7 +285,7 @@ const Guide=(()=>{
     }
     const b=boardNow();
     const compId=context||selected||b.lock||(hasBoard(b)?result[0]?.c.compId:'');
-    const c=db.comps.find(c=>c.compId===compId);
+    const c=Lineup.find(compId);
     const unit=c&&E.playable(c).find(m=>m.heroId===id);
     const row=db.heroStats?.[id];
     const equips=(c?.equips||[]).filter(e=>e.heroId===id&&items[e.equipId]);

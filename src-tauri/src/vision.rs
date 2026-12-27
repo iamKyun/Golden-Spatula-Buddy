@@ -1,4 +1,6 @@
 //! Optional CPU-only inference. Models stay local and live for the duration of a reader.
+#[path = "identity.rs"]
+mod identity;
 use super::{normalize, pieces, readouts::rgb, shop, Pixels};
 use anyhow::{ensure, Context, Result};
 use ort::{session::Session, value::Tensor};
@@ -277,6 +279,7 @@ fn name(net: &mut Session, b: &Pixels, rect: Rect, r: &Roster, gold_retry: bool)
 pub(super) struct Local {
     pack: Option<Pack>,
     roster: Option<Roster>,
+    identity: Option<identity::Classifier>,
     board: OnceLock<Option<Session>>,
     names: OnceLock<Option<Session>>,
     ocr: OnceLock<Option<Ocr>>,
@@ -305,6 +308,9 @@ impl Local {
                 continue;
             }
             return Self {
+                identity: roster
+                    .as_ref()
+                    .and_then(|r| identity::Classifier::open(&models, r)),
                 pack: Some(pack),
                 roster,
                 ..Self::default()
@@ -312,11 +318,27 @@ impl Local {
         }
         Self::default()
     }
+    pub(super) fn identify(
+        &mut self,
+        pieces: &mut [pieces::Piece],
+        high_res: bool,
+        visible: impl Fn(&pieces::Piece) -> bool,
+    ) {
+        if let Some(model) = &mut self.identity {
+            model.fill(pieces, high_res, visible);
+        }
+    }
     pub(super) fn status(&self, text: &mut String) {
         for (ok, label) in [
             (self.board.get().is_some_and(Option::is_some), "YOLO11n"),
             (self.names.get().is_some_and(Option::is_some), "卡名 CNN"),
             (self.ocr.get().is_some_and(Option::is_some), "PP-OCRv4"),
+            (
+                self.identity
+                    .as_ref()
+                    .is_some_and(identity::Classifier::ready),
+                "弈子 CNN",
+            ),
         ] {
             if ok {
                 text.push_str(" · ");

@@ -4,6 +4,9 @@ param(
   [Parameter(Mandatory)][string]$Python,
   [string]$Work = '.work/ml',
   [string]$Library = 'GoldenSpatulaBuddy/data/library.json',
+  [string]$IdentityRecords,
+  [ValidateSet('cpu','cuda','auto')][string]$IdentityDevice = 'cpu',
+  [ValidateRange(1,500)][int]$IdentityEpochs = 54,
   [switch]$InstallDependencies,
   [switch]$ReuseSplit,
   [switch]$NamesOnly,
@@ -46,6 +49,17 @@ try {
   }
   if ($InstallDependencies) {
     Invoke-VisionPython -m pip install --target "$workDir\packages" --only-binary=:all: --no-deps -r "$PSScriptRoot/requirements.txt"
+  }
+  if ($IdentityRecords) {
+    if ($VerifyOnly -or $PackageVision -or $NamesOnly -or $Deploy -or $ReuseSplit) {
+      throw 'Identity preparation and model review are separate from Vision packaging.'
+    }
+    $records=(Get-Item -LiteralPath ([IO.Path]::GetFullPath($IdentityRecords,$root))).FullName
+    if (!$records.StartsWith("$root\.work\", [StringComparison]::OrdinalIgnoreCase)) {
+      throw 'Keep recording annotations and crops inside the ignored .work folder.'
+    }
+    Invoke-VisionPython "$PSScriptRoot/train_identity.py" --library $lib --records $records --out "$workDir/identity" --device $IdentityDevice --epochs $IdentityEpochs
+    return
   }
   if (!$VerifyOnly) {
     if (!(Test-Path -LiteralPath $lib)) {throw 'Sync the season library before training.'}

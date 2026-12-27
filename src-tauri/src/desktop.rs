@@ -92,6 +92,10 @@ fn copy(app: &AppHandle, id: Option<&str>) -> Result<()> {
         .context("当前没有可复制的推荐码")?
         .to_owned();
     let name = comp["name"].as_str().unwrap_or("").to_owned();
+    copy_code(app, id, code, name);
+    Ok(())
+}
+fn copy_code(app: &AppHandle, id: &str, code: String, name: String) {
     let id = id.to_owned();
     let app = app.clone();
     thread::spawn(move || {
@@ -107,7 +111,6 @@ fn copy(app: &AppHandle, id: Option<&str>) -> Result<()> {
         }
         post(&app, "toast", "剪贴板正忙，请再复制一次");
     });
-    Ok(())
 }
 fn route(app: AppHandle, msg: Value) -> Result<()> {
     let state = app.state::<StateRef>();
@@ -241,6 +244,13 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
             }
         }
         "copy" => copy(&app, id)?,
+        "copyImport" => {
+            let code = msg["code"]
+                .as_str()
+                .and_then(data::share_text)
+                .context("阵容码格式不正确")?;
+            copy_code(&app, "imported", code.to_owned(), "本局阵容".into());
+        }
         "heroSource" => {
             if let Some(n) = id.filter(|n| data::valid_id(n)) {
                 std::process::Command::new("explorer.exe")
@@ -304,6 +314,32 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
     Ok(())
 }
 #[tauri::command]
+fn clipboard_code(app: AppHandle) -> Option<String> {
+    let state = app.state::<StateRef>();
+    let db = state.lib.read().ok()?.clone();
+    #[cfg(not(feature = "smoke"))]
+    let text = arboard::Clipboard::new().ok()?.get_text().ok()?;
+    #[cfg(feature = "smoke")]
+    let text = format!(
+        "分享 {} 试试",
+        data::list(&db["comps"]).iter().find_map(data::code)?
+    );
+    if let Some(share) = data::share_text(&text) {
+        return Some(share.to_owned());
+    }
+    // A bare token can be unrelated clipboard data. Only return an existing library code.
+    let token = text.trim();
+    if !(8..=200).contains(&token.len()) || !token.is_ascii() {
+        return None;
+    }
+    data::list(&db["comps"])
+        .iter()
+        .filter_map(data::code)
+        .find(|s| s.rsplit('#').next() == Some(token))
+        .map(str::to_owned)
+}
+
+#[tauri::command]
 pub fn dispatch(app: AppHandle, msg: Value) -> std::result::Result<(), String> {
     route(app, msg).map_err(|e| e.to_string())
 }
@@ -334,7 +370,7 @@ pub fn run(base: PathBuf) {
             });
         }))
         .manage(state.clone())
-        .invoke_handler(tauri::generate_handler![dispatch])
+        .invoke_handler(tauri::generate_handler![dispatch, clipboard_code])
         .register_uri_scheme_protocol("portrait", move |_, req| {
             let key = req.uri().path().trim_start_matches('/');
             let response = tauri::http::Response::builder()

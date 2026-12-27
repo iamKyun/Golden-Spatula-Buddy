@@ -21,6 +21,7 @@
 <script src="journal.js" defer></script>
 <script src="season.js" defer></script>
 <script src="timeline.js" defer></script>
+<script src="lineup.js" defer></script>
 <script src="coach.js" defer></script>
 <script src="settings.js" defer></script>
 <script src="match.js" defer></script>
@@ -32,6 +33,7 @@
   <div class="brand"><img src="mark.svg" width="34" height="34" draggable="false" alt=""><b>金铲铲搭子</b><span class="tag" id="version">S19</span></div>
   <nav aria-label="功能导航"><button class="on" data-do="tab" data-id="live" aria-current="page" data-glyph="swords" aria-label="对局推荐"></button><button data-do="tab" data-id="library" data-glyph="library" aria-label="阵容库"></button><button data-do="tab" data-id="review" data-glyph="chart" aria-label="对局复盘与战绩"></button></nav>
   <div class="tools">
+    <button id="importCode" data-do="importCode" data-glyph="importCode" aria-label="从剪贴板导入阵容码，锁定本局目标" aria-controls="lineupForm" aria-expanded="false"></button>
     <button class="assistantBtn" data-coach="overview" data-glyph="grid" aria-label="对局工具"></button>
     <button data-do="hud" data-glyph="eye" aria-label="局内浮层" aria-pressed="true"></button>
     <button class="toolMini" data-do="mini" data-glyph="panel" aria-label="阵容小窗"></button>
@@ -43,6 +45,13 @@
     <button id="closeWindow" aria-label="关闭应用"><svg viewBox="0 0 16 16"><path d="M2.5 2.5 13.5 13.5M13.5 2.5 2.5 13.5"/></svg></button>
   </div>
 </header>
+<form id="lineupForm" popover="auto" aria-label="导入本局目标" autocomplete="off">
+  <div><strong>导入阵容码</strong><button type="button" data-glyph="close" aria-label="关闭导入" id="lineupClose"></button></div>
+  <input id="lineupCode" aria-label="阵容码" maxlength="4096" spellcheck="false" placeholder="粘贴完整分享文字或阵容码" autofocus>
+  <input id="lineupNames" aria-label="本局弈子，主 C 在前" maxlength="200" placeholder="主 C 在前，用空格分开弈子名" spellcheck="false" hidden>
+  <div id="lineupFaces"></div>
+  <div><span role="status" id="lineupInfo"></span><button type="submit" class="primary" id="lineupApply" data-glyph="lock" aria-label="设为本局目标" disabled></button></div>
+</form>
 <main>
   <aside>
     <section class="track">

@@ -2,6 +2,7 @@
 // One accessible name per control, shared with the visible hover / focus hint.
 const Actions=(()=>{
   const paths={
+    importCode:'M12 3v12m-5-5 5 5 5-5M4 14v5q0 2 2 2h12q2 0 2-2v-5',
     swords:'M3 3l5 1 13 13-4 4L4 8 3 3M14 19l5-5M21 3l-5 1-2 2m-4 8-7 7m7-3-5-5m16-10-1 5-2 2',
     library:'M4 4h4v16H4zM11 4v16m3-15 4-1 3 15-4 1z',
     play:'M9 7l8 5-8 5zM3 8V5q0-2 2-2h3M16 3h3q2 0 2 2v3M21 16v3q0 2-2 2h-3M8 21H5q-2 0-2-2v-3',

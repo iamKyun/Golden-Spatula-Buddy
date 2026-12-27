@@ -187,6 +187,12 @@
     const guideName=()=>q('#guideName')?.textContent;
     const guideBack=()=>q('#guideBar [data-do=guideBack]').click();
     const closeHero=()=>q('#dialog .heroProfile [data-do=close]').click();
+    const initialCode=db.comps.find(c=>c.gameCode);
+    q('#importCode').click();
+    for(let i=0;i<30&&!boardNow().lock;i++)await pause(35);
+    check.codeBeforeMatch=guideOpen()&&boardNow().lock===initialCode.compId&&guideName()===initialCode.name&&
+      !q('#matchPanel')&&!q('#railEmpty').hidden&&!q('#railLog').childElementCount;
+    q('#guideBar [data-coach=lock]').click();guideBack();
     const kayle=db.comps.find(c=>c.name==='五杀摇滚');
     const kayleCard=q('article[data-id="'+kayle.compId+'"]');
     kayleCard.querySelector('button[data-do=hero][data-id="4558"]').click();
@@ -608,8 +614,24 @@
     check.matchBrowse=!q('#matchPanel')&&boardNow().lock===target&&!Guide.active();
     q('#list [data-do=playComp]').click();
     check.matchReturn=!!q('#matchPanel')&&Coach.current().r.c.compId===boardNow().lock;
+    const byCode=db.comps.find(c=>c.gameCode&&c.compId!==boardNow().lock);
+    Lineup.open('试试 '+byCode.gameCode);
+    check.codeLock=guideName()===byCode.name&&boardNow().lock===byCode.compId&&
+      Coach.current().context.lock===byCode.compId&&miniRows[0].c===byCode&&!!q('#matchPanel');
+    Lineup.open('【阵容码】##bad');
+    check.codeInvalid=q('#lineupApply').disabled&&boardNow().lock===byCode.compId;
+    q('#lineupClose').click();
+    Lineup.open('【阵容码】#外部#MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw');
+    q('#lineupNames').value='凯尔 凯南 纳尔';
+    q('#lineupNames').dispatchEvent(new Event('input'));
+    check.codeFits=q('#lineupForm').matches(':popover-open')&&
+      q('#lineupForm').scrollWidth<=q('#lineupForm').clientWidth&&q('#lineupFaces img')?.getBoundingClientRect().width>0;
+    q('#lineupApply').click();
+    check.codeCustom=boardNow().lock==='imported'&&miniRows[0].c.imported&&!!q('#matchPanel')&&
+      Coach.current().context.lineup.join(',')==='4558,1554,1551'&&!JSON.stringify(Coach.current().context).includes('MTIzND')&&
+      !db.comps.some(c=>c.imported)&&!q('#guideBar [data-do=source]');
     sendMock({...real,round:'1-2'});
-    check.matchReset=!boardNow().lock&&!boardNow().augments.length&&!!q('#matchPanel .matchDirections');
+    check.matchReset=!Lineup.custom&&!boardNow().lock&&!boardNow().augments.length&&!!q('#matchPanel .matchDirections');
     const pressure={...real,round:'3-3',units:['2563','2551','2567'],pieces:[],shop:[]};
     sendMock(pressure);
     Guide.open(kayle.compId);q('#guide [data-coach=lock]').click();

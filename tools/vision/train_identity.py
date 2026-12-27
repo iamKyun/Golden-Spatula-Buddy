@@ -1,0 +1,211 @@
+"""Train a small, CPU-deployable identity CNN from reviewed local PC board crops."""
+import argparse
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+import time
+
+import cv2
+import numpy as np
+import onnxruntime as ort
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def write(path, data):
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def dataset(file, ids):
+    rows = read(file)
+    images, targets, sources, seen = [], [], {}, {}
+    root = file.resolve().parent
+    for row in rows:
+        split, key, source = row["split"], row["label"], row["source"]
+        if split not in ("train", "valid", "test") or row["zone"] not in ("f", "b"):
+            raise ValueError("Bad split or board zone")
+        if not source or split != sources.setdefault(source, split):
+            raise ValueError("Recording split across sets")
+        path = (root / row["path"]).resolve()
+        if not path.is_relative_to(root) or key not in ids:
+            raise ValueError("Bad crop path or unknown season ID")
+        crop = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        if crop is None or crop.shape != (48, 40, 3):
+            raise ValueError(f"Expected a 40 by 48 RGB crop at {path.name}")
+        digest = hashlib.sha256(crop.tobytes()).hexdigest()
+        if seen.setdefault(digest, (split, key)) != (split, key):
+            raise ValueError("Identical crop in separate sets or with conflicting labels")
+        images.append(crop[:, :, ::-1])
+        targets.append(ids.index(key))
+    x = np.ascontiguousarray(np.stack(images).transpose(0, 3, 1, 2), np.float32) / 127.5 - 1
+    return rows, x, np.array(targets, dtype=np.int64)
+
+
+def downsample_filter(x):
+    """Match the two 1:8:1 passes used after the Rust nearest-neighbor crop."""
+    x = x.copy()
+    x[:, :, :, 1:-1] = (x[:, :, :, :-2] + 8*x[:, :, :, 1:-1] + x[:, :, :, 2:]) / 10
+    x[:, :, 1:-1, :] = (x[:, :, :-2, :] + 8*x[:, :, 1:-1, :] + x[:, :, 2:, :]) / 10
+    return x
+
+
+def build(n):
+    layers = []
+    for a, b in [(3, 20), (20, 36), (36, 56), (56, 80)]:
+        layers.extend([nn.Conv2d(a, b, 3, padding=1, bias=False), nn.BatchNorm2d(b),
+                       nn.ReLU(), nn.MaxPool2d(2)])
+    return nn.Sequential(*layers, nn.Flatten(), nn.Linear(480, 144), nn.BatchNorm1d(144),
+                         nn.ReLU(), nn.Dropout(.19), nn.Linear(144, n))
+
+
+def augment(x):
+    n = len(x)
+    def rand(*dims):
+        return torch.rand((n, *dims), device=x.device) * 2 - 1
+    theta = torch.zeros(n, 2, 3, device=x.device)
+    theta[:, 0, 0] = 1 + .09 * rand()
+    theta[:, 1, 1] = 1 + .09 * rand()
+    theta[:, 0, 2] = .095 * rand()
+    theta[:, 1, 2] = .11 * rand()
+    grid = F.affine_grid(theta, x.size(), align_corners=False)
+    x = F.grid_sample(x, grid, padding_mode="border", align_corners=False)
+    x = x * (1 + .17 * rand(1, 1, 1)) + .09 * rand(3, 1, 1) + .10 * rand(1, 1, 1)
+    # Vary the arena and the item strip more than the central character.
+    border = (grid[:, :, :, 0].abs() > .69) | (grid[:, :, :, 1].abs() > .74)
+    x = x + border[:, None] * .29 * rand(3, 1, 1)
+    return (x + .035 * torch.randn_like(x)).clamp(-1, 1)
+
+
+def metrics(logits, y, selected, threshold):
+    probabilities = torch.softmax(torch.tensor(logits), 1).numpy()
+    preds = probabilities.argmax(1)
+    scores = probabilities.max(1)
+    accept = (preds != 0) & (scores >= threshold) & selected
+    right = accept & (preds == y)
+    return {"total": int(selected.sum()), "known": int((selected & (y > 0)).sum()),
+            "correct": int(right.sum()), "wrong": int(accept.sum() - right.sum()),
+            "blank": int(selected.sum() - accept.sum())}
+
+
+def session(path):
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = options.inter_op_num_threads = 1
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    options.add_session_config_entry("session.inter_op.allow_spinning", "0")
+    return ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--records", type=Path, required=True)
+    ap.add_argument("--library", type=Path, required=True)
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--epochs", type=int, default=48)
+    ap.add_argument("--pause", type=float, default=.012)
+    ap.add_argument("--seed", type=int, default=1923)
+    ap.add_argument("--device", choices=["cpu", "cuda", "auto"], default="auto")
+    args = ap.parse_args()
+    if args.epochs < 1 or args.pause < 0:
+        ap.error("epochs must be positive and pause must be nonnegative")
+    torch.set_num_threads(2)
+    cv2.setNumThreads(1)
+    torch.manual_seed(args.seed)
+    rng = np.random.default_rng(args.seed)
+    lib, out = read(args.library), args.out
+    out.mkdir(exist_ok=True, parents=True)
+    roster = sorted([[str(h["id"]), h["name"]] for h in lib["heroes"]])
+    keys = {id for id, _ in roster}
+    if len(keys) != len(roster) or len(keys) <= 30 or not all(k.isdigit() and n for k,n in roster):
+        raise ValueError("Invalid season roster")
+    counts = Counter(r["label"] for r in read(args.records) if r["split"] == "train")
+    ids = ["?"] + sorted(set(counts) - {"?"})
+    if counts["?"] < 20 or len(ids) < 3 or not set(ids[1:]) <= keys:
+        raise ValueError("Missing rejection examples, classes or matching heroes")
+    rows, x, y = dataset(args.records, ids)
+    splits = np.array([r["split"] for r in rows])
+    zone = np.array([r["zone"] for r in rows])
+    tr, valid = np.flatnonzero(splits == "train"), splits == "valid"
+    if not np.any(valid & (y == 0)) or not np.any(valid & (y > 0)):
+        raise ValueError("Independent validation needs positives and negatives")
+    if not np.any(splits == "test"):
+        raise ValueError("Missing held-out recording")
+    dev = args.device
+    if dev == "auto":
+        dev = "cuda" if torch.cuda.is_available() else "cpu"
+    if dev == "cuda":
+        torch.cuda.set_per_process_memory_fraction(.18)
+    net = build(len(ids)).to(dev)
+    xt = torch.tensor(x[tr], device=dev)
+    yt = torch.tensor(y[tr], device=dev)
+    x = downsample_filter(x)
+    xv = torch.tensor(x[valid], device=dev)
+    weights = (np.bincount(y[tr])[y[tr]].astype(float) ** -.55)
+    weights[y[tr] == 0] *= 2.5
+    weights /= weights.sum()
+    opt = torch.optim.AdamW(net.parameters(), lr=.0025, weight_decay=.015)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(opt, args.epochs)
+    print("train", len(tr), "validation", len(xv), "classes", len(ids)-1, "device", dev)
+    best = -1
+    for ep in range(args.epochs):
+        net.train()
+        for _ in range(max(24, len(tr)//64)):
+            ix = torch.tensor(rng.choice(len(tr), 64, p=weights), device=dev)
+            loss = F.cross_entropy(net(augment(xt[ix])), yt[ix])
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            opt.step()
+            if args.pause:
+                if dev == "cuda":
+                    torch.cuda.synchronize()
+                time.sleep(args.pause)
+        scheduler.step()
+        net.eval()
+        with torch.inference_mode():
+            logits = torch.cat([net(u) for u in xv.split(64)]).cpu().numpy()
+        m = metrics(logits, y[valid], np.ones(valid.sum(), bool), .95)
+        merit = m["correct"] - 4 * m["wrong"]
+        if merit > best or ep == 0:
+            best = merit
+            torch.save(net.state_dict(), out/"identity.pt")
+        if ep % 5 == 0:
+            print(ep+1, m, flush=True)
+    net = net.cpu().eval()
+    net.load_state_dict(torch.load(out/"identity.pt", map_location="cpu", weights_only=True))
+    path = out/"identity.onnx"
+    torch.onnx.export(net, torch.zeros(1, 3, 48, 40), path, input_names=["rgb"],
+                      output_names=["scores"], dynamic_axes={"rgb": {0: "n"}, "scores": {0: "n"}},
+                      opset_version=17, dynamo=False)
+    run = session(path)
+    logits = np.concatenate([run.run(None, {"rgb": x[i:i+32]})[0] for i in range(0, len(x), 32)])
+    with torch.inference_mode():
+        np.testing.assert_allclose(logits[:16], net(torch.tensor(x[:16])).numpy(), atol=1e-4, rtol=1e-4)
+    threshold = next((v for v in [.95, .97, .98, .99, .995, .998, .999, .9995, .9999]
+                      if metrics(logits, y, valid, v)["wrong"] == 0), 1.0)
+    if threshold == 1.0:
+        raise ValueError("Cannot reject validation errors, review the training examples")
+    report = {"by_id": dict(counts), "epochs": args.epochs, "seed": args.seed,
+              "threshold": threshold, "sources": {r["source"]: r["split"] for r in rows}}
+    for split in ("valid", "test"):
+        for side in ("f", "b"):
+            report[split + "_" + side] = metrics(logits, y, (splits == split) & (zone == side), threshold)
+    times = []
+    for _ in range(120):
+        t = time.perf_counter()
+        run.run(None, {"rgb": x[:10]})
+        times.append(1000*(time.perf_counter()-t))
+    report["cpu_ms_10_median_p95"] = np.percentile(times[10:], [50, 95]).tolist()
+    write(out/"metrics.json", report)
+    write(out/"identity.json", {"format": 1, "set": lib["set"], "roster": roster,
+                               "ids": ids[1:], "threshold": threshold,
+                               "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+    print(report, flush=True)
+
+
+if __name__ == "__main__":
+    main()

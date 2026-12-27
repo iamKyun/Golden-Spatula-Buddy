@@ -33,7 +33,7 @@ const Journal=(()=>{
     personal=new Map();
     for(const game of saved){
       const row=game.turns.at(-1);
-      if(game.set!==set||!row?.locked)continue;
+      if(game.set!==set||!row?.locked||row.id==='imported')continue;
       const v=personal.get(row.id)||{name:row.team,games:0,places:[],often:{}};
       v.games++;if(game.place)v.places.push(game.place);
       for(const tip of new Set(game.turns.flatMap(t=>t.tips)))v.often[tip]=(v.often[tip]||0)+1;

@@ -102,7 +102,7 @@ const Coach=(()=>{
   const join=a=>a.filter(Boolean).join('、');
   const unitList=ids=>join(ids.map(label));
   const pickName=id=>items[id]?.name||'';
-  const valid=id=>db.comps.find(c=>c.compId===id);
+  const valid=id=>Lineup.find(id);
   const glyphs={overview:'chart',board:'board',gear:'gear',hex:'hex',rivals:'people',ref:'link',
     restore:'reset',applyNumbers:'check',manual:'edit',learn:'save',autoGear:'reset',clearGear:'trash',
     take:'check',rate:'refresh',autoHex:'reset',clearHex:'trash',dropHex:'close',pause:'pause',
@@ -198,6 +198,7 @@ const Coach=(()=>{
       history:history.filter(h=>h.round!==b.round).slice(-2),events:b.events.filter(e=>e.kind!=='move'),
       round:b.round||'',level,gold,hp,xp,units:b.units,shop:b.shop,traits:b.traits,items:b.items,
       augments:b.augments,choices:b.choices,lock,goal:b.goal,version:db.version,
+      lineup:r.c.imported?E.playable(r.c).map(h=>h.heroId):undefined,
       // Seeing the same shop card twice confirms future availability. While the
       // card is still visible the shop/units already supply that evidence.
       readings:Object.values(b.readings).filter(row=>
@@ -227,8 +228,9 @@ const Coach=(()=>{
   }
   function validFrame(){return matchFrame()&&!state.held;}
   function inGame(){return live&&source==='live'&&matchFrame();}
-  function select(id){
-    if(!inGame()||!valid(id))return;
+  function select(id,fromCode=false){
+    if(mismatch||(!fromCode&&!inGame())||!valid(id))return;
+    if(id!=='imported')Lineup.release();
     lock=id;
     $('#sort').value='fit';
     if(tab!=='live')showTab('live');else render(true);
@@ -560,6 +562,7 @@ const Coach=(()=>{
         case 'lock':
           if(lock!==id&&inGame()){select(id);break;}
           lock=lock===id?'':id;
+          if(lock!=='imported')Lineup.release();
           $('#sort').value='fit';
           if(el.closest('#guide')){
             render(true);

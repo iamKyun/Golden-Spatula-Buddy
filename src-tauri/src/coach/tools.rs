@@ -63,6 +63,7 @@ struct Board {
     readings: Vec<Mission>,
     progress: BTreeMap<String, String>,
     lock: String,
+    lineup: Vec<String>,
     swap: String,
     buyable: Vec<String>,
     goal: String,
@@ -72,7 +73,34 @@ struct Board {
     history: Vec<Turn>,
     events: Vec<Change>,
 }
+impl Board {
+    // Rebuild from this season's trusted names only. Never pass a share title or code to a tool.
+    fn imported(&self, db: &Value) -> Result<Option<Value>> {
+        if self.lock != "imported" {
+            ensure!(self.lineup.is_empty(), "自选阵容未锁定");
+            return Ok(None);
+        }
+        ensure!(
+            (2..=12).contains(&self.lineup.len())
+                && self.candidates.first().is_some_and(|c| c.id == self.lock),
+            "请核对自选阵容"
+        );
+        let mut heroes = Vec::new();
+        for (i, id) in self.lineup.iter().enumerate() {
+            ensure!(!self.lineup[..i].contains(id), "自选阵容弈子重复");
+            let h = list(&db["heroes"])
+                .iter()
+                .find(|h| h["id"] == *id)
+                .context("本赛季未找到弈子")?;
+            heroes.push(json!({"heroId":id,"heroName":h["name"],"price":h["price"],"isCarry":i==0,"isCore":i==0,"heroType":0}));
+        }
+        Ok(Some(
+            json!({"compId":"imported","name":format!("{} · 自选",text(&heroes[0]["heroName"])),"heroes":heroes}),
+        ))
+    }
+}
 struct Snapshot {
+    imported: Option<Value>,
     dir: PathBuf,
     db: Arc<Value>,
     b: Board,
@@ -86,6 +114,9 @@ fn clip(value: &str, limit: usize) -> String {
 
 impl Snapshot {
     fn by_id(&self, table: &str, id: &str) -> &Value {
+        if table == "comps" && id == "imported" {
+            return self.imported.as_ref().unwrap_or(&Value::Null);
+        }
         let key = if table == "comps" { "compId" } else { "id" };
         list(&self.db[table])
             .iter()
@@ -294,9 +325,16 @@ impl Snapshot {
                     .any(|t| t["name"] == k.as_str())
             })
             .collect();
+        let locked = self.by_id("comps", &b.lock);
+        let goal: Vec<_> = list(&locked["heroes"])
+            .iter()
+            .filter(|h| h["heroType"].as_u64().unwrap_or_default() == 0)
+            .filter_map(|h| h["heroName"].as_str())
+            .take(12)
+            .collect();
         json!({"版本":b.version,"回合":clip(&b.round,10),"等级":b.level,"金币":b.gold,"血量":b.hp,"经验":b.xp,
             "赛季机制":self.season(),"持有":held,"已确认位置":pieces,"羁绊":traits,"商店和费用":shop,"阵容与过渡可拿":targets,"装备":items,"已选强化":chosen,
-            "三选一":offers,"锁定":self.by_id("comps",&b.lock)["name"],"偏好":clip(&b.goal,10),"本地建议":clip(&b.local,220),"换人装备与追牌参考":clip(&b.tactics,245)})
+            "三选一":offers,"锁定":locked["name"],"目标弈子":goal,"偏好":clip(&b.goal,10),"本地建议":clip(&b.local,220),"换人装备与追牌参考":clip(&b.tactics,245)})
     }
     // Start from the same version-specific fit as the UI, then compare alternate objectives.
     fn rank(&self, goal: &str) -> Value {
@@ -708,7 +746,13 @@ impl Tools {
             !b.version.is_empty() && db["version"] == b.version,
             "阵容版本已变，请等下一帧"
         );
-        let state = Arc::new(Snapshot { dir, db, b });
+        let imported = b.imported(&db)?;
+        let state = Arc::new(Snapshot {
+            dir,
+            db,
+            b,
+            imported,
+        });
         let s = state.clone();
         let rank = tool(
             trace,

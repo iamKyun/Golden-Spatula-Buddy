@@ -17,6 +17,37 @@ fn library() -> Arc<Value> {
 }
 
 #[test]
+fn import_validates_locked_ids_against_current_database() {
+    let make = |ids: Value, lock: &str| {
+        let mut input = board();
+        input["lineup"] = ids;
+        input["lock"] = json!(lock);
+        input["candidates"][0]["id"] = json!("imported");
+        tools::Tools::new(PathBuf::new(), library(), input, &tools::Trace::default())
+    };
+    let tools = make(json!(["k", "s"]), "imported").unwrap();
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let ranked = tools.rank.run(json!({"goal":"safe"})).await.unwrap();
+            let first = &ranked.as_json().unwrap()[0];
+            assert_eq!(first["阵容"], "凯尔 · 自选");
+            assert_eq!(first["主力"], "凯尔");
+            assert!(first["前四率"].is_null());
+            let state = tools.read.run(json!({})).await.unwrap();
+            assert_eq!(
+                state.as_json().unwrap()["棋盘"]["目标弈子"],
+                json!(["凯尔", "斯维因"])
+            );
+        });
+    for ids in [json!([]), json!(["s", "s"]), json!(["s", "unknown"])] {
+        assert!(make(ids, "imported").is_err());
+    }
+    assert!(make(json!(["k", "s"]), "A").is_err());
+}
+
+#[test]
 fn cancelled_snapshot_never_calls_model() {
     let (tx, rx) = futures::channel::oneshot::channel();
     let mut meter = agent::Meter {

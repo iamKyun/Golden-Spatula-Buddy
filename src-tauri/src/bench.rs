@@ -325,3 +325,68 @@ fn pc_replay_playing() -> anyhow::Result<()> {
     assert!(!game.replay && game.matched && game.economy.gold == Some(63));
     Ok(())
 }
+
+#[test]
+#[ignore = "requires private 2K replay fixtures, reviewed targets.json and local identity model"]
+fn identity_2k() -> anyhow::Result<()> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let dir = Path::new("../.work/sync-test");
+    let db = crate::data::load(dir).expect("missing replay fixture library");
+    let root = Path::new("../.work/pc_replay");
+    let annotations: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("targets.json"))?)?;
+    let mut reader = Reader::new(&db, &dir.join("img"))?;
+    let mut totals = [[0; 4]; 2];
+    for (key, label) in [
+        ("s22-after", "unit19"),
+        ("s26", "game10"),
+        ("s27", "game33"),
+        ("s35", "game129"),
+        ("s36", "game154"),
+    ] {
+        let im = image::open(root.join(format!("{key}.png")))?.to_rgba8();
+        assert_eq!(im.dimensions(), (2560, 1440));
+        let f = reader.scan(px(&im), false)?;
+        assert!(f.replay && !f.combat && f.inferred == 0);
+        if key == "s22-after" {
+            assert!(
+                f.pieces.iter().any(|p| p.name.is_some()),
+                "right task panel blocked the left board"
+            );
+        }
+        let rows = annotations[label].as_array().unwrap();
+        assert_eq!(f.pieces.len() + 1, rows.len());
+        for row in &rows[1..] {
+            let side = usize::from(row[4].is_number());
+            let p = f
+                .pieces
+                .iter()
+                .find(|p| {
+                    p.slot.map(|s| s as u64) == row[4].as_u64()
+                        && p.x.abs_diff(row[0].as_u64().unwrap() as u16) < 10
+                        && p.y.abs_diff(row[1].as_u64().unwrap() as u16) < 20
+                })
+                .expect("missing bar");
+            let n = &mut totals[side];
+            if let Some(id) = row[2].as_u64() {
+                n[0] += 1;
+                if let Some(name) = &p.name {
+                    if name == &id.to_string() {
+                        n[1] += 1;
+                    } else {
+                        n[2] += 1;
+                        println!("{key} at {} expected {id}, got {name}", p.x);
+                    }
+                }
+            } else if p.name.is_some() {
+                n[3] += 1;
+            }
+        }
+    }
+    println!("field / bench [known, correct, wrong, unverified] {totals:?}");
+    for [_, correct, wrong, _] in totals {
+        assert_eq!(wrong, 0);
+        assert!(correct > 0);
+    }
+    Ok(())
+}

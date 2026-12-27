@@ -1,3 +1,16 @@
+#lineupForm {
+  inset:66px 18px auto auto;margin:0;width:min(384px,92vw);padding:14px 16px;
+  border:1px solid var(--frame);border-radius:12px;background:var(--surface);color:var(--light);
+  box-shadow:0 12px 32px #07172b38;
+}
+#lineupForm:popover-open {display:grid;gap:10px}
+#lineupForm>div {display:flex;align-items:center;gap:8px;justify-content:space-between}
+#lineupForm input {width:100%;min-width:0;height:36px;border-radius:7px;padding:0 10px;background:var(--s);color:var(--light);border:1px solid var(--edge)}
+#lineupForm button {flex:none;width:34px;height:32px}
+#lineupForm #lineupFaces {justify-content:flex-start;gap:3px}
+#lineupForm #lineupFaces:empty {display:none}
+#lineupFaces img {width:min(30px,7%);aspect-ratio:1;border-radius:5px}
+#lineupInfo {font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 /* Static artwork and theme roles. No animation loop in the game or dock. */
 :root {
   --ink:#102238;--bay:#17394d;--gem:#1b5966;--foil:#ffdb93;--brass:#b68745;

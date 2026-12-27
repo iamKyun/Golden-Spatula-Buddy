@@ -18,6 +18,28 @@ const db={
   augments:[{id:'2021',descText:'额外金币'},{id:'3093',descText:'装备'},{id:'20834',descText:'获得护盾'}]
 };
 const E=require('../ui/engine');
+{
+  const payload='MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw';
+  const code='【阵容码】#6护卫#'+payload;
+  const a={...team,gameCode:code},lib={comps:[a],heroes:[
+    {id:'1',name:'甲',price:2,traits:['护卫'],deploy:true},
+    {id:'2',name:'乙',price:1,traits:['护卫'],aliases:['beta']}]};
+  for(const raw of [payload,code,'分享 〖阵容码〗##'+payload+' 试试',code.replace('6护卫','别的标题')]){
+    strict.equal(E.resolveCode(raw,lib).team,a);
+  }
+  for(const raw of ['空白',code+' '+code,code+'#【阵容码】',payload.toLowerCase(),code.slice(0,-36)]){
+    strict.ok(E.resolveCode(raw,lib).error);
+  }
+  strict.ok(E.resolveCode(code,{comps:[a,a]}).error);
+  strict.equal(E.resolveCode(code,{comps:[]}).code,code);
+  const custom=E.customTeam(code,'甲，Beta',lib).team;
+  strict.equal(custom.heroes[0].isCarry,true);
+  strict.equal(custom.traits[0].num,2);
+  strict.equal(E.rank(lib,{lock:'imported'},{target:custom})[0].c,custom);
+  strict.equal(E.rank(lib,{},{target:custom}).length,1);
+  strict.equal(lib.comps.length,1);
+  for(const wrong of ['甲 甲','乙','未知 甲'])strict.ok(E.customTeam(code,wrong,lib).error);
+}
 const offerCards=[{heroName:'甲',price:4},{heroName:'乙',price:2}];
 strict.equal(E.shopOffer([],0),null);
 strict.equal(E.shopOffer(offerCards,0).focus,'乙还差 2 金');

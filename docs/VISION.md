@@ -46,6 +46,38 @@ $python = 'D:\path\to\venv\Scripts\python.exe'
 
 `-VerifyOnly` 不重训，重跑棋子定位评估并安装测试模型包。`-Deploy` 另写入本机 `GoldenSpatulaBuddy/models/vision`。再次训练同一数据用 `-ReuseSplit`。只更新卡名可在已有定位权重和测试集时加 `-NamesOnly`，可用 `-Library` 指定同步文件。其他实验请选 `.work` 下全新目录并传入 `-Work`。所有命令都要保留原有第三方许可。
 
+## PC 场上与备战席弈子分类
+
+这是独立的本机实验模型。定位框回答哪里有弈子，弈子 CNN 只给有己方血条、星级有效且仍未知的位置补名字。它复用 `pieces.rs` 的 40 × 48 RGB 裁片，在文字、校准和跟踪之后运行。已确认的身份不会被覆盖。战斗、侦察和商店快读时不运行，跳过任务面板遮挡和只靠定位框恢复的位置。宽度达到 2400 像素的 PC 画面，对场上裁片向右下各平移一个采样点，备战席保留原取样位置。模型输出不会录入校准样本，置信度低于跟踪继承和卖牌门槛。
+
+### 准备与训练
+
+1. 使用有权处理的 PC 客户端画面。确认赛季、回合条、键鼠提示与商店位置，排除手游和其他游戏。按整段录像划分训练、验证和测试，尽量把同一场对局或连续切片归入同一组。保留来源、时间点和标注依据，禁止将原始画面放进仓库。
+2. 生成与程序相同的血条下方裁片，场上高为客户区的 12.1%，备战席为 11.6%，宽均为 5.6%，上边界在血条下方 1% 屏高处。按像素中心取样，保存为宽 40、高 48 的 PNG。可用 [DINOv2-small](https://huggingface.co/facebook/dinov2-small) 辅助归类，人工检查外观、形态和错分。聚类结果属于弱标注，不能替代游戏内确认。
+3. 将裁片和 `records.json` 放在 `.work/ml/ident19/`。文件是 JSON 数组，示例行如下。路径相对标注文件，`zone` 的 `f` 和 `b` 分别代表场上和备战席，`label` 使用该赛季英雄 ID 字符串或拒识类 `?`。三个集合用 `train`、`valid`、`test` 区分。
+
+```json
+[{"source":"recording-01","time":90,"path":"raw/0001.png","zone":"b","label":"1554","split":"train"}]
+```
+
+4. 在项目根目录用文中同一 Python 环境运行以下命令。此模式只训练弈子模型，默认双线程 CPU。可选 `-IdentityDevice cuda`，开游戏时避免占用游戏显卡。
+
+```powershell
+./tools/vision/train.ps1 -Python $python -IdentityRecords .work/ml/ident19/records.json -IdentityEpochs 54
+```
+
+[训练入口](../tools/vision/train_identity.py)检查来源、重复与冲突、名单和图像尺寸，用验证集选择权重和拒识阈值，再用 CPU ONNX Runtime 评估。默认输出在 `.work/ml/identity`。检查 `metrics.json` 时区分有标注位置数、正确、错报和留空。拒识类也可能有遗漏标注，弱标注成绩不能代表全赛季命中率。
+
+### 本机验证和回退
+
+先把审核过的 `identity.json` 和 `identity.onnx` 放到 `.work/models/identity/`，保留匹配的 `.work/models/vision/`。按[开发与测试](DEVELOPMENT.md)准备回放，再运行下列命令，分别检查原生 2K 完整流程与十个位置的推理耗时。计时包括小图解码和预处理，不含抓屏、OCR 和画面渲染。
+
+```powershell
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml identity_ -- --ignored --nocapture --test-threads=1
+```
+
+验证后仅将这两个文件装入程序旁的 `models/identity/`。程序核对格式、赛季、整份名单、类别顺序及权重摘要，通过已验证的视觉运行库按需加载，一次只用一个 CPU 线程，缓存最近 48 个精确裁片的结果。移走该目录并重新启动即可停用。它不在现有自动更新包内。训练权重、录像、标注和测试目录禁止上传。
+
 ## 如何判断效果
 
 - 压缩包中实际可用原图 177 张，训练 149 张共 1,994 个框，验证 19 张共 217 个框，留出测试 9 张 2560 × 1440 图片共 116 个框。部分画面包含视频字幕和黑边。40 轮微调后的导出模型在留出集上命中 92 个框，误检 11 个，漏检 24 个。置信度阈值 0.48，NMS 阈值 0.45，匹配 IoU 至少 0.50。运行时补漏还要求置信度至少 0.62 和己方血条。

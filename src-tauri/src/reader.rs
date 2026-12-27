@@ -1302,6 +1302,18 @@ impl Reader {
                     &self.costs,
                 );
             }
+            // Last source only. No learned labels, temporal propagation or purchase events.
+            if !board.combat
+                && !scout
+                && (rail.is_some() || replay)
+                && (1280..=4096).contains(&w)
+                && w * 9 == h * 16
+            {
+                let scan = &self.cache.task_scan;
+                self.local.identify(&mut board.pieces, w >= 2400, |p| {
+                    !scan.covers_piece(p.x, p.y)
+                });
+            }
             board.learned = self.recognizer.initial;
             board.inferred = self.recognizer.entries.len() - self.recognizer.initial;
             board.vision = self.recognizer.status();

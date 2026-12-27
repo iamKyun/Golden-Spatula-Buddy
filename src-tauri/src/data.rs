@@ -19,6 +19,21 @@ const HOST: &str = "https://www.dataj.cc";
 static CODE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:【阵容码】|〖阵容码〗)#[^#\r\n]{0,100}#[A-Za-z0-9+/=_-]{8,200}$").unwrap()
 });
+// Explicit clipboard reads only. Do not forward surrounding chat or other clipboard text.
+pub fn share_text(text: &str) -> Option<&str> {
+    static SHARE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:【阵容码】|〖阵容码〗)#[^#\r\n]{0,100}#[A-Za-z0-9+/=_-]{8,}").unwrap()
+    });
+    if text.len() > 12288
+        || text.matches("【阵容码】").count() + text.matches("〖阵容码〗").count() != 1
+    {
+        return None;
+    }
+    SHARE
+        .find(text)
+        .map(|m| m.as_str())
+        .filter(|s| CODE.is_match(s))
+}
 pub fn code(c: &V) -> Option<&str> {
     c["gameCode"].as_str().filter(|s| CODE.is_match(s))
 }
@@ -565,6 +580,11 @@ mod tests {
     fn check_inputs() {
         assert!(is_icon("19-h2563.png"));
         assert!(!is_icon("../19-h2563.png"));
+        let share = "【阵容码】##abcdefghi";
+        assert_eq!(share_text(&format!("分享 {share} 快去试试")), Some(share));
+        assert_eq!(share_text(&share.repeat(2)), None);
+        assert_eq!(share_text("这是其他剪贴板内容"), None);
+        assert_eq!(share_text(&format!("{share}{}", "x".repeat(200))), None);
         assert!(code(&json!({"gameCode":"【阵容码】##abcdefghi"})).is_some());
         assert!(code(&json!({"gameCode":"【阵容码】#test#bad\ncode"})).is_none());
     }
