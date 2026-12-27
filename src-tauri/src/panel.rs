@@ -90,7 +90,7 @@ pub fn switch(app: &AppHandle, mode: &str) -> Result<()> {
         layout.small = win.outer_position().ok()
     }
     layout.docked = docked;
-    let (width, height) = if docked { (324., 464.) } else { (310., 244.) };
+    let (width, height) = if docked { (384., 480.) } else { (310., 244.) };
     win.set_size(LogicalSize::new(width, height))?;
     let position = if docked { layout.coach } else { layout.small };
     if let Some(pos) = position.filter(|p| on_display(&win, *p)) {

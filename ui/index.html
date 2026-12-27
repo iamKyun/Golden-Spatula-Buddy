@@ -77,6 +77,7 @@
     <div class="railHead">
       <h2 id="railTitle"><span class="railBadge"><i data-icon="spark"></i></span>AI 教练</h2>
       <span id="railState">待机</span>
+      <small id="callCount" tabindex="0" aria-label="本局模型请求次数" hidden></small>
       <button class="railPin" data-do="dock" data-glyph="pin" aria-label="置顶教练"></button>
       <button class="dockOnly" data-do="expand" data-glyph="expand" aria-label="返回主界面"></button>
       <button class="dockOnly" data-do="toggle" data-glyph="minus" aria-label="最小化教练"></button>
@@ -89,11 +90,11 @@
       <button data-coach="board" data-glyph="edit" aria-label="核对回合、等级、金币和血量"></button>
     </div>
     <div id="railProgress" role="status" hidden>
-      <ol><li><i></i>读盘</li><li><i></i>阵容分析</li><li><i></i>行动建议</li></ol>
+      <ol aria-label="分析进度"><li><i></i>读盘</li><li><i></i>阵容分析</li><li><i></i>行动建议</li></ol>
       <div id="railActivity"></div>
     </div>
     <div id="railEmpty">
-      <div class="railArt"><img src="coach-mark.svg" width="206" height="151" alt="" draggable="false"></div>
+      <div class="railArt" aria-hidden="true"><img src="coach-mark.svg" width="240" height="176" alt="" draggable="false"></div>
       <strong id="emptyTitle">等待对局</strong>
       <p id="emptyHint">读盘后自动分析</p>
     </div>
@@ -103,7 +104,6 @@
       <button class="dockOnly" data-do="mini" data-glyph="panel" aria-label="阵容小窗"></button>
       <button class="dockOnly" data-do="hud" data-glyph="eye" aria-label="局内浮层" aria-pressed="true"></button>
       <button class="dockOnly" id="dockStart" data-do="live" data-glyph="play" aria-label="开始识别"></button>
-      <small id="callCount" hidden></small>
     </div>
   </section>
 </main>

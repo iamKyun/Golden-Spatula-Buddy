@@ -1,142 +1,262 @@
-/* A fixed coach column beside a separately scrolling board and list. */
-main {grid-template-columns:clamp(252px,20.5vw,296px) minmax(0,1fr) clamp(304px,24.5vw,368px)}
+/* The content column owns its breakpoints. Keep enough room for ten portraits
+   at the default window width, and hand the coach extra space on wide screens. */
+main {
+  grid-template-columns:clamp(236px,19.5vw,296px) minmax(0,1fr) clamp(334px,30.5vw,490px)
+}
 #content {container-type:inline-size}
 #coachRail {
-  --inset:18px;
+  --inset:clamp(15px,1.5vw,24px);
   display:flex;flex-direction:column;position:relative;min-height:0;min-width:0;isolation:isolate;
-  border-left:1px solid var(--line);background:var(--s);overflow:hidden;
+  border-left:1px solid var(--line);overflow:hidden;container:coach / inline-size;
+  background:linear-gradient(165deg,var(--s2),var(--s) 50%,var(--s2) 125%)
 }
 .railHead,.railHead h2,.railFoot,.messageMeta,.roundStamp,#railVitals span,.railBadge,#railState,.railCaption {display:flex;align-items:center}
-.railHead {gap:8px;padding:16px var(--inset);flex-shrink:0;background:linear-gradient(145deg,var(--lead),var(--s) 75%)}
-.railHead h2 {font-size:17px;gap:8px;white-space:nowrap}
-.railBadge {width:30px;height:30px;justify-content:center;background:var(--primary);color:var(--on-primary);border-radius:10px;box-shadow:inset 0 1px #ffffff45,0 2px 5px #1926370d}
-.railBadge svg {width:19px;height:19px}
+.railHead {gap:10px;padding:15px var(--inset);flex:none;min-height:62px}
+.railHead h2 {gap:9px;font-size:18px;white-space:nowrap}
+.railBadge {
+  width:32px;height:32px;justify-content:center;border:1px solid var(--brass);border-radius:11px 5px;
+  background:linear-gradient(145deg,var(--gem),var(--ink));color:var(--foil);
+  box-shadow:0 2px 4px #1123301a,inset 0 0 0 2px #112338a6
+}
+.railBadge svg {width:20px;height:20px}
 .railHead button svg {pointer-events:none}
-.railPin {margin-left:auto}
-.railPin {color:var(--text);background:var(--s);border:1px solid var(--line);border-radius:8px;line-height:29px;padding:0 9px;gap:5px;font-size:12px}
-.railPin svg {width:14px;height:14px}
-.railPin:hover {background:var(--tint);color:var(--gold);border-color:var(--accent-line)}
-#railState {font-size:11.5px;color:var(--muted);gap:5px;white-space:nowrap}
+.railHead .railPin {
+  background:var(--s);border:1px solid var(--line);margin-left:auto;
+  width:32px;min-width:32px;height:32px;padding:0;box-shadow:var(--shadow)
+}
+.railHead .railPin:hover {border-color:var(--accent-line)}
+#railState {gap:6px;font-size:12px;font-weight:500;color:var(--muted);white-space:nowrap;margin-right:auto}
 #railState:before {content:"";width:6px;height:6px;border-radius:50%;background:var(--edge)}
 #railState[data-mode=on] {color:var(--gold)}
 #railState[data-mode=on]:before {background:var(--swatch);box-shadow:0 0 0 3px var(--tint)}
 #railState[data-mode=done] {color:var(--mint)}
-#railState[data-mode=done]:before {background:var(--mint)}
-#railEmpty {flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:8px 18px 20%;text-align:center;min-height:0;background:radial-gradient(ellipse 84% 40% at 50% 39%,var(--lead),transparent)}
-#railEmpty strong {font-size:17px;font-weight:650}
-#railEmpty p {max-width:212px;font-size:13px;color:var(--muted);line-height:1.8;text-wrap:balance}
-.railArt {position:relative;display:grid;place-items:center;width:208px;max-height:48%;aspect-ratio:240/176;margin-bottom:5px}
-.railArt:before {content:"";position:absolute;inset:5% 16%;border-radius:50%;background:radial-gradient(ellipse at 45% 54%,var(--tint),transparent 72%);border:1px dashed color-mix(in srgb,var(--accent-line) 40%, transparent);z-index:0}
-.railArt img {position:relative;max-width:100%;height:auto;max-height:100%;width:auto}
-.railFoot {justify-content:space-between;border-top:1px solid var(--line);padding:12px var(--inset);gap:6px;flex-shrink:0;color:var(--muted);font-size:12px}
-.railFoot button {gap:6px;height:23px}
-body:not(.docked) .railFoot:has(#callCount[hidden]) {display:none}
-body:not(.docked) .railFoot {justify-content:flex-end;padding-block:9px}
-.railFoot button:hover {color:var(--gold)}
-#callCount {color:var(--dim);font-size:11.5px;font-variant-numeric:tabular-nums}
-#callCount:before {content:"本局请求  "}
-#railVitals {margin:0 var(--inset);justify-content:space-between;gap:4px;flex-shrink:0;background:var(--s2);border:1px solid var(--line);padding:9px 11px;border-radius:10px;font-size:13px;color:var(--light)}
+#railState[data-mode=done]:before {background:var(--mint);box-shadow:0 0 0 3px var(--mint-bg)}
+#callCount {color:var(--muted);font-size:12px;white-space:nowrap;cursor:help}
+#callCount:not([hidden])+.railPin {margin-left:0}
+
+/* The idle view has no data or predictions. All ornamentation is static. */
+#railEmpty {
+  flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;
+  text-align:center;min-height:0;padding:0 var(--inset) min(14vh,28cqw);
+  background:radial-gradient(ellipse 75% 41% at 50% 39%,color-mix(in srgb,var(--tint) 74%,transparent),transparent)
+}
+.railArt {position:relative;display:grid;place-items:center;width:min(84cqw,340px,51vh);aspect-ratio:1.46;margin-bottom:12px}
+.railArt:before,.railArt:after {content:"";position:absolute;pointer-events:none}
+.railArt:before {
+  height:89%;aspect-ratio:1;border:1px solid var(--frame);border-radius:50%;
+  background:radial-gradient(circle,var(--s) 5%,var(--lead) 54%,var(--tint) 77%);
+  box-shadow:0 0 0 5px var(--s2),0 0 0 6px var(--frame),0 0 0 16px color-mix(in srgb,var(--tint) 36%,transparent)
+}
+.railArt:after {inset:0;background:url(compass.svg) center/contain no-repeat;opacity:.74}
+.railArt img {position:relative;z-index:1;width:73%;height:auto;filter:drop-shadow(0 5px 4px #42290014)}
+#railEmpty strong {font-size:19px;color:var(--light);letter-spacing:.8px}
+#railEmpty p {font-size:13px;color:var(--muted);line-height:1.75;text-wrap:balance}
+
+/* Pinned numbers and progress remain outside the scrollable transcript. */
+#railVitals {
+  margin:0 var(--inset);display:flex;align-items:center;justify-content:space-between;flex:none;
+  padding:7px 9px 7px 11px;gap:5px;background:var(--surface);border:1px solid var(--frame);border-radius:11px;
+  font-size:14px;color:var(--light);box-shadow:var(--shadow);font-variant-numeric:tabular-nums
+}
 #railVitals:hover {border-color:var(--accent-line)}
-#railVitals span {gap:4px}
-#railVitals svg {width:16px;height:16px;stroke-width:2;color:var(--buy)}
-#railVitals .stagePill {font:700 16px/21px "Segoe UI",var(--font)}
+#railVitals span {gap:5px;white-space:nowrap;justify-content:center;flex:1}
+#railVitals span+span {border-left:1px solid var(--line)}
+#railVitals svg {width:17px;height:17px;stroke-width:2;color:var(--buy)}
+#railVitals .stagePill {font:700 16px/22px "Segoe UI",var(--font);color:var(--gold);justify-content:flex-start;flex:.76}
 #railVitals .stagePill svg {color:var(--gold);fill:var(--tint)}
-#railVitals span:nth-child(3) svg {color:#c98914;fill:#ffda76}
-#railVitals span:nth-child(4) svg {color:#d85264;fill:#ff8998;width:14px}
+#railVitals span:nth-child(3) svg {color:#b47814;fill:#ffda76}
+#railVitals span:nth-child(4) svg {color:#db5767;fill:#ff8d96;width:15px}
 #railVitals span.lowHp b {color:var(--warning)}
-#railProgress {padding:15px var(--inset) 1px}
-#railProgress ol {display:flex;align-items:center;gap:7px;margin:0;padding:0;list-style:none}
-#railProgress li {display:flex;align-items:center;gap:5px;color:var(--dim);font-size:12px;white-space:nowrap}
+#railProgress {padding:14px var(--inset) 0;flex:none;min-width:0}
+#railProgress ol {display:flex;align-items:center;gap:9px;margin:0;padding:0;list-style:none}
+#railProgress li {display:flex;align-items:center;gap:6px;color:var(--dim);font-size:12px;white-space:nowrap}
 #railProgress li:not(:last-child) {flex:1}
-#railProgress li:not(:last-child):after {content:"";height:1px;background:var(--line);flex:1;min-width:5px;margin-left:2px}
-#railProgress li i {width:14px;height:14px;border-radius:50%;border:1px solid var(--edge);display:grid;place-items:center}
+#railProgress li:not(:last-child):after {content:"";height:1px;background:var(--line);flex:1;min-width:4px;margin-left:3px}
+#railProgress li i {width:16px;height:16px;border-radius:50%;border:1px solid var(--edge);display:grid;place-items:center}
 #railProgress .done {color:var(--text)}
-#railProgress .done i {color:var(--mint);background:var(--mint-bg);border:none}
+#railProgress li.done:after {background:linear-gradient(90deg,var(--mint-line),var(--line))}
+#railProgress .done i {color:var(--mint);background:var(--mint-bg);border:1px solid var(--mint-line)}
 #railProgress .done i:before {content:"";width:6px;height:3px;border:solid currentColor;border-width:0 0 1.8px 1.8px;transform:translateY(-1px) rotate(-45deg)}
 #railProgress .next {color:var(--gold);font-weight:600}
 #railProgress .next i {border:2px solid var(--accent-line);border-top-color:transparent;animation:refresh 1.3s linear infinite}
 @media(prefers-reduced-motion:reduce){#railProgress .next i {animation:none}}
-#railActivity {font-size:12px;line-height:1.65;color:var(--text)}
-#railActivity:not(:empty) {padding:9px 11px;border-radius:8px;background:var(--s2)}
-#railProgress:has(.next) #railActivity:not(:empty) {margin-top:14px;color:var(--gold);background:var(--lead)}
-#railLog {min-height:0;flex:1;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;padding:0 calc(var(--inset) - 6px) 16px var(--inset);user-select:text;overflow-anchor:none}
+#railActivity {font-size:13px;line-height:1.55;color:var(--muted);overflow-wrap:anywhere;max-height:16vh;overflow:auto}
+#railActivity:not(:empty) {padding:7px 10px;border-radius:8px;background:var(--bg)}
+#railProgress:has(.next) #railActivity:not(:empty) {margin-top:11px;color:var(--gold);background:var(--tint)}
+#railLog {
+  min-height:0;flex:1;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;
+  padding:0 calc(var(--inset) - 6px) 14px var(--inset);user-select:text;overflow-anchor:none
+}
 #railLog:focus-visible {outline-offset:-2px}
+#railLatest {position:absolute;bottom:16px;right:var(--inset);background:var(--s);color:var(--gold);border:1px solid var(--accent-line);border-radius:50%;box-shadow:0 2px 12px #13213c26}
 .roundGroup {padding:0;position:relative}
 .roundGroup:not(.isCurrent) {border-top:1px solid var(--line)}
-.roundGroup.isCurrent {padding:15px 0 5px}
-.roundGroup.isCurrent + .roundGroup {margin-top:34px}
-.roundGroup.isCurrent + .roundGroup:before {content:"历史消息";display:block;position:absolute;top:-30px;font-size:13px;font-weight:600;color:var(--muted)}
-.roundStamp {list-style:none;cursor:pointer;gap:9px;font-size:13px;min-height:45px;color:var(--text)}
+.roundGroup.isCurrent {padding-top:14px}
+.roundGroup.isCurrent + .roundGroup {margin-top:29px}
+.roundGroup.isCurrent + .roundGroup:before {content:"历史消息";position:absolute;top:-28px;font-size:13px;font-weight:600;color:var(--muted)}
+.roundStamp {list-style:none;cursor:pointer;gap:10px;font-size:13px;min-height:44px;color:var(--text)}
 .roundStamp::-webkit-details-marker {display:none}
-.roundStamp b {font:700 13px/22px "Segoe UI",var(--font);padding:0 7px;border-radius:6px;background:var(--bg);color:var(--muted);flex-shrink:0}
+.roundStamp b {font:700 13px/22px "Segoe UI",var(--font);padding:0 7px;border-radius:6px;background:var(--tint);color:var(--gold);flex:none}
 .roundStamp span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.roundStamp i {margin:0 4px 3px auto;height:6px;width:6px;border:solid var(--dim);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.roundStamp i {flex:none;margin:0 4px 3px auto;height:6px;width:6px;border:solid var(--dim);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
 .roundGroup[open] .roundStamp i {transform:rotate(225deg);margin-bottom:-3px}
 .roundStamp:hover {color:var(--gold)}
-.isCurrent>.roundStamp,.isCurrent .pastFacts {display:none}
-.railCaption {font-size:13px;color:var(--muted);font-weight:600;margin:1px 0 12px;justify-content:space-between}
-.pastFacts {font-size:11px;font-weight:400}
+.isCurrent>.roundStamp,.isCurrent .pastFacts,.isCurrent .defaultCaption {display:none}
+.railCaption {gap:7px;font-size:12px;color:var(--muted);font-weight:600;margin:0 0 11px}
+.railCaption:after {content:"";height:1px;flex:1;background:linear-gradient(90deg,var(--frame),transparent)}
+.pastFacts {order:1;font-size:11px;font-weight:400}
+
+/* The action is the first message. Archived actions drop back to the paper surface. */
 .railMessage {position:relative;overflow-wrap:anywhere}
-.railEvidence .railMessage {padding:0 0 18px 34px}
-.railEvidence .railMessage:not(:last-child):before {content:"";position:absolute;left:12px;top:30px;bottom:4px;width:1px;background:var(--line)}
-.messageMeta {height:22px;gap:6px;font-size:13px;font-weight:600;color:var(--text)}
-.messageMeta small {margin-left:auto;font-size:11.5px;font-weight:400;color:var(--dim)}
-.messageSymbol {display:grid;place-items:center;position:absolute;left:0;top:-1px;height:25px;width:25px;border-radius:9px;background:var(--s2);color:var(--text)}
-.messageSymbol svg {width:15px;height:15px}
+.messageMeta {min-height:22px;gap:6px;font-size:14px;font-weight:600;color:var(--light)}
+.messageMeta small {margin-left:auto;font-size:12px;font-weight:400;color:var(--muted)}
+.messageSymbol {display:grid;place-items:center;height:25px;width:25px;border-radius:8px;background:var(--s2);color:var(--text)}
+.messageSymbol svg {width:16px;height:16px}
 .local .messageSymbol {background:var(--mint-bg);color:var(--mint)}
 .compare .messageSymbol {background:var(--tier-b-bg);color:var(--tier-b)}
 .purchase .messageSymbol {background:var(--tint);color:var(--gold)}
-.railMessage strong,.railMessage p {display:block;font-size:14px;line-height:1.6;color:var(--light);margin-top:5px;white-space:pre-line}
-.railMessage p {color:var(--muted);font-weight:400;font-size:12.5px}
-.shopTargets {display:grid;gap:7px;grid-template-columns:repeat(3,minmax(0,1fr));margin:8px 0 0}
-.shopTarget {display:flex;align-items:center;position:relative;flex-direction:column;gap:4px;color:var(--text);font-size:12px;font-weight:500;background:var(--s2);border:1px solid var(--line);padding:7px 2px 5px;border-radius:10px}
-.shopTarget.recommended {background:var(--lead);border-color:var(--accent-line);font-weight:600;color:var(--gold)}
-.shopTarget>span {width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
-.shopTarget img {width:34px;height:34px;border-radius:7px;border:2px solid var(--price);object-fit:cover}
-.shopTarget b {position:absolute;font:600 10px/15px var(--font);right:4px;top:28px;color:var(--text);background:var(--s);border-radius:5px;box-shadow:0 1px 4px #1728431c;padding:0 3px}
-.railMessage.ai {position:relative;background:linear-gradient(118deg,var(--lead),var(--tint));border:1px solid color-mix(in srgb,var(--accent-line) 62%,transparent);border-radius:14px;padding:13px 15px 15px;margin-bottom:20px}
-.ai .messageMeta {color:var(--gold);font-weight:600;font-size:12px}
-.ai .messageMeta small {color:var(--gold)}
-.ai .messageSymbol {position:static;background:none;width:17px;height:17px;color:var(--gold)}
+.railMessage strong,.railMessage p {display:block;font-size:15px;line-height:1.5;color:var(--light);margin-top:5px;white-space:pre-line}
+.railMessage p {color:var(--muted);font-weight:400;font-size:13px;line-height:1.65}
+.railMessage.ai {
+  --card-pad:16px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
+  border-radius:14px;padding:14px var(--card-pad) 0;overflow:hidden;isolation:isolate;
+  background:var(--s2);border:1px solid var(--line);margin-bottom:15px
+}
+.isCurrent>.ai {
+  --light:#fff9eb;--text:#e0ecf4;--gold:var(--foil);--warning:#ffc090;
+  color:var(--text);border-color:var(--brass);
+  background:linear-gradient(111deg,var(--ink),var(--bay) 72%,var(--gem) 112%);
+  box-shadow:0 3px 9px #051d3517,inset 0 1px #ffffff26
+}
+.isCurrent>.ai:before {
+  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;opacity:.47;
+  background:url(skyline.svg) right -26px top -12px/auto 125% no-repeat;
+  mask-image:linear-gradient(105deg,transparent 41%,#000 97%)
+}
+.ai .messageMeta {grid-column:1;grid-row:1;min-height:18px;color:var(--gold);font-size:12px;gap:6px}
+.ai .messageMeta small {color:inherit;font-weight:400;opacity:.9}
+.ai .messageSymbol {background:none;width:17px;height:17px;color:inherit}
 .ai .messageSymbol svg {height:17px;width:17px}
-.ai strong {font-size:19px;margin:7px 0;letter-spacing:.1px;line-height:1.45}
-.ai p {font-size:13px;color:var(--text);line-height:1.75}
-.actionPortrait {float:right;padding:3px;border:1px solid var(--accent-line);border-radius:13px;background:var(--s);box-shadow:var(--shadow);margin:0 0 9px 13px}
-.actionPortrait img {display:block;width:47px;height:47px;object-fit:cover;border-radius:9px}
-.spendSummary {display:flex;clear:both;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;border-top:1px solid color-mix(in srgb,var(--accent-line) 38%,transparent);padding-top:8px;margin-top:10px;font-size:12px;font-weight:500;color:var(--text)}
-.lostInterest {color:var(--warning)}
-.ai p {clear:both;text-wrap:pretty}
-.ai:has(.actionPortrait) small {display:none}
-.roundGroup:not(.isCurrent) .ai {background:var(--s2);border-color:var(--line);margin:0 0 14px}
-.roundGroup:not(.isCurrent) .ai strong {font-size:15px}
-#railLatest {position:absolute;top:162px;left:50%;transform:translateX(-50%);padding:6px 12px;background:var(--s);color:var(--gold);border:1px solid var(--accent-line);border-radius:20px;box-shadow:0 2px 12px #13213c1a;font-size:12px}
-.dockOnly {display:none}
+.ai strong {grid-column:1;grid-row:2;font-size:17px;margin-top:4px;letter-spacing:.2px;line-height:1.4}
+.isCurrent>.ai strong {font-size:21px}
+.ai p {grid-column:1/-1;color:var(--text);margin-top:9px;line-height:1.65;font-size:14px;text-wrap:pretty}
+.ai>:last-child:not(.spendSummary) {margin-bottom:14px}
+.actionPortrait {
+  grid-column:2;grid-row:1/3;padding:3px;border:1px solid var(--brass);border-radius:13px;
+  background:var(--ink);box-shadow:0 2px 8px #061c3036,inset 0 0 0 1px #ffdea247;margin-left:12px
+}
+.actionPortrait:hover,.actionPortrait:focus-visible {outline:2px solid var(--foil);outline-offset:2px}
+.actionPortrait img {display:block;width:48px;height:48px;object-fit:cover;border-radius:9px}
+.ai:has(.actionPortrait) .messageMeta small {display:none}
+.spendSummary {
+  grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:6px;
+  flex-wrap:wrap;border-top:1px solid var(--line);padding:9px 0;margin-top:11px;
+  font-size:13px;font-weight:500;color:var(--text)
+}
+.spendSummary span {display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.spendSummary svg {width:16px;height:16px;color:var(--gold)}
+.spendSummary .lostInterest,.lostInterest svg {color:var(--warning)}
+.isCurrent>.ai .spendSummary {border-color:#d6ecff35;background:#06152640;margin-inline:calc(-1 * var(--card-pad));padding-inline:var(--card-pad)}
+.roundGroup:not(.isCurrent) .ai {padding-top:10px;margin-bottom:12px}
+.roundGroup:not(.isCurrent) .ai p {font-size:13px}
+.roundGroup:not(.isCurrent) .actionPortrait img {width:37px;height:37px}
+
+/* Keep evidence readable without stacking tiny cards inside the timeline. */
+.railEvidence .railMessage {padding:0 0 15px 34px}
+.railEvidence .messageSymbol {position:absolute;left:0;top:-1px}
+.railEvidence .railMessage:not(:last-child):before {content:"";position:absolute;left:12px;top:31px;bottom:6px;width:1px;background:linear-gradient(var(--frame),var(--line))}
+.railEvidence .railMessage:last-child {padding-bottom:12px}
+.railMessage .trackNote {display:block;margin:6px 0;color:var(--gold);font-size:12px}
+.shopTargets {display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(28%,1fr));margin-top:8px}
+.shopTarget {
+  display:grid;grid-template-columns:var(--shop-cols,auto minmax(0,1fr));justify-items:var(--shop-align,start);
+  gap:2px 6px;align-items:center;position:relative;
+  padding:6px;color:var(--text);font-size:12px;font-weight:600;line-height:1.4;
+  background:var(--s2);border:1px solid var(--line);border-radius:9px
+}
+.shopTarget.recommended {background:var(--lead);border-color:var(--accent-line);color:var(--gold)}
+.shopTarget:has(:focus-visible),.shopTarget:hover {border-color:var(--brass);background:var(--tint)}
+.shopTarget>span {max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.shopTarget .heroHit {display:block;grid-row:1/3}
+.shopTarget img {display:block;width:33px;height:33px;border-radius:7px;border:2px solid var(--price);object-fit:cover}
+.shopTarget b {
+  font-size:11px;line-height:1.25;color:var(--muted);font-weight:500;
+  position:var(--cost-anchor,static);right:3px;top:26px;background:var(--cost-bg,transparent);border-radius:4px
+}
+.shopTargets.longNames .shopTarget>span {white-space:normal;overflow-wrap:anywhere}
+.shopTargets.longNames.trio {--shop-cols:1fr;--shop-align:center;--cost-anchor:absolute;--cost-bg:var(--s)}
+.shopTarget.recommended:after {
+  content:"";position:absolute;top:-4px;right:9px;width:6px;height:6px;transform:rotate(45deg);
+  background:var(--swatch);border:1px solid var(--brass);box-shadow:inset 0 0 0 1px var(--s)
+}
+.turnPlan {margin:9px 0 0;padding:7px 0 0;border-top:1px solid var(--line);color:var(--text);line-height:1.6;font-size:13px}
+.turnPlan summary {display:flex;gap:9px;cursor:pointer;align-items:baseline;list-style:none}
+.turnPlan summary b {flex:none;color:var(--gold)}
+.turnPlan summary:after {content:"";width:6px;height:6px;border:solid var(--dim);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 5px 4px auto;flex:none}
+.turnPlan[open] summary:after {transform:rotate(225deg);margin-bottom:0}
+.turnPlan p {margin:5px 0 0;font-size:13px;color:var(--muted)}
+.turnPlan summary:hover,.turnPlan summary:hover b {color:var(--gold)}
+.railFoot,.dockOnly {display:none}
 body.docked>main {display:block;height:100vh}
-body.docked #content,body.docked aside,body.docked .railPin,body.docked #callCount:before {display:none}
-body.docked #coachRail {height:100vh;border:1px solid var(--accent-line);--inset:13px}
+body.docked #content,body.docked aside,body.docked .railPin {display:none}
+body.docked #coachRail {height:100vh;border:1px solid var(--frame);--inset:13px}
 body.docked .dockOnly {display:inline-flex}
-body.docked .railHead {cursor:move;padding:9px 10px 9px var(--inset);min-height:45px;gap:8px}
-body.docked .railHead h2 {font-size:15px}
-body.docked .railHead h2 svg {display:block}
-body.docked [data-do=expand] {margin-left:auto;padding:4px}
-body.docked .railFoot {padding:9px 15px}
+body.docked .railHead {cursor:move;padding:8px var(--inset);min-height:46px;gap:8px}
+body.docked .railHead h2 {font-size:16px}
+body.docked .railBadge {width:28px;height:28px}
+body.docked .railFoot {display:flex;gap:7px;padding:6px var(--inset);border-top:1px solid var(--line);background:var(--s2)}
 body.docked .railFoot button {color:var(--gold)}
-body.docked #railProgress {padding-top:10px}
+body.docked #dockStart {margin-left:auto}
+body.docked #railLatest {bottom:51px}
 body.docked #railVitals {padding:5px 9px;pointer-events:none}
+body.docked #railProgress {padding-top:9px}
 body.docked .railEvidence .railMessage {padding-bottom:10px}
 body.docked .roundGroup.isCurrent {padding-top:10px}
-body.docked .isCurrent .ai {padding:9px 12px 11px;margin-bottom:12px}
-body.docked .ai strong {font-size:17px;margin:4px 0}
-body.docked .actionPortrait {margin-bottom:4px}
-body.docked .actionPortrait img {width:39px;height:39px}
-body.docked .spendSummary {margin-top:6px;padding-top:6px}
-body.docked .shopTarget {padding:4px 1px 2px}
-body.docked .shopTarget img {width:28px;height:28px}
-body.docked .shopTarget b {top:19px}
-body.docked .shopTargets {margin-top:4px}
-body.docked .railMessage p {line-height:1.55}
-body.docked #railEmpty {padding-bottom:8%}
+body.docked .isCurrent .ai {--card-pad:13px;padding-top:10px;margin-bottom:12px}
+body.docked .isCurrent .ai strong {font-size:18px}
+body.docked .actionPortrait img {width:40px;height:40px}
+body.docked .spendSummary {margin-top:8px;padding-block:7px}
+body.docked .railMessage p {line-height:1.55;font-size:13px}
+body.docked #railEmpty {padding-bottom:9%}
 body.docked .railCaption {display:none}
+@container coach (min-width:375px) and (max-width:395px) {
+  .shopTargets.trio .shopTarget {padding-inline:4px;column-gap:4px}
+}
+@container coach (max-width:374px) {
+  .railHead {gap:7px;padding-block:12px;min-height:52px}
+  .railHead h2 {font-size:16px;gap:6px}
+  .railBadge {width:28px;height:28px}
+  #railState,#callCount {font-size:11px}
+  #railProgress li {gap:4px;font-size:12px}
+  #railProgress ol {gap:5px}
+  #railProgress li i {width:14px;height:14px}
+  #railVitals {font-size:13px}
+  .isCurrent>.ai strong {font-size:18px}
+  .ai p {font-size:13px}
+  .actionPortrait img {width:40px;height:40px}
+  .spendSummary {font-size:12px}
+  .spendSummary span {gap:4px}
+  .shopTargets.trio {--shop-cols:1fr;--shop-align:center;--cost-anchor:absolute;--cost-bg:var(--s)}
+  .shopTargets.trio .shopTarget {padding:5px 2px;gap:4px}
+}
+@container coach (max-width:325px) {
+  #railVitals span+span {border:0}
+  #railVitals span {flex:auto}
+  #railProgress {padding-top:10px}
+  .spendSummary {font-size:11.5px}
+  .spendSummary svg {display:none}
+  .railHead {gap:5px}
+  #railState {gap:4px}
+  .railMessage.ai {--card-pad:12px;padding-top:10px}
+  .roundGroup.isCurrent {padding-top:10px}
+  .railMessage p,.turnPlan {font-size:12px}
+}
+@container coach (max-width:295px) {
+  #railVitals span svg {display:none}
+  #railProgress li {font-size:11px}
+  #railProgress li i {width:12px;height:12px}
+  #callCount {max-width:50px;text-overflow:ellipsis;overflow:hidden}
+}
 .board-head .editBoard {margin:0 12px 0 auto;color:var(--gold)}
 @container (max-width: 1179px) {
   .cards {grid-template-columns:minmax(0,1fr)}
@@ -178,7 +298,7 @@ body.docked .railCaption {display:none}
   #heading #sub {max-width:285px}
 }
 @media(max-width:1100px) {
-  main {grid-template-columns:minmax(0,1fr) clamp(280px,32vw,320px);grid-template-rows:auto minmax(0,1fr)}
+  main {grid-template-columns:minmax(0,1fr) clamp(304px,36vw,360px);grid-template-rows:auto minmax(0,1fr)}
   #coachRail {grid-area:1 / 2 / 3 / 3}
   aside {display:grid;grid-template-columns:minmax(210px,40%) minmax(0,1fr);grid-template-rows:auto 1fr;gap:8px 14px;padding:12px 14px;align-items:start;border-bottom:1px solid var(--line);max-height:36vh}
   .track {grid-column:1;grid-row:1/3;padding:10px}
@@ -189,27 +309,18 @@ body.docked .railCaption {display:none}
   .board {overflow:auto;margin:0;max-height:19vh}
   .label {margin-bottom:4px}.block {margin-bottom:8px}
   .empty {height:32px;font-size:12px}
-  #coachRail {--inset:13px}.railHead {padding:12px;gap:6px}.railHead h2{font-size:15px}
-  .railPin {padding:0 6px}
-  #railLog {padding-inline:14px 8px}
-  .railFoot {padding:11px 13px}
+  #coachRail {--inset:13px}
 }
 @media(max-width:900px){
-  .spendSummary {font-size:11px}
   .eyebrow {font-size:11px;gap:5px}
   #resolution {display:none}
   .pair button {font-size:11px}
   aside {gap:7px 10px;padding:10px}
 }
 @media(max-width:720px){
-  main {grid-template-columns:minmax(0,1fr) 248px}
+  main {grid-template-columns:minmax(0,1fr) clamp(248px,40vw,288px)}
   aside {display:flex}
   .track,.board,.board-head {width:100%}
-  .railPin svg {display:none}
-  .railHead {padding:9px;gap:5px}
-  .railHead h2 {font-size:15px}
-  .railPin {font-size:11px}
-  #railProgress {padding-inline:8px}
-  .messageMeta small {font-size:11px}
+  #coachRail {--inset:10px}
   .card .rtitle {gap:5px}
 }

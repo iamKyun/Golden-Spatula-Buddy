@@ -49,7 +49,7 @@ header #closeWindow:hover {background:#c64642;color:white}
     linear-gradient(-45deg,transparent 49.4%,#9e875608 49.6% 50.4%,transparent 50.6%) 0 0/42px 42px
 }
 #heading h1,#guideBar h1,.railHead h2 {letter-spacing:.6px}
-aside,#coachRail {background:linear-gradient(180deg,var(--s2),var(--s) 42%,var(--s2) 128%)}
+aside {background:linear-gradient(180deg,var(--s2),var(--s) 42%,var(--s2) 128%)}
 .board-head {border-color:var(--frame)}
 .track {
   position:relative;border:1px solid var(--frame);border-radius:12px;box-shadow:var(--lift),inset 0 0 0 3px var(--s);
@@ -131,16 +131,7 @@ footer {background:var(--s2);border-top-color:var(--frame)}
 .observedTask b {color:var(--mint);font-variant-numeric:tabular-nums}
 .observedTask.stale b,.observedTask small {color:var(--muted)}
 .observedTask:hover {border-color:var(--accent-line)}
-.railHead {background:transparent}
-.railBadge {border:1px solid var(--brass);border-radius:10px 4px;background:linear-gradient(140deg,var(--gem),var(--ink));color:var(--foil);box-shadow:0 2px 4px #1123301a,inset 0 0 0 2px #18323f}
-#railVitals {background:var(--surface);border-color:var(--frame)}
-#railEmpty {background:radial-gradient(ellipse 65% 37% at 50% 39%,var(--tint),transparent)}
-.railArt:before {border:1px solid var(--frame);inset:3% 15%;box-shadow:0 0 0 6px var(--s2),0 0 0 7px color-mix(in srgb,var(--accent-line) 33%,transparent)}
-.railArt img {filter:drop-shadow(0 6px 4px #1e243b1c)}
-#railEmpty strong {letter-spacing:1px;color:var(--light)}
-.railCaption {gap:7px;justify-content:flex-start}
-.railCaption .pastFacts {margin-left:auto}
-.railMessage.ai,.railTask {
+.railTask {
   background:linear-gradient(125deg,var(--lead),var(--s2));border:1px solid var(--frame);box-shadow:var(--lift);border-radius:10px
 }
 .railTask {gap:5px;position:relative}
@@ -158,9 +149,6 @@ footer {background:var(--s2);border-top-color:var(--frame)}
 .railTask.complete {background:var(--mint-bg);border-color:var(--mint-line);color:var(--mint)}
 .railTask .text {min-width:19px;width:19px;padding:0}
 .railTask:hover {border-color:var(--accent-line)}
-.railEvidence .railMessage:not(:last-child):before {background:linear-gradient(var(--frame),var(--line))}
-.railMessage.ai {border-top:2px solid var(--accent-line)}
-.roundStamp b {background:var(--tint);color:var(--gold)}
 @media(max-width:1020px){
   #signal {font-size:17px}
   .taskRow {gap:8px}
@@ -177,13 +165,6 @@ footer {background:var(--s2);border-top-color:var(--frame)}
 .clipPositions .cropCheck:hover {border-color:var(--gold);box-shadow:0 0 0 1px var(--accent-line)}
 
 .heroProfile .watching svg {color:var(--gold);fill:var(--swatch)}
-.railMessage .trackNote {display:block;margin:6px 0;color:var(--gold);font-size:11px}
-.turnPlan {margin:8px 0 0;padding:6px 9px;background:var(--s2);border-radius:6px;border-left:2px solid var(--accent-line);color:var(--text);line-height:1.6;font-size:12px}
-.turnPlan summary {display:flex;gap:7px;cursor:pointer;align-items:baseline;list-style:none}
-.turnPlan summary b {flex:none;color:var(--gold)}
-.turnPlan summary:after {content:"›";margin-left:auto;line-height:1;color:var(--muted);font-size:15px}
-.turnPlan[open] summary:after {transform:rotate(90deg)}
-.turnPlan p {margin:5px 0 0;font-size:12px;color:var(--muted)}
 
 /* Match decisions stay above the full guide, within the same scroll view. */
 #matchPanel {margin-bottom:13px;border-radius:14px;overflow:hidden;background:var(--s);border:1px solid var(--frame);box-shadow:var(--lift);container-type:inline-size}

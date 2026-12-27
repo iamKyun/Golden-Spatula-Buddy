@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 233" fill="none">
+  <defs>
+    <linearGradient id="fade"><stop stop-color="#be9250" stop-opacity="0"/><stop offset=".72" stop-color="#cc9c51"/><stop offset="1" stop-color="#f5d889"/></linearGradient>
+    <linearGradient id="gem" x2=".45" y2="1"><stop stop-color="#ffe69d"/><stop offset=".63" stop-color="#dfa237"/><stop offset="1" stop-color="#a06c2b"/></linearGradient>
+    <g id="side">
+      <path d="M0 116.5h62M12 111h20l6 5.5M10 122h21l6-5.5" stroke="url(#fade)"/>
+      <path d="m47 116.5 8-6 8 6-8 6z" stroke="#c99b53"/>
+      <path d="m50 116.5 5-3.5 5 3.5-5 3.5z" fill="url(#gem)"/>
+      <path d="M73 71A107 107 0 0 1 145 12M73 162a107 107 0 0 0 70 59" stroke="#c79954" opacity=".58"/>
+      <path d="m85 48 3-6 3 6-3 6zm37 166 3-5 3 5-3 5z" fill="url(#gem)"/>
+      <circle cx="46" cy="74" r="1.8" fill="#d4a049"/>
+      <path d="m66 171 1.8 5.2L73 178l-5.2 1.8L66 185l-1.8-5.2L59 178l5.2-1.8z" fill="url(#gem)"/>
+    </g>
+  </defs>
+  <use href="#side"/><use href="#side" transform="translate(340 233) rotate(180)"/>
+  <path d="m170 3 4.5 7-4.5 7-4.5-7zm0 213 4.5 7-4.5 7-4.5-7z" fill="url(#gem)"/>
+</svg>

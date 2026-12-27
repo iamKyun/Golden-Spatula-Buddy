@@ -12,7 +12,30 @@ const Timeline=(()=>{
     if(text!=null)el.textContent=text;
     return el;
   }
+  // Anchor only a visible history entry. The live / auto-follow path never
+  // measures the list. Group synchronous tool events into one adjustment.
+  let anchor=null;
+  function preserveHistory(){
+    if(follow||anchor||!log.clientHeight)return;
+    const bounds=log.getBoundingClientRect();
+    for(const row of log.children){
+      if(row===current&&row.classList.contains('isCurrent'))continue;
+      const {top,bottom}=row.getBoundingClientRect();
+      if(top>=bounds.bottom)break;
+      if(bottom<=bounds.top)continue;
+      anchor=row;
+      requestAnimationFrame(()=>{
+        if(anchor!==row)return;
+        anchor=null;
+        if(!follow&&row.isConnected&&log.clientHeight){
+          log.scrollTop+=row.getBoundingClientRect().top-top;
+        }
+      });
+      break;
+    }
+  }
   function jump(){
+    anchor=null;
     log.scrollTop=0;
     latest.hidden=true;
     follow=true;
@@ -30,7 +53,7 @@ const Timeline=(()=>{
   });
   function clear(resetSession=false){
     if(resetSession)lastLiveRound='';
-    current=null;signature='';previous=null;kind='';
+    anchor=null;current=null;signature='';previous=null;kind='';
     log.replaceChildren();log.hidden=true;
     latest.hidden=true;follow=true;progress.hidden=true;empty.hidden=false;
     meter.hidden=true;vitals.hidden=true;
@@ -45,6 +68,7 @@ const Timeline=(()=>{
     badge.dataset.mode=mode;
   }
   function showStep(done,text){
+    if(activity.textContent!==text)preserveHistory();
     progress.hidden=false;
     progress.querySelector('ol').hidden=done<0;
     steps.forEach((el,i)=>{
@@ -58,7 +82,8 @@ const Timeline=(()=>{
     meter.hidden=!config.enabled||!log.childElementCount||kind!=='live';
     const label=calls+' / '+config.budget+' 次';
     if(meter.textContent!==label)meter.textContent=label;
-    meter.title=info||'本局模型请求次数';
+    const tip='本局模型请求次数 · '+label+(info?'\n'+info:'');
+    if(meter.dataset.tip!==tip)meter.dataset.tip=tip;
   }
   function idle(mode,enabled){
     Actions.set(byId('dockStart'),live?'pause':'play',live?'暂停识别':'开始识别');
@@ -89,6 +114,7 @@ const Timeline=(()=>{
     if(!current)return;
     const key=[type,title,body].join('\n');
     if([...current.querySelectorAll('.railMessage')].some(el=>el._key===key))return;
+    preserveHistory();
     const message=node('div','railMessage '+type);
     message._key=key;
     const meta=node('div','messageMeta');
@@ -115,8 +141,11 @@ const Timeline=(()=>{
           const interest=n=>Math.min(5,Math.floor(n/10));
           const spend=node('div','spendSummary');
           const before=interest(gold),after=interest(remaining);
-          spend.append(node('span','','买后 '+gold+' → '+remaining+' 金'),
-            node('span',before>after?'lostInterest':'',before===after?'利息不变':'利息 '+before+' → '+after+' 金'));
+          const balance=node('span','','买后 '+gold+' → '+remaining+' 金');
+          const income=node('span',before>after?'lostInterest':'',before===after?'利息不变':'利息 '+before+' → '+after+' 金');
+          balance.insertAdjacentHTML('afterbegin',icon('coins'));
+          income.insertAdjacentHTML('afterbegin',icon('chart'));
+          spend.append(balance,income);
           spend.title='按常规利息估算，特殊模式或强化可能改变结果';
           message.append(spend);
           const detail=current.querySelector('.local .shopTargets + p');
@@ -138,10 +167,18 @@ const Timeline=(()=>{
   }
   function archive(){
     if(!current||!current.classList.contains('isCurrent'))return;
+    preserveHistory();
     current.classList.remove('isCurrent');
     const summary=current.querySelector('.roundStamp');
     const takeaway=current.querySelector('.ai strong')?.textContent||current.querySelector('.compare strong,.local strong')?.textContent;
-    summary.querySelector('span').textContent=takeaway||current.dataset.note;
+    let note=current.dataset.note;
+    if(!takeaway&&note==='金币变化'&&previous?.economy.gold!=null){
+      note='剩余 '+previous.economy.gold+' 金';
+    }else if(!takeaway&&(note==='备战'||note==='商店变化')){
+      const offers=[...current.querySelectorAll('.shopTarget>span')].map(el=>el.textContent);
+      if(offers.length)note='来牌 · '+offers.join('、');
+    }
+    summary.querySelector('span').textContent=takeaway||note;
     current.open=false;
   }
   function readings(b){
@@ -178,6 +215,7 @@ const Timeline=(()=>{
     readings(b);
     const key=plan.signature+JSON.stringify(b.events||[]);
     if(key===signature&&current){current.classList.add('isCurrent');current.open=true;return;}
+    preserveHistory();
     kind=mode;signature=key;
     empty.hidden=true;log.hidden=false;
     if(previous&&current&&previous.round===b.round&&change(b,previous)==='解锁变化'){
@@ -198,6 +236,7 @@ const Timeline=(()=>{
     head.title=facts.join(' · ');
     const evidence=node('div','railEvidence');
     const heading=node('div','railCaption',note==='备战'?'本轮分析':note);
+    if(note==='备战')heading.classList.add('defaultCaption');
     if(facts.length)heading.append(node('small','pastFacts',facts.join(' · ')));
     evidence.append(heading);
     current.append(head,evidence);
@@ -248,7 +287,7 @@ const Timeline=(()=>{
       msg.append(btn);
     }
     if(targets.length&&!picks.length){
-      const row=node('div','shopTargets');
+      const row=node('div',targets.length>=3?'shopTargets trio':'shopTargets');
       for(const h of targets){
         const chip=node('span','shopTarget');
         chip.style.setProperty('--price',accent[h.price]);
@@ -256,7 +295,9 @@ const Timeline=(()=>{
         chip.innerHTML=heroButton(h.heroId,image('h',h.heroId));
         chip.dataset.do='hero';
         chip.dataset.id=h.heroId;
-        chip.append(node('span','',short(h.heroName)),node('b','',h.price+'金'));
+        const name=short(h.heroName);
+        if(name.length>4)row.classList.add('longNames');
+        chip.append(node('span','',name),node('b','',h.price+' 金'));
         row.append(chip);
       }
       const label=msg.querySelector('strong');

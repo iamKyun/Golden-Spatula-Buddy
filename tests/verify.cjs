@@ -56,7 +56,17 @@ assert.equal(smoke.newGame,true);
 assert.equal(smoke.gameExit,true);
 assert.equal(smoke.capped,true);
 assert.match(smoke.budget,/凯尔.*48/);
-assert.deepEqual(smoke.dockSize,[324,464,true,true]);
+assert.deepEqual(smoke.dockSize,[384,480,true,true]);
+for(const field of ['coachNormal','coachWide','coachDock','coachNarrow']){
+  const layout=smoke[field];
+  assert.ok(layout.fits&&layout.costRow,field+' '+JSON.stringify(layout));
+}
+assert.ok(smoke.coachNormal.width>=Math.min(400,smoke.coachNormal.viewport*.30));
+assert.ok(smoke.coachNormal.center>=smoke.coachNormal.viewport*.47);
+assert.ok(smoke.coachWide.width>=smoke.coachNormal.width&&smoke.coachWide.width<=490);
+assert.equal(smoke.coachDock.width,384);
+assert.equal(smoke.coachNarrow.width,304);
+for(const field of ['meterHint','historyHeld','jumpBack'])assert.equal(smoke[field],true,field);
 assert.deepEqual(smoke.fits,[true,true,true,true,true]);
 for(const key of ['readOnlyHints','budgetSimulation','autoPick','autoScout','draftMode','summaries','purge','matchRefresh','oneRival','matchPivotOffer','matchSwitch','matchUnlock','matchEnter','matchLock','matchChoices','matchTaken','matchBrowse','matchReturn','matchReset','matchPaused','idle','noPrematch','previewLocal','clipThumbs','clipEdit','readFirst','comparing','done','miniFromDock','dockRestored','paused','cleared'])assert.equal(smoke[key],true,key);
 assert.equal(smoke.demoRemoved,true);

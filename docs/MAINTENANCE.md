@@ -41,7 +41,7 @@ flowchart LR
 | 评分与玩法 | [engine.js](../ui/engine.js)、[match.js](../ui/match.js)、[guide.js](../ui/guide.js) | 过滤、锁定、过渡、合成消耗、角色装备与版本热门装备 |
 | 教练与模型 | [coach.rs](../src-tauri/src/coach.rs)、[agent.rs](../src-tauri/src/coach/agent.rs)、[tools.rs](../src-tauri/src/coach/tools.rs) | 工具输入、动作校验、调用次数、超时与旧回复取消 |
 | 页面与设置 | [app.js](../ui/app.js)、[settings.js](../ui/settings.js)、[actions.js](../ui/actions.js) | 主题、图标提示、键盘焦点、返回后的阅读位置 |
-| 自动分析与消息 | [coach.js](../ui/coach.js)、[timeline.js](../ui/timeline.js) | 无对局时不请求、倒计时去重、暂停和退出后的历史 |
+| 自动分析与消息 | [coach.js](../ui/coach.js)、[timeline.js](../ui/timeline.js)、[timeline.css](../ui/timeline.css) | 无对局时不请求、倒计时去重、教练栏与置顶窗口的消息和历史滚动位置 |
 
 ## 换补丁或新赛季
 
@@ -60,6 +60,7 @@ flowchart LR
 ### 局内浮层与快读
 
 - 以游戏客户区和物理屏幕坐标定位。原生透明窗口在独立低优先级线程绘制。进程、前台、尺寸或有效期不符时隐藏，顶部提示、商店和站位三层都不激活窗口、不接收鼠标。暂停时以 `epoch` 隔离旧任务，商店变动和重置时以 `serial` 拒收旧计划。
+- 主窗口的教练栏由 `timeline.css` 分配宽度，置顶教练由 `panel.rs` 设为 384 × 480 逻辑像素。两者共用消息列表。自动跟随最新建议时不测量历史行。回看时以首条可见的历史消息为基准，在下一次绘制前校正位置。检查布局时覆盖 800 像素宽的窄窗、默认窗口、最大化与置顶模式。
 - 主窗口、阵容小窗和置顶教练的眼睛按钮复用通用设置的 `hudEnabled`。关闭时立即撤下浮层，商店快读停用，保留识别和教练会话。重新开启时丢弃旧计划并递增 `serial`，仅在实时识别已运行时通过 `Task::RefreshOverlay` 提前读盘。暂停期间切换不会启动识别。
 - [绘图表面](../src-tauri/src/overlay/canvas.rs) 使用预乘 BGRA 与逐像素透明度，[排版](../src-tauri/src/overlay/paint.rs) 按客户区尺寸计算。PC 单行提示紧邻回合栏，按文字宽度绘制，空动作隐藏整行，空文本和零宽标签都在调用 Windows 字形接口前返回。商店层只覆盖卡槽上沿，站位层按主 C 和备战席标记的实际范围分配。各层分别检查变动并复用字形。商店标记位置、样式和内容不变时跳过重绘。
 - PC 版整盘识别同时检查卡面上沿与四条等距卡槽缝隙。校验通过后，卡名、金币与浮层共用同组坐标。商店快读沿用整盘位置和已读卡名，未命中时使用原有布局。浅色字和金色底纹分开处理，模型复核不降低置信度。战斗开始横幅在回合条下方，只有蓝色背景且区域变化时才补读文字。

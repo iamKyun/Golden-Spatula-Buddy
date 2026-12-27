@@ -11,13 +11,13 @@
 | 画面识别 | `capture.rs`、`worker.rs`、`clipboard_image.rs`、`reader.rs` | `season_guard.rs`、`scenes.rs`、`missions.rs`、`readouts.rs`、`pieces.rs`、`appearance.rs`、`tracking.rs`、`vision.rs`、`vision_update.rs`、`symbols.rs` |
 | 数据与知识库 | `data.rs`、`knowledge.rs`、`retrieval.rs` | `ui/season.js` 的任务判断、`ui/engine.js` 的数据结构和 `ui/guide.js` 的版本来源 |
 | 玩法与交互 | `ui/index.html`、`app.js`、`guide.js`、`match.js`、`playbook.js`、`journal.js` | `arena.css` 与对应模块 CSS、`actions.js`、`settings.js`、`theme.js` |
-| 实时 AI | `ui/coach.js`、`ui/timeline.js` | `src-tauri/src/coach.rs`、`coach/agent.rs`、`coach/tools.rs` |
+| 实时 AI | `ui/coach.js`、`ui/timeline.js`、`ui/timeline.css` | `src-tauri/src/coach.rs`、`coach/agent.rs`、`coach/tools.rs`、`panel.rs` |
 
 表内省略的 Rust 文件路径相对 `src-tauri/src/`，前端文件相对 `ui/`。保持 Rust + Tauri 2、原生前端和 Rig 多工具架构。Tauri 直接嵌入 `ui/`。本机可能保留未跟踪的旧版 `src/`、`app/` 和 `build.ps1`，发布流程使用 `build-rust.ps1`。
 
 ## 产品行为
 
-- **界面**　少字、图标按钮、中文悬停与键盘聚焦提示。优先复用 `Actions` 和主题变量，检查亮色与深海蓝。主题、识别偏好、AI、更新与知识库集中在设置。保持剪贴板导入，不添加示例牌局、全局快捷键或提问框。
+- **界面**　少字、图标按钮、中文悬停与键盘聚焦提示。优先复用 `Actions` 和主题变量，检查亮色与深海蓝。教练侧栏和置顶教练共用时间线，调整布局时检查窄窗、买牌预算和历史滚动位置。主题、识别偏好、AI、更新与知识库集中在设置。保持剪贴板导入，不添加示例牌局、全局快捷键或提问框。
 - **玩法**　阵容详情放在主窗口中栏。首次有效实时读盘进入对局页，返回列表后同局不抢回页面。只有玩家选择才能改变本局锁定阵容。对齐中栏、侧栏和浮层的目标与强化原始位置。保留搜索、滚动和人口方案。英雄头像打开资料，角标增删弈子。分开标明本阵容出装和版本常用装备。
 - **识别**　2K 指游戏客户区 2560 × 1440 的实际像素。只处理游戏窗口或用户主动导入的图片。剪贴板和显式 `--preview-stdin` 回放共用本地预览，视频遮挡重试仅限截图。未知弈子只显示待核对位置。沿用低优先级、分区缓存与帧去重，避免在读盘循环做网络请求、反复加载模型或全量刷新 UI。暂停、切窗和换局时检查旧帧是否会覆盖新状态。
 - **本地模型**　训练入口在 `tools/vision/train.ps1`，详见 [训练和验证](docs/VISION.md)。样本、权重和开发依赖放在 D 盘的 `.work/`。赛季、ID、名字不匹配时停用卡名分类。定位框需独立血条验证。商店快读只调用已预热的小模型，完整推理和 OCR 补读放在低优先级读盘线程。增强模型作为独立 Vision 附件分发。`vision_update.rs` 在读盘线程外按赛季、名单和格式自动更新。对局中推迟安装。保留手动安装目录，验证压缩包、内置运行库摘要、模型与名单后才能切换。

@@ -451,6 +451,19 @@
     check.second=window.__calls===5&&window.__clean&&q('.isCurrent .ai strong')?.textContent.includes('拿下凯尔');
     check.rig={replies,steps:window.__steps,calls:window.__calls,progressSteps};
     check.rig.meter=q('#callCount').textContent;
+    check.meterHint=!!q('.railHead #callCount')&&await hover(q('#callCount'));
+    leave(q('#callCount'));
+    const coachLayout=()=>{
+      const fits=['.railHead','#railVitals','#railProgress ol','#railLog','.isCurrent .ai',
+        '.isCurrent .spendSummary','.isCurrent .shopTargets'].every(sel=>{
+        const el=q(sel);return el&&el.clientWidth>0&&el.scrollWidth<=el.clientWidth+1;
+      });
+      const cost=all('.isCurrent .spendSummary span');
+      return {fits,width:q('#coachRail').offsetWidth,viewport:innerWidth,
+        costRow:cost.length===2&&cost[0].offsetTop===cost[1].offsetTop,
+        center:q('#content').clientWidth};
+    };
+    check.coachNormal=coachLayout();
     check.rig.detail=q('.isCurrent .ai')?.textContent;
     check.rounds=all('.roundStamp b').map(h=>h.textContent);
     const past=q('.roundGroup:not(.isCurrent)');
@@ -473,6 +486,7 @@
     await selectTheme('ocean');await snap('night');
     q('#maxWindow').click();await pause(450);
     check.wideGuideFits=guideOpen()&&q('#guideScroll').scrollWidth<=q('#guideScroll').clientWidth+1;
+    check.coachWide=coachLayout();
     await snap('wideGuide');
     q('#maxWindow').click();await pause(450);
     q('#guide .guideSummary button[data-id="4558"]').click();audit();await snap('champion');closeHero();
@@ -491,6 +505,7 @@
     check.hudDock=check.hudDock&&live&&hudSynced(false)&&!!q('.isCurrent .ai');
     hudDock.click();
     check.hudDock=check.hudDock&&live&&hudSynced(true)&&state===priorState&&Coach.current()===priorPlan&&window.__calls===beforeHud;
+    check.coachDock=coachLayout();
     audit();await snap('dock');
     check.dockFits=q('.isCurrent .ai').getBoundingClientRect().bottom<=q('#railLog').getBoundingClientRect().bottom;
     q('.railFoot [data-do=mini]').click();await pause(320);
@@ -511,6 +526,7 @@
     check.heroFits=q('#dialog').scrollWidth<=q('#dialog').clientWidth+2;closeHero();
     guideBack();
     check.fits=[q('#coachRail'),q('#content'),q('#list'),q('.card'),q('header')].map(n=>n.scrollWidth<=n.clientWidth+2);
+    check.coachNarrow=coachLayout();
     await snap('narrow');
     check.actionFits=q('.isCurrent .ai').getBoundingClientRect().bottom<=q('#railLog').getBoundingClientRect().bottom;
     toggleSettings();
@@ -540,6 +556,17 @@
     check.newGame=all('.roundGroup').length===1&&q('.roundStamp b').textContent==='1-2'&&!q('.railMessage.ai');
     for(let i=0;i<26;i++)sendMock({...real,round:'2-1',economy:{...real.economy,gold:10+i}});
     check.capped=all('.roundGroup').length===20&&!q('.railMessage.ai');
+    const historyLog=q('#railLog'),reading=historyLog.children[6];
+    reading.open=true;
+    historyLog.scrollTop=reading.getBoundingClientRect().top-historyLog.getBoundingClientRect().top-25;
+    await pause(130);
+    const readingTop=reading.getBoundingClientRect().top;
+    sendMock({...real,round:'2-2',shop:[],economy:{...real.economy,gold:47}});
+    await pause(130);
+    check.historyHeld=reading.open&&reading.isConnected&&!q('#railLatest').hidden&&
+      Math.abs(reading.getBoundingClientRect().top-readingTop)<=2;
+    q('#railLatest').click();
+    check.jumpBack=historyLog.scrollTop===0&&q('#railLatest').hidden;
     receive({type:'error',data:'等待金铲铲 PC 版启动'});
     check.gameExit=!q('#railEmpty').hidden&&!q('#railLog').childElementCount&&q('#railVitals').hidden;
     sendMock(real);
