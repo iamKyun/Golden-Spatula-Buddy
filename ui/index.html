@@ -33,6 +33,7 @@
   <nav aria-label="功能导航"><button class="on" data-do="tab" data-id="live" aria-current="page" data-glyph="swords" aria-label="对局推荐"></button><button data-do="tab" data-id="library" data-glyph="library" aria-label="阵容库"></button><button data-do="tab" data-id="review" data-glyph="chart" aria-label="对局复盘与战绩"></button></nav>
   <div class="tools">
     <button class="assistantBtn" data-coach="overview" data-glyph="grid" aria-label="对局工具"></button>
+    <button data-do="hud" data-glyph="eye" aria-label="局内浮层" aria-pressed="true"></button>
     <button class="toolMini" data-do="mini" data-glyph="panel" aria-label="阵容小窗"></button>
     <button id="settingsButton" data-do="settings" aria-controls="settingsPage" aria-expanded="false" data-glyph="cog" aria-label="设置"></button>
   </div>
@@ -100,6 +101,7 @@
     <button id="railLatest" data-glyph="arrowUp" aria-label="回到最新建议" hidden></button>
     <div class="railFoot">
       <button class="dockOnly" data-do="mini" data-glyph="panel" aria-label="阵容小窗"></button>
+      <button class="dockOnly" data-do="hud" data-glyph="eye" aria-label="局内浮层" aria-pressed="true"></button>
       <button class="dockOnly" id="dockStart" data-do="live" data-glyph="play" aria-label="开始识别"></button>
       <small id="callCount" hidden></small>
     </div>
@@ -141,7 +143,7 @@
           <select id="interval" aria-label="识别间隔"><option value="1000">每 1 秒</option><option value="2000" selected>每 2 秒</option><option value="3000">每 3 秒</option><option value="5000">每 5 秒</option></select>
         </label>
         <label class="prefRow" for="hudEnabled">
-          <span>局内浮层<small>游戏前台显示，鼠标可穿透</small></span>
+          <span>局内浮层<small>点工具栏的眼睛可快速显隐</small></span>
           <input id="hudEnabled" class="prefSwitch" type="checkbox" role="switch" checked>
         </label>
         <label class="prefRow" for="rapidShop">
@@ -233,6 +235,7 @@
   <div class="miniTop">
     <img src="mark.svg" width="22" height="22" draggable="false" alt="">
     <b>金铲铲搭子</b><span id="miniLabel"></span>
+    <button data-do="hud" data-glyph="eye" aria-label="局内浮层" aria-pressed="true"></button>
     <button data-do="dock" data-glyph="spark" aria-label="切换到教练"></button>
     <button data-do="expand" data-glyph="expand" aria-label="返回主界面"></button>
     <button data-do="toggle" data-glyph="minus" aria-label="最小化小窗"></button>

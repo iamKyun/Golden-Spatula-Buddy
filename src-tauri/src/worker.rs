@@ -39,6 +39,7 @@ pub enum Task {
     Library,
     Vision,
     Interval(u64),
+    RefreshOverlay,
 }
 
 fn get_picture() -> Result<arboard::ImageData<'static>> {
@@ -155,6 +156,14 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             Task::Interval(ms) => {
                 interval = ms;
                 if next.is_some() {
+                    pace.full = None;
+                    next = Some(Instant::now());
+                }
+                continue;
+            }
+            Task::RefreshOverlay => {
+                // Wake only an already running reader. Keep caches, live epoch and AI session.
+                if next.is_some() && state.live.load(Ordering::SeqCst) {
                     pace.full = None;
                     next = Some(Instant::now());
                 }

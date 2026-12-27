@@ -112,15 +112,24 @@ impl Hub {
             let _ = tx.try_send(());
         }
     }
-    pub fn configure(&self, v: &Value) {
+    // Return true only on a hidden -> enabled transition. Require fresh targets
+    // even if the next shop has the same IDs as the one before hiding.
+    pub fn configure(&self, v: &Value) -> bool {
         let mut s = self.state.lock().unwrap();
-        s.enabled = v["enabled"] == true;
+        let enabled = v["enabled"] == true;
+        let resumed = enabled && !s.enabled;
+        if resumed {
+            s.serial = s.serial.wrapping_add(1);
+            s.view.plan = Plan::default();
+        }
+        s.enabled = enabled;
         s.fast = v["fast"] != false;
         s.view.theme = short(&v["theme"], 12);
         if !s.enabled {
             s.until = None;
         }
         self.signal();
+        resumed
     }
     pub fn fast(&self) -> bool {
         let s = self.state.lock().unwrap();
@@ -617,6 +626,29 @@ mod tests {
         assert!(hud.state.lock().unwrap().view.plan.title.is_empty());
         hud.configure(&serde_json::json!({"enabled":false}));
         assert!(!hud.fast());
+    }
+    #[test]
+    fn toggling_overlay_requires_current_targets_and_preserves_slow_mode() {
+        let hud = Hub::default();
+        let on = serde_json::json!({"enabled":true,"fast":false});
+        assert!(hud.configure(&on));
+        let publish = || hud.publish((1, 2), (2560, 1440), Strip::default(), false, 900);
+        let serial = publish();
+        let old = serde_json::json!({"serial":serial,"title":"五杀摇滚","step":"先买凯尔"});
+        hud.targets(&old);
+        assert!(!hud.configure(&on));
+        assert_eq!(hud.state.lock().unwrap().view.plan.step, "先买凯尔");
+        assert!(!hud.configure(&serde_json::json!({"enabled":false,"fast":false})));
+        publish();
+        assert!(hud.state.lock().unwrap().until.is_none());
+        assert!(hud.configure(&on));
+        assert!(!hud.fast());
+        hud.targets(&old);
+        assert!(hud.state.lock().unwrap().view.plan.title.is_empty());
+        let fresh = publish();
+        assert_ne!(fresh, serial);
+        hud.targets(&serde_json::json!({"serial":fresh,"title":"五杀摇滚","step":"留金币"}));
+        assert_eq!(hud.state.lock().unwrap().view.plan.step, "留金币");
     }
     #[test]
     fn draw_during_shop_transition() -> anyhow::Result<()> {

@@ -8,10 +8,19 @@ const Settings=(()=>{
   function save(key,value){
     try{localStorage.setItem(key,value);}catch{toast('无法保存偏好，本次使用仍生效');}
   }
-  function syncOverlay(){
+  function showOverlayState(){
     const enabled=$('#hudEnabled').checked;
+    for(const button of $$('button[data-do="hud"]')){
+      Actions.set(button,enabled?'eye':'eyeOff','局内浮层');
+      button.setAttribute('aria-pressed',String(enabled));
+      button.dataset.tip=enabled?'隐藏局内浮层':'显示局内浮层';
+    }
     $('#rapidShop').disabled=!enabled;
     $('#fieldMarks').disabled=!enabled;
+    return enabled;
+  }
+  function syncOverlay(){
+    const enabled=showOverlayState();
     if(native)send('overlay',{enabled,fast:$('#rapidShop').checked,theme:document.documentElement.dataset.theme});
   }
   function init(){
@@ -20,7 +29,7 @@ const Settings=(()=>{
       el.checked=read(id)!=='no';
       el.onchange=()=>{save(id,el.checked?'yes':'no');syncOverlay();};
     }
-    $('#rapidShop').disabled=!$('#hudEnabled').checked;
+    showOverlayState();
     $('#themeChoices').addEventListener('change',()=>queueMicrotask(syncOverlay));
     for(const id of ['autoRead','fieldMarks','speakTips','autoScout','recordGames']){
       const el=$('#'+id);

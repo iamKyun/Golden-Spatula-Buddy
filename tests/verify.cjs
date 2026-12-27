@@ -66,7 +66,7 @@ assert.ok(smoke.lookups>=4);assert.ok(smoke.configVisible);
 for(const key of ['scoutSeparated','autoMini','automatic','noFunds','seenOnce','deduped','noStale','second'])assert.equal(smoke[key],true,key);
 assert.equal(smoke.previewCount,3);
 assert.equal(smoke.board.frame.pc,true);
-for(const key of ['watch','overlayOff','overlayOn','seasonGuard','horizon','shopStale','combatIdle'])assert.equal(smoke[key],true,key);
+for(const key of ['watch','overlayOff','overlayOn','hudMain','hudMini','hudDock','hudRestored','seasonGuard','horizon','shopStale','combatIdle'])assert.equal(smoke[key],true,key);
 assert.deepEqual(smoke.board.quick,{ids:['4569','4558','2557','2550','3552'],pc:true,gold:52});
 const hud=smoke.board.hud;
 assert.ok(hud.mousePass&&hud.noActivate&&hud.hidden&&hud.aligned&&hud.blended,JSON.stringify(hud));

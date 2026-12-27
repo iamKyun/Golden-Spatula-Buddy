@@ -23,6 +23,7 @@ const paths={
   panel:'M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1M12 11h6v6h-6z',
   scan:'M3 8V5q0-2 2-2h3m8 0h3q2 0 2 2v3m0 8v3q0 2-2 2h-3m-8 0H5q-2 0-2-2v-3M3 12h18',
   eye:'M2 12q10-16 20 0-10 16-20 0M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  eyeOff:'M3 3l18 18M9.8 6.3A10 10 0 0 1 12 6q6 0 10 6a17 17 0 0 1-3.4 3.9M6.2 7.1A17 17 0 0 0 2 12q4 6 10 6a10 10 0 0 0 4.3-.9M9.9 9.9a3 3 0 0 0 4.2 4.2',
   spark:'M10 3q0 8 8 9-8 1-8 9-1-8-8-9 7-1 8-9m9-1v6m-3-3h6',
   shield:'M12 2q4 3 9 3v6q0 7-9 11-9-4-9-11V5q5 0 9-3M8 12l3 3 5-6',
   search:'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0m-2 6 6 6',
@@ -402,8 +403,9 @@ function start(){
 document.addEventListener('click',e=>{
   const el=e.target.closest('[data-do]');if(!el||el.disabled)return;
   const action=el.dataset.do,id=el.dataset.id;
-  if(!db&&!['sync','settings','tab','source','close','expand','toggle','copyFirst','dock','mini'].includes(action))return;
+  if(!db&&!['sync','settings','tab','source','close','expand','toggle','copyFirst','dock','mini','hud'].includes(action))return;
   switch(action){
+    case 'hud':$('#hudEnabled').click();break;
     case 'watch':Coach.toggleWatch(id,el);break;
     case 'settings':if(Settings.visible())Settings.close();else Settings.open();break;
     case 'tab':showTab(id);break;

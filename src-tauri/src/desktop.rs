@@ -192,7 +192,11 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
             }
         }
         "start" | "stop" | "once" => read(&app, kind),
-        "overlay" => state.hud.configure(&msg),
+        "overlay" => {
+            if state.hud.configure(&msg) && state.live.load(Ordering::SeqCst) {
+                let _ = state.tx.send(Task::RefreshOverlay);
+            }
+        }
         "targets" => state.hud.targets(&msg),
         "voice" => {
             let line = msg["line"].as_str().unwrap_or_default();

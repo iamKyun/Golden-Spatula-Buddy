@@ -27,7 +27,7 @@
       b.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));
       await pause(300);
       const t=q('#buttonTip'),box=t.getBoundingClientRect();
-      return !t.hidden&&t.textContent===name(b)&&box.top>=0&&box.left>=0&&box.right<=innerWidth&&box.bottom<=innerHeight;
+      return !t.hidden&&t.textContent===(b.dataset.tip||name(b))&&box.top>=0&&box.left>=0&&box.right<=innerWidth&&box.bottom<=innerHeight;
     };
     const leave=b=>b.dispatchEvent(new PointerEvent('pointerout',{bubbles:true}));
     check.noHints=!q('#shortcut')&&!q('kbd')&&!/Ctrl\s*\+|快捷键/i.test(document.body.innerHTML);
@@ -73,15 +73,22 @@
         throw Error('theme selection failed: '+name);
       return getComputedStyle(q('#start')).backgroundImage;
     };
+    const hudMain=q('header [data-do=hud]'),hudMini=q('#mini [data-do=hud]'),hudDock=q('.railFoot [data-do=hud]');
+    const hudSynced=on=>q('#hudEnabled').checked===on&&localStorage.getItem('hudEnabled')===(on?'yes':'no')&&
+      [hudMain,hudMini,hudDock].every(b=>b.getAttribute('aria-pressed')===String(on)&&b.dataset.glyph===(on?'eye':'eyeOff')&&
+        b.dataset.tip===(on?'隐藏局内浮层':'显示局内浮层'));
     if(!sessionStorage.getItem('buddyThemeReload')){
       await selectTheme('jade');
       setPreferences(3000,true,'safe');
+      if(!q('#hudEnabled').checked)hudMain.click();
+      hudMain.click();
       sessionStorage.setItem('buddyThemeReload','yes');
       location.reload();
       return;
     }
     sessionStorage.removeItem('buddyThemeReload');
     check.themeRestored=document.documentElement.dataset.theme==='jade'&&q('#themeChoices input:checked').value==='jade';
+    check.hudRestored=hudSynced(false)&&q('#rapidShop').disabled&&q('#fieldMarks').disabled;
     check.prefRestored=interval===3&&q('#autoMini').checked&&boardNow().goal==='safe'&&q('#goals input:checked').value==='safe';
     setPreferences(2000,false,'balance');
     check.palettes=[];
@@ -91,11 +98,16 @@
     if(!overlaySwitch.checked)overlaySwitch.click();
     if(!rapid.checked)rapid.click();
     overlaySwitch.click();
-    check.overlayOff=rapid.disabled&&q('#fieldMarks').disabled&&localStorage.getItem('hudEnabled')==='no';
+    check.overlayOff=hudSynced(false)&&rapid.disabled&&q('#fieldMarks').disabled&&localStorage.getItem('hudEnabled')==='no';
     overlaySwitch.click();rapid.click();rapid.click();
-    check.overlayOn=!rapid.disabled&&!q('#fieldMarks').disabled&&rapid.checked&&localStorage.getItem('rapidShop')==='yes';
+    check.overlayOn=hudSynced(true)&&!rapid.disabled&&!q('#fieldMarks').disabled&&rapid.checked&&localStorage.getItem('rapidShop')==='yes';
     await snap('palette');
     toggleSettings();
+    check.hudMain=!!hudMain.clientWidth&&await hover(hudMain);
+    hudMain.click();
+    check.hudMain=check.hudMain&&hudSynced(false)&&await hover(hudMain);
+    hudMain.click();
+    check.hudMain=check.hudMain&&hudSynced(true)&&rapid.checked;
     check.unified=!!q('#settingsPage #sync')&&!!q('#settingsPage #forgetSamples')&&!!q('#settingsPage #interval')&&
       !q('.railSettings,#moreRead,#themeSwitch,[data-coach=knowledge],[data-coach=settings],[data-do=help]')&&
       !q('#coachRail').textContent.includes('知识库')&&q('.railFoot').clientHeight===0&&!!q('main [data-do=once]');
@@ -245,7 +257,11 @@
     check.miniCopy=name(q('#miniCopy'));
     check.miniTooltip=await hover(q('#miniCopy'));leave(q('#miniCopy'));
     check.miniTheme=getComputedStyle(q('#miniCopy')).backgroundImage;
+    check.hudMini=!!hudMini.clientWidth&&q('.miniTop').scrollWidth<=q('.miniTop').clientWidth+1&&await hover(hudMini);
+    hudMini.click();
+    check.hudMini=check.hudMini&&hudSynced(false)&&compact&&rapid.checked;
     await snap('mini');
+    hudMini.click();check.hudMini=check.hudMini&&hudSynced(true);
     check.minimized=document.body.dataset.minimized;
     document.body.dataset.minimized='';
     q('#mini [data-do=toggle]').click();
@@ -468,6 +484,12 @@
     q('#guide .guideSummary button[data-id="4558"]').click();await snap('championLight');closeHero();
     q('.railPin').click();await pause(360);
     check.dockSize=[innerWidth,innerHeight,document.body.classList.contains('docked'),!!q('#coachRail').clientHeight];
+    const beforeHud=window.__calls,priorPlan=Coach.current(),priorState=state;
+    check.hudDock=!!hudDock.clientWidth&&q('.railFoot').scrollWidth<=q('.railFoot').clientWidth+1&&await hover(hudDock);
+    hudDock.click();
+    check.hudDock=check.hudDock&&live&&hudSynced(false)&&!!q('.isCurrent .ai');
+    hudDock.click();
+    check.hudDock=check.hudDock&&live&&hudSynced(true)&&state===priorState&&Coach.current()===priorPlan&&window.__calls===beforeHud;
     audit();await snap('dock');
     check.dockFits=q('.isCurrent .ai').getBoundingClientRect().bottom<=q('#railLog').getBoundingClientRect().bottom;
     q('.railFoot [data-do=mini]').click();await pause(320);
