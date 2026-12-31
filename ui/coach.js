@@ -50,7 +50,10 @@ const Coach=(()=>{
     else return toast('最多关注 10 个弈子');
     button.classList.toggle('watching',watch.has(id));
     Actions.set(button,'star',watch.has(id)?'取消本局关注':'本局关注 · 商店标记');
-    render(true);
+    button.setAttribute('aria-pressed',String(watch.has(id)));
+    if(watch.has(id))Motion.reward('watch',id);
+    else Motion.pulse(button.querySelector('svg'));
+    renderList(boardNow());
   }
   // The secondary lookup stays local. On an unlock turn the main planner
   // searches for the goal, so defer ordinary one-card trials until opened.
@@ -933,7 +936,7 @@ const Coach=(()=>{
           if(lock!=='imported')Lineup.release();
           if(el.closest('#guide')){
             render(true);
-            if(!lock&&inGame())Guide.open(last.r.c.compId,last.b,true);
+            if(!lock&&inGame()&&tab==='live')Guide.open(last.r.c.compId,last.b,true);
           }else redraw();
           toast(lock?'已锁定 '+valid(id).name:'已取消锁定');break;
         case 'manual':closeModal();pick('hero');break;

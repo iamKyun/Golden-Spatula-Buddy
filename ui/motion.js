@@ -33,15 +33,57 @@ const Motion=(()=>{
       320,{pseudoElement:'::after'});
     enter(document.querySelector('#content'),-Math.sign(x)*12,0);
   }
-  function reward(action,id){
+  // Keep the click origin if saving a roster sorts its row out of view.
+  function point(el){
+    if(!el?.isConnected||!el.getClientRects().length)return null;
+    const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+    const host=el.closest(':popover-open,dialog[open]')||document.body;
+    const top=document.elementFromPoint(x,y);
+    if(!top||!(el.contains(top)||top.contains(el)||el.closest('button')?.contains(top)))return null;
+    return {host,x,y};
+  }
+  function sparkle(el,color='gold'){
     if(!enabled())return;
-    const buttons=document.querySelectorAll('button[data-do="'+action+'"]');
-    for(const button of buttons){
-      if(button.dataset.id!==id||!button.getClientRects().length)continue;
-      const icon=button.querySelector('svg');
-      play(icon,'reward',[{scale:'.6',rotate:'-28deg'},{scale:'1.32',rotate:'9deg',offset:.46},{scale:'1',rotate:'0deg'}],415);
-      play(button,'ring',[{boxShadow:'0 0 0 0 #83d7ff7a'},{boxShadow:'0 0 0 8px #83d7ff00'}],465);
+    const origin=el?.host?el:point(el);
+    if(!origin?.host.isConnected)return;
+    const {host,x,y}=origin;
+    if(host!==document.body&&!host.matches(':popover-open,dialog[open]'))return;
+    host.querySelector(':scope > .littleStars')?.remove();
+    const cluster=document.createElement('span');
+    cluster.className='littleStars '+color;
+    cluster.setAttribute('aria-hidden','true');
+    host.append(cluster);
+    // Fixed descendants of a blurred sheet can be relative to that sheet.
+    const offset=cluster.getBoundingClientRect();
+    cluster.style.left=(x-offset.x)+'px';
+    cluster.style.top=(y-offset.y)+'px';
+    const rays=[[-22,-20,10],[3,-31,6],[24,-14,12],[23,12,6],[-8,21,8],[-29,3,5]];
+    for(const [dx,dy,size] of rays){
+      const star=document.createElement('i');
+      star.style.setProperty('--diameter',size+'px');
+      star.style.setProperty('--dx',dx+'px');
+      star.style.setProperty('--dy',dy+'px');
+      cluster.append(star);
     }
+    const life=play(cluster,'sparkle',[{opacity:1},{opacity:1,offset:.55},{opacity:0}],610);
+    if(!life){cluster.remove();return;}
+    life.finished.then(()=>cluster.remove(),()=>cluster.remove());
+  }
+  function reward(action,id,origin){
+    if(!enabled())return;
+    const color=action==='starRoster'||action==='watch'?'gold':action==='mainFix'?'peach':'sky';
+    const buttons=document.querySelectorAll('button[data-do="'+action+'"]');
+    const button=[...buttons].find(b=>b.dataset.id===id&&point(b));
+    if(!button){sparkle(origin,color);return;}
+    const icon=button.querySelector('svg');
+    if(action==='mainToggle'&&icon){
+      play(icon.querySelector('path'),'check',[
+        {strokeDasharray:'30',strokeDashoffset:30},{strokeDasharray:'30',strokeDashoffset:0}
+      ],390);
+    }
+    play(icon,'reward',[{scale:'.6',rotate:'-28deg'},{scale:'1.38',rotate:'9deg',offset:.46},{scale:'1',rotate:'0deg'}],435);
+    play(button,'ring',[{boxShadow:'0 0 0 0 var(--accent-line)'},{boxShadow:'0 0 0 8px transparent'}],465);
+    sparkle(point(icon)||point(button)||origin,color);
   }
   function greet(){
     const bot=document.querySelector('.coachBot');
@@ -83,5 +125,5 @@ const Motion=(()=>{
     document.querySelector('.coachBot').addEventListener('click',greet);
     sync();
   }
-  return {init,enter,pulse,navigate,reward};
+  return {init,enter,pulse,navigate,reward,sparkle,point};
 })();

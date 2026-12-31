@@ -3,8 +3,8 @@
 const Match=(()=>{
   function directions(plan){
     const {b,rows}=plan;
-    if(b.lock)return '';
-    return '<div class="matchDirections">'+rows.slice(0,3).map(({c,matched,required})=>{
+    if(b.lock||rows.length<2)return '';
+    return '<div class="matchDirections" aria-label="选择本局阵容">'+rows.slice(0,3).map(({c,matched,required})=>{
       const units=E.playable(c),carry=units.find(h=>h.isCarry)||units[0];
       const note=required.length?'需指定强化':'已有 '+matched.length+' / '+units.length;
       return '<div class="matchOption"><button data-do="playComp" data-id="'+esc(c.compId)+'" aria-label="'+esc('本局使用 · '+c.name)+'">'+
@@ -269,11 +269,11 @@ const Match=(()=>{
     const owned=r.matched.length+Number(!!sea&&b.units.includes('7552')),total=E.playable(r.c).length+Number(!!sea);
     const tactics=Timeline.tactics(plan.quest?.path?.length?{...plan.play,transfer:null}:plan.play);
     const progress=b.lock?'<div class="matchCount"><strong>'+(plan.quest?'成型 ':'已持有 ')+owned+' / '+total+'</strong>'+
-      '<progress aria-label="目标阵容持有进度" max="'+total+'" value="'+owned+'"></progress></div>':'<strong>选择本局阵容</strong>';
+      '<progress aria-label="目标阵容持有进度" max="'+total+'" value="'+owned+'"></progress></div>':(choosing||b.draft?'':'<strong>自动推荐</strong>');
     const html='<div class="matchHeader"><small>'+esc([b.round,phase].filter(Boolean).join(' · '))+'</small>'+
-      progress+action('guideBack','grid','查看主玩阵容','','text')+'</div>'+
+      progress+'</div>'+
       (plan.play.preference?'<details class="matchMemory"><summary>'+icon('book')+'教练记忆</summary><p>'+esc(plan.play.preference)+'</p></details>':'')+
-      (choosing?hexes(plan):b.draft?loadout(plan.play,true):directions(plan)+decision(plan)+(tactics.childElementCount?tactics.outerHTML:'')+moves(plan)+synergy(plan)+
+      (choosing?hexes(plan):b.draft?loadout(plan.play,true):decision(plan)+(tactics.childElementCount?tactics.outerHTML:'')+moves(plan)+synergy(plan)+directions(plan)+
         '<div class="matchTools">'+(plan.quest?.dynamic||sea&&(!plan.quest.ready||plan.play.transfer)?'':tracking(plan))+loadout(plan.play,false)+deployment(plan)+'</div>');
     container.classList.toggle('refreshing',Coach.refreshing());
     if(container._view===html){bindLookup(container,plan);return;}

@@ -2,7 +2,7 @@
 const Guide=(()=>{
   let shopKey='',selected='', stepIndex=0, buildIndex=0;
   let entered=false,following=false,suggested=false, returnTop=0, lastView='', lastData=null, manualStage=false;
-  let pickerReturn=null,liveView=null;
+  let pickerReturn=null,liveView=null,libraryView=null;
   const current=()=>Lineup.find(selected);
   const keyOf=el=>el.dataset.play||el.dataset.rule||el.querySelector('summary')?.textContent;
   const expandedSections=()=>new Set($$('#guide details[open]').map(keyOf));
@@ -67,7 +67,7 @@ const Guide=(()=>{
   function route(chooseBest=true){
     const c=Lineup.find(selected);
     const b=boardNow();
-    const s=c?.steps?.[stepIndex]; if(!s?.builds?.length)return;
+    const s=c?.steps?.[stepIndex]; if(!s?.builds?.length||!$('#stage'))return;
     const choices=s.builds;
     if(chooseBest){
       const overlap=p=>p.heroes.filter(h=>b.units.includes(h.heroBaseId)).length;
@@ -176,7 +176,8 @@ const Guide=(()=>{
     const active=playing?Coach.current():null;
     const routeKey=active?JSON.stringify([active.play.adjustment,active.play.adapt?.seek,active.play.tempo.roll,active.route.target,active.route.focus,!!active.play.tempo.purchase]):'';
     const saved=Roster.source(c);
-    const key=JSON.stringify([artRev,playing,c.compId,Mains.has(c),Mains.pinned(c),c.archive?.updated,saved?.archive.updated,b.lock,b.units,!!b.shop.length,b.traits,b.economy.level,Season.forComp(c,b),b.tours]);
+    const key=JSON.stringify([artRev,playing,c.compId,Mains.has(c),Mains.pinned(c),c.archive?.updated,saved?.archive.updated,b.lock,b.units,!!b.shop.length,b.traits,b.economy.level,Season.forComp(c,b),b.tours,
+      c.archive?.favorite,c.archive?.pinned,Mains.has(c)&&Mains.entries().map(t=>t.compId)]);
     if(!fresh&&lastView===key&&lastData===db){
       if(playing){
         Match.paint(active);
@@ -222,16 +223,32 @@ const Guide=(()=>{
       stepIndex=(c.steps||[]).reduce((k,s,i)=>Math.abs(s.peopleNum-target)<Math.abs(c.steps[k].peopleNum-target)?i:k,0);
     }
     $('#guide').dataset.comp=c.compId;
-    header.innerHTML=action('guideBack','back',tab==='library'?'返回阵容库':'返回主玩阵容')+
+    const forget=c.imported&&Lineup.remembered?action('forgetCode','trash','忘记此分享码的本机名单，保留本局目标','','text'):'';
+    const edit=action('editRoster','edit',saved?'编辑自定义阵容':'另存为自定义阵容',c.compId,'text',null,saved?'编辑':'另存');
+    if(tab==='live'){
+      const source=locked?'已锁定':playing?'推荐':'预览';
+      header.innerHTML='<div class="liveTitle"><h1 id="guideName" title="'+esc(c.name)+'">'+esc(c.name)+'</h1><small>'+source+'</small></div>'+
+        '<div class="guideActions">'+action('detail','book','在阵容库查看详情',c.compId,'text',null,'阵容详情')+
+        (locked&&c.archive?edit:'')+forget+
+        (mine&&locked?'':lockAction)+'</div>';
+      const chips=units.map(h=>face(h,b.units.includes(h.heroId),b.shop.includes(h.heroId),h.isCarry)).join('');
+      const tasks=missions(c,b,active);
+      const hasRoute=(playing||b.lock||b.units.length)&&!c.imported&&(!c.archive||c.steps?.length);
+      wrap.innerHTML=(playing?'<section id="matchPanel" aria-label="本局决策"></section>':'')+
+        '<div class="gameGroup guideSummary"><div class="lineup">'+chips+'</div></div>'+
+        (tasks?'<div class="gameGroup guidePlay">'+tasks+'</div>':'')+
+        (hasRoute?'<details class="gameGroup guidePlay gameRoute" data-play="route"><summary>运营与过渡</summary>'+
+          (c.archive?'':'<div id="compRoute">'+planHint(c,b,playing)+'</div>')+
+          (c.steps?.length?'<div id="stage"></div>':'')+'</details>':'');
+    }else{
+    header.innerHTML=action('guideBack','back','返回阵容库')+
       (c.archive?'<span class="rosterEmblem">'+icon('book')+'</span>':'<span class="tier '+esc(c.tier)+'">'+esc(c.tier||'–')+'</span>')+'<h1 id="guideName" title="'+esc(c.name)+'">'+esc(c.name)+'</h1>'+
       (locked?'<small>已锁定</small>':playing&&!b.lock?'<small>推荐</small>':'')+'<div class="guideActions">'+
       (c.archive&&(Object.keys(c.archive.stages).length||c.archive.boards)?action('guideJump','board','定位到阶段站位与出装','','text'):'')+
-      action('editRoster','edit',saved?'编辑自定义阵容':'另存为自定义阵容',c.compId,'text',null,saved?'编辑':'另存')+
-      (mine?Roster.flags(c):c.imported?(Lineup.remembered?action('forgetCode','trash','忘记此分享码的本机名单，保留本局目标','','text'):''):action('guideJump','board','定位到成型站位与出装','','text')+
+      edit+(mine?Roster.flags(c):c.imported?forget:action('guideJump','board','定位到成型站位与出装','','text')+
       action('source','link','在 DataJ 查看原页',c.compId,'text'))+
       Mains.button(c)+lockAction+(c.archive?'':copyButton(c,true))+'</div>';
-    wrap.innerHTML=(playing?'<section id="matchPanel" aria-label="本局决策"></section>':'')+
-      '<div class="guideSummary"><div class="row">'+stats(c)+
+    wrap.innerHTML='<div class="guideSummary"><div class="row">'+stats(c)+
       (c.imported?'':'<span class="smallnote">'+num(c.sampleCount)+' 局'+(c.sampleCount<50?' · 小样本':'')+'</span>')+'</div>'+
       '<div class="lineup">'+units.map(h=>face(h,b.units.includes(h.heroId),b.shop.includes(h.heroId),h.isCarry)).join('')+'</div>'+
       traitsHTML(c,b,true)+(c.conditions.length?'<div class="guideFlag">需强化　'+esc(requirements(c))+'</div>':'')+
@@ -243,6 +260,7 @@ const Guide=(()=>{
       (unlocks?section('解锁条件','DataJ')+'<div class="describe">'+unlocks+'</div>':'')+mechanics(c,b)+
       (c.archive?'':c.gameCode?'<details class="guideCode"><summary>阵容码</summary><code>'+esc(c.gameCode)+'</code></details>':'<p class="smallnote">暂无阵容码</p>')+
       '</div></div>';
+    }
     if(playing)Match.paint(active);
     if($('#compRoute'))$('#compRoute')._route=routeKey;
     if(shownStage!=null)Roster.showStage(+shownStage);
@@ -271,8 +289,7 @@ const Guide=(()=>{
   function leave(){
     if(!selected)return;
     selected='';lastView='';lastData=null;manualStage=false;
-    $('#heading').hidden=false;
-    $('#list').hidden=false;
+    LiveDesk.guide(false);
     $('#guide').hidden=true;
     $('#guideBar').replaceChildren();
     $('#guideScroll').replaceChildren();
@@ -282,11 +299,12 @@ const Guide=(()=>{
   // board and roster, never restore old advice or overwrite a changed lock.
   function suspend(){
     const listTop=selected?returnTop:$('#list').scrollTop;
+    const snapshot=selected?{id:selected,following,stepIndex,buildIndex,manualStage,listTop,
+      lock:boardNow().lock,custom:Lineup.custom,top:$('#guideScroll').scrollTop,
+      phase:shownPhase(),expanded:expandedSections()}:null;
     if(tab==='live'){
-      liveView=selected?{id:selected,following,stepIndex,buildIndex,manualStage,listTop,
-        lock:boardNow().lock,custom:Lineup.custom,top:$('#guideScroll').scrollTop,
-        phase:shownPhase(),expanded:expandedSections()}:null;
-    }
+      liveView=snapshot;
+    }else if(tab==='library')libraryView=snapshot;
     leave();
     return listTop;
   }
@@ -294,6 +312,7 @@ const Guide=(()=>{
     // Settlement and new matches only invalidate match details. A player
     // may still be reading the library while the game changes in the background.
     if(tab!=='library'||libraryChanged)leave();
+    if(libraryChanged)libraryView=null;
     liveView=null;entered=false;following=false;suggested=false;
   }
   // A new imported board may replace an automatic recommendation. Keep
@@ -308,6 +327,7 @@ const Guide=(()=>{
     const b=boardNow();
     if(tab==='live'&&(hasBoard(b)||b.shop.length))suggested=true;
     renderList(b);
+    if(tab==='live'){LiveDesk.hide();return;}
     $('#list').scrollTop=returnTop;
     $$('#list article').find(el=>el.dataset.id===id)?.focus({preventScroll:true});
     Motion.enter($('#list'),-10,0);
@@ -331,13 +351,17 @@ const Guide=(()=>{
     following=follow;
     selected=id;manualStage=!!restore?.manualStage;buildIndex=restore?.buildIndex??0;
     if(restore)stepIndex=restore.stepIndex;
-    $('#heading').hidden=true;
-    $('#list').hidden=true;
+    LiveDesk.guide(true);
     $('#guide').hidden=false;
     paint(c,b,true,restore);
     if(!follow&&!restore)Motion.enter($('#guide'),12,0);
   }
   function observe(b,top){
+    if(tab==='library'&&libraryView){
+      const view=libraryView;
+      libraryView=null;
+      if(!selected&&Lineup.find(view.id))return open(view.id,b,false,view);
+    }
     if(tab==='live'&&liveView){
       const view=liveView;
       liveView=null;
@@ -425,5 +449,5 @@ const Guide=(()=>{
     pickerReturn=null;
     return true;
   }
-  return {open,back,choose,jump,rule,observe,suspend,reset,preview,hero,followTarget,recommend,returnToPicker,active:()=>!!selected};
+  return {open,back,choose,jump,rule,observe,suspend,reset,libraryList:()=>{libraryView=null;},preview,hero,followTarget,recommend,returnToPicker,active:()=>!!selected};
 })();

@@ -583,6 +583,7 @@ const Settings=(()=>{
   }
   function open(section='general'){
     if(dialog.open)return;
+    LiveDesk.hide();
     if(visible()){select(section);return;}
     $('main').hidden=true;
     $('#settingsPage').hidden=false;
@@ -610,7 +611,8 @@ const Settings=(()=>{
     current.setAttribute('aria-current','page');
     if(document.activeElement===document.body&&document.body.matches(':focus-visible'))button.focus({preventScroll:true});
     Timeline.resized();
-    Motion.enter($('main'),0,-5);
+    LiveDesk.sync();
+    Motion.enter($('#content'),0,-5);
   }
   return {init,read,save,syncOverlay,coachDetailed:detailed=>save('coachDetailed',detailed?'yes':'no'),
     coachPosition:point=>save('coachPosition',JSON.stringify(point)),

@@ -300,7 +300,7 @@ const Roster=(()=>{
     return team;
   }
   function search(text){
-    if(!Guide.active()&&!Settings.visible())$('nav [data-id="library"]').classList.remove('rosterNew');
+    if(tab==='library'&&mode==='mine'&&!Guide.active()&&!Settings.visible())$('nav [data-id="library"]').classList.remove('rosterNew');
     return !text?teams:teams.filter(c=>[c.name,Season.blueprint95(db,c)?'史密斯95 史密奇95 卡奇丽95'+(Season.isRemix(c)?' 卡奇丽2.0 海之歌 芸阿娜 艾希 史密奇 十五 九五':''):'',...Object.values(c.archive.notes),...c.traits.map(t=>t.name),
       ...c.heroes.flatMap(h=>[h.heroName,short(h.heroName),...(heroes[h.heroId].aliases||[])])].join(' ').toLowerCase().includes(text));
   }
@@ -379,18 +379,36 @@ const Roster=(()=>{
     const previous=board(),next=structuredClone(previous);
     mutate(next);
     if(!Formation.valid(next,draft.index,heroes,items))return;
-    if(canonical(previous)!==canonical(next)){
+    const changed=canonical(previous)!==canonical(next);
+    if(changed){
       history().push(previous);
       if(history().length>30)history().shift();
       draft.boards[draft.index]=next;
     }
     draft.selected=select;
     renderBoard(typing);
+    return changed;
   }
   function stage(index){
+    const previous=draft.index;
     draft.index=index;draft.selected=board().carry;$('#rosterText').open=false;
     renderBoard();
     if(draft.picker==='notes')focusPhaseNote();
+    if(index!==previous)Motion.pulse($('#rosterStageTabs input:checked+small'));
+  }
+  // Only animate the changed detail after the board is redrawn. The hex
+  // itself remains stationary for pointer capture, hit testing and drops.
+  const selectedPart=part=>$('#rosterBoardEditor [aria-pressed=true] '+part);
+  function selectPiece(id){
+    const changed=draft.selected!==id;
+    draft.selected=id;
+    renderBoard();
+    if(changed)Motion.pulse(selectedPart('.hexTile img'));
+  }
+  function setCarry(id){
+    if(!change(b=>{b.carry=id;},id||draft.selected))return;
+    if(id)Motion.sparkle(selectedPart('.carryMark'));
+    else Motion.pulse($('#rosterCarry svg'));
   }
   function place(id,point){
     if(!heroes[id])return;
@@ -398,7 +416,11 @@ const Roster=(()=>{
       $('#rosterInfo').textContent='棋盘已满，拖到已有弈子上可替换';
       return;
     }
-    change(b=>Formation.place(b,heroes[id],point),id);
+    const from=Formation.piece(board(),id);
+    if(!change(b=>Formation.place(b,heroes[id],point),id))return;
+    const portrait=selectedPart('.hexTile img');
+    if(from&&point)Motion.enter(portrait,5*Math.sign(from.col-point.col),5*Math.sign(from.row-point.row));
+    else Motion.pulse(portrait);
   }
   function equip(item,id=draft.selected){
     const unit=Formation.piece(board(),id);
@@ -406,7 +428,9 @@ const Roster=(()=>{
       $('#rosterInfo').textContent=unit?'装备已满，点击装备可卸下':'先在棋盘选中接收装备的弈子';
       return;
     }
-    change(b=>Formation.piece(b,id).items.push(item),id);
+    if(change(b=>Formation.piece(b,id).items.push(item),id)){
+      Motion.sparkle(selectedPart('.unitGear img:last-child'),'peach');
+    }
   }
   function renderPool(){
     const kind=draft.picker;
@@ -416,11 +440,15 @@ const Roster=(()=>{
       db.items.slice().sort((a,b)=>Number(b.type==='成型装备')-Number(a.type==='成型装备'));
     const matches=list.filter(o=>(kind!=='h'||!draft.cost||o.price===draft.cost)&&
       (!query||[o.name,o.baseName,o.type,o.price,...(o.aliases||[]),...(o.traits||[])].join(' ').toLowerCase().includes(query)));
+    const worn=kind==='i'?Formation.piece(board(),draft.selected)?.items:null;
     pool.innerHTML=matches.map(o=>{
       const disabled=kind==='h'&&Formation.piece(board(),o.id);
-      const title=(disabled?'已上场 · ':kind==='h'?'上场 · ':'装备 · ')+o.name+(kind==='h'?' · '+o.price+' 费 · '+o.traits.join('、'):'');
+      const count=worn?.filter(id=>id===o.id).length;
+      const title=(disabled?'已上场 · ':kind==='h'?'上场 · ':'装备 · ')+o.name+
+        (kind==='h'?' · '+o.price+' 费 · '+o.traits.join('、'):count?' · 已装备 '+count+' 件':'');
       return '<div class="rosterChoice"><button type="button" data-kind="'+kind+'" data-choice="'+esc(o.id)+'" style="--price:'+
-        (accent[o.price]||'var(--frame)')+'" aria-label="'+esc(title)+'"'+(disabled?' disabled':'')+'>'+image(kind,o.id)+
+        (accent[o.price]||'var(--frame)')+'" aria-label="'+esc(title)+'"'+(disabled?' disabled':'')+
+        (count?' data-equipped="'+count+'"':'')+'>'+image(kind,o.id)+
         (disabled?icon('check'):'')+'</button><small>'+esc(o.name)+'</small></div>';
     }).join('')||'<span class="smallnote">没有匹配结果</span>';
   }
@@ -570,8 +598,12 @@ const Roster=(()=>{
       const prop=action==='starRoster'?'favorite':'pinned',on=!c.archive[prop];
       const row={...c.archive,updated:Date.now()};
       if(on)row[prop]=true;else delete row[prop];
-      if(await store(row)&&row.set===season){
-        if(on)Motion.reward(action,c.compId);
+      const mark=LiveDesk.remember(el);
+      const saved=store(row);
+      LiveDesk.restore(mark,true);
+      const committed=await saved&&row.set===season&&find(id);
+      if(committed&&!!committed.archive[prop]===on){
+        if(on&&mark?.tab===tab)Motion.reward(action,c.compId,mark.point);
         toast((on?'已':'已取消')+(prop==='favorite'?'收藏':'置顶')+' · '+c.name);
       }
       return;
@@ -631,17 +663,21 @@ const Roster=(()=>{
     $('#rosterBoardClear').onclick=()=>change(b=>{b.slots=[];b.carry=null;b.population=0;});
     const remove=id=>change(b=>Formation.remove(b,id));
     $('#rosterBoardRemove').onclick=()=>remove(draft.selected);
-    $('#rosterHolder').onchange=e=>{draft.selected=e.target.value;renderBoard();};
-    $('#rosterCarry').onclick=()=>change(b=>{b.carry=b.carry===draft.selected?null:draft.selected;});
-    $('#rosterStar').onclick=()=>change(b=>{
-      const p=Formation.piece(b,draft.selected);
-      p.stars=p.stars>=3?0:p.stars+1;
-    });
+    $('#rosterHolder').onchange=e=>selectPiece(e.target.value);
+    $('#rosterCarry').onclick=()=>setCarry(board().carry===draft.selected?null:draft.selected);
+    $('#rosterStar').onclick=()=>{
+      const p=Formation.piece(board(),draft.selected),stars=p.stars>=3?0:p.stars+1;
+      if(!change(b=>{Formation.piece(b,draft.selected).stars=stars;}))return;
+      if(stars===3)Motion.sparkle(selectedPart('.unitStars'));
+      else Motion.pulse(stars?selectedPart('.unitStars'):$('#rosterStar svg'));
+    };
     $('#rosterGear').onclick=e=>{
       const btn=e.target.closest('button');
       if(!btn)return;
       if(btn.hasAttribute('data-add-gear'))pick('i');
-      else change(b=>Formation.piece(b,draft.selected).items.splice(+btn.dataset.unequip,1));
+      else if(change(b=>Formation.piece(b,draft.selected).items.splice(+btn.dataset.unequip,1))){
+        Motion.pulse($('#rosterGear [data-add-gear] svg'));
+      }
     };
     $('#rosterPool').onclick=e=>{
       const el=e.target.closest('[data-choice]:not(:disabled)');
@@ -652,13 +688,13 @@ const Roster=(()=>{
     $('#rosterFaces').onclick=e=>{
       const {drop,unit}=e.target.closest('button')?.dataset||{};
       if(drop)remove(drop);
-      if(unit)change(b=>{b.carry=unit;},unit);
+      if(unit)setCarry(unit);
     };
     const point=el=>({row:+el.dataset.row,col:+el.dataset.col});
     $('#rosterBoardEditor').onclick=e=>{
       const el=e.target.closest('[data-row]');
       if(!el)return;
-      if(el.dataset.boardUnit){draft.selected=el.dataset.boardUnit;renderBoard();}
+      if(el.dataset.boardUnit)selectPiece(el.dataset.boardUnit);
       else if(draft.selected)place(draft.selected,point(el));
     };
     $('#rosterBoardEditor').oncontextmenu=e=>{

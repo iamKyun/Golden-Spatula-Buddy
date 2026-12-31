@@ -2,6 +2,9 @@
 // One accessible name per control, shared with the visible hover / focus hint.
 const Actions=(()=>{
   const paths={
+    volume:'M3 9h4l5-4v14l-5-4H3zM16 9a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12',
+    moon:'M20 14.5A9 9 0 0 1 9.5 4 9 9 0 1 0 20 14.5zM17 3v5m-2.5-2.5h5',
+    display:'M5 4h14q2 0 2 2v10q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM12 18v3m-4 0h8M3 14h18',
     info:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 11v6m0-10v.2',
     shop:'M5 8h14l2 13H3L5 8zM8 10V7a4 4 0 0 1 8 0v3',
     swap:'M3 7h17l-4-4m5 14H4l4 4',

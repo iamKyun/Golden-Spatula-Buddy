@@ -29,24 +29,6 @@
   font-family:"Buddy Action";src:url("fonts/SourceHanSansCN-Heavy.otf") format("opentype");
   font-style:normal;font-weight:400;font-display:swap
 }
-/* Static light and two reflections create a clear lip on small controls.
-   Only translucent overlays above moving content need a WebView blur. */
-:root {
-  --ink:#1e1f22;--bay:#323337;--gem:#46474b;--foil:#f8f9fc;--brass:#ffffff52;
-  --bevel:linear-gradient(145deg,#fff3bb,#ffc75d);
-  --frame:#ffffff2b;--veil:#22232678;--gleam:#ffffff25;
-  --mist:#ffffff16;--bloom:#00000028;
-  --surface:linear-gradient(145deg,#ffffff12,#ffffff07 55%,#ffffff0d),#252629ad;
-  --lift:inset 0 1px #ffffff14,inset 0 -1px #ffffff08,0 3px 9px #0002;
-  --glass:linear-gradient(180deg,#ffffff0e,transparent 27%,#00000018 85%,#ffffff08),
-    linear-gradient(118deg,#404145cc,#242528dc 76%,#2e2f32d6);
-  --lip:inset 0 1px 1px #ffffff4d,inset 0 -1px 1px #ffffff24,inset 1px 0 2px #fff1,
-    inset -1px 0 2px #fff1,0 5px 13px #0003;
-}
-body {
-  background:radial-gradient(ellipse 75% 110% at 2% -10%,#ffffff21,transparent 80%),
-    radial-gradient(ellipse 60% 95% at 95% 120%,#ffffff14,transparent),var(--bg)
-}
 header {
   background:var(--veil);backdrop-filter:blur(20px);
   border-bottom:1px solid #ffffff20;box-shadow:inset 0 1px #ffffff17
@@ -72,7 +54,7 @@ header nav button[data-caption] svg,header #settingsButton[data-caption] svg {wi
 @media(max-width:675px){
   header nav button[data-caption] svg,header #settingsButton[data-caption] svg {display:none}
 }
-header nav button.on[data-glyph] {color:#fff;background:#ffffff1c;box-shadow:inset 0 1px #fff3}
+header nav button.on[data-glyph] {color:var(--light);background:var(--tint);box-shadow:inset 0 1px #fff3}
 header nav button.on[data-glyph]:after {
   display:block;content:"";position:absolute;left:50%;transform:translateX(-50%);bottom:2px;width:14px;height:3px;
   border-radius:4px;background:var(--swatch)
@@ -127,8 +109,6 @@ dialog,#lineupForm {
 .tier.A {background:var(--tier-a-bg);color:var(--tier-a)}
 .tier.B {background:var(--tier-b-bg);color:var(--tier-b)}
 .guideSummary,.card.lead {
-  --light:#f6fbff;--text:#e5eff9;--muted:#c5d4e2;--dim:#beccde;--mint:#89f3d9;--gold:var(--foil);--buy:#a5d9ff;
-  --trait-filter:brightness(1.2);--line:#ccdeec36;--s2:#ffffff0e;--warning:#ffbd94;
   color:var(--text);border:1px solid #ffffff48;border-radius:17px;
   box-shadow:var(--lip);background:var(--glass)
 }
@@ -143,8 +123,8 @@ dialog,#lineupForm {
 :is(.guideSummary,.card.lead) .hero .name {color:var(--text)}
 :is(.guideSummary,.card.lead) .hero:has(.tick) .name {color:var(--mint)}
 :is(.guideSummary,.card.lead) .hero:has(.tick.buy) .name {color:var(--buy)}
-.card.lead .cta .text {background:#ffffff0e;color:#ecf6ff;border-color:#e2edff4d}
-.card.lead .cta .text:hover {background:#ffffff26}
+.card.lead .cta .text {background:var(--mist);color:var(--text);border-color:var(--edge)}
+.card.lead .cta .text:hover {background:var(--hover)}
 .card.lead .cta .primary {color:var(--on-primary);background:var(--primary)}
 .card.lead .cta .primary:hover {background:var(--primary-hover)}
 .face,.taskRow>.heroHit {box-shadow:0 2px 4px #11223723}
@@ -215,7 +195,7 @@ dialog,#lineupForm {
 
 /* Match decisions stay above the full guide, within the same scroll view. */
 #matchPanel {margin-bottom:13px;border-radius:14px;overflow:hidden;background:var(--s);border:1px solid var(--frame);box-shadow:var(--lift);container-type:inline-size}
-#matchPanel .matchHeader {display:flex;gap:8px;align-items:center;justify-content:flex-start;column-gap:16px;padding:9px 14px;color:white;background:var(--glass);border-bottom:1px solid #fff2}
+#matchPanel .matchHeader {display:flex;gap:8px;align-items:center;justify-content:flex-start;column-gap:16px;padding:9px 14px;color:var(--light);background:var(--glass);border-bottom:1px solid var(--line)}
 .matchHeader .text {margin-left:auto;flex:none}
 .matchCount {display:flex;align-items:center;gap:12px}
 .matchCount progress {width:clamp(64px,21cqw,175px);height:6px;border-radius:9px;overflow:hidden;appearance:none}
@@ -225,7 +205,7 @@ dialog,#lineupForm {
 .refreshing .matchBusy {display:block;padding:12px 14px;color:var(--muted)}
 @container (max-width:405px){.matchCount progress {display:none}}
 #matchPanel .matchHeader small {color:var(--foil);font-weight:700;font-size:13px}
-#matchPanel .matchHeader strong {font-size:16px;color:#fff}
+#matchPanel .matchHeader strong {font-size:16px;color:var(--light)}
 #matchPanel .matchHeader .text {color:var(--foil);background:#fff1;border:1px solid #ffffff28}
 #matchPanel .matchHeader .text:hover {background:#fff3}
 .matchDirections,.matchHex {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;padding:12px 14px}

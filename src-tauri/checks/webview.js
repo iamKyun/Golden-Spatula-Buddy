@@ -73,6 +73,15 @@
       if(importing)throw Error('Clipboard import stuck');
       return q('#toast').textContent;
     };
+    const shelfOpen=()=>q('#teamShelf').matches(':popover-open');
+    const mainList=()=>q('#openMains').click();
+    const scheme=mode=>q('#appearanceModes [value="'+mode+'"]').click();
+    const currentScheme=()=>document.documentElement.dataset.scheme;
+    check.gameFirst=!shelfOpen()&&!q('#teamShelf').clientWidth&&q('#openMains').clientWidth>0&&
+      q('#coachRail').clientWidth>q('#content').clientWidth&&q('#matchStandby').clientHeight>0&&
+      q('#gameGoals input:checked').value===Settings.goal;
+    mainList();
+    check.gameFirst&&=shelfOpen()&&q('#openMains').getAttribute('aria-expanded')==='true';
     check.loaded=all('article').length;
     check.boardOrder=all('#list .card').map(el=>el.dataset.id);
     check.datajList=q('#title').textContent==='主玩阵容'&&q('#sort').hidden&&q('#searchBox').hidden&&!!q('.mainIntro');
@@ -108,6 +117,8 @@
     const win=window.__TAURI__.window.getCurrentWindow();
     check.caption=all('.windowButtons button').length;
     check.visibleRows=all('article').filter(el=>el.getBoundingClientRect().bottom<=q('#list').getBoundingClientRect().bottom+1).length;
+    q('[data-do=closeMains]').click();
+    check.gameFirst&&=!shelfOpen()&&q('#openMains').getAttribute('aria-expanded')==='false';
     check.draggable=q('header').getAttribute('data-tauri-drag-region');
     check.captionVisible=q('#closeWindow').getBoundingClientRect().width>30;
     const toggleSettings=()=>q('#settingsButton').click();
@@ -119,7 +130,7 @@
       q('#goals input[value="'+goal+'"]').click();
       toggleSettings();
     };
-    const glassStyle=()=>!q('#themeChoices')&&!document.documentElement.hasAttribute('data-theme')&&
+    const glassStyle=()=>all('#appearanceModes input').length===3&&
       getComputedStyle(q('header')).backdropFilter.includes('blur(')&&getComputedStyle(q('header nav')).boxShadow.includes('inset');
     const hudMain=q('.railHead [data-do=hud]');
     const coachSize=q('#coachText');
@@ -145,6 +156,9 @@
       await RosterFile.save(db.set-1,[],['mine-reload']);
       localStorage.setItem(rosterKey,'{');
       localStorage.setItem('yikeTheme','jade'); // old installations keep their other preferences
+      if(document.documentElement.dataset.appearance!=='system')throw Error('首次应跟随系统');
+      scheme('light');if(currentScheme()!=='light')throw Error('浅色切换失败');
+      scheme('dark');
       localStorage.setItem('autoMini','yes');
       receive({type:'coachDetailed',data:true});
       receive({type:'coachPosition',data:{x:12000,y:49500}});
@@ -161,6 +175,11 @@
       return;
     }
     sessionStorage.removeItem('buddySettingsReload');
+    check.appearance=currentScheme()==='dark'&&q('#appearanceModes [value=dark]').checked&&
+      localStorage.getItem('appearance')==='dark'&&getComputedStyle(document.documentElement).colorScheme==='dark';
+    scheme('system');
+    check.appearance&&=currentScheme()===(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
+    scheme('dark');
     const bot=q('.coachBot'),head=bot.querySelector('.botHead');
     const animating=(el,id)=>el.getAnimations().some(a=>a.id===id);
     bot.click();
@@ -202,7 +221,11 @@
     fontSize('86');
     check.coachText=check.coachText&&localStorage.getItem('coachText')==='86';
     check.prefRestored=interval===3&&boardNow().goal==='safe'&&q('#goals input:checked').value==='safe';
+    q('#gameGoals input[value=win]').click();
+    check.deskControls=Settings.goal==='win'&&q('#goals input:checked').value==='win'&&
+      q('[data-pref=rapidShop]').disabled&&q('[data-pref=fieldMarks]').disabled&&!q('#gamePrefsHint').hidden;
     setPreferences(2000,'balance');
+    check.deskControls&&=q('#gameGoals input:checked').value==='balance';
     toggleSettings();
     const logSwitch=q('#matchLog');
     if(logSwitch.checked){logSwitch.click();await pause(120);}
@@ -222,11 +245,19 @@
     check.versionFits=check.versionFits&&versionFits();
     await snap('preferences');
     toggleSettings();
+    await pause(250);
     check.hudMain=!!hudMain.clientWidth&&await hover(hudMain);
     hudMain.click();
     check.hudMain=check.hudMain&&hudSynced(false)&&await hover(hudMain);
     hudMain.click();
     check.hudMain=check.hudMain&&hudSynced(true)&&rapid.checked;
+    for(const input of all('#matchStandby [data-pref]')){
+      const pref=q('#'+input.dataset.pref),initial=pref.checked;
+      input.click();
+      check.deskControls&&=!input.disabled&&pref.checked!==initial&&input.checked===pref.checked;
+      pref.click();
+      check.deskControls&&=pref.checked===initial&&input.checked===initial;
+    }
     check.modeRestored=check.modeRestored&&localStorage.getItem('coachDetailed')==='yes';
     receive({type:'coachDetailed',data:false});
     check.modeRestored=check.modeRestored&&localStorage.getItem('coachDetailed')==='no'&&hudSynced(true);
@@ -247,6 +278,9 @@
     await pause(600);
     check.demoRemoved=!q('[data-do="demo"]')&&!/示例棋盘/.test(document.body.textContent);
     audit();await snap('main');
+    scheme('light');await snap('daylight');
+    check.appearance&&=currentScheme()==='light'&&getComputedStyle(document.documentElement).colorScheme==='light';
+    scheme('dark');
     const sources=all('footer .dataCredits a');
     const groupedCredits=()=>{
       const info=q('footer .dataCredits #source');
@@ -539,9 +573,9 @@
     q('#aiModel').value='unsaved';q('#aiKey').value='placeholder';
     pane('data');pane('ai');check.draft=q('#aiModel').value==='unsaved';
     toggleSettings();check.discarded=!q('#aiKey')&&!q('#lookup').value&&!q('main').hidden;
-    const guideOpen=()=>!q('#guide').hidden&&q('#list').hidden&&!q('main').inert&&!dialog.open;
+    const guideOpen=()=>!q('#guide').hidden&&!q('#list').clientWidth&&!q('main').inert&&!dialog.open;
     const guideName=()=>q('#guideName')?.textContent;
-    const guideBack=()=>q('#guideBar [data-do=guideBack]').click();
+    const guideBack=()=>tab==='live'?mainList():q('#guideBar [data-do=guideBack]').click();
     const closeHero=()=>q('#dialog .heroProfile [data-do=close]').click();
     const initialCode=db.comps.find(c=>c.gameCode);
     q('#importCode').click();
@@ -552,7 +586,7 @@
     const kayle=db.comps.find(c=>c.name==='五杀摇滚');
     const kayleCard=q('article[data-id="'+kayle.compId+'"]');
     kayleCard.querySelector('button[data-do=hero][data-id="4558"]').click();
-    check.fromList=dialog.open&&!Guide.active()&&q('.heroProfile h2').textContent.includes('凯尔');
+    check.fromList=dialog.open&&!shelfOpen()&&q('.heroProfile h2').textContent.includes('凯尔');
     const watch=q('.heroProfile [data-do=watch]');
     watch.click();
     check.watch=Coach.watching('4558')&&watch.classList.contains('watching')&&name(watch).includes('取消');
@@ -567,7 +601,7 @@
     check.versionGear=dialog.open&&q('.heroTitle h3').textContent==='版本推荐出装'&&all('.heroItem').length===3;
     closeHero();
     q('article').click();
-    check.guideOpen=guideOpen()&&guideName()===check.first&&!!q('#coachRail').clientHeight&&!!q('.coachDesk').clientHeight;
+    check.guideOpen=guideOpen()&&guideName()===check.first&&tabFits('library')&&!shelfOpen()&&!boardNow().lock;
     if(db.set===19){
       q('.guideSummary .ruleIcon').click();
       check.guideRules=!!q('#guide .traitRules details[open] p');
@@ -593,6 +627,10 @@
     check.hexHero=dialog.open&&!!q('.heroProfile');
     closeHero();
     check.keepGuide=guideOpen()&&q('#guideScroll').scrollTop===before&&q('#stage .active').dataset.id==='2';
+    q('nav [data-id=review]').click();
+    q('nav [data-id=library]').click();
+    check.guideReturn=tabFits('library')&&guideOpen()&&guideName()===check.first&&!boardNow().lock&&
+      q('#guideScroll').scrollTop===before&&q('#stage .active')?.dataset.id==='2';
     q('nav [data-id=library]').click();
     q('#sort').value='avg';q('#sort').dispatchEvent(new Event('change'));
     q('#list').scrollTop=305;
@@ -602,17 +640,19 @@
     check.libraryReturn=tabFits('library')&&q('#sort').value==='avg'&&libraryOffset>0&&q('#list').scrollTop===libraryOffset;
     q('#sort').value='fit';q('#sort').dispatchEvent(new Event('change'));
     q('#list').scrollTop=0;
-    q('nav [data-id=live]').click();
-    check.guideReturn=tabFits('live')&&guideOpen()&&guideName()===check.first&&!boardNow().lock&&
-      q('#guideScroll').scrollTop===before&&q('#stage .active')?.dataset.id==='2';
+    Guide.open(check.boardOrder[0]);
     q('#guideScroll').scrollTop=0;
     q('#guideBar [data-do=guideJump]').click();
     check.jumpBuild=q('#guideScroll').scrollTop>0;
     await snap('buildGuide');
     q('#guide .equipline button').click();check.equipHero=dialog.open&&!!q('.heroProfile');closeHero();
+    check.guideReturn&&=!q('#guideBar [data-coach=lock]');
+    q('nav [data-id=live]').click();
+    Guide.open(check.boardOrder[0]);
     q('#guideBar [data-coach=lock]').click();
     check.lockGuide=guideOpen()&&boardNow().lock===q('#guide').dataset.comp&&q('#guideBar [data-coach=lock]').getAttribute('aria-pressed')==='true';
     q('#guideBar [data-coach=lock]').click();
+    q('nav [data-id=library]').click();
     guideBack();
     q('#list').scrollTop=345;
     const top=q('#list').scrollTop;
@@ -624,6 +664,8 @@
     guideBack();
 
     await snap('glassList');
+    q('nav [data-id=live]').click();
+    Guide.back();
     await pause(75);
     const usesYahei=selector=>/^"?Microsoft YaHei UI"?,/.test(faceOf(selector));
     check.unifiedFonts=['#typePreview','#appVersion','#version','#source','.dataCredits a','header nav button',
@@ -1161,11 +1203,16 @@
     await snap('wideGuide');
     q('#maxWindow').click();await pause(450);
     q('#guide .guideSummary button[data-id="4558"]').click();audit();await snap('champion');closeHero();
+    const beforeMains={calls:window.__calls,plan:Coach.current(),scroll:q('#railLog').scrollTop};
     guideBack();
+    check.shelfIsolated=beforeMains.calls===window.__calls&&beforeMains.plan===Coach.current()&&
+      beforeMains.scroll===q('#railLog').scrollTop&&q('#teamShelf').getAttribute('role')==='dialog';
     sendMock({...real,round:'4-3',economy:{...real.economy,timer:11}});
-    check.stayList=!Guide.active()&&!q('#list').hidden;
+    check.stayList=shelfOpen()&&q('#list').clientWidth>0&&!!q('#matchPanel');
+    LiveDesk.hide();
     q('.isCurrent .compare strong').click();
-    check.coachGuide=guideOpen()&&guideName()===kayle.name;
+    check.coachGuide=guideOpen()&&tabFits('library')&&guideName()===kayle.name;
+    q('nav [data-id=live]').click();
 
     q('#guide .guideSummary button[data-id="4558"]').click();await snap('championMatch');closeHero();
     const beforeHud=window.__calls,priorPlan=Coach.current(),priorState=state;
@@ -1190,7 +1237,7 @@
     check.creditsFit=['footer','#source','#progress','.dataCredits'].every(sel=>q(sel).scrollWidth<=q(sel).clientWidth+1)
       &&q('#progress').getBoundingClientRect().right<q('.dataCredits').getBoundingClientRect().left;
     receive({type:'progress',data:''});
-    check.guideFits=[q('#guide'),q('#guideBar'),q('#guideScroll'),q('.guideSummary'),q('.guidePlay'),q('.guideBuild')].every(n=>n.scrollWidth<=n.clientWidth+2);
+    check.guideFits=[q('#guide'),q('#guideBar'),q('#guideScroll'),q('.guideSummary'),q('#matchPanel')].every(n=>n.scrollWidth<=n.clientWidth+2);
     check.targetSmall=!!q('#scanTarget').clientWidth&&q('.deskBar').scrollWidth<=q('.deskBar').clientWidth+1;
     await snap('guideSmall');
     q('#guide .guideSummary .heroHit').click();
@@ -1200,6 +1247,7 @@
     check.coachNarrow=coachLayout();
     check.narrowCaptions=hasCaption('#scanTarget','识别阵容')&&hasCaption('#start','暂停')&&hasCaption('.assistantBtn','对局工具')&&
       ['header nav','.railHead','.deskBar','#mainActions','#list .card .cta'].every(s=>q(s).scrollWidth<=q(s).clientWidth+1);
+    LiveDesk.hide();
     await snap('narrow');
     check.actionFits=q('.isCurrent .ai').getBoundingClientRect().bottom<=q('#railLog').getBoundingClientRect().bottom;
     toggleSettings();
@@ -1301,9 +1349,13 @@
       q('#matchPanel .matchUnit').dataset.unit===card.heroId&&!boardNow().units.includes(card.heroId)&&
       q('.isCurrent').dataset.comp===target&&!q('#matchPanel .matchDirections');
     audit();await snap('match');
-    q('nav [data-id=library]').click();
+    q('#guideBar [data-do=detail]').click();
+    check.detailInLibrary=guideOpen()&&tabFits('library')&&guideName()===team.name&&!q('#matchPanel')&&
+      q('.guideBuild').clientWidth>0&&boardNow().lock===target&&q('#gameBar').hidden;
     sendMock({...shopFrame,economy:{...shopFrame.economy,gold:43}});
     q('nav [data-id=live]').click();
+    check.detailInLibrary&&=!q('.guideBuild')&&!q('.guideColumns')&&q('#matchPanel').clientWidth>0&&
+      !q('#gameBar').hidden&&!shelfOpen()&&q('#coachRail').clientWidth>q('#content').clientWidth;
     check.matchReturnLive=tabFits('live')&&guideOpen()&&guideName()===team.name&&boardNow().lock===target&&
       q('#railGold').textContent==='43'&&q('#matchPanel .matchUnit')?.dataset.unit===card.heroId;
     receive({type:'shopDirty',data:''});
@@ -1318,7 +1370,7 @@
     sendMock({...shopFrame,round:'3-3'});
     guideBack();
     sendMock({...shopFrame,round:'3-4'});
-    check.matchBrowse=!q('#matchPanel')&&boardNow().lock===target&&!Guide.active();
+    check.matchBrowse=!!q('#matchPanel')&&boardNow().lock===target&&shelfOpen();
     q('#list [data-do=playComp]').click();
     check.matchReturn=!!q('#matchPanel')&&Coach.current().r.c.compId===boardNow().lock;
     const byCode=db.comps.find(c=>c.gameCode&&c.compId!==boardNow().lock);
@@ -1400,12 +1452,21 @@
     observePage(withTasks);Roster.load();
     check.rosterSave=beforeRepeat===rosterText()&&Roster.count===1&&boardNow().lock===priorTarget&&
       Roster.search('升八级').length===1&&Roster.search('星光')[0]?.heroes.length===9&&Roster.search('薇恩')[0]?.equips.length===2;
-    showTab('library');q('.filter[data-id=mine]').click();
+    await savedRosters();
+    showTab('library');
+    if(Guide.active())guideBack();
+    q('.filter[data-id=mine]').click();
     check.rosterCaptions=hasCaption('#newRoster','新建阵容')&&hasCaption('.rosterRow [data-do=useRoster]','本局使用')&&
       hasCaption('.rosterRow [data-do=deleteRoster]','删除')&&hasCaption('.rosterRow [data-do=editRoster]','编辑');
     audit();await snap('myRosters');
     check.rosterList=q('#title').textContent==='自定义阵容'&&all('.rosterRow').length===1&&all('.rosterRow .hero').length===9&&
       q('.rosterRow').scrollWidth<=q('.rosterRow').clientWidth;
+    const star=()=>q('.rosterRow [data-do=starRoster]');
+    star().focus({preventScroll:true});star().click();await savedRosters();await pause(45);
+    check.favoriteUI=star().getAttribute('aria-pressed')==='true'&&getComputedStyle(star().querySelector('svg')).fill!=='none'&&
+      document.activeElement===star()&&(!responds||!!q('.littleStars.gold'));
+    star().click();await savedRosters();
+    check.favoriteUI&&=star().getAttribute('aria-pressed')==='false';
     q('.rosterRow').click();
     q('#rosterStages [data-phase="2"] [data-id="0"]').click();
     check.rosterGuide=guideOpen()&&q('#guideName').textContent==='星光阵容'&&all('.rosterNote').length===4&&
@@ -1463,7 +1524,9 @@
     check.applyEdited=preserved&&Lineup.custom!==snapshot&&edited(Lineup.custom)&&boardNow().lock==='imported'&&
       Coach.current().context.lineup.includes('4558')&&!Coach.current().context.lineup.includes('1558')&&
       !JSON.stringify(Coach.current().context).includes('个人笔记')&&Roster.count===1;
-    showTab('library');q('.filter[data-id=mine]').click();
+    showTab('library');
+    if(Guide.active())guideBack();
+    q('.filter[data-id=mine]').click();
     q('[data-do=deleteRoster]').click();q('[data-do=deleteRoster]').click();await savedRosters();
     observePage(finalPage);
     check.rosterRemove=Roster.count===0&&boardNow().lock==='imported'&&Lineup.custom.heroes.length===9;
@@ -2014,6 +2077,7 @@
     await snap('carousel');
     sendMock({...localGame,round:'4-5'});
     q('nav [data-id=library]').click();
+    if(Guide.active())guideBack();
     q('#search').value='';q('.filter[data-id=all]').click();
     q('article [data-do=detail]').click();
     const libraryTeam=guideName();
@@ -2048,6 +2112,7 @@
     check.reviewControls&&=reviewSelected()&&!q('.reviewNotes')?.textContent.includes('单轮掉血较多');
     audit();await snap('reviewSmall');
     q('nav [data-id=library]').click();
+    if(Guide.active())guideBack();
     q('.filter[data-id=all]').click();
     check.libraryFull&&=tabFits('library')&&q('#list').scrollWidth<=q('#list').clientWidth+1;
     audit();await snap('librarySmall');

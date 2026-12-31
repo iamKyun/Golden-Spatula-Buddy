@@ -1,0 +1,202 @@
+/* A single coach workspace. Only the decision pane shares the game tab. */
+main:has(> #coachRail:not([hidden])) {
+  grid-template-columns:minmax(0,1.52fr) minmax(345px,1fr)
+}
+#coachRail {--inset:clamp(17px,2.1vw,36px);background:var(--veil)}
+#content {min-width:0}
+#gameBar,.liveTitle,.targetText,.targetActions,.gameSwitch,#gameGoals,#appearanceModes,
+#gameGoals label,#appearanceModes label {display:flex;align-items:center}
+#gameBar {
+  padding:15px clamp(14px,3cqw,26px) 13px;gap:12px;flex:none;justify-content:space-between;
+}
+#gameBar>h1 {display:flex;align-items:center;gap:9px;font-size:19px;white-space:nowrap;letter-spacing:.3px}
+#gameBar>h1 svg {color:var(--swatch);width:21px;height:21px}
+#openMains {
+  background:var(--glass);border-radius:13px;border:1px solid var(--frame);box-shadow:var(--lift);
+  color:var(--text);padding-inline:10px;height:36px;font-weight:600;gap:7px
+}
+#openMains::after {
+  content:attr(data-count);min-width:19px;padding:1px 5px;font-size:11px;font-weight:600;
+  color:var(--swatch);background:var(--tint);border-radius:7px
+}
+#openMains:is(:hover,[aria-expanded=true]) {color:var(--swatch);border-color:var(--accent-line)}
+#openMains[aria-expanded=true]::after {color:var(--on-primary);background:var(--primary)}
+#matchStandby {padding:4px clamp(14px,3cqw,26px) 25px;overflow:auto;min-height:0}
+#matchTarget,.gamePrefs {
+  padding:clamp(13px,3.8cqw,22px);background:var(--surface);border:1px solid var(--frame);
+  border-radius:21px;box-shadow:var(--lift)
+}
+#matchTarget {background:radial-gradient(ellipse at 93% -25%,var(--sky),transparent 80%),var(--glass);box-shadow:var(--lip)}
+#matchStandby h2 {font-size:16px;line-height:1.55;overflow-wrap:anywhere}
+.targetText {gap:12px}
+.targetText p,#matchTarget>p {color:var(--muted);font-size:13px;margin-top:3px;line-height:1.6}
+.targetIcon {flex:none;display:grid;place-items:center;width:42px;height:42px;border-radius:15px;background:var(--honey-bg);color:var(--honey)}
+.targetIcon svg {width:23px;height:23px;fill:color-mix(in srgb,currentColor 20%,transparent)}
+.targetActions {gap:8px;margin-top:17px;flex-wrap:wrap}
+.targetActions button[data-caption] {font-size:13px;padding:0 12px;border-radius:11px}
+.targetActions .outline {background:var(--tint);border-color:var(--accent-line);color:var(--swatch)}
+.targetActions .outline:hover {background:var(--hover)}
+.targetFaces {display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:12px}
+.targetFaces .heroHit img {width:clamp(25px,6.6cqw,36px);height:auto;aspect-ratio:1;border-radius:9px}
+.gamePrefs {margin-top:16px}
+.gamePrefs h2:not(:first-child) {margin:24px 0 5px}
+.gamePrefs .gameSwitch {height:47px;font-size:14px;gap:10px;cursor:pointer}
+.gamePrefs .gameSwitch svg {height:18px;width:18px;color:var(--muted)}
+.gamePrefs .gameSwitch:has(:checked) svg {color:var(--swatch)}
+.gamePrefs .gameSwitch+.gameSwitch {border-top:1px solid var(--line)}
+.gamePrefs .gameSwitch .prefSwitch {margin-left:auto}
+.gamePrefs .gameSwitch:has(:disabled) {opacity:.67;cursor:default}
+.gamePrefs small {display:block;color:var(--muted);margin:5px 0 0}
+#gameGoals,#appearanceModes {padding:4px;gap:3px;border:1px solid var(--frame);background:var(--s2);border-radius:15px}
+#gameGoals {margin-top:12px}
+#gameGoals label,#appearanceModes label {
+  cursor:pointer;position:relative;font-size:13px;font-weight:500;justify-content:center;gap:7px;
+  min-height:36px;flex:1;white-space:nowrap;padding:1px 6px;border-radius:11px;color:var(--muted)
+}
+#gameGoals label:is(:hover,:focus-within),#appearanceModes label:is(:hover,:focus-within) {color:var(--light);background:var(--hover)}
+#gameGoals label:has(:checked),#appearanceModes label:has(:checked) {
+  background:var(--glass);color:var(--buy);box-shadow:inset 0 0 0 1px var(--accent-line),var(--lift);font-weight:600
+}
+#gameGoals label:has(:focus-visible),#appearanceModes label:has(:focus-visible) {outline:2px solid var(--swatch);outline-offset:1px}
+#gameGoals input,#appearanceModes input {position:absolute;inset:0;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+#appearanceModes {flex:none}
+#appearanceModes label {padding-inline:12px}
+.appearanceRow {flex-wrap:wrap;gap:10px}
+#appearanceModes label:has(:checked) svg,#gameGoals label:has(:checked) svg {fill:var(--tint)}
+#appearanceModes label:has([value=light]:checked) svg,#gameGoals label:has([value=win]:checked) svg {fill:var(--honey-bg);color:var(--honey)}
+#gameGoals label:has([value=safe]:checked) svg {color:var(--mint);fill:var(--mint-bg)}
+@container (max-width:390px){
+  #gameGoals label {font-size:12px;gap:4px;padding-inline:4px}
+  .targetText {gap:9px}
+  .targetIcon {width:34px;height:34px;border-radius:12px}
+  #matchStandby .targetActions button[data-caption] {padding-inline:8px}
+  #matchStandby h2 {font-size:15px}
+  .gamePrefs .gameSwitch {height:41px}
+  .gamePrefs h2:not(:first-child) {margin-top:15px}
+}
+#gameBar:not([hidden])~#guide #guideBar {padding-top:2px;gap:9px}
+.liveTitle {min-width:0;flex:1 1 152px;gap:8px}
+#guideBar .liveTitle h1 {font-size:17px;max-width:none;flex:0 1 auto;margin:0;min-width:0}
+#guideBar .liveTitle small {display:inline-flex;font-size:11px;background:var(--tint);border-radius:8px;padding:2px 6px;color:var(--buy)}
+#gameBar:not([hidden])~#guide .guideActions button[data-caption] {font-size:12px;height:32px;gap:4px;padding:0 8px}
+#guide .gameGroup {margin-bottom:13px;padding:13px 15px}
+#guide .gameGroup .lineup {display:flex;flex-wrap:wrap;gap:9px 5px;margin:0}
+#guide .gameGroup .hero {min-width:0;width:clamp(42px,8cqw,62px)}
+#guide .gameGroup .hero .name {overflow-wrap:anywhere;white-space:normal;line-height:1.36;overflow:visible}
+#guide .gameRoute>summary {cursor:pointer;font-size:14px;color:var(--light);font-weight:600}
+#guide .gameRoute>summary::marker {color:var(--swatch)}
+#guide .gameRoute[open]>summary {margin-bottom:14px}
+#guide .gameRoute .quick {margin-block:12px;gap:6px}
+#guide .gameRoute .quick button {min-width:0}
+#guide .gameGroup .subTitle:first-child {margin-top:0}
+#guide .gameGroup .taskDeck {margin-bottom:0}
+#content #matchPanel {border-radius:18px;box-shadow:var(--lift);background:var(--surface)}
+#matchPanel .matchHeader small {color:var(--buy)}
+#matchPanel .matchHeader small::before {background:var(--swatch);box-shadow:0 0 9px var(--accent-line)}
+#matchPanel .matchHeader strong {font-size:14px}
+#matchPanel .matchDirections {border-block:1px solid var(--line);padding-block:10px}
+#matchPanel .matchDirections::before {
+  content:"选择本局阵容";grid-column:1/-1;color:var(--muted);font-size:12px;line-height:1.35
+}
+#matchPanel .matchOption {flex-direction:row;text-align:left;gap:7px;padding:7px;border-radius:12px}
+#matchPanel .matchOption button {width:29px;height:29px}
+#matchPanel .matchOption b {font-weight:600;line-height:1.45}
+#matchPanel .matchOption:has(:focus-visible) {outline:2px solid var(--swatch);outline-offset:1px}
+#matchPanel .matchHeader {flex-wrap:wrap;row-gap:6px}
+@container (max-width:425px){
+  #gameBar:not([hidden])~#guide #guideBar .guideActions button[data-caption] svg {display:none}
+  #gameBar:not([hidden])~#guide #guideBar .guideActions button[data-caption] {padding-inline:6px}
+  #gameBar:not([hidden])~#guide #guideBar {gap:5px}
+  #guide .liveTitle {flex-basis:134px;gap:5px}
+  #guide .liveTitle h1 {font-size:15px}
+  #matchPanel .matchHeader {column-gap:9px}
+  #matchPanel .matchDirections {gap:5px}
+  #matchPanel .matchOption {flex-direction:column;justify-content:center;text-align:center;padding:6px;gap:3px}
+  #matchPanel .matchOption b {font-size:12px}
+  #matchPanel .matchHex {grid-template-columns:1fr}
+}
+/* An ordinary full-height list in the library, a bounded sheet only when requested in a game. */
+#teamShelf:not([popover]),#teamShelf:popover-open {
+  display:flex;flex-direction:column;min-width:0;min-height:0;container-type:inline-size
+}
+#teamShelf:not([popover]) {flex:1}
+#teamShelf:popover-open {
+  width:min(820px,94vw);height:min(790px,calc(100vh - var(--bar) - 46px));padding:0;
+  position:fixed;inset:var(--bar) 0 12px;margin:auto;overflow:hidden;
+  color:var(--text);background:var(--s2);border:1px solid var(--edge);
+  border-radius:24px;box-shadow:var(--lip),0 23px 65px var(--shade)
+}
+#teamShelf::backdrop {background:var(--shade);backdrop-filter:blur(4px)}
+#teamShelf:popover-open #heading {padding:17px 20px;align-items:center;flex-wrap:wrap}
+#teamShelf:popover-open #title {font-size:20px}
+#teamShelf:popover-open #sub {font-size:12px}
+#teamShelf:popover-open #mainActions {flex-wrap:wrap;gap:8px}
+#teamShelf #mainActions [data-do=closeMains] {border:none;background:none;width:32px;margin-left:4px}
+#teamShelf:popover-open #list {padding-inline:20px 14px;overflow-anchor:none}
+#teamShelf:popover-open #toast {position:fixed;bottom:calc(50vh - min(395px, 50vh - 56px) + 35px)}
+#teamShelf:popover-open .mainIntro {padding:11px 15px;margin-bottom:14px;gap:12px}
+#teamShelf .mainIntro>svg {color:var(--honey)}
+#teamShelf .mainIntro>div {min-width:0}
+#teamShelf .mainIntro b {font-weight:600}
+#teamShelf .poolSection {font-size:13px;font-weight:600}
+#teamShelf #list {overflow-anchor:none}
+#teamShelf .card {border-radius:19px}
+#teamShelf .card:has(.mainToggle.chosen) {border-color:var(--mint-line)}
+#teamShelf .tier {text-align:center;padding:0}
+#coachRail #railEmpty {position:relative;isolation:isolate;overflow-x:hidden}
+#railEmpty::before {
+  content:"";width:min(94%,650px);height:min(100%,520px);border-radius:50%;
+  position:absolute;z-index:-1;pointer-events:none;
+  background:radial-gradient(ellipse,var(--sky) 0%,transparent 65%)
+}
+.coachGlass {gap:23px}
+#railEmpty .coachBot {
+  width:108px;height:108px;border-radius:36px;
+  background:radial-gradient(ellipse at 50% 34%,var(--sky),transparent 82%),var(--glass);
+  box-shadow:inset 0 1px var(--gleam),var(--shadow),0 15px 34px var(--bloom)
+}
+#railEmpty .botFloat {width:86px}
+#railEmpty .coachBot::after {width:24px;bottom:10px;height:3px}
+#railEmpty .botHead img {filter:drop-shadow(0 4px 5px #0e233f30)}
+#railEmpty .botSparks i {opacity:.8;background:var(--honey);width:11px;height:11px}
+#railEmpty .botSparks i:first-child {left:-19%;top:12%;width:18px;height:18px}
+#railEmpty .botSparks i:nth-child(2) {right:-20%;top:67%;background:var(--swatch)}
+#railEmpty .botSparks i:last-child {left:-10%;bottom:4%;background:var(--swatch);width:8px;height:8px}
+#railEmpty .botVisor::after {border-width:1.5px}
+#railEmpty .coachBot:hover {border-color:var(--accent-line)}
+#railEmpty .coachBot:hover .botSparks i {opacity:1}
+#railEmpty .coachGlass strong {font-size:23px}
+#railEmpty .coachGlass p {color:var(--muted);line-height:1.65}
+#coachRail .railHead h2 svg {color:var(--swatch);fill:var(--tint)}
+#coachRail .coachDesk {background:var(--surface);box-shadow:var(--lift)}
+@media(max-height:670px){
+  #railEmpty .coachBot {width:90px;height:90px;border-radius:29px}
+  #railEmpty .botFloat {width:74px}
+  #railEmpty .coachGlass {gap:16px}
+  #matchStandby {padding-top:1px}
+  .gamePrefs {margin-top:12px}
+}
+/* Color carries state even on a narrow screen where a label is folded. */
+button:is(.rosterFlag[data-do=starRoster][aria-pressed=true],[data-do=watch].watching),
+#guideBar button.rosterFlag[data-do=starRoster][aria-pressed=true] {
+  color:var(--honey);background:var(--honey-bg);border-color:color-mix(in srgb,var(--honey) 46%,transparent)
+}
+button:is(.rosterFlag[data-do=starRoster][aria-pressed=true],[data-do=watch].watching)>svg {
+  fill:#ffc550;stroke:color-mix(in srgb,var(--honey) 75%,#c77d09);
+  filter:drop-shadow(0 1px 3px #ffae2445)
+}
+button[data-do=starRoster]:not(:disabled):hover,button[data-do=watch]:not(:disabled):hover {color:var(--honey);background:var(--honey-bg)}
+button.rosterFlag[data-do=pinRoster][aria-pressed=true] {color:var(--buy);background:var(--tint);border-color:var(--accent-line)}
+button.rosterFlag[data-do=pinRoster][aria-pressed=true]>svg {fill:currentColor}
+button[data-do=mainToggle]:not(:disabled):hover {color:var(--mint);border-color:var(--mint-line)}
+button[data-do=mainToggle].chosen[aria-pressed=true],#guideBar .mainToggle.chosen[aria-pressed=true] {
+  color:var(--mint);background:var(--mint-bg);border-color:var(--mint-line)
+}
+button.mainToggle.chosen svg {stroke-width:2.5}
+button.mainFix[aria-pressed=true],.mainIntro button.mainFix[aria-pressed=true] {
+  color:var(--peach);background:var(--peach-bg);border-color:color-mix(in srgb,var(--peach) 54%, transparent)
+}
+button[data-do=mainToggle],button[data-do=mainFix],.rosterFlag {border-radius:11px}
+.mainOrder b {color:var(--mint)}
+header nav button.on[data-glyph] {color:var(--buy);font-weight:600;background:none}
+#guideBar .rosterFlag[aria-pressed=true]:hover svg {fill:currentColor}

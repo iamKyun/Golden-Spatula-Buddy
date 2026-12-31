@@ -75,9 +75,9 @@
 .previewGrid>div {display:flex;justify-content:center;padding-right:6cqw}
 .previewGrid>div:nth-child(even) {padding:0 0 0 6cqw}
 .previewGrid>div+div {margin-top:-2.4cqw}
-.previewGrid i {position:relative;width:11.8cqw;height:13cqw;clip-path:polygon(50% 1%,98% 25%,98% 75%,50% 99%,2% 75%,2% 25%);background:var(--price,var(--s))}
+.previewGrid i {position:relative;width:11.8cqw;height:13cqw;clip-path:polygon(50% 1%,98% 25%,98% 75%,50% 99%,2% 75%,2% 25%);background:var(--price,var(--cell))}
 .previewGrid img {position:absolute;inset:5%;width:90%;height:90%;clip-path:inherit;object-fit:cover}
-.previewGrid b {position:absolute;top:6%;left:28%;font:bold 11px/1.2 var(--font);color:#201c16;background:#ffdf9a;padding:0 2px;border-radius:3px}
+.previewGrid b {position:absolute;top:6%;left:28%;font:bold 11px/1.2 var(--font);color:var(--tier-s);background:var(--tier-s-bg);padding:0 2px;border-radius:3px}
 .previewGearRows {flex-wrap:wrap;gap:7px 16px}
 .previewGear {gap:3px}
 .previewGear img {width:22px;height:22px;display:block;object-fit:cover;border-radius:5px}

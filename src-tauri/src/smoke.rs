@@ -383,6 +383,7 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
             | "scanTarget"
             | "rosterEdit"
             | "mainPool"
+            | "daylight"
             | "notebook"
             | "studio"
             | "matchPick"

@@ -38,7 +38,7 @@ function disk(initial=null){
   };
 }
 async function start(file,store=new Map()){
-  const errors=[],actions=[],reads=[];
+  const errors=[],actions=[],reads=[],effects=[];
   const storage={
     get length(){return store.size;},key:i=>[...store.keys()][i],
     getItem:k=>{reads.push(k);return store.get(k)??null;},setItem:(k,v)=>store.set(k,v)
@@ -46,6 +46,7 @@ async function start(file,store=new Map()){
   const ctx={
     db:{...db},heroes:Object.fromEntries(db.heroes.map(h=>[h.id,h])),items:{3:db.items[0]},
     E:require('../ui/engine'),Season:require('../ui/season'),tab:'live',toast(){},render(){},structuredClone,
+    LiveDesk:{remember:()=>({tab:'live',point:null}),restore(){}},Motion:{reward:(action,id)=>effects.push([action,id])},
     Mains:{change(...args){actions.push(args);}},Notebook:{invalidate(){}}
   };
   vm.createContext(ctx);
@@ -53,7 +54,7 @@ async function start(file,store=new Map()){
   const [profile,roster]=vm.runInContext('[RosterFile,Roster]',ctx);
   const ok=await profile.open(file.invoke.bind(file),storage,msg=>{errors.push(msg);roster.load();});
   roster.load();
-  return {ok,roster,profile,store,errors,reads,actions,db:ctx.db};
+  return {ok,roster,profile,store,errors,reads,actions,effects,db:ctx.db};
 }
 async function test(){
   const old={...sample,set:18},removed='mine-removed';
@@ -152,6 +153,17 @@ async function test(){
   assert.deepEqual(conflict.data,diskBefore);
   assert.deepEqual(clone(right.roster.find(sample.id).archive),sample);
   assert.equal(right.profile.save(19,[]),false);
+  // A favorite is celebrated only after disk success, never after cancelling
+  // a pending favorite or failing the write.
+  const toggles=disk(doc([changed])),active=await start(toggles);
+  await Promise.all([active.roster.handle('starRoster',sample.id),active.roster.handle('starRoster',sample.id)]);
+  assert.deepEqual(active.effects,[]);
+  await active.roster.handle('starRoster',sample.id);
+  assert.deepEqual(active.effects,[['starRoster',sample.id]]);
+  toggles.fail=true;
+  await active.roster.handle('pinRoster',sample.id);
+  assert.deepEqual(active.effects,[['starRoster',sample.id]]);
+  assert.ok(!active.roster.find(sample.id).archive.pinned);
   // Existing private templates are eligible once on a clean first run.
   const seed=disk(),app=await start(seed);
   app.roster.prepare(app.profile.templates([template,template]));app.roster.load();

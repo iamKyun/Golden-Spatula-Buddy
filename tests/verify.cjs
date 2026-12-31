@@ -52,6 +52,8 @@ assert.equal(smoke.kayleStats[0],live.heroStats['4558'].top4Rate.toFixed(2)+'%')
 for(const name of ['versionGear','pickHero','jumpBuild','wideGuideFits'])assert.equal(smoke[name],true,name);
 assert.ok(live.heroes.every(h=>live.heroStats[h.id]?.recommendedEquips.some(e=>live.items.some(i=>i.id===e.equipId))));
 assert.equal(smoke.singleGlass,true);
+assert.equal(smoke.appearance,true);
+for(const key of ['gameFirst','deskControls','shelfIsolated','detailInLibrary','favoriteUI'])assert.equal(smoke[key],true,key);
 for(const field of ['unified','prefRestored','draft','discarded','syncPending','visionDownload','visionDeferred','visionRetry','visionReady','visionClassifiers','restoreLibrary','tooltip','smallTooltip','staySettings','saveUI','focusTip','confirmReset','liveIcon']){
   assert.equal(smoke[field],true,field);
 }
@@ -117,12 +119,15 @@ for(const key of ['mergedBudget','localBudget','noExtraReview'])assert.equal(smo
 assert.match(smoke.budget,/凯尔.*48/);
 for(const field of ['coachNormal','coachWide','coachNarrow']){
   const layout=smoke[field];
-  assert.ok(layout.fits&&layout.costRow&&layout.icons,field+' '+JSON.stringify(layout));
+  const label=field+' '+JSON.stringify(layout);
+  assert.ok(layout.fits&&layout.costRow&&layout.icons,label);
+  // Reserve at least 345 px for the live tools. The coach gets about 60%
+  // of the workspace even when the window expands to a full 2K desktop.
+  assert.ok(layout.width>=layout.viewport*.56&&layout.width<=layout.viewport*.62,label);
+  assert.ok(layout.center>=345&&layout.width>layout.center,label);
+  assert.ok(Math.abs(layout.width+layout.center-layout.viewport)<=2,label);
 }
-assert.ok(smoke.coachNormal.width>=Math.min(400,smoke.coachNormal.viewport*.45));
-assert.ok(smoke.coachNormal.center>=smoke.coachNormal.viewport*.47);
-assert.ok(smoke.coachWide.width>=smoke.coachNormal.width&&smoke.coachWide.width<=740);
-assert.ok(smoke.coachNarrow.width>=344&&smoke.coachNarrow.center>=smoke.coachNarrow.viewport*.50);
+assert.ok(smoke.coachWide.width>=smoke.coachNormal.width);
 for(const field of ['meterHint','historyHeld','jumpBack','briefReview','briefBuy','briefStale','briefOpening','briefForecast','briefRevised','briefBank'])
   assert.equal(smoke[field],true,field);
 assert.deepEqual(smoke.fits,[true,true,true,true,true]);

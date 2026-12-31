@@ -1,0 +1,101 @@
+/* Both schemes use the same controls and layout. Opaque surfaces also back
+   native controls, floating menus and sheets where translucency hurts text. */
+:root {
+  color-scheme:dark;
+  --bg:#131824;--s:#25334a;--s2:#192438;--cell:#354762;--shade:#050e20a8;
+  --light:#f5f9ff;--text:#e0eaf8;--muted:#b7c9e2;--dim:#a6bad6;
+  --line:#b6d4ff26;--edge:#b0d1ff57;--frame:#a6caff36;
+  --swatch:#79cfff;--gold:#a6dcff;--buy:#95d3ff;--accent-line:#70bdff85;
+  --tint:#509fff29;--hover:#73baff33;--lead:#5a9df817;
+  --primary:linear-gradient(145deg,#86d7ff,#6abaff 56%,#70a4ff);
+  --primary-hover:linear-gradient(145deg,#ace8ff,#87caff 56%,#8fbaff);--on-primary:#092346;
+  --mint:#78ebce;--mint-bg:#143f40;--mint-line:#51bda8;
+  --honey:#ffdb8d;--honey-bg:#fac45b22;--peach:#ffae98;--peach-bg:#ff896929;
+  --warning:#ffb798;--warning-bg:#543338;
+  --tier-s:#ffdc91;--tier-s-bg:#574329;--tier-a:#dfc9ff;--tier-a-bg:#453864;
+  --tier-b:#a8dbff;--tier-b-bg:#264970;--trait-filter:brightness(1.15);
+  --price-0:#899bb4;--price-1:#a4b3c9;--price-2:#47cf99;--price-3:#63aaff;
+  --price-4:#c49aff;--price-5:#ffbd55;--price-6:#ffbd55;--price-7:#ff9771;
+  --ink:#142139;--bay:#203551;--gem:#2a4c73;--foil:var(--honey);--brass:#edb961;
+  --bevel:linear-gradient(145deg,#fff1ba,#ffbf55);
+  --veil:#152239a8;--gleam:#d3edff35;--mist:#b7dbff16;--bloom:#06183550;
+  --surface:linear-gradient(145deg,#b6d9ff0e,transparent 58%,#739bff08),#1d2b41e3;
+  --glass:linear-gradient(150deg,#acdfff18,transparent 45%,#7195ff11),
+    linear-gradient(113deg,#253f60ef,#1e304bec 70%,#1b2b47f2);
+  --shadow:0 3px 8px #030c1e30,inset 0 1px #e3f5ff10;
+  --lift:inset 0 1px #e1f4ff18,0 4px 12px #020b1a24;
+  --lip:inset 0 1px 1px #e0f6ff42,inset 0 -1px 1px #80abff18,0 5px 15px #020b1e33;
+  --sky:#418fff29;--glow:#66d5ff11;--dusk:#8a77fa15;
+}
+:root[data-scheme=light] {
+  color-scheme:light;
+  --bg:#eef4fc;--s:#fff;--s2:#edf4fe;--cell:#d5e4f6;--shade:#1535565c;
+  --light:#172e50;--text:#233e60;--muted:#465f80;--dim:#4d6583;
+  --line:#3672bd29;--edge:#447aba66;--frame:#6598d54f;
+  --swatch:#1463c3;--gold:#185eae;--buy:#145cb5;--accent-line:#448ced87;
+  --tint:#3988f319;--hover:#4696ff26;--lead:#408aff10;
+  --primary:linear-gradient(145deg,#2070d8,#1763ce 55%,#3056cb);
+  --primary-hover:linear-gradient(145deg,#1c63c5,#1256bd 55%,#324bbe);--on-primary:#fff;
+  --mint:#08735e;--mint-bg:#d6f5ee;--mint-line:#30a486;
+  --honey:#905606;--honey-bg:#ffce6338;--peach:#a43f2a;--peach-bg:#ff926329;
+  --warning:#9e3f22;--warning-bg:#ffebe3;
+  --tier-s:#8c5004;--tier-s-bg:#ffedc5;--tier-a:#683caa;--tier-a-bg:#ece3ff;
+  --tier-b:#185797;--tier-b-bg:#daeaff;--trait-filter:brightness(.46) saturate(1.4);
+  --price-0:#677994;--price-1:#7586a0;--price-2:#148564;--price-3:#2875d2;
+  --price-4:#8954cf;--price-5:#b4710b;--price-6:#b4710b;--price-7:#c25731;
+  --ink:#f7fbff;--bay:#ecf5ff;--gem:#dcecff;--brass:#b87b19;
+  --veil:#f8fbffb8;--gleam:#ffffffea;--mist:#3177d212;--bloom:#4a8fdf1a;
+  --surface:linear-gradient(140deg,#ffffffed,#f8fbffcf 65%,#f2f8ffed);
+  --glass:linear-gradient(145deg,#ffffff91,transparent 59%,#c9ddff40),
+    linear-gradient(112deg,#eef8ffed,#e1efffee 75%,#f1f5ffeb);
+  --shadow:0 3px 9px #345e9a12,inset 0 1px #fff;
+  --lift:inset 0 1px #fff,0 4px 13px #2b63a412;
+  --lip:inset 0 1px 1px #fff,inset 0 -1px 1px #b6d5f73b,0 5px 15px #245d9c17;
+  --sky:#91caff3d;--glow:#ffffffc9;--dusk:#c6bbff28;
+}
+body {
+  accent-color:var(--swatch);
+  background:radial-gradient(ellipse 75% 100% at 1% -10%,var(--sky),transparent 79%),
+    radial-gradient(ellipse 50% 77% at 84% 3%,var(--glow),transparent),
+    radial-gradient(ellipse 70% 80% at 92% 120%,var(--dusk),transparent),var(--bg);
+}
+::selection {color:var(--light);background:var(--accent-line)}
+#lineupRemember {accent-color:var(--swatch)}
+option {color:var(--text);background:var(--s)}
+.settingsSide button[data-pane][aria-current] {
+  color:var(--buy);box-shadow:inset 0 0 0 1px var(--frame),inset 0 1px var(--gleam)
+}
+.releaseNotesBody th {color:var(--buy);background:var(--tint)}
+.releaseNotesBody tbody tr:nth-child(even) {background:var(--lead)}
+.releaseNotesBody code {color:var(--gold)}
+.releaseNotesBody pre code {color:var(--text)}
+.releaseNotesBody :is(td,th) {border-color:color-mix(in srgb,var(--frame),var(--edge))}
+
+/* Preserve the untinted game art. Only monochrome trait masks need a
+   different foreground on a bright surface. */
+.guideSummary,.card.lead {border-color:var(--accent-line)}
+:is(.guideSummary,.card.lead) .gateHint {color:var(--honey)}
+:is(.guideSummary,.card.lead) .ruleIcon:hover {background:var(--tint)}
+:root[data-scheme=light] :is(.guideSummary,.card.lead) .traits img {filter:var(--trait-filter)}
+:root[data-scheme=light] :is(.guideSummary,.card.lead) .name {text-shadow:none}
+:root[data-scheme=light] :is(.guideSummary,.card.lead) .face {box-shadow:var(--shadow)}
+#guide .battle {background:linear-gradient(145deg,var(--s2),var(--lead)),var(--ink);border-color:var(--frame)}
+.taskMeter progress::-webkit-progress-value {background:linear-gradient(90deg,var(--swatch),var(--mint-line))}
+
+/* The current decision is a small glass panel; the financial details below
+   it stay readable with or without a portrait, including in light mode. */
+.coachDesk,.coachBot {border-color:var(--frame)}
+.isCurrent>.ai {--gold:var(--honey);border-color:var(--accent-line);box-shadow:var(--lip)}
+.isCurrent>.ai .spendSummary {border-color:var(--frame);background:var(--mist)}
+.ai .messageMeta .actionPrice svg {color:var(--honey)}
+.isCurrent>.ai .messageMeta small:not(.actionPrice) {color:var(--muted);opacity:1}
+.railTask.tracked .taskMeter {color:var(--buy)}
+.faceMark.owned {background:#087462}
+
+/* Menus and tooltips must not reveal text through the surface underneath. */
+dialog,#lineupForm {border-color:var(--frame);box-shadow:var(--lip),0 16px 52px var(--shade)}
+#buttonTip,#toast,#aiModels {
+  color:var(--light);background:var(--s);border-color:var(--edge);
+  box-shadow:var(--lift),0 6px 24px var(--bloom)
+}
+#toast {border-color:var(--accent-line)}

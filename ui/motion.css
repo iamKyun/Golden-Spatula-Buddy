@@ -2,7 +2,7 @@
 header nav button.on[data-glyph] {isolation:isolate;box-shadow:none;background:none}
 header nav button.on[data-glyph]::before {
   content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;
-  background:linear-gradient(160deg,#ffffff24,#ffffff0c);box-shadow:inset 0 1px #ffffff42,inset 0 -1px #fff1;
+  background:var(--tint);box-shadow:inset 0 0 0 1px var(--accent-line),inset 0 1px var(--gleam);
 }
 header nav button.on[data-glyph]::after {pointer-events:none;box-shadow:0 0 9px #79baff66}
 
@@ -73,12 +73,34 @@ header nav button.on[data-glyph]::after {pointer-events:none;box-shadow:0 0 9px 
 :root[data-motion=on] #deskSummary b::after {transition:transform .22s}
 :root[data-motion=on] .card {transition:border-color .16s,box-shadow .18s}
 :root[data-motion=on] .card:hover {box-shadow:var(--lip),0 5px 15px #0002}
-:root[data-motion=on] :is(.prefRow,.settingsSide,header,.deskTools,.railHead,.card) button:not(:disabled) svg {
+:root[data-motion=on] button:is([data-glyph],.heroHit):not(:disabled)>svg {
   transition:scale .17s cubic-bezier(.2,.8,.28,1.45),rotate .22s
 }
-:root[data-motion=on] :is(.prefRow,.settingsSide,header,.deskTools,.railHead,.card) button:not(:disabled):active svg {scale:.83}
+:root[data-motion=on] button[data-glyph]:not(:disabled):active>svg {scale:.79}
+:root[data-motion=on] button:is([data-glyph=star],[data-glyph=pin]):hover:not(:disabled)>svg {scale:1.13;rotate:-9deg}
+:root[data-motion=on] :is(#appearanceModes,#gameGoals) label>svg {transition:rotate .2s,scale .2s}
+:root[data-motion=on] :is(#appearanceModes,#gameGoals) label:hover>svg {rotate:-8deg;scale:1.1}
 :root[data-motion=on] #settingsButton:hover svg {rotate:28deg}
 :root[data-motion=off] *, :root[data-motion=off] *::before, :root[data-motion=off] *::after {
   animation:none!important;transition:none!important;scroll-behavior:auto!important
 }
 :root[data-background] *, :root[data-background] *::before, :root[data-background] *::after {animation-play-state:paused!important}
+.littleStars {
+  position:fixed;top:0;left:0;pointer-events:none;z-index:199;width:1px;height:1px;
+  color:#ffc548;overflow:visible;contain:layout style
+}
+.littleStars.sky {color:var(--swatch)}
+.littleStars.peach {color:var(--peach)}
+.littleStars i {
+  position:absolute;display:block;width:var(--diameter);height:var(--diameter);
+  top:calc(var(--diameter) / -2);left:calc(var(--diameter) / -2);
+  background:currentColor;opacity:0;animation:littleSpark .58s cubic-bezier(.16,.78,.28,1) both;
+  clip-path:polygon(50% 0,64% 36%,100% 50%,64% 64%,50% 100%,36% 64%,0 50%,36% 36%)
+}
+.littleStars i:nth-child(even) {color:var(--honey);border-radius:100%;clip-path:none;animation-delay:.025s}
+@keyframes littleSpark {
+  from {opacity:0;transform:translate(0,0) rotate(-35deg) scale(.3)}
+  25% {opacity:1}
+  45% {opacity:1;transform:translate(var(--dx),var(--dy)) rotate(15deg) scale(1)}
+  to {opacity:0;transform:translate(calc(1.34 * var(--dx)),calc(1.34 * var(--dy))) rotate(90deg) scale(.18)}
+}

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: http://portrait.localhost; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'">
 <title>金铲铲搭子 - Golden Spatula Buddy</title>
+<script src="appearance.js"></script>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="coach.css">
 <link rel="stylesheet" href="theme.css">
@@ -17,6 +18,8 @@
 <link rel="stylesheet" href="roster.css">
 <link rel="stylesheet" href="studio.css">
 <link rel="stylesheet" href="motion.css">
+<link rel="stylesheet" href="appearance.css">
+<link rel="stylesheet" href="live.css">
 <script src="actions.js" defer></script>
 <script src="motion.js" defer></script>
 <script src="strategy.js" defer></script>
@@ -33,6 +36,7 @@
 <script src="roster-file.js" defer></script>
 <script src="roster.js" defer></script>
 <script src="mains.js" defer></script>
+<script src="live.js" defer></script>
 <script src="notebook.js" defer></script>
 <script src="studio.js" defer></script>
 <script src="coach.js" defer></script>
@@ -228,6 +232,27 @@
   </section>
   <div id="content">
     <section id="review" aria-label="对局复盘与战绩" hidden></section>
+    <div id="gameBar">
+      <h1><i data-icon="swords"></i>本局助手</h1>
+      <button id="openMains" type="button" disabled aria-haspopup="dialog" aria-controls="teamShelf" aria-expanded="false" aria-label="打开主玩阵容" data-caption="主玩阵容" data-glyph="library"></button>
+    </div>
+    <section id="matchStandby" aria-label="对局准备">
+      <div id="matchTarget"><h2>等待阵容数据</h2><p>同步完成后可设置主玩阵容。</p></div>
+      <div class="gamePrefs">
+        <h2>运营目标</h2>
+        <div id="gameGoals" role="radiogroup" aria-label="运营目标">
+          <label><input type="radio" name="gameGoal" value="balance"><i data-icon="balance"></i><span>均衡</span></label>
+          <label><input type="radio" name="gameGoal" value="safe"><i data-icon="shield"></i><span>保前四</span></label>
+          <label><input type="radio" name="gameGoal" value="win"><i data-icon="medal"></i><span>冲第一</span></label>
+        </div>
+        <h2>局内提醒</h2>
+        <label class="gameSwitch"><i data-icon="shop"></i><span>快速 D 牌提示</span><input class="prefSwitch" data-pref="rapidShop" type="checkbox" role="switch"></label>
+        <label class="gameSwitch"><i data-icon="board"></i><span>棋盘与商店浮层</span><input class="prefSwitch" data-pref="fieldMarks" type="checkbox" role="switch"></label>
+        <label class="gameSwitch"><i data-icon="volume"></i><span>语音提示</span><input class="prefSwitch" data-pref="speakTips" type="checkbox" role="switch"></label>
+        <small id="gamePrefsHint" hidden>开启 AI 置顶后可用商店和棋盘标记</small>
+      </div>
+    </section>
+    <section id="teamShelf" popover="auto" aria-labelledby="title">
     <div id="heading">
       <div><h1 id="title">版本推荐</h1><div id="sub"></div></div>
       <div id="filters">
@@ -235,6 +260,7 @@
           <button type="button" data-do="showLibrary" data-glyph="library" data-caption="添加主玩" aria-label="从推荐阵容库添加"></button>
           <button type="button" data-do="showMine" data-glyph="book" data-caption="自定义阵容" aria-label="我的自定义阵容"></button>
           <button class="primary" type="button" data-do="buildTeam" data-glyph="spark" data-caption aria-label="AI 构筑"></button>
+          <button type="button" data-do="closeMains" data-glyph="close" aria-label="关闭主玩阵容"></button>
         </div>
         <div id="searchBox" hidden><i data-icon="search"></i><input id="search" maxlength="36" placeholder="搜阵容、英雄、羁绊"></div>
         <button id="openStudio" type="button" data-do="buildTeam" data-glyph="spark" data-caption aria-label="AI 构筑" hidden></button>
@@ -243,6 +269,7 @@
       </div>
     </div>
     <div id="list"></div>
+    </section>
     <section id="guide" aria-labelledby="guideName" hidden>
       <div id="guideBar"></div>
       <div id="guideScroll" tabindex="0" aria-label="阵容玩法"></div>
@@ -266,6 +293,14 @@
       <h2 id="generalTitle">通用</h2>
       <h3 class="prefHeading">界面</h3>
       <div class="prefBlock">
+        <div class="prefRow appearanceRow">
+          <span>外观<small>跟随系统时，随 Windows 自动切换</small></span>
+          <div id="appearanceModes" role="radiogroup" aria-label="界面模式">
+            <label><input type="radio" name="appearance" value="dark"><i data-icon="moon"></i><span>深色</span></label>
+            <label><input type="radio" name="appearance" value="light"><i data-icon="sun"></i><span>浅色</span></label>
+            <label><input type="radio" name="appearance" value="system" checked><i data-icon="display"></i><span>跟随系统</span></label>
+          </div>
+        </div>
         <label class="prefRow" for="typeface">
           <span>主窗口字体<small id="typePreview"><b>AI 教练</b>　2-3 · 等待棋盘</small></span>
           <select id="typeface" aria-label="主窗口字体" aria-describedby="typePreview">

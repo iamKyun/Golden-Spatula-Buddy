@@ -82,7 +82,7 @@ let result=[],hovered=false,started=false;
 const alias={'阿卡丽·K/DA':'K/DA阿卡丽','阿卡丽·真实伤害':'真伤阿卡丽',烈娜塔戈拉斯克:'烈娜塔',努努和威朗普:'努努',莫德凯撒:'莫德凯撒',蒙多医生:'蒙多',弗拉基米尔:'吸血鬼',厄运小姐:'女枪'};
 const short=n=>alias[n]||n;
 const names=a=>a.map(h=>short(h.heroName)).join('、');
-const accent=['#8392a6','#8999aa','#45bd88','#589de8','#b489ed','#e8b151','#e8b151','#ed835e'];
+const accent=Array.from({length:8},(_,index)=>'var(--price-'+index+')');
 const num=x=>x.toLocaleString('zh-CN');
 const baseImage=native?'http://portrait.localhost/':'img/';
 const image=(type,id,cls='')=>'<img class="'+cls+'" draggable="false" src="'+baseImage+db.set+'-'+type+esc(id)+'.png?v='+artRev+'" alt="">';
@@ -90,7 +90,7 @@ document.addEventListener('error',e=>{if(e.target.tagName==='IMG'){e.target.hidd
 function toast(text){
   clearTimeout(timer);
   const el=$('#toast');
-  if($('#dialog').open)$('#dialog').append(el);else document.body.append(el);
+  (document.querySelector(':popover-open')||($('#dialog').open?$('#dialog'):document.body)).append(el);
   el.textContent=text;el.hidden=false;
   Motion.enter(el,0,8);
   timer=setTimeout(()=>el.hidden=true,2850);
@@ -257,7 +257,7 @@ function card(r,index,b){
     '<div class="cta"><div class="hint">'+(Mains.pinned(c)?'<b>固定主玩</b> ':r.exclusive?'<b>已选专属强化</b> ': '')+
     (c.archive&&tab==='live'&&!r.hasBoard?'自定义 · '+c.heroes.length+' 人':why(r,b))+'</div>'+
     (tab==='live'?(Mains.pinned(c)&&!b.lock?'':Mains.fixButton(c))+(Coach.inGame()&&!r.required.length?action('playComp',b.lock===c.compId?'check':'swords','本局使用 · '+c.name,c.compId,'outline',null,b.lock===c.compId?'本局已选':'本局使用'):''):'')+
-    action('detail','route','运营与站位',c.compId,'text',null,'运营')+(c.archive?'':copyButton(c,lead))+Mains.button(c)+'</div></article>';
+    action('detail','book',tab==='live'?'在阵容库查看详情':'运营与站位',c.compId,'text',null,'详情')+(c.archive?'':copyButton(c,lead))+Mains.button(c)+'</div></article>';
 }
 function renderList(b,reset=false){
   const list=$('#list'),top=reset?0:list.scrollTop;
@@ -275,6 +275,7 @@ function renderList(b,reset=false){
   if(browse&&select.value==='pick')select.value='fit';
   const sort=select.value;
   const pool=mismatch?null:Mains.rank(b);
+  LiveDesk.update(pool,b);
   result=pool?.rows||[];
   const main=result[0]?.c;
   if(!b.lock&&main&&Mains.has(main))b.main=main.compId;
@@ -307,13 +308,15 @@ function renderList(b,reset=false){
   if(tab==='review'){
     $('#heading').hidden=true;list.hidden=true;Journal.paint();
   }else Guide.observe(b,result[0]);
-  if(tab!=='review'&&!Guide.active()){
+  if(tab!=='review'&&(tab==='live'||!Guide.active())){
     if(mismatch&&!isLib){
       $('#title').textContent='已暂停推荐';
       $('#sub').textContent='当前阵容库 S'+db.set;
     }
-    const html=mismatch&&!isLib?'<div class="blank"><h2>疑似 S'+mismatch+' 对局</h2>读到 S'+db.set+' 羁绊后自动恢复</div>':filters+(mine?local:rows.length?'<div class="cards">'+rows.map((r,i)=>card(r,i,b)).join('')+'</div>':'<div class="blank"><h2>未找到阵容</h2>换个弈子名，或调整筛选条件</div>');
-    if(list._html!==html){list.innerHTML=html;list._html=html;list.scrollTop=top;}
+    LiveDesk.list(()=>{
+      const html=mismatch&&!isLib?'<div class="blank"><h2>疑似 S'+mismatch+' 对局</h2>读到 S'+db.set+' 羁绊后自动恢复</div>':filters+(mine?local:rows.length?'<div class="cards">'+rows.map((r,i)=>card(r,i,b)).join('')+'</div>':'<div class="blank"><h2>未找到阵容</h2>换个弈子名，或调整筛选条件</div>');
+      if(list._html!==html){list.innerHTML=html;list._html=html;list.scrollTop=top;}
+    },mismatch);
   }
 }
 let lastBoard='';
@@ -330,6 +333,7 @@ function render(reset=false){
 
 const dialog=$('#dialog'),modal=$('#modal');
 function showModal(html){
+  LiveDesk.beforeDialog();
   modal.innerHTML=html;
   const heading=modal.querySelector('h2');
   heading.id='modalHeading';
@@ -353,15 +357,16 @@ function closeModal(force=false){
   dialog.close();
   picker='';document.body.append($('#toast'));
   if(edited&&force!==true)Guide.observe(boardNow(),result[0]);
+  LiveDesk.afterDialog();
 }
 $('#shade').onclick=closeModal;
 document.addEventListener('keydown',event=>{
   if(event.key!=='Escape'||event.isComposing||event.defaultPrevented)return;
-  if($('#rosterForm').matches(':popover-open'))return;
+  if(document.querySelector(':popover-open'))return;
   if(event.target.id==='lookup'&&event.target.value)return;
   if(dialog.open){event.preventDefault();closeModal();}
   else if(Settings.visible()){event.preventDefault();Settings.close();}
-  else if(Guide.active()){event.preventDefault();Guide.back();}
+  else if(tab==='library'&&Guide.active()){event.preventDefault();Guide.back();}
 });
 const closeBtn=action('close','close','关闭','','icon');
 function pick(kind){
@@ -412,17 +417,20 @@ function showTab(id){
   const returning=Settings.visible()&&tab===id;
   Settings.close();
   if(returning)return;
-  if(Guide.active()&&tab===id){Guide.back();return;}
+  if(Guide.active()&&tab===id){if(id==='library')Guide.back();return;}
   if(id===tab)return;
   const previousTab=$('header nav .on');
   if(tab!=='review')listOffsets[tab]=Guide.suspend();
   if(tab==='live')Lineup.close();
   tab=id;
+  LiveDesk.section();
   // Only the match view shares its space with the coach. Keep its DOM and
   // session alive while browsing the library or reading a review.
   Timeline.setVisible(tab==='live');
   if(db&&id==='library'&&Roster.firstPinned())mode='mine';
-  if(id==='library'&&$('nav [data-id="library"]').classList.contains('rosterNew')){mode='mine';$('#search').value='';listOffsets.library=0;}
+  if(id==='library'&&$('nav [data-id="library"]').classList.contains('rosterNew')){
+    Guide.libraryList();mode='mine';$('#search').value='';listOffsets.library=0;
+  }
   $('#review').hidden=tab!=='review';
   $('#heading').hidden=$('#list').hidden=tab==='review';
   if(tab==='review')Journal.paint(true);
@@ -449,13 +457,16 @@ document.addEventListener('click',e=>{
   if(!db&&!['sync','settings','tab','source','close','hud'].includes(action))return;
   switch(action){
     case 'rosterStage':Roster.showStage(+id);break;
-    case 'mainToggle':Mains.change(id,'toggle');break;
-    case 'mainFix':Mains.change(id,'fix');break;
-    case 'mainMove':Mains.move(id,Number(el.dataset.dir));break;
+    case 'mainToggle':Mains.change(id,'toggle',el);break;
+    case 'mainFix':Mains.change(id,'fix',el);break;
+    case 'mainMove':Mains.move(id,Number(el.dataset.dir),el);break;
+    case 'openMains':case 'closeMains':LiveDesk.toggle();break;
     case 'showMine':case 'showLibrary':
-      $('#search').value='';listOffsets.library=0;
-      showTab('library');mode=action==='showMine'?'mine':'all';render(true);break;
-    case 'newRoster':case 'buildTeam':case 'starRoster':case 'pinRoster':case 'useRoster':case 'editRoster':case 'deleteRoster':Roster.handle(action,id,el);break;
+      Guide.libraryList();$('#search').value='';listOffsets.library=0;
+      showTab('library');
+      mode=action==='showMine'?'mine':'all';render(true);break;
+    case 'newRoster':case 'buildTeam':case 'starRoster':case 'pinRoster':case 'useRoster':case 'editRoster':case 'deleteRoster':
+      LiveDesk.hide();Roster.handle(action,id,el);break;
     case 'scanTarget':TargetScan.toggle();break;
     case 'importCode':TargetScan.cancel();Lineup.read();break;
     case 'forgetCode':Lineup.forget(el);break;
@@ -475,9 +486,9 @@ document.addEventListener('click',e=>{
     case 'remove-trait':case 'trait':toggleTrait(id);break;
     case 'cost':cost=Number(id);drawPicker();break;
     case 'close':closeModal();break;
-    case 'playComp':Coach.select(id);break;
+    case 'playComp':LiveDesk.hide();Coach.select(id);break;
     case 'switchComp':if(Coach.current()?.swap?.id===id)Coach.select(id);break;
-    case 'detail':Guide.open(id);break;
+    case 'detail':LiveDesk.openLibrary(id);break;
     case 'guideBack':Guide.back();break;
     case 'guideJump':Guide.jump();break;
     case 'rule':Guide.rule(id);break;
@@ -500,6 +511,7 @@ Roster.init();
 Notebook.init();
 Studio.init();
 Settings.init();
+LiveDesk.init();
 $('#sort').onchange=()=>{
   if(tab==='library')librarySort=$('#sort').value;
   if(db)renderList(boardNow(),true);
@@ -507,7 +519,7 @@ $('#sort').onchange=()=>{
 $('#search').oninput=()=>{if(db)renderList(boardNow(),true);};
 document.addEventListener('keydown',e=>{
   if(e.target.matches('input,select'))return;
-  if(e.key==='Enter'&&e.target.matches('[data-do=detail]:not(button)'))Guide.open(e.target.dataset.id);
+  if(e.key==='Enter'&&e.target.matches('[data-do=detail]:not(button)'))LiveDesk.openLibrary(e.target.dataset.id);
 });
 let importing=false;
 // Only an explicit image paste on the main page opens the local preview.

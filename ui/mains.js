@@ -65,7 +65,7 @@ const Mains=(()=>{
   });
   const has=c=>!!c&&state.entries.some(e=>e.id===c.compId&&(c.archive||stamp(c)===e.list));
   const pinned=c=>has(c)&&state.fixed===c.compId;
-  function change(id,kind){
+  function change(id,kind,el){
     const c=Lineup.find(id),exists=has(c);
     if(kind!=='remove'&&(!c||id==='imported'))return;
     if(kind!=='remove'&&c?.archive&&!c.archive.carry&&!exists){toast('请先编辑这套阵容，点头像选主 C');return;}
@@ -80,8 +80,10 @@ const Mains=(()=>{
     try{localStorage.setItem(key,JSON.stringify(next));}catch{toast('主玩阵容保存失败，请检查本机存储空间');return;}
     state=next;previous='';
     if(kind==='remove')return;
-    render(true);
-    if(kind==='fix'?next.fixed:!exists)Motion.reward(kind==='fix'?'mainFix':'mainToggle',id);
+    const mark=LiveDesk.remember(el);
+    renderList(boardNow());
+    LiveDesk.restore(mark);
+    if(kind==='fix'?next.fixed:!exists)Motion.reward(kind==='fix'?'mainFix':'mainToggle',id,mark?.point);
     toast(kind==='fix'?(next.fixed?'只玩 · '+c.name:'已恢复自动选阵'):exists?'已移出主玩阵容':'已加入主玩阵容 · '+c.name);
   }
   function button(c){
@@ -102,14 +104,18 @@ const Mains=(()=>{
       Actions.button('class="mainMove" data-do="mainMove" data-id="'+esc(c.compId)+'" data-dir="1"'+(i===n-1?' disabled':'')+'','arrowDown','主玩优先级下移')+
       '</span>';
   }
-  function move(id,delta){
+  function move(id,delta,el){
     read();
     const i=state.entries.findIndex(e=>e.id===id),j=Math.max(0,Math.min(state.entries.length-1,i+Number(delta||0)));
     if(i<0||i===j)return;
     const entries=state.entries.slice(),[entry]=entries.splice(i,1);entries.splice(j,0,entry);
     const next={...state,entries};
     try{localStorage.setItem(key,JSON.stringify(next));}catch{toast('主玩顺序保存失败，请检查本机存储空间');return;}
-    state=next;previous='';render(true);
+    const mark=LiveDesk.remember(el);
+    state=next;previous='';renderList(boardNow());
+    LiveDesk.restore(mark,true);
+    const order=$$('.mainOrder').find(item=>item.querySelector('button')?.dataset.id===id);
+    if(order&&Motion.point(order))Motion.pulse(order.querySelector('b'));
   }
   function fixButton(c){
     if(!has(c)||special(c))return '';

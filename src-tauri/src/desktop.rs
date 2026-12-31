@@ -439,6 +439,20 @@ pub fn dispatch(
     }
     route(app, msg).map_err(|e| e.to_string())
 }
+// Match the native surface to Windows while the first WebView frame loads.
+// Leaving the theme unset lets WebView2 report later system changes as well.
+fn window_background() -> tauri::window::Color {
+    let light = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        .and_then(|key| key.get_value::<u32, _>("AppsUseLightTheme"))
+        .unwrap_or(1);
+    if light == 0 {
+        tauri::window::Color(19, 24, 36, 255)
+    } else {
+        tauri::window::Color(238, 244, 252, 255)
+    }
+}
+
 pub fn run(base: PathBuf) {
     let cache = base.join("data");
     let dir = cache.clone();
@@ -511,8 +525,7 @@ pub fn run(base: PathBuf) {
                 .title("金铲铲搭子 - Golden Spatula Buddy")
                 .decorations(false)
                 .shadow(true)
-                .theme(Some(tauri::Theme::Light))
-                .background_color(tauri::window::Color(247, 247, 245, 255))
+                .background_color(window_background())
                 .data_directory(base.join("webview"))
                 .inner_size(work.0, work.1)
                 .min_inner_size(work.0.min(800.), work.1.min(590.))

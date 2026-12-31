@@ -1,18 +1,4 @@
-/* One glass surface for the main window, settings and coach. Colour is
-   reserved for actionable states and the game's own art. */
-:root {
-  color-scheme:dark;
-  --bg:#18191b;--s:#303134;--s2:#26272a;--line:#ffffff1c;--edge:#ffffff47;--cell:#44464b;--shade:#0008;
-  --light:#fbfbfd;--text:#e6e7eb;--muted:#c1c3ca;--dim:#b2b4ba;
-  --gold:#e9effa;--swatch:#72b4ff;--accent-line:#ffffff54;--tint:#ffffff15;--lead:#ffffff0c;--hover:#ffffff20;
-  --primary:linear-gradient(155deg,#fafbfc,#d2d5dc);--primary-hover:#fff;--on-primary:#191a1d;
-  --mint:#82eed1;--mint-bg:#1b473e;--mint-line:#54bba1;--buy:#99ceff;
-  --warning:#ffc0a6;--warning-bg:#56372d;
-  --tier-s:#ffe0a5;--tier-s-bg:#54422a;--tier-a:#deccff;--tier-a-bg:#453862;
-  --tier-b:#acd9ff;--tier-b-bg:#2d495e;--trait-filter:none;
-  --shadow:0 3px 8px #05060720,inset 0 1px #ffffff0f;
-}
-body {background:var(--bg);accent-color:var(--swatch)}
+/* Shared rules for both appearances. See appearance.css for surface colors. */
 header {border-bottom-color:var(--line)}
 .brand .tag,.copy,.quick .filter.active,.filter.active {color:var(--gold);background:var(--tint);border-color:var(--accent-line)}
 .brand .tag {border:1px solid color-mix(in srgb,var(--accent-line) 45%,transparent);border-radius:6px}
