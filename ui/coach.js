@@ -504,7 +504,6 @@ const Coach=(()=>{
     TargetScan.cancel();
     if(id!=='imported')Lineup.release();
     lock=id;
-    $('#sort').value='fit';
     if(!quiet&&tab!=='live')showTab('live');else render(true);
     if(quiet)Guide.followTarget(id);else Guide.open(id);
     toast('本局阵容 · '+valid(id).name);
@@ -932,7 +931,6 @@ const Coach=(()=>{
           if(lock!==id&&inGame()){select(id);break;}
           lock=lock===id?'':id;
           if(lock!=='imported')Lineup.release();
-          $('#sort').value='fit';
           if(el.closest('#guide')){
             render(true);
             if(!lock&&inGame())Guide.open(last.r.c.compId,last.b,true);

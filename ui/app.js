@@ -392,35 +392,41 @@ function toggleTrait(name){
   else {manual.traits[name]=traitMap[name].num||1;delete excluded.traits[name];}
   render(true);if(picker)drawPicker();
 }
-function clearBoard(){
+function clearBoard(libraryChanged=false){
   TargetScan.cancel();
   Lineup.reset();
-  Guide.reset();
+  Guide.reset(libraryChanged);
+  listOffsets.live=0;
   Coach.reset();
   mismatch=0;manual=empty();auto=empty();excluded=empty();state=null;signal='';source='';res='';
 }
+const listOffsets={live:0,library:0};
+let librarySort='fit';
 function showTab(id){
   const returning=Settings.visible()&&tab===id;
   Settings.close();
   if(returning)return;
   if(Guide.active()&&tab===id){Guide.back();return;}
-  Guide.leave();
+  if(id===tab)return;
+  if(tab!=='review')listOffsets[tab]=Guide.suspend();
+  if(tab==='live')Lineup.close();
   tab=id;
   // Only the match view shares its space with the coach. Keep its DOM and
   // session alive while browsing the library or reading a review.
   Timeline.setVisible(tab==='live');
   if(db&&id==='library'&&Roster.firstPinned())mode='mine';
-  if(id==='library'&&$('nav [data-id="library"]').classList.contains('rosterNew')){mode='mine';$('#search').value='';}
+  if(id==='library'&&$('nav [data-id="library"]').classList.contains('rosterNew')){mode='mine';$('#search').value='';listOffsets.library=0;}
   $('#review').hidden=tab!=='review';
   $('#heading').hidden=$('#list').hidden=tab==='review';
   if(tab==='review')Journal.paint(true);
-  $('#sort').value='fit';
+  $('#sort').value=tab==='library'?librarySort:'fit';
   $$('[data-do="tab"]').forEach(el=>{
     const selected=el.dataset.id===tab;
     el.classList.toggle('on',selected);
     if(selected)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');
   });
   render(true);
+  if(tab!=='review'&&!Guide.active())$('#list').scrollTop=listOffsets[tab];
   if(tab==='live')Timeline.resized();
 }
 function start(){
@@ -439,7 +445,8 @@ document.addEventListener('click',e=>{
     case 'mainFix':Mains.change(id,'fix');break;
     case 'mainMove':Mains.move(id,Number(el.dataset.dir));break;
     case 'showMine':case 'showLibrary':
-      $('#search').value='';showTab('library');mode=action==='showMine'?'mine':'all';render(true);break;
+      $('#search').value='';listOffsets.library=0;
+      showTab('library');mode=action==='showMine'?'mine':'all';render(true);break;
     case 'newRoster':case 'buildTeam':case 'starRoster':case 'pinRoster':case 'useRoster':case 'editRoster':case 'deleteRoster':Roster.handle(action,id,el);break;
     case 'scanTarget':TargetScan.toggle();break;
     case 'importCode':TargetScan.cancel();Lineup.read();break;
@@ -449,7 +456,7 @@ document.addEventListener('click',e=>{
     case 'settings':if(Settings.visible())Settings.close();else Settings.open();break;
     case 'tab':showTab(id);break;
     case 'live':TargetScan.cancel();if(live)send('stop');else start();break;
-    case 'reviewTurn':Journal.select(+id);break;
+    case 'reviewTurn':Journal.select(+id,el.dataset.step);break;
     case 'clearReview':
       if(!el.dataset.yes){el.dataset.yes='1';Actions.set(el,'check','再次点击清除所有本机复盘和偏好','确认清空');Actions.hint(el,true);break;}
       Journal.clear();Journal.paint(true);break;
@@ -485,7 +492,10 @@ Roster.init();
 Notebook.init();
 Studio.init();
 Settings.init();
-$('#sort').onchange=()=>{if(db)renderList(boardNow(),true);};
+$('#sort').onchange=()=>{
+  if(tab==='library')librarySort=$('#sort').value;
+  if(db)renderList(boardNow(),true);
+};
 $('#search').oninput=()=>{if(db)renderList(boardNow(),true);};
 document.addEventListener('keydown',e=>{
   if(e.target.matches('input,select'))return;
@@ -570,7 +580,7 @@ function frame(data){
   source=data.source;res=f.width+' × '+f.height;
   state=E.stabilize(live&&source!=='replay'&&!f.lineupPage?state:null,f,Date.now());auto=state?.board||empty();
   signal=f.lineupPage?'截图中是阵容页，请使用对局棋盘':f.match?'':(data.source==='clipboard'?'截图中未找到棋盘，请用完整的 PC 版备战画面。':'备战时展开羁绊栏');
-  if(tab==='library' && data.source==='clipboard')showTab('live');else render();
+  if(tab!=='live'&&data.source==='clipboard')showTab('live');else render();
 }
 function receive(msg){
   const {type,data}=msg;
@@ -587,7 +597,9 @@ function receive(msg){
     case 'rosterImport':Roster.prepare(RosterFile.templates(data));break;
     case 'library':
       TargetScan.cancel();
-      if(db && (db.set!==data.set||db.version!==data.version)){Journal.finish();clearBoard();}
+      if(db && (db.set!==data.set||db.version!==data.version)){
+        Journal.finish();clearBoard(true);listOffsets.library=0;
+      }
       if(dialog.open)closeModal(true);
       Lineup.refresh(data);
       db=data;

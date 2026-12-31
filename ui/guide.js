@@ -2,8 +2,11 @@
 const Guide=(()=>{
   let shopKey='',selected='', stepIndex=0, buildIndex=0;
   let entered=false,following=false,suggested=false, returnTop=0, lastView='', lastData=null, manualStage=false;
-  let pickerReturn=null;
+  let pickerReturn=null,liveView=null;
   const current=()=>Lineup.find(selected);
+  const keyOf=el=>el.dataset.play||el.dataset.rule||el.querySelector('summary')?.textContent;
+  const expandedSections=()=>new Set($$('#guide details[open]').map(keyOf));
+  const shownPhase=()=>$('#rosterStages [data-phase]:not([hidden])')?.dataset.phase;
   function grid(lineup){
     const columns=Array.from({length:4},()=>Array(7).fill(null));
     for(const h of lineup){
@@ -166,7 +169,7 @@ const Guide=(()=>{
     row.scrollIntoView({block:'center'});
     row.querySelector('summary').focus({preventScroll:true});
   }
-  function paint(c,b,fresh=false){
+  function paint(c,b,fresh=false,restore=null){
     const wrap=$('#guideScroll'),header=$('#guideBar');
     const playing=tab==='live'&&Coach.inGame()&&Coach.current()?.r.c.compId===c.compId;
     const nextShop=b.shop.join(',');
@@ -202,16 +205,15 @@ const Guide=(()=>{
       }
       return;
     }
-    const top=fresh?0:wrap.scrollTop;
-    const keyOf=el=>el.dataset.play||el.dataset.rule||el.querySelector('summary')?.textContent;
-    const expanded=new Set(fresh?[]:$$('#guide details[open]').map(keyOf));
+    const top=restore?.top??(fresh?0:wrap.scrollTop);
+    const expanded=restore?.expanded??(fresh?new Set():expandedSections());
     shopKey=nextShop;lastView=key;lastData=db;
     const locked=b.lock===c.compId,mine=c.archive&&c.compId!=='imported';
     const lockCaption=locked?'取消锁定':Coach.inGame()?'本局使用':'锁定阵容';
     const lockAction=mine?action('useRoster','swords','本局使用 · '+c.name,c.compId,'primary',null,'本局使用'):
       tab==='library'&&!locked?'':Actions.button('class="outline" data-coach="lock" data-id="'+esc(c.compId)+'" aria-pressed="'+locked+'"',
         locked?'unlock':'lock',lockCaption+(!locked&&Coach.inGame()?' · '+c.name:''),null,lockCaption);
-    const shownStage=fresh?undefined:$('#rosterStages [data-phase]:not([hidden])')?.dataset.phase;
+    const shownStage=restore?.phase??(fresh?undefined:shownPhase());
     const units=E.playable(c),chase=units.filter(h=>h.heroStarNum===3);
     const unlocks=db.set===19?'':units.filter(h=>heroes[h.heroId]?.unlock).map(h=>'<p><b>'+esc(short(h.heroName))+'</b>　'+esc(heroes[h.heroId].unlock)+'</p>').join('');
     const target=b.economy.level||Math.max(4,b.units.length);
@@ -276,13 +278,28 @@ const Guide=(()=>{
     $('#guideScroll').replaceChildren();
     delete $('#guide').dataset.comp;
   }
-  function reset(){
-    leave();entered=false;following=false;suggested=false;
+  // Keep view preferences only. Always repaint the details from the current
+  // board and roster, never restore old advice or overwrite a changed lock.
+  function suspend(){
+    const listTop=selected?returnTop:$('#list').scrollTop;
+    if(tab==='live'){
+      liveView=selected?{id:selected,following,stepIndex,buildIndex,manualStage,listTop,
+        lock:boardNow().lock,custom:Lineup.custom,top:$('#guideScroll').scrollTop,
+        phase:shownPhase(),expanded:expandedSections()}:null;
+    }
+    leave();
+    return listTop;
+  }
+  function reset(libraryChanged=false){
+    // Settlement and new matches only invalidate match details. A player
+    // may still be reading the library while the game changes in the background.
+    if(tab!=='library'||libraryChanged)leave();
+    liveView=null;entered=false;following=false;suggested=false;
   }
   // A new imported board may replace an automatic recommendation. Keep
   // explicit browsing, a chosen stage and the current lock untouched.
   function preview(){
-    if(selected&&following&&!manualStage)reset();
+    if((liveView?.following&&!liveView.manualStage)||(selected&&following&&!manualStage))reset();
   }
   function back(){
     if(!selected)return;
@@ -303,21 +320,35 @@ const Guide=(()=>{
       suggested=true;open(id,boardNow(),true);
     }
   }
-  function open(id,b=boardNow(),follow=false){
+  function open(id,b=boardNow(),follow=false,restore=null){
     if(tab==='review')showTab('live');
     const c=Lineup.find(id);
     if(!c){toast('当前版本暂无这套阵容');return;}
     if(dialog.open)closeModal();
-    if(!selected)returnTop=$('#list').scrollTop;
+    if(!selected)returnTop=restore?.listTop??$('#list').scrollTop;
     if(tab==='live'&&(hasBoard(b)||b.shop.length))suggested=true;
     following=follow;
-    selected=id;manualStage=false;buildIndex=0;
+    selected=id;manualStage=!!restore?.manualStage;buildIndex=restore?.buildIndex??0;
+    if(restore)stepIndex=restore.stepIndex;
     $('#heading').hidden=true;
     $('#list').hidden=true;
     $('#guide').hidden=false;
-    paint(c,b,true);
+    paint(c,b,true,restore);
   }
   function observe(b,top){
+    if(tab==='live'&&liveView){
+      const view=liveView;
+      liveView=null;
+      const sameTarget=view.lock===b.lock&&view.custom===Lineup.custom;
+      const followNew=view.following&&!view.manualStage&&top&&top.c.compId!==view.id;
+      if(sameTarget&&!followNew&&!selected&&!mismatch&&Lineup.find(view.id)&&
+         (entered||!Coach.inGame()))return open(view.id,b,view.following,view);
+      if(!sameTarget&&!mismatch&&!TargetScan.pending&&b.lock&&Lineup.find(b.lock)){
+        entered=entered||Coach.inGame();
+        return open(b.lock,b);
+      }
+      if(followNew&&entered&&Coach.inGame()&&!state.held&&!TargetScan.pending)return open(top.c.compId,b,true);
+    }
     if(!TargetScan.pending&&top&&tab==='live'&&Coach.inGame()&&!dialog.open&&!Settings.visible()&&!state.held){
       if(!entered||(selected&&following&&!manualStage&&selected!==top.c.compId)){
         entered=true;suggested=true;open(top.c.compId,b,true);return;
@@ -392,5 +423,5 @@ const Guide=(()=>{
     pickerReturn=null;
     return true;
   }
-  return {open,back,choose,jump,rule,observe,leave,reset,preview,hero,followTarget,recommend,returnToPicker,active:()=>!!selected};
+  return {open,back,choose,jump,rule,observe,suspend,reset,preview,hero,followTarget,recommend,returnToPicker,active:()=>!!selected};
 })();

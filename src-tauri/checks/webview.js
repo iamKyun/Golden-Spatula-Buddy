@@ -547,6 +547,18 @@
     check.hexHero=dialog.open&&!!q('.heroProfile');
     closeHero();
     check.keepGuide=guideOpen()&&q('#guideScroll').scrollTop===before&&q('#stage .active').dataset.id==='2';
+    q('nav [data-id=library]').click();
+    q('#sort').value='avg';q('#sort').dispatchEvent(new Event('change'));
+    q('#list').scrollTop=305;
+    const libraryOffset=q('#list').scrollTop;
+    q('nav [data-id=review]').click();
+    q('nav [data-id=library]').click();
+    check.libraryReturn=tabFits('library')&&q('#sort').value==='avg'&&libraryOffset>0&&q('#list').scrollTop===libraryOffset;
+    q('#sort').value='fit';q('#sort').dispatchEvent(new Event('change'));
+    q('#list').scrollTop=0;
+    q('nav [data-id=live]').click();
+    check.guideReturn=tabFits('live')&&guideOpen()&&guideName()===check.first&&!boardNow().lock&&
+      q('#guideScroll').scrollTop===before&&q('#stage .active')?.dataset.id==='2';
     q('#guideScroll').scrollTop=0;
     q('#guideBar [data-do=guideJump]').click();
     check.jumpBuild=q('#guideScroll').scrollTop>0;
@@ -651,9 +663,10 @@
     const earlier=db.comps.find(c=>c.gameCode&&c.compId!==kayle.compId);
     Guide.open(earlier.compId,boardNow(),true);
     check.previewPrevious=guideName()===earlier.name;
+    q('nav [data-id=review]').click();
     check.goodMessage=await fromClipboard();
     check.imported={resolution:res,title:guideName(),units:auto.units,shop:auto.shop,source};
-    check.previewFollow=guideName()===Coach.current().r.c.name&&!boardNow().lock;
+    check.previewFollow=tabFits('live')&&guideName()===Coach.current().r.c.name&&!boardNow().lock;
     check.stopped=!live;
     check.liveIcon=check.liveIcon&&q('#start').dataset.glyph==='play'&&name(q('#start'))==='恢复识别';
     const held=JSON.stringify(boardNow());
@@ -1206,9 +1219,12 @@
     q('nav [data-id=library]').click();
     check.tabHistory=tabFits('library');
     q('nav [data-id=review]').click();
+    const previousRound=q('.reviewRow b').textContent;
+    q('.reviewRow button').click();
     sendMock({...real,round:'5-7',shop:[],economy:{...real.economy,gold:48}});
     await pause(100);
     check.tabHistory&&=tabFits('review')&&live&&boardNow().lock===locked&&q('#hudEnabled').checked===hud;
+    check.reviewReading=q('.reviewRow.current b').textContent===previousRound&&q('#reviewTurnTitle').textContent.startsWith(previousRound);
     q('nav [data-id=live]').click();
     await pause(130);
     check.tabHistory&&=tabFits('live')&&reading.isConnected&&reading.open&&!q('#railLatest').hidden&&
@@ -1237,6 +1253,11 @@
       q('#matchPanel .matchUnit').dataset.unit===card.heroId&&!boardNow().units.includes(card.heroId)&&
       q('.isCurrent').dataset.comp===target&&!q('#matchPanel .matchDirections');
     audit();await snap('match');
+    q('nav [data-id=library]').click();
+    sendMock({...shopFrame,economy:{...shopFrame.economy,gold:43}});
+    q('nav [data-id=live]').click();
+    check.matchReturnLive=tabFits('live')&&guideOpen()&&guideName()===team.name&&boardNow().lock===target&&
+      q('#railGold').textContent==='43'&&q('#matchPanel .matchUnit')?.dataset.unit===card.heroId;
     receive({type:'shopDirty',data:''});
     check.matchRefresh=getComputedStyle(q('#matchPanel .matchShop')).display==='none'&&
       getComputedStyle(q('#matchPanel .matchMove:not(.matchShop)')).display==='none';
@@ -1944,14 +1965,47 @@
     check.draftMode=!!q('.draftView')&&!q('.matchShop')&&boardNow().units.join()===deployed.join();
     await snap('carousel');
     sendMock({...localGame,round:'4-5'});
+    q('nav [data-id=library]').click();
+    q('#search').value='';q('.filter[data-id=all]').click();
+    q('article [data-do=detail]').click();
+    const libraryTeam=guideName();
+    q('#guideScroll').scrollTop=190;
+    const guidePosition=q('#guideScroll').scrollTop;
     sendMock({finished:true,place:3,match:false});
+    check.librarySettlement=tabFits('library')&&guideOpen()&&guideName()===libraryTeam&&guidePosition>0&&
+      q('#guideScroll').scrollTop===guidePosition&&!boardNow().lock;
     q('nav [data-id="review"]').click();
     check.summaries=!q('#review').hidden&&all('.reviewRow').length===4&&q('#reviewSelect').textContent.includes('第 3 名')&&!!q('.recordStats');
     check.reviewFull=tabFits('review');
+    const selectedTurn=all('.reviewRow')[1],turnText=selectedTurn.querySelector('b').textContent;
+    const rect=selectedTurn.getBoundingClientRect();
+    const hit=document.elementFromPoint(rect.left+24,rect.top+rect.height/2)?.closest('button');
+    check.reviewControls=hit===selectedTurn.querySelector('button');
+    selectedTurn.querySelector('button').click();
+    const reviewSelected=()=>q('#reviewTurnTitle').textContent.startsWith(turnText)&&q('.reviewRow.current b').textContent===turnText;
+    const reviewSideBySide=()=>q('.reviewTurns').getBoundingClientRect().right<=q('.reviewDetail').getBoundingClientRect().left;
+    check.reviewLayout=reviewSelected()&&(q('#content').clientWidth<950||reviewSideBySide());
     audit();await snap('review');
     toggleSettings();pane('knowledge');q('#knowledgePane input[value=memory]').click();
     check.learnedTeam=Journal.memories(0).some(r=>r.id===kayle.compId&&r.places.includes(3))&&q('#learnedCards').textContent.includes(kayle.name);
     toggleSettings();
+    await submit({type:'smokeResize',width:800});await pause(320);
+    check.reviewLayout&&=reviewSelected()&&tabFits('review')&&q('#review').scrollWidth<=q('#review').clientWidth+1&&
+      q('.reviewDetail').getBoundingClientRect().bottom<=q('.reviewTurns').getBoundingClientRect().top;
+    const stepReview=dir=>q('.reviewSteps [data-step='+dir+']');
+    stepReview('next').click();
+    check.reviewControls&&=stepReview('next').disabled&&q('.reviewRow.current')===q('.reviewRow')&&
+      hasCaption('.reviewSteps [data-step=prev]','上一条')&&hasCaption('.reviewSteps [data-step=next]','下一条');
+    stepReview('prev').click();
+    check.reviewControls&&=reviewSelected()&&!q('.reviewNotes')?.textContent.includes('单轮掉血较多');
+    audit();await snap('reviewSmall');
+    q('nav [data-id=library]').click();
+    q('.filter[data-id=all]').click();
+    check.libraryFull&&=tabFits('library')&&q('#list').scrollWidth<=q('#list').clientWidth+1;
+    audit();await snap('librarySmall');
+    q('nav [data-id=review]').click();
+    check.reviewLayout&&=reviewSelected();
+    await submit({type:'smokeResize',width:check.initial[0]});await pause(320);
     q('.reviewRow button').click();
     q('[data-do=clearReview]').click();q('[data-do=clearReview]').click();
     check.purge=!q('.reviewRow')&&!q('.recordStats')&&!Journal.memories(0).length;

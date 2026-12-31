@@ -149,19 +149,49 @@
 .reviewHead h1 {font-size:22px;margin:2px 0}
 .reviewHead small,.reviewRow small,.recordStats small {font-size:12px;color:var(--muted)}
 .versionMoves b {flex-basis:100%;color:var(--light)}
-#reviewSelect {width:100%;margin-block:15px 10px}
-.recordStats {display:flex;gap:8px;overflow:auto;margin-top:14px}
-.recordStats>div {background:var(--s);padding:12px 14px;border:1px solid var(--frame);border-radius:11px;display:grid;gap:5px;min-width:135px;flex:1}
+.reviewPicker {display:grid;gap:12px;align-items:center;margin-block:14px 17px;grid-template-columns:minmax(0,1fr)}
+.reviewPicker:has(.recordStats>div:only-child) {grid-template-columns:minmax(0,1fr) minmax(160px,33%)}
+.reviewPicker .recordStats:has(>div:only-child) {order:1}
+#reviewSelect {width:100%;min-width:0;height:39px;text-overflow:ellipsis}
+.recordStats {display:flex;gap:8px;overflow:auto}
+.recordStats>div {background:var(--s);padding:12px 14px;border:1px solid var(--frame);border-radius:11px;display:grid;gap:5px;min-width:154px;flex:1;overflow-wrap:anywhere}
+.recordStats>div:only-child {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:3px 8px;padding-block:8px;min-height:39px}
 .recordStats small {white-space:nowrap}
-.reviewFocus {padding:18px;border-radius:14px;background:linear-gradient(115deg,var(--ink),var(--bay));color:#ebf4ff;line-height:1.65}
-.reviewFocus h2 {margin:3px 0 7px;color:white}
-.reviewFocus b,.reviewFocus strong {color:var(--foil)}
-.reviewFocus small,.reviewFocus p {color:#bed5e3;margin:4px 0 0;font-size:12px}
-.reviewNotes {color:var(--gold);font-size:13px}
-.reviewRow {padding:8px 12px;margin-top:6px;border:1px solid var(--line);border-radius:8px;background:var(--s)}
+.reviewLayout {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(14px,2cqw,26px);align-items:start}
+.reviewTurns h3 {font-size:15px;display:flex;align-items:center;gap:10px;margin:1px 0 10px}
+.reviewTurns h3 small {color:var(--muted);font-weight:400}
+.reviewDetail {position:sticky;top:0;min-width:0;overflow-wrap:anywhere;user-select:text}
+.reviewFocus {padding:18px 21px;border:1px solid var(--frame);border-radius:15px;background:var(--surface);box-shadow:var(--lift)}
+.reviewTurnHead {display:flex;gap:8px 12px;flex-wrap:wrap;justify-content:space-between;align-items:center}
+.reviewTurnHead>div:first-child {min-width:0;flex:1 1 165px}
+.reviewSteps {display:flex;gap:6px}
+.reviewSteps button[data-caption] {font-size:12px;padding-inline:8px;gap:4px}
+.reviewSteps button:last-child {flex-direction:row-reverse}
+.reviewSteps button:first-child svg {transform:rotate(180deg)}
+.reviewSteps button svg {width:16px;height:16px}
+.reviewFocus h2 {font-size:19px;margin:4px 0;color:var(--light)}
+.reviewFocus small,.reviewFocus dt {color:var(--muted);font-size:12px}
+.reviewEconomy {color:var(--buy);font-size:13px}
+.reviewFocus dl {margin:14px 0 0;border-top:1px solid var(--frame);padding-top:4px}
+.reviewFocus dl>div {display:grid;grid-template-columns:60px minmax(0,1fr);gap:10px;align-items:baseline;margin-top:10px;line-height:1.65}
+.reviewFocus dd {margin:0;color:var(--text);font-size:13px}
+.reviewFocus dl>div:first-child dd {font-weight:600;color:var(--light);font-size:15px}
+.reviewNotes {display:flex;flex-wrap:wrap;gap:6px 17px;margin-top:10px;padding:12px 16px;font-size:13px;color:var(--text);background:var(--tint);border-radius:10px}
+.reviewNotes b {color:var(--buy)}
+.reviewRow {padding:8px 12px;margin-top:7px;border:1px solid var(--line);border-radius:10px;background:var(--s);position:relative;gap:12px}
 .reviewRow>span {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:auto}
-.reviewRow.current {border-color:var(--frame);background:var(--lead)}
+.reviewRow.current {border-color:var(--swatch);background:color-mix(in srgb,var(--swatch) 10%,var(--s))}
+.reviewRow.current b {color:var(--buy)}
 .reviewRow b,.reviewRow small {flex:none}
+.reviewRow button::after {content:"";position:absolute;inset:0;border-radius:10px}
+.reviewRow:not(.current):is(:has(button:hover),:focus-within) {border-color:var(--accent-line)}
+@container (max-width:949px){
+  .reviewLayout {grid-template-columns:minmax(0,1fr)}
+  .reviewDetail {position:static;grid-row:1}
+  .reviewFocus {padding:13px 16px}
+  .reviewFocus dl {margin-top:10px}
+  .reviewFocus dl>div {margin-top:6px}
+}
 @container (min-width:720px){
   .matchTools {grid-template-columns:repeat(2,minmax(0,1fr))}
   .playBlock:only-child,.deployment {grid-column:1 / -1}

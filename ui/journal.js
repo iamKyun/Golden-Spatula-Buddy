@@ -9,8 +9,9 @@ const Journal=(()=>{
       if(!warned){warned=true;toast('本地空间不足，本次复盘仅保留在内存');}
     }
   }
-  let saved=read(key,[]),session=null,changes=[],focus=0,turn=0,dirty=true,personal=new Map();
+  let saved=read(key,[]),session=null,changes=[],focus=null,turn='',dirty=true,personal=new Map();
   if(!Array.isArray(saved))saved=[];
+  saved=saved.filter(g=>Array.isArray(g?.turns)&&g.turns.length);
   function library(db){
     const snap={set:db.set,version:db.version,rows:db.comps.map(c=>[c.name,Math.round(c.top4Rate*10)/10])};
     const old=read(patchKey,null);
@@ -102,41 +103,67 @@ const Journal=(()=>{
       saved=[{...session,place:valid?place:null},...saved].slice(0,40);
       write(key,saved);refresh(session.set);
     }
-    session=null;focus=0;turn=0;dirty=true;
+    session=null;dirty=true;
   }
   function discard(){session=null;dirty=true;}
   function clear(){
     Notebook.invalidate();
-    session=null;saved=[];personal.clear();write(key,[]);focus=0;turn=0;dirty=true;
+    session=null;saved=[];personal.clear();write(key,[]);focus=null;turn='';dirty=true;
   }
   const pct=v=>v.places.length?Math.round(v.places.filter(n=>n<=4).length/v.places.length*100)+'% 前四 · '+v.places.length+' 局有名次':'暂无名次';
   function paint(force=false){
     if(tab!=='review'||(!force&&!dirty))return;
     dirty=false;
     const pane=$('#review'),all=session?[session,...saved]:saved;
-    const game=all[focus]||all[0],rounds=game?.turns.slice().reverse()||[],point=rounds[turn]||rounds[0];
+    // A new round or match prepends an entry. Track the selected record by
+    // start time and round, so it doesn't move while the reader is browsing.
+    const picked=all.find(g=>g.date===focus);
+    if(!picked){focus=null;turn='';}
+    const game=picked||all[0],rounds=game?.turns.slice().reverse()||[],point=rounds.find(r=>r.round===turn)||rounds[0];
     const stats=[...personal.values()].sort((a,b)=>b.games-a.games).slice(0,5);
     const header='<div class="reviewHead"><div><small>本机记录 · '+saved.length+' / 40</small><h1>对局复盘</h1></div>'+
-      action('clearReview','trash','清除复盘和本机偏好','','outline',null,'清空复盘')+'</div>';
+      (game?action('clearReview','trash','清除复盘和本机偏好','','outline',null,'清空复盘'):'')+'</div>';
     const versions=changes.length?'<div class="versionMoves"><b>'+esc(db.version)+' 版本变化</b>'+changes.map(t=>'<span>'+esc(t)+'</span>').join('')+'</div>':'';
     const statsView=stats.length?'<section class="recordStats">'+stats.map(s=>'<div><b>'+esc(s.name)+' × '+s.games+'</b><small>'+pct(s)+'</small></div>').join('')+'</section>':'';
     if(!game){
       pane.innerHTML=header+versions+'<div class="blank"><h2>暂无对局</h2>'+($('#recordGames').checked?'实时读盘后自动记录每轮局势':'已关闭本机复盘')+'</div>';return;
     }
     const recent=all.map((g,i)=>'<option value="'+i+'" '+(g===game?'selected':'')+'>'+esc((g===session?'进行中 · ':new Date(g.date).toLocaleString('zh-CN')+' · ')+g.turns.at(-1).team+' · '+(g.place?'第 '+g.place+' 名':'名次未知'))+'</option>').join('');
-    const notes=E.unique(rounds.flatMap(r=>r.tips)).slice(0,4);
-    const row=point;
-    const list=rounds.map((r,n)=>'<div class="reviewRow '+(r===row?'current':'')+'"><b>'+esc(r.round)+'</b><span>'+esc(r.team)+'</span><small>'+(r.level??'–')+' 级 · '+(r.gold??'–')+' 金 · '+(r.hp??'–')+' 血</small>'+
+    const notes=E.unique(rounds.flatMap(r=>r.tips)).filter(tip=>!point.tips.includes(tip)).slice(0,4);
+    const economy=r=>esc(r.level??'–')+' 级 · '+esc(r.gold??'–')+' 金 · '+esc(r.hp??'–')+' 血';
+    const list=rounds.map((r,n)=>'<div class="reviewRow '+(r===point?'current':'')+'"><b>'+esc(r.round)+'</b><span>'+esc(r.team)+'</span><small>'+economy(r)+'</small>'+
       action('reviewTurn','route','查看 '+r.round+' 回合',String(n),'text',null,'查看')+'</div>').join('');
+    const line=(label,text)=>text?'<div><dt>'+label+'</dt><dd>'+esc(text)+'</dd></div>':'';
+    const index=rounds.indexOf(point);
+    const step=(n,dir,caption)=>Actions.button('class="outline" data-do="reviewTurn" data-step="'+dir+'" data-id="'+n+'"'+
+      (rounds[n]?'':' disabled'),'arrow',caption+(rounds[n]?' · '+rounds[n].round+' 回合':''),null,caption);
+    const detail='<section class="reviewFocus" aria-labelledby="reviewTurnTitle">'+
+      '<div class="reviewTurnHead"><div><small>S'+esc(game.set)+' · '+esc(game.version)+'</small>'+
+      '<h2 id="reviewTurnTitle">'+esc(point.round+'　'+point.team)+'</h2><p class="reviewEconomy">'+economy(point)+'</p></div>'+
+      (rounds.length>1?'<div class="reviewSteps">'+step(index+1,'prev','上一条')+step(index-1,'next','下一条')+'</div>':'')+'</div>'+
+      '<dl>'+line('当时建议',point.move)+line('持有弈子',point.names.join(' · ')||'未确认持有')+
+      line('已选强化',point.augments.join(' · '))+line('本轮变化',point.events.join(' · '))+
+      line('本轮复查',point.tips.join(' · '))+'</dl></section>';
     const at=pane.scrollTop;
-    pane.innerHTML=header+versions+statsView+'<select id="reviewSelect" aria-label="本机对局">'+recent+'</select>'+
-      '<section class="reviewFocus"><small>S'+game.set+' · '+esc(game.version)+'</small><h2>'+esc(row.round+'　'+row.team)+'</h2>'+
-      '<b>'+esc(row.move)+'</b><p>'+esc(row.names.join(' · ')||'未确认持有')+'</p><p>'+esc(row.augments.join(' · '))+'</p><p>'+esc(row.events.join(' · '))+'</p>'+
-      (row.tips.length?'<strong>'+esc(row.tips.join(' · '))+'</strong>':'')+'</section>'+
-      (notes.length?'<p class="reviewNotes">本局可复查　'+esc(notes.join(' · '))+'</p>':'')+list;
-    $('#reviewSelect').onchange=e=>{focus=+e.target.value;turn=0;paint(true);};
+    pane.innerHTML=header+versions+'<div class="reviewPicker">'+statsView+'<select id="reviewSelect" aria-label="本机对局">'+recent+'</select></div>'+
+      '<div class="reviewLayout"><section class="reviewTurns"><h3>回合记录 <small>'+rounds.length+' 回合</small></h3>'+list+'</section>'+
+      '<div class="reviewDetail">'+detail+(notes.length?'<p class="reviewNotes"><b>其他回合</b>'+esc(notes.join(' · '))+'</p>':'')+'</div></div>';
+    $('.reviewRow.current button').setAttribute('aria-current','true');
+    $('#reviewSelect').onchange=e=>{focus=all[+e.target.value].date;turn='';paint(true);$('#reviewSelect').focus({preventScroll:true});};
     pane.scrollTop=at;
   }
-  function select(n){turn=n;paint(true);$('#review').scrollTop=0;}
+  function select(n,step){
+    const game=[session,...saved].find(g=>g&&g.date===focus)||session||saved[0];
+    const row=game?.turns.at(-1-n);
+    if(!row)return;
+    focus=game.date;turn=row.round;paint(true);
+    const current=$('.reviewRow.current button'),next=step&&$('.reviewSteps [data-step="'+step+'"]:enabled');
+    (next||step&&$('.reviewSteps button:enabled')||current).focus({preventScroll:true});
+    // Stacked layouts put the details above the list. On wide windows the
+    // sticky details are already visible next to the selected turn.
+    const panel=$('.reviewDetail');
+    if(getComputedStyle(panel).position!=='sticky')panel.scrollIntoView({block:'nearest'});
+    else if(step)current.scrollIntoView({block:'nearest'});
+  }
   return {observe,finish,discard,library,paint,preference,memories,clear,select,active:()=>!!session};
 })();

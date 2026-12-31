@@ -178,7 +178,12 @@ assert.equal(smoke.noHelpHints,true);
 assert.equal(smoke.coachHomeLayout,true);
 assert.deepEqual(smoke.tabLabels,['对局','阵容库','复盘']);
 assert.ok(smoke.libraryView.width>=800);
-for(const field of ['libraryFull','reviewFull','tabHistory'])assert.equal(smoke[field],true,field);
+// Smoke resizes in logical pixels. WGC captures physical pixels at the desktop DPI.
+for(const key of ['librarySmall','reviewSmall']){
+  assert.equal(smoke[key].width,smoke.aboutSmall.width,key);
+  assert.equal(smoke[key].height,smoke.aboutSmall.height,key);
+}
+for(const field of ['libraryFull','reviewFull','tabHistory','libraryReturn','librarySettlement','guideReturn','reviewReading','matchReturnLive','reviewLayout','reviewControls'])assert.equal(smoke[field],true,field);
 assert.match(smoke.emptyMessage,/剪贴板里没有图片/);
 assert.match(smoke.badImageMessage,/未识别到棋盘/);
 assert.match(smoke.goodMessage,/已从剪贴板导入/);
