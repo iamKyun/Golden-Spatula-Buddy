@@ -8,6 +8,7 @@ SetCompressor /SOLID zlib
 SetDatablockOptimize on
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "WordFunc.nsh"
 !include "x64.nsh"
 !include "WinVer.nsh"
 !include "Win\COM.nsh"
@@ -87,6 +88,11 @@ Function .onInit
     ${If} $2 P= 0
       StrCpy $INSTDIR "$0"
     ${EndIf}
+    ReadRegStr $1 HKCU "${ARP}" "DisplayName"
+    ${If} $1 == "${APP}"
+      ReadRegStr $6 HKCU "${ARP}" "DisplayVersion"
+      Call CheckVersion
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 
@@ -131,10 +137,47 @@ FunctionEnd
   IfFileExists "${path}" occupied
 !macroend
 
+; Only compare canonical x.y.z releases. Each component must fit the WORD
+; used in the Windows version resource. Reject ambiguous strings before
+; VersionCompare can interpret a prefix, a missing field or a leading zero.
+Function CheckVersion
+  StrCpy $0 $6
+  StrCpy $3 0
+  component:
+    System::Call 'shlwapi::StrSpnW(w r0, w "0123456789") i.r1'
+    ${If} $1 < 1
+    ${OrIf} $1 > 5
+      Goto invalid
+    ${EndIf}
+    StrCpy $2 $0 $1
+    IntOp $4 $2 + 0
+    StrCmp $4 $2 0 invalid
+    ${If} $4 > 65535
+      Goto invalid
+    ${EndIf}
+    StrCpy $0 $0 "" $1
+    IntOp $3 $3 + 1
+    ${If} $3 < 3
+      StrCpy $2 $0 1
+      StrCmp $2 "." 0 invalid
+      StrCpy $0 $0 "" 1
+      Goto component
+    ${EndIf}
+    StrCmp $0 "" 0 invalid
+    ${VersionCompare} "$6" "${VERSION}" $0
+    ${If} $0 == 1
+      !insertmacro StopSetup 9 "已有较新版本 $6，无法用 ${VERSION} 覆盖。请使用 $6 或更新版本的安装包。"
+    ${EndIf}
+    Return
+  invalid:
+    !insertmacro StopSetup 9 "无法核对已有程序的版本。请检查安装记录或使用最新版本的安装包。"
+FunctionEnd
+
 ; Check the neutral Unicode version resource emitted by our Tauri build. Reading
 ; the resource does not load executable code from the selected directory.
-Function CheckPortable
+Function ReadProduct
   StrCpy $5 ""
+  StrCpy $6 ""
   System::Call 'version::GetFileVersionInfoSizeW(w "$INSTDIR\${EXE}", p 0) i.r0'
   ${If} $0 <= 0
   ${OrIf} $0 > 1048576
@@ -146,7 +189,15 @@ Function CheckPortable
   ${If} $2 != 0
     System::Call 'version::VerQueryValueW(p r1, w "\StringFileInfo\000004b0\ProductName", *p .r3, *i .r4) i.r2'
     ${If} $2 != 0
-      System::Call '*$3(&w${NSIS_MAX_STRLEN} .r5)'
+    ${AndIf} $4 > 0
+    ${AndIf} $4 <= ${NSIS_MAX_STRLEN}
+      System::Call '*$3(&w$4 .r5)'
+    ${EndIf}
+    System::Call 'version::VerQueryValueW(p r1, w "\StringFileInfo\000004b0\ProductVersion", *p .r3, *i .r4) i.r2'
+    ${If} $2 != 0
+    ${AndIf} $4 > 0
+    ${AndIf} $4 <= ${NSIS_MAX_STRLEN}
+      System::Call '*$3(&w$4 .r6)'
     ${EndIf}
   ${EndIf}
   System::Free $1
@@ -181,6 +232,15 @@ Function ValidateInstall
     ${OrIf} $2 != "installed"
       !insertmacro StopSetup 5 "安装记录与所选目录不符。请检查原目录，避免覆盖其他文件。"
     ${EndIf}
+    ; Recheck right before writing. A manual update may have replaced the
+    ; executable without refreshing the Windows registration.
+    ReadRegStr $6 HKCU "${ARP}" "DisplayVersion"
+    Call CheckVersion
+    ${If} ${FileExists} "$INSTDIR\${EXE}"
+      Call ReadProduct
+      StrCmp $5 "${APP}" 0 occupied
+      Call CheckVersion
+    ${EndIf}
     Return
   ${EndIf}
   System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR") i.r0'
@@ -199,7 +259,7 @@ Function ValidateInstall
   !insertmacro RequireVacant "$INSTDIR\NSIS-LICENSE.txt"
   IfFileExists "$INSTDIR\${EXE}" 0 occupied
   IfFileExists "$INSTDIR\models\mobilenet.onnx" 0 occupied
-  Call CheckPortable
+  Call ReadProduct
   StrCmp $5 "${APP}" 0 occupied
   ClearErrors
   FileOpen $0 "$INSTDIR\models\mobilenet.onnx" r
@@ -207,8 +267,9 @@ Function ValidateInstall
   FileSeek $0 0 END $1
   FileClose $0
   StrCmp $1 "${MODEL_BYTES}" 0 occupied
+  Call CheckVersion
   StrCmp $ConfirmedPortable $INSTDIR vacant
-  MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "检测到${APP}便携版。要转换为安装版吗？$\r$\n$\r$\n$INSTDIR$\r$\n$\r$\n将更新程序、基础模型和随附说明，保留个人阵容、接口配置、对局数据和增强模型。以后卸载会移除程序文件。$\r$\n$\r$\n选择“否”可返回并改选空文件夹。" /SD IDNO IDYES approved
+  MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "检测到${APP}便携版 $6。要转换为安装版 ${VERSION} 吗？$\r$\n$\r$\n$INSTDIR$\r$\n$\r$\n将更新程序、基础模型和随附说明，保留个人阵容、接口配置、对局数据和增强模型。以后卸载会移除程序文件。$\r$\n$\r$\n选择“否”可返回并改选空文件夹。" /SD IDNO IDYES approved
     SetErrorLevel 8
     Abort
   approved:

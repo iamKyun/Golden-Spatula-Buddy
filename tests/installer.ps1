@@ -37,6 +37,26 @@ function Assert-BuddyRemoved {
   } while ([DateTime]::UtcNow -lt $until)
   throw 'Uninstall did not finish'
 }
+function Assert-BuddyVersionRejected([string]$Sentinel) {
+  # Change only the registration we just created under the checked test path.
+  $registration=Get-ItemProperty -LiteralPath $entry
+  if ($registration.InstallLocation -ne $install -or $registration.DisplayVersion -ne $version -or
+      $registration.UninstallString -ne ('"'+$uninstall+'"')) {throw 'Not our test registration'}
+  $before=(Get-Item -LiteralPath $exe).LastWriteTimeUtc
+  Set-ItemProperty -LiteralPath $entry -Name DisplayVersion -Value $Sentinel
+  try {
+    Invoke-BuddySetup $setup "/S /D=$install" 9
+    $after=Get-ItemProperty -LiteralPath $entry
+    if ($after.InstallLocation -ne $install -or $after.DisplayVersion -ne $Sentinel -or
+        (Get-Item -LiteralPath $exe).LastWriteTimeUtc -ne $before) {throw 'Rejected setup changed the installation'}
+  } finally {
+    $after=Get-ItemProperty -LiteralPath $entry
+    if ($after.InstallLocation -eq $install -and $after.DisplayVersion -eq $Sentinel -and
+        $after.UninstallString -eq ('"'+$uninstall+'"')) {
+      Set-ItemProperty -LiteralPath $entry -Name DisplayVersion -Value $version
+    }
+  }
+}
 $case=New-BuddyTestDirectory $work
 $install=Join-Path $case '安装 目录'
 $exe=Join-Path $install 'GoldenSpatulaBuddy.exe'
@@ -69,6 +89,10 @@ try {
   if (!(Test-Path -LiteralPath $start) -or (Test-Path -LiteralPath $desktop)) {throw 'Unexpected shortcut setup'}
   if ((New-Object -ComObject WScript.Shell).CreateShortcut($start).TargetPath -ne $exe) {throw 'Broken shortcut'}
   if (!(Test-Path -LiteralPath "$install/NSIS-LICENSE.txt" -PathType Leaf)) {throw 'Missing NSIS notice'}
+  $stamp=[IO.File]::ReadAllBytes("$install/.GoldenSpatulaBuddy.ini")
+  if ([Text.Encoding]::ASCII.GetString($stamp) -cne ("[cc.yike.jcchelper]"+[Environment]::NewLine+"State=installed"+[Environment]::NewLine)) {
+    throw 'Unexpected installation marker or encoding'
+  }
   foreach ($file in Get-ChildItem -LiteralPath "$case/portable" -Recurse -File) {
     $relative=[IO.Path]::GetRelativePath("$case/portable",$file.FullName)
     $actual=Get-FileHash -LiteralPath (Join-Path $install $relative)
@@ -80,6 +104,12 @@ try {
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
     Set-Content -LiteralPath $file -Value 'test-only' -NoNewline
   }
+  $v=[version]$version
+  Assert-BuddyVersionRejected "$($v.Major).$($v.Minor).$($v.Build+10)"
+  Assert-BuddyVersionRejected "$($v.Major).$($v.Minor+10).0"
+  Assert-BuddyVersionRejected "$($v.Major+10).0.0"
+  Assert-BuddyVersionRejected '1.0.0-unknown'
+  Assert-BuddyVersionRejected '1..0'
   $handle=[IO.File]::Open($exe,'Open','Read','Read')
   try {
     Invoke-BuddySetup $setup "/S /D=$install" 3
@@ -129,7 +159,7 @@ try {
     if (Test-Path -LiteralPath $removed) {throw "Leftover clean installation: $removed"}
   }
   $done=$true
-  Write-Output 'PASS • per-user setup, Chinese path, files, shortcut ownership, locked files, protected targets, upgrade, uninstall and reinstall with retained user data'
+  Write-Output 'PASS • per-user setup, Chinese path, files, shortcut ownership, locked files, protected targets, downgrade rejection, repair, uninstall and reinstall with retained user data'
 } finally {
   if ($done) { Remove-BuddyTestDirectory $work $case }
   else { Write-Warning "Inspect installer test files in $case" }

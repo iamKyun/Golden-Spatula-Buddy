@@ -35,7 +35,7 @@ rustc --version
 | `./build-rust.ps1` | 构建正式版到 `GoldenSpatulaBuddy/`。启动时按需获取数据 |
 | `./build-rust.ps1 -Test -Package` | 运行测试、构建正式版、生成干净便携包和 SHA-256 |
 | `./build-rust.ps1 -Test -Installer` | 同时生成安装版、便携包和各自的 SHA-256。首次构建从 Tauri 二进制发布页下载 NSIS 3.13，校验后缓存在 `.work/installer-tools/` |
-| `./tests/installer.ps1` | 在没有既有安装或同名快捷方式、已安装 WebView2 的测试账户运行。实际写入用户卸载项和快捷方式，校验中文路径安装、占用拦截、升级、保留资料卸载和重装后清理 |
+| `./tests/installer.ps1` | 在没有既有安装或同名快捷方式、已安装 WebView2 的测试账户运行。实际写入用户卸载项和快捷方式，校验中文路径安装、占用拦截、拒绝降级、同版修复、保留资料卸载和重装后清理 |
 | `./build-rust.ps1 -SyncData -CheckOnly` | 主动联网验证数据与知识库，并将测试数据写入 .work/sync-test |
 | `./build-rust.ps1 -Test -Smoke` | 使用额外画面和交互桌面跑完整回归，详见下节 |
 
