@@ -354,7 +354,7 @@ const AppUpdates=(()=>{
     if(phase==='available'||phase==='ready'){
       if(!file)status=message||'没有可校验的更新包，请查看 GitHub 发布页';
       else if(!ready)status='发现新版本，可下载'+(installed?'安装包':'便携包')+(size?' · '+bytes(size):'');
-      else if(!installed)status='便携包已下载并校验。退出后解压到原目录，保留 profile、webview 和 data。';
+      else if(!installed)status='便携包已校验。退出后解压合并到原目录，保留 profile、webview、data 和 models 中的个人资料及增强模型。';
       else status=playing?'安装包已下载并校验，等对局结束后再安装。':message||'安装包已下载并校验，可退出并更新。';
     }
     if(phase==='downloading'){

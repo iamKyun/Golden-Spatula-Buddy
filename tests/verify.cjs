@@ -55,7 +55,7 @@ for(const field of ['unified','prefRestored','draft','discarded','syncPending','
   assert.equal(smoke[field],true,field);
 }
 for(const field of ['appUpdateLocal','appUpdateCheck','appUpdateLatest','appUpdateMissing','appUpdateAvailable',
-  'appUpdateEscaped','appUpdateDownload','appUpdatePortable','appUpdateInstall','appUpdateBlocked','appUpdateRetry',
+  'appUpdateEscaped','appUpdateDownload','appUpdatePortable','appUpdateKeepsData','appUpdateInstall','appUpdateBlocked','appUpdateRetry',
   'appUpdateIdle','appUpdateFits','appUpdateScroll']){
   assert.equal(smoke[field],true,field);
 }

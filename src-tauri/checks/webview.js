@@ -280,11 +280,15 @@
         const batch=calls.splice(0);
         return batch.length===1&&batch[0].type===type&&Object.keys(batch[0]).length===1;
       };
+      const current=check.appVersion.replace(/^v/,'');
+      const patchAfter=version=>version.replace(/\d+$/,patch=>String(Number(patch)+1));
+      const next=patchAfter(current),later=patchAfter(next);
+      const packageName=version=>'GoldenSpatulaBuddy-v'+version+'-Windows-x64';
       const update=(phase,extra={})=>receive({type:'appUpdate',data:{
-        phase,current:'1.2.2',installed:true,version:'',notes:'',name:'',size:0,received:0,message:'',playing:false,...extra
+        phase,current,installed:true,version:'',notes:'',name:'',size:0,received:0,message:'',playing:false,...extra
       }});
       const literal='<em data-update-test>修复 & 优化</em>';
-      const release={version:'1.2.3',name:'GoldenSpatulaBuddy-1.2.3-setup.exe',size:2048,notes:literal};
+      const release={version:next,name:packageName(next)+'-Setup.exe',size:2048,notes:literal};
       const body=q('.settingsBody');
       let rejectRequest;
       AppUpdates.init((type,data,onError)=>{calls.push({type,...data});rejectRequest=onError;});
@@ -317,7 +321,7 @@
         update('checking');
         click('checkAppUpdate');
         check.appUpdateCheck&&=row.dataset.phase==='checking'&&!active('checkAppUpdate')&&status().includes('正在检查')&&!calls.length;
-        update('latest',{version:'1.2.2'});
+        update('latest',{version:current});
         lateError('上次检查超时');
         check.appUpdateLatest=active('checkAppUpdate')&&status().includes('已是最新版')&&
           !visible('downloadAppUpdate')&&!visible('installAppUpdate')&&!visible('showAppUpdate');
@@ -326,7 +330,7 @@
         check.appUpdateMissing=!visible('downloadAppUpdate')&&status().includes('发布页')&&sent('openAppRelease');
         update('available',release);
         const versions=q('#appUpdateVersion').textContent;
-        check.appUpdateAvailable=active('downloadAppUpdate')&&versions.includes('1.2.2')&&versions.includes('1.2.3')&&versions.includes('安装版')&&
+        check.appUpdateAvailable=active('downloadAppUpdate')&&versions.includes(current)&&versions.includes(next)&&versions.includes('安装版')&&
           status().includes('发现新版本')&&!visible('installAppUpdate')&&!visible('showAppUpdate');
         notes.open=true;
         check.appUpdateEscaped=visible('appUpdateNotes')&&q('#appUpdateNotes pre').textContent===literal&&!row.querySelector('[data-update-test]');
@@ -337,7 +341,7 @@
           !active('checkAppUpdate')&&!active('downloadAppUpdate')&&!visible('installAppUpdate');
         update('downloading',{...release,size:0,received:512});
         check.appUpdateDownload&&=visible('appUpdateProgress')&&!bar.hasAttribute('value');
-        const portable={...release,installed:false,name:'GoldenSpatulaBuddy-1.2.3-portable.zip'};
+        const portable={...release,installed:false,name:packageName(next)+'.zip'};
         update('available',portable);
         check.appUpdatePortable=q('#appUpdateVersion').textContent.includes('便携版')&&
           active('downloadAppUpdate')&&name(q('#downloadAppUpdate')).includes('便携');
@@ -345,6 +349,7 @@
         click('showAppUpdate');
         check.appUpdatePortable&&=active('showAppUpdate')&&!visible('installAppUpdate')&&!visible('appUpdateProgress')&&
           status().includes('解压')&&status().includes('保留')&&sent('showAppUpdate');
+        check.appUpdateKeepsData=['profile','webview','data','models'].every(dir=>status().includes(dir));
         update('ready',release);
         click('installAppUpdate');
         const confirming=()=>visible('appUpdateConfirm')&&q('#installAppUpdate').getAttribute('aria-expanded')==='true';
@@ -355,7 +360,7 @@
         pane('help');pane('data');
         check.appUpdateLocal=sent('appUpdateState')&&!visible('appUpdateConfirm');
         click('installAppUpdate');
-        update('ready',{...release,version:'1.2.4',name:'GoldenSpatulaBuddy-1.2.4-setup.exe'});
+        update('ready',{...release,version:later,name:packageName(later)+'-Setup.exe'});
         check.appUpdateInstall&&=!visible('appUpdateConfirm')&&!calls.length;
         update('ready',release);
         click('installAppUpdate');
@@ -376,11 +381,11 @@
         check.appUpdateRetry&&=row.dataset.phase==='error'&&status().includes('本地请求失败')&&active('checkAppUpdate');
         update('idle');
         check.appUpdateIdle=row.dataset.phase==='idle'&&active('checkAppUpdate')&&!status().includes(literal)&&
-          !q('#appUpdateVersion').textContent.includes('1.2.3')&&
+          !q('#appUpdateVersion').textContent.includes(next)&&
           ['downloadAppUpdate','installAppUpdate','showAppUpdate','appUpdateNotes','appUpdateConfirm','appUpdateProgress'].every(id=>!visible(id));
         audit();
       }finally{
-        update('idle',{current:check.appVersion?.replace(/^v/,''),installed:undefined});
+        update('idle',{installed:undefined});
         notes.open=false;
         body.scrollTop=0;
         AppUpdates.init();

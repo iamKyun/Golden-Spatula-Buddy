@@ -662,7 +662,7 @@ mod tests {
     fn github_latest() -> Result<()> {
         for installed in [false, true] {
             let release = check("0.0.0", installed)?;
-            if installed && version_number(&release.version)? < [1, 2, 2] {
+            if installed && version_number(&release.version)? < [1, 3, 0] {
                 println!("v{} 早于安装版，跳过安装包校验", release.version);
                 continue;
             }
