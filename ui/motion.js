@@ -80,31 +80,27 @@ const Motion=(()=>{
     play(button,'ring',[{boxShadow:'0 0 0 0 var(--accent-line)'},{boxShadow:'0 0 0 8px transparent'}],465);
     sparkle(point(icon)||point(button)||origin,color);
   }
-  function greet(){
-    const bot=document.querySelector('.coachBot');
-    const bounce=play(bot.querySelector('.botHead'),'hello',[
-      {transform:'none'},{transform:'translateY(3px) rotate(-6deg)',offset:.16},
-      {transform:'translateY(-8px) rotate(8deg)',offset:.47},
-      {transform:'translateY(1px) rotate(-2deg)',offset:.82},{transform:'none'}
-    ],610,{easing:'cubic-bezier(.3,.05,.25,1)'});
-    if(!bounce)return;
-    bot.classList.add('greeting');
-    const reset=()=>{
-      if(![...running].some(a=>a.id==='hello'&&a.playState==='running'))bot.classList.remove('greeting');
-    };
-    bounce.addEventListener('finish',reset);
-    bounce.addEventListener('cancel',reset);
-    const offsets=[[-19,-24],[12,-22],[21,7]];
-    bot.querySelectorAll('.botSparks i').forEach((el,i)=>{
-      const [x,y]=offsets[i];
-      play(el,'spark',[
-        {opacity:0,scale:'.15',translate:'0 0',rotate:'-30deg'},
-        {opacity:1,scale:'1.12',offset:.36},
-        {opacity:0,scale:'.52',translate:x+'px '+y+'px',rotate:'56deg'}
-      ],540,{delay:70+65*i});
-    });
+  // A single pose is shared by the large waiting illustration and the small
+  // live portrait. Keep the helmet and neck stationary during every gesture.
+  const rail=document.getElementById('coachRail');
+  function coach(pose){
+    if(rail.dataset.pose===pose)return;
+    rail.dataset.pose=pose;
+    for(const a of running)if(a.id==='salute'||a.id==='glint')a.cancel();
+  }
+  function advise(){
+    if(!enabled()||rail.dataset.pose==='paused')return;
+    const paw=rail.querySelector('#railTitle .coachPaw');
+    play(paw,'salute',[
+      {transform:'none'},{transform:'translateY(1.5%) rotate(3deg)',offset:.15},
+      {transform:'translateY(-6%) rotate(-11deg)',offset:.47},
+      {transform:'translateY(-4%) rotate(-7deg)',offset:.72},{transform:'none'}
+    ],730);
+    play(paw,'glint',[{opacity:0,scale:'.3'},{opacity:1,scale:'1.2',offset:.42},
+      {opacity:0,scale:'.65',rotate:'40deg'}],540,{pseudoElement:'::after',delay:180});
   }
   function init(read,save){
+    document.getElementById('railTitle').prepend(rail.querySelector('.coachMascot').cloneNode(true));
     const toggle=document.getElementById('motion');
     toggle.checked=read('motion')!=='off';
     function sync(){
@@ -112,13 +108,12 @@ const Motion=(()=>{
       root.toggleAttribute('data-background',document.hidden);
       if(!enabled())for(const a of running)a.cancel();
       document.getElementById('motionHint').textContent=reduced.matches?
-        '系统已开启减少动态效果，当前使用静态界面':'教练表情、切页和操作反馈';
+        '系统已开启减少动态效果，当前使用静态界面':'柯基教练的表情、切页和操作反馈';
     }
     toggle.onchange=()=>{save('motion',toggle.checked?'on':'off');sync();};
     reduced.addEventListener('change',sync);
     document.addEventListener('visibilitychange',sync);
-    document.querySelector('.coachBot').addEventListener('click',greet);
     sync();
   }
-  return {init,enter,pulse,navigate,reward,sparkle,point};
+  return {init,enter,pulse,navigate,reward,sparkle,point,coach,advise};
 })();

@@ -84,7 +84,7 @@ option {color:var(--text);background:var(--s)}
 
 /* The current decision is a small glass panel; the financial details below
    it stay readable with or without a portrait, including in light mode. */
-.coachDesk,.coachBot {border-color:var(--frame)}
+.coachDesk {border-color:var(--frame)}
 .isCurrent>.ai {--gold:var(--honey);border-color:var(--accent-line);box-shadow:var(--lip)}
 .isCurrent>.ai .spendSummary {border-color:var(--frame);background:var(--mist)}
 .ai .messageMeta .actionPrice svg {color:var(--honey)}

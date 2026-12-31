@@ -1,4 +1,4 @@
-//! Only the robot is interactive. Its hit area is owned by the caption,
+//! Only the mascot is interactive. Its hit area is owned by the caption,
 //! has no artwork or taskbar entry and can never activate the game or app.
 use super::*;
 use windows::Win32::{
@@ -9,13 +9,13 @@ use windows::Win32::{
 
 pub(super) enum Action {
     Toggle,
-    Drag { robot: POINT, released: bool },
+    Drag { mascot: POINT, released: bool },
     Reset,
 }
 
 struct Press {
     start: POINT,
-    robot: POINT,
+    mascot: POINT,
     threshold: i32,
     moved: bool,
     last_down: POINT,
@@ -98,7 +98,7 @@ impl Button {
                 self.press = Some(Press {
                     start: msg.pt,
                     last_down: msg.pt,
-                    robot: POINT {
+                    mascot: POINT {
                         x: x + width / 2,
                         y: y + height / 2,
                     },
@@ -124,7 +124,7 @@ impl Button {
         None
     }
     // A non-activating window cannot rely on mouse capture outside its bounds.
-    // Follow only a press that began on this robot, while the game is foreground.
+    // Follow only a press that began on this mascot, while the game is foreground.
     pub fn follow(&mut self, cursor: Option<POINT>) -> Option<Action> {
         self.check_cancelled();
         let press = self.press.as_ref()?;
@@ -179,9 +179,9 @@ impl Button {
         press.moved |= dx.abs().max(dy.abs()) >= press.threshold;
         let action = if press.moved {
             Some(Action::Drag {
-                robot: POINT {
-                    x: press.robot.x + dx,
-                    y: press.robot.y + dy,
+                mascot: POINT {
+                    x: press.mascot.x + dx,
+                    y: press.mascot.y + dy,
                 },
                 released,
             })
@@ -203,10 +203,10 @@ impl Button {
     }
     pub fn place(&mut self, owner: HWND, a: Anchor) -> anyhow::Result<()> {
         let u = a.width as f32 / glass::WIDTH;
-        // The outer box stays centred on the robot in both layouts.
+        // The outer box stays centred on the mascot in both layouts.
         let width = (52. * u).round() as i32;
         let height = (92. * u).round() as i32;
-        let center = a.robot();
+        let center = a.mascot();
         let x = center.x - width / 2;
         let y = center.y - height / 2;
         let bounds = Some((x, y, width, height));
@@ -247,20 +247,20 @@ impl Button {
                 .bounds
                 .is_none_or(|(_, _, w, h)| (w, h) != (width, height))
             {
-                // Trace the six-dot grip, 38×42 robot and chevron. The blank
+                // Trace the six-dot grip, 40×40 mascot and chevron. The blank
                 // space below the arrow and beside the grip belongs to the game.
                 let shape = [
                     (-12., -41.),
                     (12., -41.),
                     (12., -25.),
-                    (20., -22.),
+                    (20., -25.),
                     (20., 18.),
                     (12., 21.),
                     (12., 28.),
                     (-12., 28.),
                     (-12., 21.),
                     (-20., 18.),
-                    (-20., -22.),
+                    (-20., -25.),
                     (-12., -25.),
                 ]
                 .map(|(dx, dy)| POINT {
@@ -358,25 +358,28 @@ mod tests {
         view.plan.heading = "本回合".into();
         let at = |p| unsafe { WindowFromPoint(p) };
         let mut previous = None;
-        for position in [None, Some(glass::Position::from_robot(w, h, 512, 1320))] {
+        for position in [
+            None,
+            Some(glass::Position::from_handle(w, h, 512, 1320, view.zoom)),
+        ] {
             view.position = position;
             for detailed in [false, true] {
                 view.detailed = detailed;
                 hud.at(&view, origin, w, h)?;
-                let robot = hud.anchor.unwrap().robot();
+                let mascot = hud.anchor.unwrap().mascot();
                 let point = |x, y| POINT {
-                    x: robot.x + x,
-                    y: robot.y + y,
+                    x: mascot.x + x,
+                    y: mascot.y + y,
                 };
-                assert_eq!(at(robot), hud.button.hwnd);
+                assert_eq!(at(mascot), hud.button.hwnd);
                 assert_eq!(at(point(0, -30)), hud.button.hwnd);
                 for (x, y) in [(21, 0), (16, -29), (0, 31), (70, 0), (168, 0)] {
                     assert_eq!(at(point(x, y)), client.0, "blocked offset ({x}, {y})");
                 }
-                if let Some(old) = previous.filter(|old| *old != robot) {
+                if let Some(old) = previous.filter(|old| *old != mascot) {
                     assert_eq!(at(old), client.0, "old button still intercepts clicks");
                 }
-                previous = Some(robot);
+                previous = Some(mascot);
             }
         }
         hud.hide();
@@ -395,7 +398,7 @@ mod tests {
         let mut hud = Windows::default();
         let mut view = View::default();
         view.plan.heading = "本回合".into();
-        let saved = glass::Position::from_robot(2560, 1440, 1950, 1320);
+        let saved = glass::Position::from_handle(2560, 1440, 1950, 1320, view.zoom);
         for (w, h) in [
             (640, 360),
             (1280, 720),
@@ -405,70 +408,74 @@ mod tests {
         ] {
             view.width = w as usize;
             view.height = h as usize;
-            for position in [None, Some(saved)] {
-                view.position = position;
-                let mut expected = None;
-                for (pc, detailed) in [(true, false), (false, false), (true, true), (false, true)] {
-                    view.strip.pc = pc;
-                    view.detailed = detailed;
-                    view.text_size = wing::TextSize::from_percent(if pc { 78 } else { 100 });
-                    hud.at(&view, origin, w, h)?;
-                    let a = hud.anchor.unwrap();
-                    let robot = a.robot();
-                    assert_eq!(*expected.get_or_insert(robot), robot);
-                    if w == 2560 && position.is_none() {
-                        assert_eq!((a.x - origin.x, a.y - origin.y), (1648, 29));
-                    }
-                    assert!(a.x >= origin.x && a.x + a.width <= origin.x + w);
-                    assert!(a.y >= origin.y && a.y + a.height <= origin.y + h);
-                    let u = a.width as f32 / glass::WIDTH;
-                    let point = |x: f32, y: f32| POINT {
-                        x: robot.x + (x * u).round() as i32,
-                        y: robot.y + (y * u).round() as i32,
-                    };
-                    for (x, y) in [(-6., -35.), (6., -30.), (0., 0.), (0., 21.)] {
-                        assert!(hud.button.hit(point(x, y)), "{w}×{h} {x},{y}");
-                    }
-                    let hwnd = hud.button.hwnd;
-                    for (x, y) in [(18., -33.), (-22., 0.), (0., 33.), (25., 0.), (117., 0.)] {
-                        let pt = point(x, y);
-                        assert!(!hud.button.hit(pt), "{w}×{h} {x},{y}");
-                        for message in [WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN] {
-                            assert!(hud
-                                .button
-                                .handle(&MSG {
-                                    hwnd,
-                                    message,
-                                    pt,
-                                    ..Default::default()
-                                })
-                                .is_none());
-                            assert!(!hud.button.pressed());
+            for percent in [50, 100, 150] {
+                view.zoom = glass::Zoom::percent(percent);
+                for position in [None, Some(saved)] {
+                    view.position = position;
+                    let mut expected = None;
+                    for (pc, detailed) in
+                        [(true, false), (false, false), (true, true), (false, true)]
+                    {
+                        view.strip.pc = pc;
+                        view.detailed = detailed;
+                        hud.at(&view, origin, w, h)?;
+                        let a = hud.anchor.unwrap();
+                        let mascot = a.mascot();
+                        assert_eq!(*expected.get_or_insert(mascot), mascot);
+                        if w == 2560 && position.is_none() && percent == 100 {
+                            assert_eq!((a.x - origin.x, a.y - origin.y), (1648, 29));
                         }
+                        assert!(a.x >= origin.x && a.x + a.width <= origin.x + w);
+                        assert!(a.y >= origin.y && a.y + a.height <= origin.y + h);
+                        let u = a.width as f32 / glass::WIDTH;
+                        let point = |x: f32, y: f32| POINT {
+                            x: mascot.x + (x * u).round() as i32,
+                            y: mascot.y + (y * u).round() as i32,
+                        };
+                        for (x, y) in [(-6., -35.), (6., -30.), (0., 0.), (0., 21.)] {
+                            assert!(hud.button.hit(point(x, y)), "{w}×{h} {x},{y}");
+                        }
+                        let hwnd = hud.button.hwnd;
+                        for (x, y) in [(18., -33.), (-22., 0.), (0., 33.), (25., 0.), (117., 0.)] {
+                            let pt = point(x, y);
+                            assert!(!hud.button.hit(pt), "{w}×{h} {x},{y}");
+                            for message in [WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN] {
+                                assert!(hud
+                                    .button
+                                    .handle(&MSG {
+                                        hwnd,
+                                        message,
+                                        pt,
+                                        ..Default::default()
+                                    })
+                                    .is_none());
+                                assert!(!hud.button.pressed());
+                            }
+                        }
+                        unsafe {
+                            let capture = GetCapture();
+                            SendMessageW(hwnd, WM_LBUTTONDOWN, None, None);
+                            assert_eq!(GetCapture(), capture);
+                        }
+                        let event = |message| MSG {
+                            hwnd,
+                            message,
+                            pt: mascot,
+                            ..Default::default()
+                        };
+                        hud.button.handle(&event(WM_LBUTTONDOWN));
+                        assert!(hud.button.pressed());
+                        unsafe { SendMessageW(hwnd, WM_CANCELMODE, None, None) };
+                        assert!(hud.button.handle(&event(WM_LBUTTONUP)).is_none());
+                        assert!(!hud.button.pressed());
+                        hud.button.handle(&event(WM_LBUTTONDOWN));
+                        assert!(hud.button.pressed());
+                        hud.hide();
+                        assert!(!hud.button.pressed() && !hud.button.hit(mascot));
+                        hud.at(&view, origin, w, h)?;
+                        assert!(hud.button.handle(&event(WM_LBUTTONUP)).is_none());
+                        assert_eq!(hud.anchor.unwrap().mascot(), mascot);
                     }
-                    unsafe {
-                        let capture = GetCapture();
-                        SendMessageW(hwnd, WM_LBUTTONDOWN, None, None);
-                        assert_eq!(GetCapture(), capture);
-                    }
-                    let event = |message| MSG {
-                        hwnd,
-                        message,
-                        pt: robot,
-                        ..Default::default()
-                    };
-                    hud.button.handle(&event(WM_LBUTTONDOWN));
-                    assert!(hud.button.pressed());
-                    unsafe { SendMessageW(hwnd, WM_CANCELMODE, None, None) };
-                    assert!(hud.button.handle(&event(WM_LBUTTONUP)).is_none());
-                    assert!(!hud.button.pressed());
-                    hud.button.handle(&event(WM_LBUTTONDOWN));
-                    assert!(hud.button.pressed());
-                    hud.hide();
-                    assert!(!hud.button.pressed() && !hud.button.hit(robot));
-                    hud.at(&view, origin, w, h)?;
-                    assert!(hud.button.handle(&event(WM_LBUTTONUP)).is_none());
-                    assert_eq!(hud.anchor.unwrap().robot(), robot);
                 }
             }
         }
@@ -481,7 +488,7 @@ mod tests {
             bounds: Some((-123, 30, 46, 81)),
             press: Some(Press {
                 start,
-                robot: POINT { x: -100, y: 70 },
+                mascot: POINT { x: -100, y: 70 },
                 threshold: 3,
                 moved: false,
                 last_down: start,
@@ -501,7 +508,7 @@ mod tests {
         assert!(matches!(
             handle.track(far, true, now + Duration::from_millis(8)),
             Some(Action::Drag {
-                robot: POINT { x: 100, y: 120 },
+                mascot: POINT { x: 100, y: 120 },
                 released: false
             })
         ));
@@ -516,7 +523,7 @@ mod tests {
         assert!(matches!(
             handle.track(far, false, now + Duration::from_millis(108)),
             Some(Action::Drag {
-                robot: POINT { x: 100, y: 120 },
+                mascot: POINT { x: 100, y: 120 },
                 released: true
             })
         ));
@@ -524,7 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn losing_a_press_cannot_toggle_or_move_the_robot_on_return() {
+    fn losing_a_press_cannot_toggle_or_move_the_mascot_on_return() {
         let start = POINT { x: -100, y: 70 };
         let outside = POINT { x: 1600, y: 800 };
         let now = Instant::now();

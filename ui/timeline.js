@@ -230,6 +230,7 @@ const Timeline=(()=>{
     latest.hidden=follow;
   });
   function clear(resetSession=false){
+    Motion.coach('idle');
     if(resetSession)lastLiveRound='';
     anchor=null;bookmark=null;openedFromEnd=null;current=null;signature='';groupKey='';previous=null;kind='';
     log.replaceChildren();log.hidden=true;
@@ -274,11 +275,10 @@ const Timeline=(()=>{
     empty.removeAttribute('data-waiting');
     progress.hidden=true;
     const paused=mode==='paused',hold=mode==='hold';
-    const mood=paused||mismatch?'sleep':TargetScan.pending?'scan':'idle';
-    if(empty.dataset.mood!==mood)empty.dataset.mood=mood;
     vitals.hidden=true;
     const showPast=kind==='live'&&log.childElementCount&&(paused||hold);
     if(!showPast&&log.childElementCount)clear();
+    Motion.coach(paused||mismatch?'paused':TargetScan.pending?'scan':showPast?'paused':'idle');
     if(TargetScan.pending){
       status('识别阵容','on');
       if(showPast){archive();showStep(-1,TargetScan.hint);}
@@ -396,7 +396,7 @@ const Timeline=(()=>{
       current.append(message);
       if(follow){
         Motion.enter(message);
-        Motion.pulse(byId('railTitle').querySelector('svg'));
+        Motion.advise();
       }
     }else{
       current.querySelector('.railEvidence').append(message);
@@ -549,11 +549,13 @@ const Timeline=(()=>{
     const key=replay?JSON.stringify([b.round,b.combat,b.traits,b.units,b.pieces.map(p=>[p[0],p[1],p[2]]),b.choices]):plan.signature+JSON.stringify([b.events||[],plan.records.map(k=>k.id)]);
     if(key===signature&&current){
       if(!current.classList.contains('isCurrent')){
+        Motion.coach('match');
         current.classList.add('isCurrent');current.open=true;followEnd();
       }
       return;
     }
     preserveHistory();
+    Motion.coach('match');
     kind=mode;signature=key;
     empty.hidden=true;log.hidden=false;
     // Ordinary refreshes update the existing local plan. Rebuild its contents
@@ -750,11 +752,13 @@ const Timeline=(()=>{
     showStep(1,'已读到棋盘');
   }
   function stale(label='商店刷新'){
+    Motion.coach('paused');
     archive();
     progress.hidden=true;
     status(label);
   }
   function local(label,text){
+    Motion.coach('match');
     status(label);
     if(!current)return;
     progress.hidden=true;
@@ -764,6 +768,7 @@ const Timeline=(()=>{
     local('等待复核','');
   }
   function begin(){
+    Motion.coach('scan');
     status('分析中','on');
     if(current)showStep(1,'正在核对阵容与经济…');
   }
@@ -795,6 +800,7 @@ const Timeline=(()=>{
   }
   function finish(text,ms,calls,marker,effort){
     if(!current||(current.querySelector('.ai')&&badge.dataset.mode==='done'))return;
+    Motion.coach('match');
     const [title,...rest]=text.split('\n');
     status('已更新','done');
     showStep(3,'');
@@ -804,6 +810,7 @@ const Timeline=(()=>{
   }
   function failure(reason){
     if(!current)return;
+    Motion.coach('match');
     status('本地建议');
     showStep(-1,reason);
   }

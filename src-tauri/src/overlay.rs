@@ -1,4 +1,4 @@
-//! Read-only, non-activating coach. Only the robot receives clicks on its own surface.
+//! Read-only, non-activating coach. Only the mascot receives clicks on its own surface.
 use crate::reader::shop::{center, Strip};
 use crate::viewport::Viewport;
 use serde_json::Value;
@@ -85,7 +85,7 @@ struct View {
     frost: Option<Frost>,
     position: Option<glass::Position>,
     detailed: bool,
-    text_size: wing::TextSize,
+    zoom: glass::Zoom,
     plan: Plan,
 }
 impl View {
@@ -128,7 +128,7 @@ impl View {
 
     fn panel_height(&self) -> f32 {
         if self.detailed {
-            briefing::height(&self.plan, self.width as i32, self.height as i32)
+            briefing::height(&self.plan, self.width as i32, self.height as i32, self.zoom)
         } else {
             glass::HEIGHT
         }
@@ -155,12 +155,13 @@ impl View {
         match action {
             control::Action::Toggle => self.set_detailed(!self.detailed),
             control::Action::Reset => self.set_position(None),
-            control::Action::Drag { robot, released } => {
-                let position = glass::Position::from_robot(
+            control::Action::Drag { mascot, released } => {
+                let position = glass::Position::from_handle(
                     self.width as i32,
                     self.height as i32,
-                    robot.x - left,
-                    robot.y - top,
+                    mascot.x - left,
+                    mascot.y - top,
+                    self.zoom,
                 );
                 if !released {
                     return Some(position);
@@ -392,8 +393,12 @@ impl Hub {
         if let Some(detailed) = v["detailed"].as_bool() {
             s.view.set_detailed(detailed);
         }
-        if let Some(size) = v["textSize"].as_u64() {
-            s.view.text_size = wing::TextSize::from_percent(size);
+        if let Some(size) = v["windowScale"].as_u64() {
+            let zoom = glass::Zoom::percent(size);
+            if s.view.zoom != zoom {
+                s.view.zoom = zoom;
+                s.view.frost = None;
+            }
         }
         if let Some(value) = v
             .get("position")
@@ -409,8 +414,9 @@ impl Hub {
         let s = self.state.lock().unwrap();
         let position = s.enabled.then_some(s.view.position)?;
         let height = s.view.panel_height();
+        let zoom = s.view.zoom;
         drop(s);
-        Some(Frost::sample(pixels, position, height))
+        Some(Frost::sample(pixels, position, height, zoom))
     }
     pub fn fast(&self) -> bool {
         let s = self.state.lock().unwrap();
@@ -449,7 +455,9 @@ impl Hub {
             return serial;
         }
         let frost = frost.filter(|sample| {
-            sample.position == s.view.position && sample.height == s.view.panel_height()
+            sample.position == s.view.position
+                && sample.zoom == s.view.zoom
+                && sample.height == s.view.panel_height()
         });
         if s.view.frost != frost {
             s.view.frost = frost;
@@ -847,7 +855,7 @@ pub(crate) fn tactics_preview(
                 );
             }
         }
-        hud.hover_at(a.robot(), &db)?;
+        hud.hover_at(a.mascot(), &db)?;
         anyhow::ensure!(
             hud.hovered.is_none() && !unsafe { IsWindowVisible(hud.tip.hwnd) }.as_bool(),
             "悬停未撤回"
@@ -900,10 +908,16 @@ pub(crate) fn tactics_preview(
         image::RgbaImage::from_pixel(width, 4 * short + tall + 42, image::Rgba([25, 25, 26, 255]));
     image::imageops::overlay(&mut sheet, &out, 0, 0);
     out = sheet;
-    let robot = hud.anchor.map(Anchor::robot);
+    let mascot = hud.anchor.map(Anchor::mascot);
     {
         let mut sample = v.clone();
-        sample.position = Some(glass::Position::from_robot(2560, 1440, 840, 434));
+        sample.position = Some(glass::Position::from_handle(
+            2560,
+            1440,
+            840,
+            434,
+            sample.zoom,
+        ));
         sample.frost = Some(Frost::sample(
             &crate::capture::Pixels {
                 data: board.as_raw(),
@@ -914,6 +928,7 @@ pub(crate) fn tactics_preview(
             },
             sample.position,
             sample.panel_height(),
+            sample.zoom,
         ));
         hud.at(&sample, origin, 2560, 1440)?;
         let a = hud.anchor.unwrap();
@@ -928,7 +943,7 @@ pub(crate) fn tactics_preview(
             h,
         );
         let mut pair = image::RgbaImage::new(2 * w, h);
-        for (i, pt) in [None, Some(a.robot())].into_iter().enumerate() {
+        for (i, pt) in [None, Some(a.mascot())].into_iter().enumerate() {
             hud.at_pointer(&sample, origin, 2560, 1440, pt)?;
             anyhow::ensure!(hud.art.focused == pt.is_some(), "详细浮层悬停状态错误");
             let left = i as i64 * w as i64;
@@ -942,7 +957,7 @@ pub(crate) fn tactics_preview(
         }
         pair.save(comparison)?;
     }
-    hud.at_pointer(&v, origin, 2560, 1440, robot)?;
+    hud.at_pointer(&v, origin, 2560, 1440, mascot)?;
     let detailed = hud.top.pixels.as_ref().unwrap();
     anyhow::ensure!(
         detailed.dimensions() == (width, tall)
@@ -1264,20 +1279,20 @@ fn marks(v: &View) -> Vec<Mark> {
         })
         .collect()
 }
-// Physical bounds shared by the robot's hit area and hero tooltips.
+// Physical bounds shared by the mascot's hit area and hero tooltips.
 #[derive(Clone, Copy)]
 struct Anchor {
-    robot_y: i32,
+    mascot_y: i32,
     x: i32,
     y: i32,
     width: i32,
     height: i32,
 }
 impl Anchor {
-    fn robot(self) -> POINT {
+    fn mascot(self) -> POINT {
         POINT {
-            x: self.x + (glass::BOT_X * self.width as f32 / glass::WIDTH).round() as i32,
-            y: self.y + self.robot_y,
+            x: self.x + (glass::HANDLE_X * self.width as f32 / glass::WIDTH).round() as i32,
+            y: self.y + self.mascot_y,
         }
     }
 }
@@ -1414,7 +1429,7 @@ impl Windows {
             "等待新尺寸"
         );
         let height = v.panel_height();
-        let (x, y, scale, above) = glass::placement(w, h, v.position, height);
+        let (x, y, scale, above) = glass::placement(w, h, v.position, height, v.zoom);
         // Mouse focus is visual only. The caption remains click-through.
         let focused = self.button.pressed()
             || cursor.is_some_and(|pt| {
@@ -1487,7 +1502,7 @@ impl Windows {
         let repaint = focus_changed
             || !prior.is_some_and(|old| {
                 old.detailed == v.detailed
-                    && old.text_size == v.text_size
+                    && old.zoom == v.zoom
                     && (old.strip.gold == v.strip.gold
                         || !matches!(v.plan.tactics.pace, Some(tactics::Pace::Bank { .. })))
                     && old.plan.title == v.plan.title
@@ -1514,8 +1529,8 @@ impl Windows {
             if let Some(caption) = Caption::new(v, w, f) {
                 self.art.focused = focused;
                 let compact = (glass::HEIGHT * scale).round() as i32;
-                let robot_y = compact / 2 + if above { caption.height - compact } else { 0 };
-                if repaint || self.anchor.is_none_or(|a| a.robot_y != robot_y) {
+                let mascot_y = compact / 2 + if above { caption.height - compact } else { 0 };
+                if repaint || self.anchor.is_none_or(|a| a.mascot_y != mascot_y) {
                     self.top.update(
                         pos.x + x,
                         pos.y + y,
@@ -1538,7 +1553,7 @@ impl Windows {
                     }
                 }
                 let anchor = Anchor {
-                    robot_y,
+                    mascot_y,
                     x: pos.x + x,
                     y: pos.y + y,
                     width: caption.width,
@@ -1772,10 +1787,15 @@ pub fn smoke(
         && [65, 131, 331, 386]
             .into_iter()
             .all(|x| plate.get_pixel(x, 53)[3] == 255);
-    let robot = plate
+    let mascot = plate
         .enumerate_pixels()
         .filter(|(x, y, p)| {
-            (24..44).contains(x) && (42..63).contains(y) && p[1] > 215 && p[2] > 215 && p[3] > 200
+            (21..49).contains(x)
+                && (33..65).contains(y)
+                && p[0] > 220
+                && p[1] > 135
+                && p[2] < 150
+                && p[3] > 200
         })
         .count();
     let compact = caption == (401, 106) && bars.art.spots.is_empty();
@@ -1785,43 +1805,48 @@ pub fn smoke(
     let button = bars.button.handle_for_test();
     let mut button_box = RECT::default();
     let a = bars.anchor.unwrap();
-    let robot_center = a.robot();
+    let mascot_center = a.mascot();
     let grip = POINT {
-        x: robot_center.x,
-        y: robot_center.y - 30,
+        x: mascot_center.x,
+        y: mascot_center.y - 30,
     };
     let toggle = unsafe {
         GetWindowRect(button, &mut button_box)?;
         let region = CreateRectRgn(0, 0, 0, 0);
         let _ = GetWindowRgn(button, region);
-        let robot_only = [grip.y, robot_center.y, robot_center.y + 20]
+        let mascot_only = [grip.y, mascot_center.y, mascot_center.y + 20]
             .into_iter()
             .all(|y| {
-                PtInRegion(region, robot_center.x - button_box.left, y - button_box.top).as_bool()
+                PtInRegion(
+                    region,
+                    mascot_center.x - button_box.left,
+                    y - button_box.top,
+                )
+                .as_bool()
             })
             && !PtInRegion(region, 0, 0).as_bool()
             && !PtInRegion(region, 23, 71).as_bool()
             && !PtInRegion(region, 39, 11).as_bool()
             && !PtInRegion(region, 44, 40).as_bool();
         let _ = DeleteObject(region.into());
-        robot_only
+        mascot_only
             && SendMessageW(button, WM_MOUSEACTIVATE, None, None).0 == MA_NOACTIVATE as isize
             && IsWindowVisible(button).as_bool()
             && GetWindow(button, GW_OWNER)? == bars.top.hwnd
             && (GetWindowLongW(button, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE.0) != 0
-            && button_box.left == robot_center.x - 23
-            && button_box.right == robot_center.x + 23
-            && button_box.top == robot_center.y - 40
-            && button_box.bottom == robot_center.y + 41
+            && button_box.left == mascot_center.x - 23
+            && button_box.right == mascot_center.x + 23
+            && button_box.top == mascot_center.y - 40
+            && button_box.bottom == mascot_center.y + 41
             && (before != game
-                || (WindowFromPoint(robot_center) == button
+                || (WindowFromPoint(mascot_center) == button
                     && WindowFromPoint(grip) == button
                     && [(0, 31), (16, -29), (21, 0), (168, 0)]
                         .into_iter()
                         .all(|(dx, dy)| {
                             let under = WindowFromPoint(POINT {
-                                x: robot_center.x + dx,
-                                y: robot_center.y + dy,
+                                x: mascot_center.x + dx,
+                                y: mascot_center.y + dy,
                             });
                             under == game || IsChild(game, under).as_bool()
                         })))
@@ -1885,7 +1910,7 @@ pub fn smoke(
     };
     b.save(dir.join("hud.png"))?;
     Ok(
-        serde_json::json!({"mark":display_log(&v)["boardMark"],"markPixel":marked_pixel,"fonts":canvas::available(),"aligned":aligned,"mousePass":pass,"toggle":toggle,"noActivate":same,"hidden":hidden,"blended":blended,"glass":glass,"robot":robot,"compact":compact,"caption":caption,"shopHeight":shop_height,
+        serde_json::json!({"mark":display_log(&v)["boardMark"],"markPixel":marked_pixel,"fonts":canvas::available(),"aligned":aligned,"mousePass":pass,"toggle":toggle,"noActivate":same,"hidden":hidden,"blended":blended,"glass":glass,"mascot":mascot,"compact":compact,"caption":caption,"shopHeight":shop_height,
       "dragged":dragged,"alpha":[idle, focused, faded],"rimAlpha":[rim_idle,rim_focused,rim_exit],"foreground":before==game,"hitTest":hits,"centers":marks(&v).iter().map(|v|v.center).collect::<Vec<_>>()}),
     )
 }
@@ -2203,43 +2228,49 @@ mod tests {
             let dx = origin.x + w * 767 / 1000 - shop.left;
             let pixels = hud.shop.pixels.as_ref().unwrap();
             assert!((0..pixels.height()).any(|j| pixels.get_pixel(dx as u32, j)[3] > 150));
-            let a = hud.anchor.unwrap();
-            let robot = a.robot();
-            let grip = rect(hud.button.handle_for_test())?;
-            assert_eq!(grip.left + (grip.right - grip.left) / 2, robot.x);
-            assert_eq!(grip.top + (grip.bottom - grip.top) / 2, robot.y);
-            hud.at_pointer(&v, origin, w, h, Some(robot))?;
-            assert!(hud.art.focused);
-            let spot = hud.art.spots.first().unwrap();
-            let over = POINT {
-                x: a.x + spot.x,
-                y: a.y + spot.y,
-            };
-            hud.hover_at(over, &db)?;
-            assert_eq!(hud.hovered, Some(0));
-            let tip = rect(hud.tip.hwnd)?;
-            assert!(tip.left >= origin.x && tip.right <= origin.x + w);
-            assert!(tip.top >= origin.y && tip.bottom <= origin.y + h);
-            let (_, left, top) = hud.last.as_ref().unwrap();
-            let target = POINT {
-                x: origin.x + w / 2,
-                y: origin.y + h / 2,
-            };
-            v.interact(
-                control::Action::Drag {
-                    robot: target,
-                    released: true,
-                },
-                *left,
-                *top,
-            );
-            hud.at(&v, origin, w, h)?;
-            let moved = hud.anchor.unwrap().robot();
-            assert_eq!((moved.x, moved.y), (target.x, target.y));
-            hud.hover_at(over, &db)?;
-            assert!(hud.hovered.is_none());
-            assert_eq!(rect(hud.field.hwnd)?.left, field.left);
-            assert_eq!(rect(hud.shop.hwnd)?.bottom, shop.bottom);
+            // Resizing a live coach moves its handle and portrait targets only.
+            for percent in [50, 100, 150] {
+                v.position = None;
+                v.zoom = glass::Zoom::percent(percent);
+                hud.at(&v, origin, w, h)?;
+                let a = hud.anchor.unwrap();
+                let mascot = a.mascot();
+                let grip = rect(hud.button.handle_for_test())?;
+                assert_eq!(grip.left + (grip.right - grip.left) / 2, mascot.x);
+                assert_eq!(grip.top + (grip.bottom - grip.top) / 2, mascot.y);
+                hud.at_pointer(&v, origin, w, h, Some(mascot))?;
+                assert!(hud.art.focused);
+                let spot = hud.art.spots.first().unwrap();
+                let over = POINT {
+                    x: a.x + spot.x,
+                    y: a.y + spot.y,
+                };
+                hud.hover_at(over, &db)?;
+                assert_eq!(hud.hovered, Some(0));
+                let tip = rect(hud.tip.hwnd)?;
+                assert!(tip.left >= origin.x && tip.right <= origin.x + w);
+                assert!(tip.top >= origin.y && tip.bottom <= origin.y + h);
+                let (_, left, top) = hud.last.as_ref().unwrap();
+                let target = POINT {
+                    x: origin.x + w / 2,
+                    y: origin.y + h / 2,
+                };
+                v.interact(
+                    control::Action::Drag {
+                        mascot: target,
+                        released: true,
+                    },
+                    *left,
+                    *top,
+                );
+                hud.at(&v, origin, w, h)?;
+                let moved = hud.anchor.unwrap().mascot();
+                assert_eq!((moved.x, moved.y), (target.x, target.y));
+                hud.hover_at(over, &db)?;
+                assert!(hud.hovered.is_none());
+                assert_eq!(rect(hud.field.hwnd)?, field);
+                assert_eq!(rect(hud.shop.hwnd)?, shop);
+            }
         }
         Ok(())
     }
@@ -2286,7 +2317,7 @@ mod tests {
         ] {
             assert_eq!(result[check], true, "{result}");
         }
-        assert!(result["robot"].as_u64().unwrap() >= 12, "{result}");
+        assert!(result["mascot"].as_u64().unwrap() >= 12, "{result}");
         let alpha = &result["alpha"];
         assert_eq!(alpha[0], 255);
         let rim = &result["rimAlpha"];
@@ -2376,17 +2407,18 @@ mod tests {
             v.height = h as usize;
             for detailed in [false, true] {
                 v.detailed = detailed;
-                for position in [None, Some(glass::Position::from_robot(w, h, w, h))] {
+                for position in [None, Some(glass::Position::from_handle(w, h, w, h, v.zoom))] {
                     v.position = position;
                     hud.at(&v, origin, w, h)?;
                     let a = hud.anchor.unwrap();
                     let idle = hud.top.pixels.as_ref().unwrap().clone();
                     let handle = hud.top.hwnd;
-                    let gap = (a.width as u32 / 2, a.robot_y as u32);
+                    let gap = (a.width as u32 / 2, a.mascot_y as u32);
                     assert_eq!(idle.get_pixel(gap.0, gap.1)[3], 255);
-                    assert!((1..255).contains(&idle.get_pixel(12, gap.1)[3]));
+                    let rim = (a.width as f32 * 13. / glass::WIDTH).round() as u32;
+                    assert!((1..255).contains(&idle.get_pixel(rim, gap.1)[3]));
                     for cursor in [
-                        a.robot(),
+                        a.mascot(),
                         POINT {
                             x: a.x + a.width / 2,
                             y: a.y + a.height / 2,
@@ -2397,6 +2429,10 @@ mod tests {
                         assert_eq!(hud.top.hwnd, handle);
                         assert_eq!(
                             hud.top.pixels.as_ref().unwrap().get_pixel(gap.0, gap.1)[3],
+                            255
+                        );
+                        assert_eq!(
+                            hud.top.pixels.as_ref().unwrap().get_pixel(rim, gap.1)[3],
                             255
                         );
                         assert_eq!(hud.last.as_ref().unwrap().0, v);
@@ -2484,7 +2520,7 @@ mod tests {
                 assert_eq!(a.x + a.width, pos.x + w as i32);
                 assert_eq!(a.y + a.height, pos.y + h as i32);
                 assert_eq!(
-                    a.y + a.robot_y,
+                    a.y + a.mascot_y,
                     pos.y + h as i32
                         - ((glass::HEIGHT * glass::scale(w as i32, (h as i32 / 63).clamp(13, 32)))
                             .round() as i32
@@ -2496,7 +2532,7 @@ mod tests {
         // The original screen point no longer belongs to the handle.
         windows.button.handle(&msg(WM_LBUTTONDOWN, 0, 0));
         assert!(!windows.button.pressed());
-        let current = windows.anchor.unwrap().robot();
+        let current = windows.anchor.unwrap().mascot();
         let msg = |message, dx, dy| MSG {
             pt: POINT {
                 x: current.x + dx,
@@ -2524,7 +2560,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn mode_changes_use_the_same_plan_and_robot() -> anyhow::Result<()> {
+    fn mode_changes_use_the_same_plan_and_mascot() -> anyhow::Result<()> {
         let hub = Hub::default();
         hub.configure(&serde_json::json!({"enabled":true}));
         let serial = hub.publish((1, 2), (2560, 1440), Strip::default(), false, 1200);
@@ -2541,12 +2577,12 @@ mod tests {
         windows.at(&before, origin, 2560, 1440)?;
         let handle = windows.top.hwnd;
         let expanded = windows.anchor.unwrap();
-        let robot = windows.button.handle_for_test();
-        assert!(!robot.0.is_null());
+        let mascot = windows.button.handle_for_test();
+        assert!(!mascot.0.is_null());
         let click = |message| MSG {
-            hwnd: robot,
+            hwnd: mascot,
             message,
-            pt: expanded.robot(),
+            pt: expanded.mascot(),
             ..Default::default()
         };
         assert!(windows.button.handle(&click(WM_LBUTTONUP)).is_none());
@@ -2567,7 +2603,7 @@ mod tests {
                 (state.view.panel_height() * glass::scale(2560, 22)).round() as i32
             );
             assert_eq!(windows.top.hwnd, handle);
-            assert_eq!(windows.button.handle_for_test(), robot);
+            assert_eq!(windows.button.handle_for_test(), mascot);
             assert!(windows
                 .top
                 .pixels
@@ -2576,13 +2612,13 @@ mod tests {
                 .enumerate_pixels()
                 .any(|(x, _, px)| x > 80 && px[1] > 160));
             let mut bounds = RECT::default();
-            unsafe { GetWindowRect(robot, &mut bounds)? };
+            unsafe { GetWindowRect(mascot, &mut bounds)? };
             let center = bounds.top + (bounds.bottom - bounds.top) / 2;
-            assert_eq!(center, a.y + a.robot_y);
-            assert_eq!(center, expanded.y + expanded.robot_y);
+            assert_eq!(center, a.y + a.mascot_y);
+            assert_eq!(center, expanded.y + expanded.mascot_y);
         }
         windows.hide();
-        assert!(!unsafe { IsWindowVisible(robot) }.as_bool());
+        assert!(!unsafe { IsWindowVisible(mascot) }.as_bool());
         assert!(windows.button.handle(&click(WM_LBUTTONDOWN)).is_none());
         assert!(windows.button.handle(&click(WM_LBUTTONUP)).is_none());
         Ok(())
@@ -3284,7 +3320,7 @@ mod tests {
                 ..Default::default()
             };
             v.strip.pc = true;
-            v.frost = Some(Frost::sample(&pixels, None, glass::HEIGHT));
+            v.frost = Some(Frost::sample(&pixels, None, glass::HEIGHT, v.zoom));
             v.strip.gold = Some(if source == "pc-public-0" { 7 } else { 22 });
             v.plan.round = "2-5".into();
             v.plan.heading = "史密奇 · 凑齐羁绊".into();
@@ -3395,11 +3431,8 @@ mod tests {
             ),
         ];
         let mut sheet = image::RgbaImage::from_pixel(824, 7 * 108, image::Rgba([29, 30, 45, 255]));
-        for (col, text_size) in [wing::TextSize::Compact, wing::TextSize::Original]
-            .into_iter()
-            .enumerate()
-        {
-            v.text_size = text_size;
+        for (col, percent) in [80, 100].into_iter().enumerate() {
+            v.zoom = glass::Zoom::percent(percent);
             for (row, (title, raw)) in samples.iter().enumerate() {
                 v.plan.step = (*title).into();
                 v.plan.tactics.pace = Some(serde_json::from_value(raw.clone())?);
@@ -3458,11 +3491,7 @@ mod tests {
                 v.plan.brief.next = "攒到 80 金后，再用超出的部分考虑升级。".into();
             }
             for (col, above) in [false, true].into_iter().enumerate() {
-                v.text_size = if above {
-                    wing::TextSize::Original
-                } else {
-                    wing::TextSize::Compact
-                };
+                v.zoom = glass::Zoom::default();
                 let cap = Caption::new(&v, 2560, 22).unwrap();
                 let mut c = Canvas::new(cap.width, cap.height)?;
                 cap.paint(&mut c, &v, &mut art, above);

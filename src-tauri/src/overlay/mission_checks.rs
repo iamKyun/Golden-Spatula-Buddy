@@ -720,31 +720,62 @@ fn one_full_counter_does_not_complete_a_two_part_task() {
     }
 }
 #[test]
-fn font_changes_do_not_move_the_robot_or_invalidate_the_coach() -> anyhow::Result<()> {
+fn resizing_discards_the_old_glass_sample_even_if_it_arrives_late() {
+    let (f, mut msg) = scene(1);
+    let hub = Hub::default();
+    apply(&hub, &catalog(), &f, &mut msg);
+    let serial = msg["serial"].as_u64().unwrap();
+    let pixels = crate::capture::Pixels {
+        data: &vec![0; 1280 * 720 * 4],
+        width: 1280,
+        height: 720,
+        stride: 1280 * 4,
+        bgra: false,
+    };
+    let original = hub.sample(&pixels).unwrap();
+    let apply_sample = |sample: Frost| {
+        assert_eq!(hub.prime(serial, &f, Some(sample)), serial);
+        hub.state.lock().unwrap().view.frost.is_some()
+    };
+    assert!(apply_sample(original.clone()));
+    assert!(!hub.configure(&json!({"enabled":true,"windowScale":150})));
+    assert!(hub.state.lock().unwrap().view.frost.is_none());
+    assert!(!apply_sample(original));
+    assert!(apply_sample(hub.sample(&pixels).unwrap()));
+}
+#[test]
+fn window_zoom_scales_both_modes_and_preserves_the_active_plan() -> anyhow::Result<()> {
     let (f, mut msg) = scene(1);
     let hub = Hub::default();
     let mut v = apply(&hub, &catalog(), &f, &mut msg);
     let mut art = wing::Art::default();
     for (w, h) in [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)] {
-        for detailed in [true, false] {
+        v.width = w as usize;
+        v.height = h as usize;
+        for detailed in [false, true] {
             v.detailed = detailed;
-            v.text_size = wing::TextSize::Original;
+            v.zoom = glass::Zoom::default();
             let original = capture(&v, &mut art, w, h)?;
-            v.text_size = wing::TextSize::Compact;
-            let compact = capture(&v, &mut art, w, h)?;
-            assert_eq!(original.dimensions(), compact.dimensions());
-            assert_ne!(original, compact);
-            let robot = |img: &image::RgbaImage| {
-                image::imageops::crop_imm(img, 0, 0, img.width() / 7, img.width() / 4).to_image()
-            };
-            assert_eq!(robot(&original), robot(&compact));
+            for percent in [50, 91, 123, 150] {
+                v.zoom = glass::Zoom::percent(percent);
+                let image = capture(&v, &mut art, w, h)?;
+                let expected = |n: u32| (n as f32 * percent as f32 / 100.).round() as u32;
+                assert!(image.width().abs_diff(expected(original.width())) <= 1);
+                assert!(image.height().abs_diff(expected(original.height())) <= 1);
+                assert_eq!(image.get_pixel(0, 0)[3], 0);
+                assert!(image
+                    .enumerate_pixels()
+                    .any(|(x, _, p)| x > image.width() / 5 && p[1] > 170));
+            }
         }
     }
-    assert!(!hub.configure(&json!({"enabled":true,"textSize":78})));
-    let s = hub.state.lock().unwrap();
-    assert_eq!(s.view.text_size, wing::TextSize::Small);
-    assert_eq!(s.serial, msg["serial"]);
-    assert!(s.view.plan.cue.is_some());
+    for (percent, actual) in [(0, 50), (74, 74), (100, 100), (160, 150)] {
+        assert!(!hub.configure(&json!({"enabled":true,"windowScale":percent})));
+        let s = hub.state.lock().unwrap();
+        assert_eq!(s.view.zoom, glass::Zoom::percent(actual));
+        assert_eq!(s.serial, msg["serial"]);
+        assert_eq!(s.view.plan, v.plan);
+    }
     Ok(())
 }
 #[test]
@@ -764,37 +795,39 @@ fn preview_mission_steps() -> anyhow::Result<()> {
         &root.join(".work/temp/hud-linked.png"),
         &plans,
     )?;
-    // Render each size through the native layout with the same pieces and
-    // real scale. Changing type must leave all portrait hit areas in place.
+    // Use real portrait bitmaps and hit areas at the selected window size.
     let mut art = wing::Art::new(root.join(".work/sync-test/img"));
     let hub = Hub::default();
-    let mut sheet = image::RgbaImage::from_pixel(840, 470, image::Rgba([24, 28, 34, 255]));
-    for (row, (size, title)) in [
-        (78, "小号 · 78%"),
-        (86, "适中 · 86%（默认）"),
-        (100, "原大小 · 100%"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let y = row as i64 * 152 + 6;
+    let mut sheet = image::RgbaImage::from_pixel(1260, 492, image::Rgba([24, 28, 34, 255]));
+    let mut y = 6;
+    for (percent, title, size) in [
+        (50, "50%", (201, 53)),
+        (100, "100%（默认）", (401, 106)),
+        (150, "150%", (602, 158)),
+    ] {
         let mut caption = Canvas::new(380, 34)?;
         caption.write(
             &label(title, 16., Face::Body, 360.),
             0.,
             17.,
-            if *size == 86 { MINT } else { 0xcad2df },
+            if percent == 100 { MINT } else { 0xcad2df },
         );
         image::imageops::overlay(&mut sheet, &caption.image(), 22, y);
         for stage in 0..2 {
             let (f, mut msg) = scene(stage);
             let mut v = apply(&hub, &catalog(), &f, &mut msg);
-            v.text_size = wing::TextSize::from_percent(*size);
+            v.zoom = glass::Zoom::percent(percent);
             let img = capture(&v, &mut art, 2560, 1440)?;
-            assert_eq!(img.dimensions(), (401, 106));
+            assert_eq!(img.dimensions(), size);
             assert_eq!(art.spots.len(), stage + 1);
-            image::imageops::overlay(&mut sheet, &img, 12 + stage as i64 * 414, y + 33);
+            for s in &art.spots {
+                assert!(s.contains(s.x, s.y));
+                assert!(s.x - s.radius >= 0 && s.x + s.radius < size.0 as i32);
+                assert!(s.y - s.radius >= 0 && s.y + s.radius < size.1 as i32);
+            }
+            image::imageops::overlay(&mut sheet, &img, 12 + stage as i64 * 620, y + 33);
         }
+        y += i64::from(size.1) + 52;
     }
     sheet.save(root.join(".work/temp/hud-sizes.png"))?;
     Ok(())

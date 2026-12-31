@@ -137,14 +137,16 @@
     const glassStyle=()=>all('#appearanceModes input').length===3&&
       getComputedStyle(q('header')).backdropFilter.includes('blur(')&&getComputedStyle(q('header nav')).boxShadow.includes('inset');
     const hudMain=q('.railHead [data-do=hud]');
-    const coachSize=q('#coachText');
+    const coachSize=q('#coachScale');
     const typeface=q('#typeface');
     const changeFace=value=>{
       typeface.value=value;
       typeface.dispatchEvent(new Event('change',{bubbles:true}));
     };
-    const fontSize=value=>{
+    const setWindowScale=value=>{
       coachSize.value=value;
+      coachSize.dispatchEvent(new Event('input',{bubbles:true}));
+      if(q('#coachPercent').value!==coachSize.value+'%')throw Error('缩放读数未更新');
       coachSize.dispatchEvent(new Event('change',{bubbles:true}));
     };
     const hudSynced=on=>q('#hudEnabled').checked===on&&localStorage.getItem('hudEnabled')===(on?'yes':'no')&&
@@ -171,7 +173,8 @@
       changeFace('round');
       if(!q('#motion').checked)throw Error('首次运行应遵循系统动效偏好');
       q('#motion').click();
-      fontSize('78');
+      if(coachSize.value!=='100'||q('#coachPercent').value!=='100%')throw Error('首次运行的置顶窗口应为 100%');
+      localStorage.setItem('coachText','78');
       if(!q('#hudEnabled').checked)hudMain.click();
       hudMain.click();
       sessionStorage.setItem('buddySettingsReload','yes');
@@ -184,28 +187,29 @@
     scheme('system');
     check.appearance&&=currentScheme()===(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
     scheme('dark');
-    const bot=q('.coachBot'),head=bot.querySelector('.botHead');
+    const feedback=q('#openMains');
     const animating=(el,id)=>el.getAnimations().some(a=>a.id===id);
-    bot.click();
+    Motion.pulse(feedback);
     check.motionRestored=!q('#motion').checked&&document.documentElement.dataset.motion==='off'&&
-      !animating(head,'hello')&&getComputedStyle(q('.botFloat')).animationName==='none';
+      !animating(feedback,'pulse');
     q('#motion').click();
     const moving=!matchMedia('(prefers-reduced-motion: reduce)').matches;
     const responds=moving&&!document.hidden;
-    bot.click();
+    Motion.pulse(feedback);
     check.motionFeedback=localStorage.getItem('motion')==='on'&&
       document.documentElement.dataset.motion===(moving?'on':'off')&&
-      animating(head,'hello')===responds&&bot.classList.contains('greeting')===responds;
+      animating(feedback,'pulse')===responds;
     q('#motion').click();
-    check.motionFeedback&&=!animating(head,'hello');
+    check.motionFeedback&&=!animating(feedback,'pulse');
     q('#motion').click();
     const faceOf=sel=>getComputedStyle(q(sel)).fontFamily;
-    check.typePreference=typeface.value==='round'&&faceOf('#railTitle').includes('Buddy Action')&&
+    check.typePreference=!typeface.closest('.prefRow').querySelector('small')&&!typeface.hasAttribute('aria-describedby')&&
+      typeface.value==='round'&&faceOf('#railTitle').includes('Buddy Action')&&
       faceOf('#deskSummary').includes('Buddy Text')&&localStorage.getItem('typeface')==='round';
     for(const [id,family] of [['sans','Buddy Sans'],['deng','DengXian'],['serif','Noto Serif SC'],['yahei','Microsoft YaHei UI']]){
       changeFace(id);
       check.typePreference&&=localStorage.getItem('typeface')===id&&faceOf('#railTitle').includes(family)&&
-        faceOf('#typePreview b')===faceOf('#railTitle')&&faceOf('#deskSummary').includes(family)&&coachSize.value==='78';
+        faceOf('#typeface').includes(family)&&faceOf('#deskSummary').includes(family)&&coachSize.value==='91';
       if(id==='sans'){
         const [loaded]=await document.fonts.load('550 21px "Buddy Sans"','史密奇');
         check.typePreference&&=loaded?.status==='loaded';
@@ -219,11 +223,16 @@
     check.hudRestored=hudSynced(false)&&q('#rapidShop').disabled&&q('#fieldMarks').disabled;
     check.modeRestored=localStorage.getItem('coachDetailed')==='yes';
     check.dragRestored=JSON.parse(localStorage.getItem('coachPosition'))?.x===12000;
-    check.coachText=coachSize.value==='78'&&coachSize.options[1].defaultSelected;
-    fontSize('100');
-    check.coachText=check.coachText&&localStorage.getItem('coachText')==='100'&&hudSynced(false);
-    fontSize('86');
-    check.coachText=check.coachText&&localStorage.getItem('coachText')==='86';
+    check.coachScale=coachSize.value==='91'&&localStorage.getItem('coachScale')==='91'&&
+      coachSize.min==='50'&&coachSize.max==='150'&&coachSize.step==='1';
+    for(const percent of ['50','123','150']){
+      setWindowScale(percent);
+      check.coachScale&&=localStorage.getItem('coachScale')===percent&&hudSynced(false)&&
+        coachSize.getAttribute('aria-valuetext')===percent+'%'&&localStorage.getItem('coachDetailed')==='yes'&&
+        JSON.parse(localStorage.getItem('coachPosition')).x===12000;
+    }
+    q('#resetCoachScale').click();
+    check.coachScale&&=localStorage.getItem('coachScale')==='100'&&q('#coachPercent').value==='100%'&&hudSynced(false);
     check.prefRestored=interval===3&&boardNow().goal==='safe'&&q('#goals input:checked').value==='safe';
     q('#gameGoals input[value=win]').click();
     check.deskControls=Settings.goal==='win'&&q('#goals input:checked').value==='win'&&
@@ -672,12 +681,20 @@
     Guide.back();
     await pause(75);
     const usesYahei=selector=>/^"?Microsoft YaHei UI"?,/.test(faceOf(selector));
-    check.unifiedFonts=['#typePreview','#appVersion','#version','#source','.dataCredits a','header nav button',
+    check.unifiedFonts=['#typeface','#appVersion','#version','#source','.dataCredits a','header nav button',
       '#railRound','#deskSummary b','#railTitle','#railState','article .tier','article .stat strong'].every(usesYahei);
     check.minimized=document.body.dataset.minimized;
-    check.pinIdle=!!q('.coachGlass').clientHeight&&q('.coachBot img').naturalWidth>=q('.coachBot img').clientWidth&&
+    const keeper=q('#railEmpty .coachMascot');
+    const pose=()=>q('#coachRail').dataset.pose;
+    const portrait=q('#railTitle .coachMascot');
+    const gazeAnimation=el=>getComputedStyle(el.querySelector('.coachGaze')).animationName;
+    check.mascotMotion=pose()==='idle'&&gazeAnimation(keeper)===(moving?'blink':'none');
+    check.corgi=check.logo>=256&&q('.brand img').src===q('.appIdentity img').src&&q('.brand img').src.endsWith('/mark.png')&&
+      keeper.querySelector('.coachBody').src.endsWith('/corgi.png')&&all('#railEmpty .coachMascot img').every(img=>img.naturalWidth>=img.clientWidth*2)&&
+      !!q('#matchTarget img.targetIcon')?.naturalWidth&&!q('#railEmpty :is(button,[tabindex],[role=button])')&&
+      !q('#railTitle .coachMascot').clientWidth&&getComputedStyle(keeper).pointerEvents==='none';
+    check.pinIdle=!!q('.coachGlass').clientHeight&&!!keeper.clientWidth&&
       q('#emptyHint').textContent.includes('已置顶')&&q('.coachGlass').scrollWidth<=q('.coachGlass').clientWidth+1;
-    check.motionFeedback&&=!bot.classList.contains('greeting')&&bot.getAttribute('aria-label')==='和教练打个招呼';
     check.expanded=[innerWidth,innerHeight,document.body.className];
     check.glassExpanded=glassStyle();
 
@@ -689,7 +706,7 @@
     toggleSettings();pane('help');
     check.noHelpHints=!q('#helpPane').hidden&&!/Ctrl\s*\+|快捷键/i.test(q('#helpPane').textContent);
     const coachHelp=q('#helpPane').textContent;
-    check.hudHelp=['深色不透明','边缘和机器人栏','拖动时加深','只有机器人栏接收点击'].every(t=>coachHelp.includes(t))&&
+    check.hudHelp=['深色不透明','边缘和柯基栏','拖动时加深','只有柯基栏接收点击'].every(t=>coachHelp.includes(t))&&
       !coachHelp.includes('移开后恢复半透明');
     document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
     check.escape=!dialog.open&&!q('main').inert&&!q('main').hidden&&q('#settingsPage').hidden;
@@ -812,7 +829,7 @@
     const [idleRim,focusedRim,exitRim]=rimAlpha;
     check.hudInteraction=check.board.hud?.dragged&&alpha.length===3&&alpha.every(a=>a===255)&&
       rimAlpha.length===3&&idleRim>0&&idleRim<255&&focusedRim===255&&exitRim===idleRim;
-    check.pcPlate=check.board.hud?.glass&&check.board.hud?.robot>=12&&check.board.hud?.compact&&check.board.hud?.plans===3;
+    check.pcPlate=check.board.hud?.glass&&check.board.hud?.mascot>=12&&check.board.hud?.compact&&check.board.hud?.plans===3;
     fixture.remove();await pause(320);
     check.recommendation=guideName();
     await submit({type:'smokeResize',width:check.initial[0]});await pause(360);
@@ -867,7 +884,16 @@
         compact.brief.next.includes('2-5 暂缓升 6')&&!/9 级|70 金/.test(visible)&&
         q('.isCurrent .turnPlan').textContent.includes('成型计划 · 目标 9 级');
       await submit({tempo:compact});
+      Timeline.begin();
+      check.mascotMotion&&=pose()==='scan'&&!!portrait.clientWidth&&!keeper.clientWidth&&
+        gazeAnimation(portrait)===(moving?'glance':'none');
       Timeline.finish('先留钱，不刷新\n留意当前人口的过渡牌',120,1);
+      const paw=portrait.querySelector('.coachPaw');
+      check.mascotMotion&&=pose()==='match'&&animating(paw,'salute')===(moving&&!document.hidden)&&
+        getComputedStyle(portrait.querySelector('.coachBody')).transform==='none';
+      q('#motion').click();
+      check.mascotMotion&&=!animating(paw,'salute')&&gazeAnimation(portrait)==='none';
+      q('#motion').click();
       check.earlySaving=check.earlySaving&&q('.isCurrent .savings')?.textContent.includes('0 → 10')&&
         !!q('.isCurrent .ai')&&!q('.isCurrent .upgradeBudget')?.textContent.includes('70');
       opening(10);
@@ -2092,7 +2118,7 @@
     check.tacticDetails=q('.isCurrent .turnPlan').textContent.includes('下凯南，上约里克')&&
       q('.isCurrent .turnPlan').textContent.includes('鬼索的狂暴之刃 · 给凯尔');
     await document.fonts.ready;
-    check.tacticFonts=usesYahei('#matchPanel')&&usesYahei('#typePreview b');
+    check.tacticFonts=usesYahei('#matchPanel')&&usesYahei('#generalTitle');
     check.tacticFits=all('.tactics,.rollStep,.gearStep,.changeStep').every(el=>el.scrollWidth<=el.clientWidth+1);
     audit();await snap('tactics');
     sendMock({...tactics,pieces:tactics.pieces.map(p=>p.name==='1554'?{...p,confidence:55}:p)});

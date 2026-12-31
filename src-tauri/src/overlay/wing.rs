@@ -1,33 +1,11 @@
 //! High-contrast coach panel and local icons. Only the HUD thread owns this cache.
+use super::canvas::coach_label as label;
 use super::*;
 use std::{collections::VecDeque, io::Read, path::PathBuf, rc::Rc};
 use tiny_skia::{IntSize, Pixmap};
 
-// Font size is independent of the plate, artwork and physical hit regions.
-#[derive(Clone, Copy, Default, Debug, PartialEq)]
-pub(super) enum TextSize {
-    Small,
-    #[default]
-    Compact,
-    Original,
-}
-impl TextSize {
-    pub fn from_percent(n: u64) -> Self {
-        match n {
-            78 => Self::Small,
-            100 => Self::Original,
-            _ => Self::Compact,
-        }
-    }
-    fn factor(self) -> f32 {
-        match self {
-            Self::Small => 0.78,
-            Self::Compact => 0.86,
-            Self::Original => 1.,
-        }
-    }
-}
-
+// Preserve the familiar default typography at 100% window size.
+const TYPE_RATIO: f32 = 0.86;
 const GOLD: Ink = 0xffdf9a;
 const WHITE: Ink = 0xfffbed;
 const AQUA: Ink = 0xaaf7dc;
@@ -47,24 +25,23 @@ fn bitmap(mut image: image::RgbaImage, w: u32, h: u32) -> Option<Pixmap> {
 
 struct Skin {
     scale: f32,
-    robot: Pixmap,
+    corgi: Pixmap,
     coin: Pixmap,
 }
 
 impl Skin {
     fn at(u: f32) -> Option<Self> {
-        let decode = |png: &[u8]| {
+        let decode = |png: &[u8], w: f32, h: f32| {
             let img = image::load_from_memory_with_format(png, image::ImageFormat::Png)
                 .ok()?
                 .into_rgba8();
-            let px = |n: u32| (n as f32 * u * 0.5).round() as u32;
-            let (w, h) = img.dimensions();
+            let px = |n: f32| (n * u).round() as u32;
             bitmap(img, px(w), px(h))
         };
         Some(Self {
             scale: u,
-            robot: decode(include_bytes!("../../../ui/coach-bot.png"))?,
-            coin: decode(include_bytes!("../../assets/overlay/coin.png"))?,
+            corgi: decode(include_bytes!("../../assets/overlay/corgi.png"), 40., 40.)?,
+            coin: decode(include_bytes!("../../assets/overlay/coin.png"), 26., 28.)?,
         })
     }
 }
@@ -119,7 +96,10 @@ impl Art {
     }
     fn draw_panel(&mut self, c: &mut Canvas, v: &View, u: f32) {
         let height = v.panel_height();
-        let frost = v.frost.as_ref().filter(|sample| sample.height == height);
+        let frost = v
+            .frost
+            .as_ref()
+            .filter(|sample| sample.height == height && sample.zoom == v.zoom);
         if self.panel.as_ref().is_none_or(|(f, focused, pixels)| {
             f.as_ref() != frost || *focused != self.focused || pixels.height() != c.h as u32
         }) {
@@ -215,7 +195,7 @@ impl<'a> Caption<'a> {
             .or_else(|| {
                 (!p.heading.is_empty() || !p.title.is_empty()).then_some("核对本轮局势…")
             })?;
-        let scale = glass::scale(w, f);
+        let scale = v.zoom.scale(w, f);
         Some(Self {
             line,
             scale,
@@ -227,7 +207,7 @@ impl<'a> Caption<'a> {
         art.spots.clear();
         let p = &v.plan;
         let u = self.scale;
-        let font = u * v.text_size.factor();
+        let font = u * TYPE_RATIO;
         let mid = if above {
             v.panel_height() - glass::MID_Y
         } else {
@@ -241,12 +221,12 @@ impl<'a> Caption<'a> {
             briefing::paint(c, p, u, font, above);
         }
         if let Some(skin) = &art.skin {
-            c.blit(&skin.robot, (glass::BOT_X - 19.) * u, (mid - 23.) * u);
+            c.blit(&skin.corgi, (glass::HANDLE_X - 20.) * u, (mid - 25.) * u);
         }
-        // A small grip marks the robot column as draggable in both modes.
+        // The small grip marks the draggable column in both modes.
         for dx in [-6., 0., 6.] {
             for dy in [-35., -30.] {
-                let x = (glass::BOT_X + dx) * u;
+                let x = (glass::HANDLE_X + dx) * u;
                 let y = (mid + dy) * u;
                 let r = (1.35 * u).max(0.9);
                 c.poly(
@@ -261,7 +241,7 @@ impl<'a> Caption<'a> {
                 );
             }
         }
-        // The chevron and the hit target follow the same physical robot.
+        // The chevron and the hit target follow the corgi.
         let direction = if v.detailed && !above { -1. } else { 1. };
         let chevron = [
             (-6., -1.),
@@ -271,7 +251,7 @@ impl<'a> Caption<'a> {
             (6., -1.),
             (0., 3.5),
         ]
-        .map(|(x, y)| ((glass::BOT_X + x) * u, (mid + 19. + y * direction) * u));
+        .map(|(x, y)| ((glass::HANDLE_X + x) * u, (mid + 19. + y * direction) * u));
         c.poly(&chevron, 0x7ac6ff, 255);
         let half = 32.;
         c.poly(

@@ -7,7 +7,7 @@ use tiny_skia::Pixmap;
 const COLS: usize = 57;
 pub(crate) const WIDTH: f32 = 456.;
 pub(crate) const HEIGHT: f32 = 120.;
-pub(crate) const BOT_X: f32 = 39.;
+pub(crate) const HANDLE_X: f32 = 39.;
 const MID_X: f32 = WIDTH / 2.;
 pub(super) const MID_Y: f32 = HEIGHT / 2.;
 const PAD_Y: f32 = 8.;
@@ -16,6 +16,27 @@ pub(super) fn scale(width: i32, font: i32) -> f32 {
     (font as f32 / 25.)
         .min(width as f32 * 0.217 / WIDTH)
         .max(0.54)
+}
+
+// Only the coach uses this multiplier. The board and five shop slots keep
+// their game coordinates even while the coach is being resized.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Zoom(u8);
+
+impl Default for Zoom {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
+impl Zoom {
+    pub(super) fn percent(value: u64) -> Self {
+        Self(value.clamp(50, 150) as u8)
+    }
+
+    pub(super) fn scale(self, width: i32, font: i32) -> f32 {
+        scale(width, font) * (self.0 as f32 / 100.)
+    }
 }
 
 // Keep the shadow and transparent rounded corners out of the hover area.
@@ -42,30 +63,30 @@ pub(super) struct Position {
     y: u16,
 }
 
-fn travel(width: i32, height: i32) -> (i32, i32, f32) {
+fn travel(width: i32, height: i32, zoom: Zoom) -> (i32, i32, f32) {
     let font = (height / 63).clamp(13, 32);
-    let u = scale(width, font);
+    let u = zoom.scale(width, font);
     let w = (WIDTH * u).round() as i32;
     let h = (HEIGHT * u).round() as i32;
     ((width - w).max(0), (height - h).max(0), u)
 }
 
 impl Position {
-    pub(super) fn from_robot(width: i32, height: i32, x: i32, y: i32) -> Self {
-        let (dx, dy, u) = travel(width, height);
+    pub(super) fn from_handle(width: i32, height: i32, x: i32, y: i32, zoom: Zoom) -> Self {
+        let (dx, dy, u) = travel(width, height, zoom);
         let fraction = |n: i32, range: i32| {
             (n.clamp(0, range) as f64 * u16::MAX as f64 / range.max(1) as f64).round() as u16
         };
         let w = width - dx;
         Self {
-            x: fraction(x - (BOT_X * w as f32 / WIDTH).round() as i32, dx),
+            x: fraction(x - (HANDLE_X * w as f32 / WIDTH).round() as i32, dx),
             y: fraction(y - (HEIGHT * u).round() as i32 / 2, dy),
         }
     }
 }
 
-fn geometry(width: i32, height: i32, position: Option<Position>) -> (i32, i32, f32) {
-    let (dx, dy, u) = travel(width, height);
+fn geometry(width: i32, height: i32, position: Option<Position>, zoom: Zoom) -> (i32, i32, f32) {
+    let (dx, dy, u) = travel(width, height, zoom);
     if let Some(p) = position {
         let offset =
             |n: u16, range: i32| (n as f64 * range as f64 / u16::MAX as f64).round() as i32;
@@ -88,8 +109,9 @@ pub(super) fn placement(
     height: i32,
     position: Option<Position>,
     panel_height: f32,
+    zoom: Zoom,
 ) -> (i32, i32, f32, bool) {
-    let (left, top, u) = geometry(width, height, position);
+    let (left, top, u) = geometry(width, height, position, zoom);
     let full = (panel_height * u).round() as i32;
     let above = panel_height > HEIGHT && top + full > height;
     let y = if above {
@@ -103,6 +125,7 @@ pub(super) fn placement(
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Frost {
     pub(super) height: f32,
+    pub(super) zoom: Zoom,
     pixels: Arc<image::RgbImage>,
     pub(super) position: Option<Position>,
 }
@@ -121,10 +144,17 @@ impl Frost {
             },
             None,
             HEIGHT,
+            Zoom::default(),
         )
     }
-    pub(super) fn sample(src: &Pixels, position: Option<Position>, height: f32) -> Self {
-        let (left, top, u, _) = placement(src.width as i32, src.height as i32, position, height);
+    pub(super) fn sample(
+        src: &Pixels,
+        position: Option<Position>,
+        height: f32,
+        zoom: Zoom,
+    ) -> Self {
+        let (left, top, u, _) =
+            placement(src.width as i32, src.height as i32, position, height, zoom);
         let rows = (height / 8.).round() as u32;
         let color = image::RgbImage::from_fn(COLS as u32, rows, |i, j| {
             let mut rgb = [0u16; 3];
@@ -145,6 +175,7 @@ impl Frost {
             pixels: Arc::new(image::imageops::blur(&color, 1.4)),
             position,
             height,
+            zoom,
         }
     }
 
@@ -223,6 +254,7 @@ mod tests {
                     )),
                     position: None,
                     height,
+                    zoom: Zoom::default(),
                 };
                 for focus in [false, true] {
                     let frame = plate(1., Some(&sample), height, focus).unwrap();
@@ -248,7 +280,7 @@ mod tests {
     fn sample_is_local_to_the_hud_and_blurs_game_pixels() {
         let mut img = image::RgbaImage::from_pixel(1280, 720, image::Rgba([15, 15, 15, 255]));
         let dark = Frost::from_image(&img);
-        let (left, top, u) = geometry(1280, 720, None);
+        let (left, top, u) = geometry(1280, 720, None, Zoom::default());
         for y in 0..720 {
             for x in 0..left as u32 {
                 img.put_pixel(x, y, image::Rgba([247, 90, 25, 255]));
@@ -283,6 +315,7 @@ mod tests {
             },
             None,
             HEIGHT,
+            Zoom::default(),
         );
         assert_eq!(sample, native);
     }

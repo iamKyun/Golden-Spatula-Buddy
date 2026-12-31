@@ -10,7 +10,7 @@ main:has(> #coachRail[hidden]) {grid-template-columns:minmax(0,1fr)}
 .railHead,.railHead h2,.messageMeta,.roundStamp,#railVitals span,#railState,.railCaption,.deskBar,.deskTools,#deskSummary,#deskFaces {display:flex;align-items:center}
 .railHead {gap:10px;padding:16px var(--inset) 14px;flex:none}
 .railHead h2 {gap:9px;font-size:21px;white-space:nowrap}
-.railHead h2 svg {height:23px;width:23px;color:var(--swatch);fill:var(--tint)}
+.railHead h2>svg {height:23px;width:23px;color:var(--swatch);fill:var(--tint)}
 .railHead button svg {pointer-events:none}
 .railHead button[data-glyph],#start {width:34px;min-width:34px;flex:none;height:34px;padding:0;border:1px solid var(--frame);background:var(--glass);border-radius:11px;box-shadow:var(--lift)}
 .railHead .railPin[aria-pressed=true] {color:var(--swatch);background:var(--tint);border-color:var(--accent-line)}
@@ -60,16 +60,12 @@ main:has(> #coachRail[hidden]) {grid-template-columns:minmax(0,1fr)}
 #explain {padding:2px var(--inset) 10px;color:var(--muted);font-size:13px;line-height:1.55;max-height:12vh;overflow:auto}
 #railEmpty {flex:1;display:grid;place-items:center;min-height:0;overflow:auto;padding:12px var(--inset) min(8vh,12cqw)}
 .coachGlass {display:grid;justify-items:center;gap:20px;min-width:0;overflow-wrap:anywhere;text-align:center;max-width:100%;padding:25px 0}
-.coachBot {display:grid;place-items:center;position:relative;width:80px;height:80px;border-radius:26px;border:1px solid #ffffff3d;background:var(--glass);box-shadow:var(--lip),0 0 54px #7ac6ff12}
-.coachBot img {width:57px;height:auto}
-.coachBot:after {content:'';position:absolute;bottom:7px;width:18px;height:3px;border-radius:2px;background:var(--edge)}
-#coachRail:has(.railPin[aria-pressed=true]) .coachBot:after {background:var(--swatch);box-shadow:0 0 10px #7ac6ff66}
 #railEmpty strong {font:var(--emphasis) 20px/1.45 var(--heading);color:var(--light)}
 #railEmpty p {font-size:14px;color:var(--muted);line-height:1.65;margin-top:7px;text-wrap:pretty}
 @container coach (max-width:445px) {
   .railHead {gap:7px}
   .railHead h2 {font-size:18px;gap:6px}
-  .railHead h2 svg {width:19px}
+  .railHead h2>svg {width:19px}
   .deskBar {padding:5px 6px;gap:3px}
   .deskTools {gap:2px;padding-left:8px}
   #boardDrawer .board-head {gap:5px}
@@ -419,7 +415,7 @@ main:has(> #coachRail[hidden]) {grid-template-columns:minmax(0,1fr)}
 @media(max-width:760px){
   main {grid-template-columns:minmax(0,1.36fr) minmax(288px,1fr)}
   #coachRail {--inset:10px}
-  .railHead h2 svg,#resolution {display:none}
+  .railHead h2>svg,#resolution {display:none}
   .railHead {padding-block:12px}
   .card .rtitle {gap:5px}
 }

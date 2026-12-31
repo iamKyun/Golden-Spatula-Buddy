@@ -469,7 +469,31 @@ const Settings=(()=>{
     let position=null;
     try{position=JSON.parse(read('coachPosition'));}catch{}
     if(native)send('overlay',{enabled,fast:$('#rapidShop').checked,detailed:read('coachDetailed')==='yes',
-      textSize:Number($('#coachText').value),position});
+      windowScale:$('#coachScale').valueAsNumber,position});
+  }
+  function initCoachScale(){
+    const slider=$('#coachScale'),percent=$('#coachPercent');
+    const saved=read('coachScale');
+    // The former type-only control used 86% by default. Keep that text
+    // size at 100% window scale, including on a first run after upgrading.
+    const legacy=read('coachText');
+    if(saved===null&&['78','86','100'].includes(legacy)){
+      slider.value=Math.round(100*Number(legacy)/86);
+      save('coachScale',slider.value);
+    }else if(/^\d+$/.test(saved))slider.value=saved;
+    function update(){
+      percent.value=slider.value+'%';
+      slider.setAttribute('aria-valuetext',percent.value);
+    }
+    function commit(){
+      update();
+      save('coachScale',slider.value);
+      syncOverlay();
+    }
+    slider.oninput=update;
+    slider.onchange=commit;
+    $('#resetCoachScale').onclick=()=>{slider.value=slider.defaultValue;commit();};
+    update();
   }
   function init(){
     AIProfiles.init();
@@ -484,9 +508,7 @@ const Settings=(()=>{
     };
     $('#openLogs').onclick=()=>send('openLogs');
     $('#matchLog').onchange=e=>send('diagnostics',{enabled:e.target.checked});
-    const font=$('#coachText'),size=read('coachText');
-    if([...font.options].some(o=>o.value===size))font.value=size;
-    font.onchange=()=>{save('coachText',font.value);syncOverlay();};
+    initCoachScale();
     for(const id of ['hudEnabled','rapidShop']){
       const el=$('#'+id);
       el.checked=read(id)!=='no';

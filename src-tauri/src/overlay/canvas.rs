@@ -408,11 +408,20 @@ impl Run {
 type Cached = (String, i32, Face, i32, Rc<Run>);
 thread_local! {static TEXT:RefCell<VecDeque<Cached>>=const{RefCell::new(VecDeque::new())};}
 pub(super) fn label(s: &str, px: f32, face: Face, limit: f32) -> Rc<Run> {
+    cached_label(s, (px.round() as i32).clamp(10, 44), face, limit)
+}
+
+// The coach can be half as wide at 720p or 1.5 times as wide at 4K.
+// Board and shop labels keep their independent legibility limits.
+pub(super) fn coach_label(s: &str, px: f32, face: Face, limit: f32) -> Rc<Run> {
+    cached_label(s, (px.round() as i32).clamp(4, 64), face, limit)
+}
+
+fn cached_label(s: &str, px: i32, face: Face, limit: f32) -> Rc<Run> {
     let s = s.trim();
     if s.is_empty() || limit < 1. {
         return Rc::default();
     }
-    let px = (px.round() as i32).clamp(10, 44);
     let limit = (limit as i32).min(1536);
     TEXT.with(|cache| {
         let mut cache = cache.borrow_mut();

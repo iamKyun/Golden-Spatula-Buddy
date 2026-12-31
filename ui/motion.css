@@ -6,68 +6,33 @@ header nav button.on[data-glyph]::before {
 }
 header nav button.on[data-glyph]::after {pointer-events:none;box-shadow:0 0 9px #79baff66}
 
-/* The mascot shell stays crisp at any Windows zoom. Animate only the face and light. */
-.coachBot {isolation:isolate;padding:0}
-.coachBot .botFloat,.coachBot .botHead {display:block;position:relative;width:100%}
-.coachBot .botFloat {width:64px;pointer-events:none}
-.coachBot img {display:block;width:100%}
-.botVisor {
-  display:flex;align-items:center;justify-content:space-between;
-  position:absolute;left:28%;right:28%;top:44%;height:19%;border-radius:32% 32% 34% 34%;
-  padding:0 7%
+/* The eyes and paw have separate pivots. Nothing moves the neck or the
+   surrounding layout, and no part of the drawing is an input target. */
+.coachPaw {transform-origin:69% 76%}
+.coachPaw::after {
+  content:'';position:absolute;opacity:0;left:91%;top:19%;width:20%;height:20%;
+  background:#ffda56;clip-path:polygon(50% 0,65% 35%,100% 50%,65% 65%,50% 100%,35% 65%,0 50%,35% 35%)
 }
-.botVisor i {
-  height:67%;width:21%;border-radius:60%;background:#c8ffff;
-  box-shadow:0 0 2px #34fffe,0 0 5px #44e8ff;
+.coachLids {opacity:0}
+#coachRail[data-pose=paused] .coachGaze {opacity:0}
+#coachRail[data-pose=paused] .coachLids {opacity:1}
+.coachGaze {transform-origin:53% 50%}
+.coachEars {transform-origin:50% 42%}
+:root[data-motion=on] #coachRail:is([data-pose=idle],[data-pose=match]) .coachGaze {animation:blink 6.8s ease-in-out infinite}
+:root[data-motion=on] #coachRail:is([data-pose=idle],[data-pose=match]) .coachLids {animation:eyelids 6.8s ease-in-out infinite}
+:root[data-motion=on] #coachRail[data-pose=idle] .coachEars {animation:prick 6.8s ease-in-out infinite}
+:root[data-motion=on] #coachRail[data-pose=scan] .coachGaze {animation:glance 2.6s ease-in-out infinite}
+@keyframes blink {
+  0%,38%,41%,100% {clip-path:inset(0)}
+  39.2%,40% {clip-path:inset(52% 0 48%)}
 }
-.botVisor::after {
-  content:"";position:absolute;left:41%;top:63%;width:18%;height:14%;
-  border:1px solid #8bf9fa;border-top:0;border-radius:0 0 10px 10px
+@keyframes eyelids {0%,38.7%,40.65%,100% {opacity:0} 39%,40.2% {opacity:1}}
+@keyframes prick {0%,69%,77%,100% {rotate:0deg} 71% {rotate:2.5deg} 74% {rotate:-1.2deg}}
+@keyframes glance {
+  0%,100% {translate:0 0}
+  20%,40% {translate:-1.8% 1.2%}
+  58%,78% {translate:1.8% 1.2%}
 }
-.botLight {
-  position:absolute;left:42%;top:10%;width:16%;height:15%;border-radius:50%;
-  background:radial-gradient(#fff 6%,#8dffff83 38%,transparent 72%);box-shadow:0 0 11px #44eaffaa
-}
-.botSparks {position:absolute;inset:0;pointer-events:none}
-.botSparks i {
-  position:absolute;width:13px;height:13px;opacity:0;background:#abf6ff;
-  clip-path:polygon(50% 0,62% 37%,100% 50%,62% 63%,50% 100%,38% 63%,0 50%,38% 37%)
-}
-.botSparks i:first-child {top:21%;left:4%}
-.botSparks i:nth-child(2) {top:8%;right:6%;background:#ffe1a1;width:17px;height:17px}
-.botSparks i:last-child {bottom:25%;right:1%}
-#railEmpty[data-mood=sleep] .coachBot:not(.greeting) .botVisor i {scale:1 .16;opacity:.74;animation:none}
-#railEmpty[data-mood=sleep] .botLight {opacity:.25;animation:none}
-#railEmpty[data-mood=sleep] .botFloat {animation:none;translate:0 2px;rotate:-6deg}
-.coachBot:is(.greeting,:active) .botVisor i {
-  height:44%;width:30%;background:none;border:1.5px solid #c8ffff;border-bottom:0;
-  border-radius:8px 8px 0 0;box-shadow:none;animation:none
-}
-.coachBot:is(.greeting,:active) .botVisor::after {top:70%;background:#8bf9fa}
-.coachBot:is(:hover,:focus-visible) {border-color:var(--accent-line);box-shadow:var(--lip),0 0 36px #70c7ff26}
-:root[data-motion=on] .coachBot:hover .botFloat {animation-play-state:paused}
-.coachBot:hover .botVisor i {translate:0 -1px}
-:root[data-motion=on] .botFloat {animation:botFloat 5.6s ease-in-out infinite}
-:root[data-motion=on] .coachBot:where(:not(.greeting)) .botVisor i {animation:botBlink 7.6s ease-in-out infinite}
-:root[data-motion=on] .botLight {animation:botLight 3.8s ease-in-out infinite}
-:root[data-motion=on] #railEmpty[data-mood=scan] .coachBot:not(.greeting) .botVisor i {animation:botScan 2.4s ease-in-out infinite}
-@keyframes botFloat {
-  0%,100% {transform:translateY(1px)}
-  46% {transform:translateY(-2px) rotate(1.6deg)}
-  74% {transform:translateY(-1px) rotate(-1deg)}
-}
-@keyframes botLight {0%,100% {opacity:.25;scale:.85} 50% {opacity:.86;scale:1.22}}
-@keyframes botBlink {
-  0%,30%,33%,78%,81%,84%,87%,100% {scale:1}
-  31.5%,79.5%,85.5% {scale:1 .11}
-}
-@keyframes botScan {0%,100% {translate:-1px 0} 48% {translate:1px 0} 50% {scale:1 .25} 55% {scale:1}}
-
-/* Activity belongs to this request only. The local read loop does not restart it. */
-:root[data-motion=on] #coachRail:has(#railProgress:not([hidden]) .next) #railTitle svg {
-  animation:thinking 1.75s ease-in-out infinite;transform-origin:50% 50%
-}
-@keyframes thinking {0%,100% {rotate:0deg;scale:1} 47% {rotate:12deg;scale:1.13}}
 :root[data-motion=on] .prefSwitch {transition:background-color .2s}
 :root[data-motion=on] .prefSwitch::before {transition:left .22s cubic-bezier(.2,.9,.25,1.25)}
 :root[data-motion=on] #deskSummary b::after {transition:transform .22s}

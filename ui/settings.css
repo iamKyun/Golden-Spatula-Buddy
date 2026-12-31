@@ -26,14 +26,18 @@ label.prefRow {cursor:pointer}
 #loggingRow:has(:checked) small {color:var(--primary)}
 .prefRow+.prefRow {border-top:1px solid var(--line)}
 .coachPrefs .prefRow:has(input:disabled) {opacity:.55;cursor:default}
-.coachPrefs :is([for=coachText],[for=rapidShop],[for=fieldMarks]) {padding-left:22px;position:relative}
-.coachPrefs :is([for=coachText],[for=rapidShop],[for=fieldMarks]):before {
+.coachPrefs :is(.coachScaleRow,[for=rapidShop],[for=fieldMarks]) {padding-left:22px;position:relative}
+.coachPrefs :is(.coachScaleRow,[for=rapidShop],[for=fieldMarks]):before {
   content:"";position:absolute;left:3px;width:8px;height:8px;
   border-left:1px solid var(--edge);border-bottom:1px solid var(--edge);border-radius:0 0 0 3px
 }
+.coachScaleRow {flex-wrap:wrap;row-gap:8px}
+.scaleControls {display:flex;flex:1 1 252px;align-items:center;gap:12px;max-width:346px;min-width:0}
+#coachScale {flex:1;width:0;min-width:70px;height:28px;margin:0;cursor:pointer;accent-color:var(--swatch)}
+#coachPercent {min-width:4ch;text-align:right;font-weight:600;font-variant-numeric:tabular-nums;color:var(--light)}
+#resetCoachScale {color:var(--buy);background:var(--tint)}
+#resetCoachScale:hover {background:var(--hover)}
 .prefRow select {min-width:106px;font-weight:400}
-#typePreview {font-size:14px}
-#typePreview b {color:var(--light);font:var(--emphasis) 17px/1.6 var(--heading)}
 .prefRow>span small {display:block;margin-top:3px}
 .prefRow>span {min-width:0;overflow-wrap:anywhere}
 .settingsBody button[data-glyph][data-caption] {width:auto;min-width:max-content;gap:6px;padding-inline:11px}
@@ -49,7 +53,7 @@ label.prefRow {cursor:pointer}
 #appUpdateRow .prefRow {flex-wrap:wrap;gap:12px 16px}
 #appUpdateRow .prefRow>span {flex:1 1 min(228px,100%)}
 .appIdentity strong {font-size:18px;line-height:1.45}
-.appIdentity img {border-radius:12px;box-shadow:var(--lift)}
+.appIdentity img {filter:drop-shadow(0 3px 4px #06142325)}
 #appUpdateRow .appIdentity {padding-block:18px}
 #appUpdateRow .updateCheck {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start}
 #checkAppUpdate {margin-top:2px}

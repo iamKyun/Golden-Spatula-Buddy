@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: http://portrait.localhost; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'">
 <title>金铲铲搭子 - Golden Spatula Buddy</title>
+<link rel="icon" href="mark.ico">
 <script src="appearance.js"></script>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="coach.css">
@@ -48,7 +49,7 @@
 </head>
 <body>
 <header data-tauri-drag-region="deep">
-  <div class="brand"><img src="mark.svg" width="34" height="34" draggable="false" alt=""><b>金铲铲搭子</b><span class="tag" id="version">S19</span></div>
+  <div class="brand"><img src="mark.png" width="36" height="36" draggable="false" alt=""><b>金铲铲搭子</b><span class="tag" id="version">S19</span></div>
   <nav aria-label="功能导航">
     <button class="on" data-do="tab" data-id="live" aria-current="page" data-glyph="swords" data-caption="对局" aria-label="对局 · 本局教练与推荐"></button>
     <button data-do="tab" data-id="library" data-glyph="library" data-caption aria-label="阵容库"></button>
@@ -214,16 +215,22 @@
     </div>
     <div id="railEmpty">
       <div class="coachGlass">
-        <button class="coachBot" type="button" aria-label="和教练打个招呼">
-          <span class="botFloat" aria-hidden="true">
-            <span class="botHead">
-              <img src="coach-bot.svg" alt="" width="152" height="168" draggable="false">
-              <span class="botVisor"><i></i><i></i></span>
-              <span class="botLight"></span>
-            </span>
-          </span>
-          <span class="botSparks" aria-hidden="true"><i></i><i></i><i></i></span>
-        </button>
+        <span class="coachMascot" aria-hidden="true">
+          <img class="coachEars" src="corgi-ears.png" alt="" draggable="false">
+          <img class="coachBody" src="corgi.png" alt="" draggable="false">
+          <svg class="coachEyes" viewBox="0 0 512 512" fill="#3b1e11">
+            <g class="coachGaze">
+              <ellipse cx="208" cy="257" rx="25.3" ry="25"/>
+              <ellipse cx="341" cy="257" rx="23.7" ry="24.2"/>
+              <g fill="white">
+                <circle cx="211" cy="247" r="7"/><circle cx="200" cy="260" r="5"/>
+                <circle cx="338" cy="247" r="6.7"/><circle cx="332" cy="260" r="4.5"/>
+              </g>
+            </g>
+            <path class="coachLids" d="M188 254Q207 272 227 254M322 254Q341 272 360 254" fill="none" stroke="#3b1e11" stroke-width="10" stroke-linecap="round"/>
+          </svg>
+          <span class="coachPaw"><img src="corgi-paw.png" alt="" draggable="false"></span>
+        </span>
         <div role="status"><strong id="emptyTitle">等待对局</strong><p id="emptyHint">读盘后自动分析</p></div>
       </div>
     </div>
@@ -302,8 +309,8 @@
           </div>
         </div>
         <label class="prefRow" for="typeface">
-          <span>主窗口字体<small id="typePreview"><b>AI 教练</b>　2-3 · 等待棋盘</small></span>
-          <select id="typeface" aria-label="主窗口字体" aria-describedby="typePreview">
+          <span>主窗口字体</span>
+          <select id="typeface" aria-label="主窗口字体">
             <option value="yahei" selected>微软雅黑</option>
             <option value="sans">思源黑体</option>
             <option value="deng">等线</option>
@@ -312,7 +319,7 @@
           </select>
         </label>
         <label class="prefRow" for="motion">
-          <span>界面动效<small id="motionHint">教练表情、切页和操作反馈</small></span>
+          <span>界面动效<small id="motionHint">柯基教练的表情、切页和操作反馈</small></span>
           <input id="motion" class="prefSwitch" type="checkbox" role="switch" checked>
         </label>
       </div>
@@ -338,17 +345,17 @@
       <h3 class="prefHeading">局内教练</h3>
       <div class="prefBlock coachPrefs">
         <label class="prefRow" for="hudEnabled">
-          <span>AI 置顶<small>游戏里的 AI 教练。轻点机器人展开，拖动换位置，右键复位</small></span>
+          <span>AI 置顶<small>游戏里的 AI 教练。点击柯基展开，拖动换位置，右键复位</small></span>
           <input id="hudEnabled" class="prefSwitch" type="checkbox" role="switch" checked>
         </label>
-        <label class="prefRow" for="coachText">
-          <span>AI 置顶窗字号<small>只调整机器人旁的文字，缩略和详情同时生效</small></span>
-          <select id="coachText" aria-label="AI 置顶窗字号">
-            <option value="78">小号 · 78%</option>
-            <option value="86" selected>适中 · 86%</option>
-            <option value="100">原大小 · 100%</option>
-          </select>
-        </label>
+        <div class="prefRow coachScaleRow">
+          <span><label for="coachScale">置顶窗口大小</label><small id="coachScaleHint">缩放整个 AI 置顶窗口，范围 50%–150%</small></span>
+          <div class="scaleControls">
+            <input type="range" id="coachScale" min="50" max="150" value="100" step="1" aria-describedby="coachScaleHint">
+            <output id="coachPercent" for="coachScale">100%</output>
+            <button type="button" id="resetCoachScale" data-glyph="reset" data-caption="还原" aria-label="还原置顶窗口大小到 100%"></button>
+          </div>
+        </div>
         <label class="prefRow" for="rapidShop">
           <span>快速 D 牌提示<small>备战时单独识别五个卡槽</small></span>
           <input id="rapidShop" class="prefSwitch" type="checkbox" role="switch" checked>
@@ -445,20 +452,20 @@
       <h2 id="helpTitle">使用说明</h2>
       <div class="prefBlock how" id="helpContent">
         <h3>主玩阵容</h3>
-        <p>在推荐阵容库点「加入主玩」，或保存自定义阵容时勾选加入主玩。教练按局势比较主玩阵容，已选专属强化单独考虑。没有可用主玩时才看热门备选。在「对局」点「固定主玩」可以跨局保留，点「本局使用」只对本局生效。</p>
+        <p>在推荐阵容库点「加入主玩」，或保存自定义阵容时勾选加入主玩。到「对局 → 主玩阵容」用上下箭头调整顺序。教练按局势比较主玩阵容，已选专属强化单独考虑。没有可用主玩时才看热门备选。在「对局」点「固定主玩」可以跨局保留，点「本局使用」只对本局生效。</p>
         <h3>AI 构筑与知识库</h3>
         <p>点「AI 构筑」，输入打法生成三阶段站位、主 C、装备和运营。选「只优化运营」可保留现有棋盘。可以搜索公开攻略，再生成草稿，采纳后仍可编辑。设置里的知识库可手写策略、指定条件、查看对局记忆和保存版本资料。</p>
         <h3>识别棋盘</h3>
         <p>游戏启动后自动识别，切回己方备战棋盘即可。点教练顶部的 <i data-icon="pause"></i> 暂停，<i data-icon="play"></i> 恢复。点 <i data-icon="board"></i> 展开本局棋盘，核对弈子、羁绊和商店。</p>
         <h3>局内提示</h3>
-        <p>AI 置顶显示任务缺口、商店格位和换人顺序，字号可在「通用」里调整。开启实时 AI 和浮层后，按商店的「买」、棋盘的「换下」和备战席的「上场」或「换回」操作。</p>
+        <p>AI 置顶显示任务缺口、商店格位和换人顺序，可在「设置 → 通用 → 置顶窗口大小」将整个窗口调至 50%–150%。开启实时 AI 和浮层后，按商店的「买」、棋盘的「换下」和备战席的「上场」或「换回」操作。</p>
         <p>点英雄资料中的 <i data-icon="star"></i> 可额外关注。金翼标主力和关注牌，青色菱形标其他目标。商店标记带勾时，AI 已复核这次购买。D 牌时见到目标或到停手金额就停。</p>
         <p>站位标记按已知棋子推算。备战席满时查看可卖提示，先核对装备。选秀与强化会自动切换。需要语音时在通用设置开启。</p>
         <h3>查看建议</h3>
         <p>在「复盘」查看本机对局记录与版本变化。名次未知的对局不计入前四率。</p>
         <p>S19 备战时展开游戏的解锁任务，露出弈子名和进度。展开本局棋盘可查看读数，教练会提醒下一步。满进度需等游戏结算。识别有误可在英雄资料中撤销。</p>
-        <p><i data-icon="pin"></i> 点亮教练栏的图钉，回到己方棋盘。缩略时用两行提示这回合做什么、何时停手。轻点机器人展开，看当前血量、金币和连胜连败怎样影响选择，换个打法要付出什么代价，什么情况该改主意。再点一次收起，完整记录在主窗口教练区。</p>
-        <p>文字下方始终是深色不透明底。边缘和机器人栏略透，鼠标移入或拖动时加深。按住左侧机器人栏或六个点拖动，松手保存位置，右键复位。只有机器人栏接收点击，点文字区域仍能操作游戏。独占全屏遮挡时可用无边框全屏。</p>
+        <p><i data-icon="pin"></i> 点亮教练栏的图钉，回到己方棋盘。缩略时用两行提示这回合做什么、何时停手。轻点柯基展开，看当前血量、金币和连胜连败怎样影响选择，换个打法要付出什么代价，什么情况该改主意。再点一次收起，完整记录在主窗口教练区。</p>
+        <p>文字下方始终是深色不透明底。边缘和柯基栏略透，鼠标移入或拖动时加深。按住左侧柯基栏或六个点拖动，松手保存位置，右键复位。只有柯基栏接收点击，点文字区域仍能操作游戏。独占全屏遮挡时可用无边框全屏。</p>
         <h3>阵容与校准</h3>
         <p><i data-icon="scanTeam"></i> 识别本局阵容。30 秒内回游戏打开「收藏阵容」，有展开箭头时进入「后期」。核对成功后锁定，再点可取消识别。</p>
         <p><i data-icon="route"></i> 在主窗口查看运营和站位。点英雄头像查看出装，点头像角标增删弈子。<i data-icon="copy"></i> 复制阵容码。用 <i data-icon="calibrate"></i> 校准读数，<i data-icon="plus"></i> 补充弈子或羁绊。新局点 <i data-icon="trash"></i> 清空上局记录。</p>
@@ -473,7 +480,7 @@
       <h2 id="aboutTitle">关于</h2>
       <div class="prefBlock" id="appUpdateRow" data-phase="idle">
         <div class="prefRow appIdentity">
-          <img src="mark.svg" width="46" height="46" draggable="false" alt="">
+          <img src="mark.png" width="46" height="46" draggable="false" alt="">
           <span><strong>金铲铲搭子</strong><small id="appUpdateVersion"></small></span>
           <button id="openAppRelease" class="outline" data-glyph="link" data-caption="GitHub 发布页" aria-label="打开 GitHub 发布页"></button>
         </div>

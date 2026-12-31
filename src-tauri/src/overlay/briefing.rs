@@ -1,5 +1,5 @@
 //! Public, validated explanations only. The two action rows remain anchored
-//! to the robot. The rest grows toward the free edge of the game window.
+//! to the handle. The rest grows toward the free edge of the game window.
 use super::{glass, wing::fit, Canvas, Ink, Plan};
 use crate::board_mark::BoardMark;
 
@@ -14,8 +14,7 @@ const GOLD: Ink = 0xffd995;
 const PRIMARY: Ink = 0xf6f7fa;
 const SECONDARY: Ink = 0xc3cfde;
 
-// The line breaks are independent of text-size preferences so changing
-// font scale never moves a portrait or the drag handle. Keep units and
+// Wrap at the logical width so the text scales with the panel. Keep units and
 // punctuation with their preceding number, including a round such as 2-5.
 fn lines(mut text: &str) -> impl Iterator<Item = &str> {
     std::iter::from_fn(move || {
@@ -102,11 +101,11 @@ fn span(p: &Plan) -> f32 {
     (count.saturating_sub(1) as f32 * PITCH) + groups.saturating_sub(1) as f32 * GAP
 }
 
-pub(super) fn height(p: &Plan, w: i32, h: i32) -> f32 {
+pub(super) fn height(p: &Plan, w: i32, h: i32, zoom: glass::Zoom) -> f32 {
     let ideal = DIVIDER + FIRST + span(p) + 32.;
     // Even at the middle of a small client area there must be room to
-    // unfold on one side of the robot. Reserve a pixel for rounding.
-    let scale = glass::scale(w, (h / 63).clamp(13, 32));
+    // unfold on one side of the handle. Reserve a pixel for rounding.
+    let scale = zoom.scale(w, (h / 63).clamp(13, 32));
     let safe = (h as f32 / scale + glass::HEIGHT) / 2. - 2.;
     ideal.min(safe.max(204.)).round()
 }
@@ -171,7 +170,7 @@ pub(super) fn paint(c: &mut Canvas, p: &Plan, u: f32, font: f32, above: bool) {
     let available = (height - DIVIDER - FIRST - 30.).max(0.);
     let extent = span(p);
     let shrink = (available / extent.max(1.)).min(1.);
-    let step = (PITCH * shrink).max(12. / u);
+    let step = (PITCH * shrink).max(12. / u).min(PITCH);
     let gap = GAP * shrink;
     let mut groups = paragraphs(p).map(|s| lines(s).collect::<Vec<_>>());
     // On unusually small windows keep the first and last explanation visible.
@@ -255,14 +254,15 @@ mod tests {
     fn dynamic_text_preserves_the_handle_across_layouts() {
         let mut plan = Plan::default();
         plan.brief.why = "先看当前商店".into();
-        let one = height(&plan, 2560, 1440);
+        let standard = glass::Zoom::default();
+        let one = height(&plan, 2560, 1440, standard);
         plan.brief.compare = plan.brief.why.clone();
         plan.brief.next = plan.brief.why.clone();
-        assert_eq!(one, height(&plan, 2560, 1440));
+        assert_eq!(one, height(&plan, 2560, 1440, standard));
         plan.brief.why = "弈".repeat(130);
         plan.brief.compare = "省".repeat(70);
         plan.brief.next = "换".repeat(96);
-        assert!(height(&plan, 2560, 1440) > one);
+        assert!(height(&plan, 2560, 1440, standard) > one);
         for (w, h) in [
             (640, 360),
             (1280, 720),
@@ -273,27 +273,30 @@ mod tests {
             (3440, 1440),
             (3840, 2160),
         ] {
-            let tall = height(&plan, w, h);
-            for pos in [0, h / 3, h / 2, h * 2 / 3, h] {
-                let origin = Some(glass::Position::from_robot(w, h, w, pos));
-                let (x, base, u, _) = glass::placement(w, h, origin, glass::HEIGHT);
-                let (xx, y, _, above) = glass::placement(w, h, origin, tall);
-                let physical = (tall * u).round() as i32;
-                assert!(
-                    xx == x
-                        && y >= 0
-                        && y + physical <= h
-                        && x >= 0
-                        && x + (glass::WIDTH * u).round() as i32 <= w
-                );
-                assert_eq!(
-                    base,
-                    y + if above {
-                        physical - (glass::HEIGHT * u).round() as i32
-                    } else {
-                        0
-                    }
-                );
+            for percent in [50, 77, 100, 123, 150] {
+                let zoom = glass::Zoom::percent(percent);
+                let tall = height(&plan, w, h, zoom);
+                for pos in [0, h / 3, h / 2, h * 2 / 3, h] {
+                    let origin = Some(glass::Position::from_handle(w, h, w, pos, zoom));
+                    let (x, base, u, _) = glass::placement(w, h, origin, glass::HEIGHT, zoom);
+                    let (xx, y, _, above) = glass::placement(w, h, origin, tall, zoom);
+                    let physical = (tall * u).round() as i32;
+                    assert!(
+                        xx == x
+                            && y >= 0
+                            && y + physical <= h
+                            && x >= 0
+                            && x + (glass::WIDTH * u).round() as i32 <= w
+                    );
+                    assert_eq!(
+                        base,
+                        y + if above {
+                            physical - (glass::HEIGHT * u).round() as i32
+                        } else {
+                            0
+                        }
+                    );
+                }
             }
         }
     }
