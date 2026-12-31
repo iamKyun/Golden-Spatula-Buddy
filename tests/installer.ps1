@@ -24,6 +24,15 @@ function Invoke-BuddySetup([string]$Path,[string]$Arguments,[int]$Expected=0) {
     throw "Installer exit code $($p.ExitCode), expected $Expected"
   }
 }
+function Assert-BuddyData([string]$Stage) {
+  foreach ($name in $sentinels.Keys) {
+    $file=Join-Path $install $name
+    if (!(Test-Path -LiteralPath $file -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $file).Hash -ne $sentinels[$name]) {
+      throw "Modified user data after $Stage - $name"
+    }
+  }
+}
 function Assert-BuddyRemoved {
   # A normal NSIS uninstaller copies itself to TEMP and returns before that child.
   $until=[DateTime]::UtcNow.AddSeconds(30)
@@ -82,7 +91,6 @@ try {
   New-Item -ItemType Directory -Path $install | Out-Null
   Invoke-BuddySetup $setup "/S /D=$install"
   $info=Get-ItemProperty -LiteralPath $entry
-  if ($info.PSObject.Properties['RosterSource']) {throw 'Silent install selected a roster source'}
   if ($info.InstallLocation -ne $install -or $info.DisplayVersion -ne $version -or
       $info.DisplayName -ne '金铲铲搭子' -or $info.DisplayIcon -ne ('"'+$exe+'",0') -or
       $info.UninstallString -ne ('"'+$uninstall+'"') -or $info.StartShortcut -ne 1 -or
@@ -99,12 +107,18 @@ try {
     $actual=Get-FileHash -LiteralPath (Join-Path $install $relative)
     if ($actual.Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {throw "Mismatch: $relative"}
   }
-  $sentinels='profile/coach.json','profile/roster-import.json','profile/roster-imports.json',
-    'webview/sample.txt','data/library.json','models/augments/custom.txt','notes.txt'
-  foreach ($name in $sentinels) {
+  $sentinels=@{}
+  foreach ($name in 'profile/coach.json','profile/rosters.json','profile/roster-import.json','profile/roster-imports.json',
+      'webview/sample.txt','data/library.json','models/augments/custom.txt','notes.txt') {
     $file=Join-Path $install $name
+    if (Test-Path -LiteralPath $file) {throw "Unexpected bundled user data: $name"}
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
-    Set-Content -LiteralPath $file -Value 'test-only' -NoNewline
+    $content=if ($name -eq 'profile/rosters.json') {
+      # Include an intentionally empty season and the marker for a deleted team.
+      '{"schema":1,"seasons":{"18":{"records":[],"imported":["mine-removed"]},"19":{"records":[{"id":"mine-test","set":19,"title":"合成阵容","units":[["1","测试甲"]],"notes":{},"stages":{},"tasks":{},"changed":[]}],"imported":[]}}}'
+    } else {'test-only'}
+    Set-Content -LiteralPath $file -Value $content -Encoding utf8 -NoNewline
+    $sentinels[$name]=(Get-FileHash -LiteralPath $file).Hash
   }
   $v=[version]$version
   Assert-BuddyVersionRejected "$($v.Major).$($v.Minor).$($v.Build+10)"
@@ -122,12 +136,14 @@ try {
   Invoke-BuddySetup $setup "/S /D=$case\elsewhere" 4
   Invoke-BuddySetup $uninstall "/S _?=$case\portable" 6
   if ((Test-Path -LiteralPath "$case/elsewhere") -or !(Test-Path -LiteralPath "$case/portable/GoldenSpatulaBuddy.exe")) {throw 'Wrong target accepted'}
-  # A repair must not discard a user-selected folder awaiting first launch.
-  $pending=Join-Path $case 'portable'
-  Set-ItemProperty -LiteralPath $entry -Name RosterSource -Value $pending
+  Assert-BuddyData 'rejected operations'
+  # Model a previous registration, then repair the upgraded installation.
+  Set-ItemProperty -LiteralPath $entry -Name DisplayVersion -Value '1.0.0'
   Invoke-BuddySetup $setup "/S /D=$install"
+  if ((Get-ItemProperty -LiteralPath $entry).DisplayVersion -ne $version) {throw 'Upgrade did not refresh the version'}
+  Assert-BuddyData 'in-place update'
   Invoke-BuddySetup $setup '/S'
-  if ((Get-ItemProperty -LiteralPath $entry).RosterSource -ne $pending) {throw 'Lost pending roster source on repair'}
+  Assert-BuddyData 'same-version repair'
   if ((Get-ItemProperty -LiteralPath $entry).InstallLocation -ne $install) {throw 'Lost custom installation path'}
   if (!(Test-Path -LiteralPath $exe) -or !(Test-Path -LiteralPath $uninstall)) {throw 'Upgrade failed'}
   Invoke-BuddySetup $uninstall "/S"
@@ -135,15 +151,13 @@ try {
   foreach ($removed in $entry,$start,$exe,$uninstall,"$install/models/mobilenet.onnx","$install/使用说明.md") {
     if (Test-Path -LiteralPath $removed) {throw "Leftover installed component: $removed"}
   }
-  foreach ($name in $sentinels) {
-    if ((Get-Content -LiteralPath (Join-Path $install $name) -Raw) -ne 'test-only') {throw "Modified data: $name"}
-  }
+  Assert-BuddyData 'uninstall'
   Set-Content -LiteralPath "$install/LICENSE" -Value 'new user file' -NoNewline
   Invoke-BuddySetup $setup "/S /D=$install" 5
   if ((Get-Content -LiteralPath "$install/LICENSE" -Raw) -ne 'new user file') {throw 'Overwrote new user file'}
   Remove-Item -LiteralPath "$install/LICENSE"
   Invoke-BuddySetup $setup "/S /D=$install"
-  if ((Get-ItemProperty -LiteralPath $entry).PSObject.Properties['RosterSource']) {throw 'Reinstall restored a stale roster source'}
+  Assert-BuddyData 'reinstall'
   if (!(Test-Path -LiteralPath $start)) {throw 'Reinstall did not restore the shortcut'}
   $link=(New-Object -ComObject WScript.Shell).CreateShortcut($start)
   $link.TargetPath="$case\portable\GoldenSpatulaBuddy.exe"
@@ -154,9 +168,7 @@ try {
   if (!(Test-Path -LiteralPath $start) -or
       (New-Object -ComObject WScript.Shell).CreateShortcut($start).TargetPath -ne "$case\portable\GoldenSpatulaBuddy.exe") {throw 'Replaced shortcut was modified or deleted'}
   Remove-Item -LiteralPath $start
-  foreach ($name in $sentinels) {
-    if ((Get-Content -LiteralPath (Join-Path $install $name) -Raw) -ne 'test-only') {throw "Modified data on reinstall: $name"}
-  }
+  Assert-BuddyData 'uninstall after reinstall'
   $install=Join-Path $case '全新安装'
   $uninstall=Join-Path $install 'Uninstall-GoldenSpatulaBuddy.exe'
   Invoke-BuddySetup $setup "/S /D=$install"

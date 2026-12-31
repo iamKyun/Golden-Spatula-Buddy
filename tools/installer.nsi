@@ -8,8 +8,6 @@ SetCompressor /SOLID zlib
 SetDatablockOptimize on
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
-!include "FileFunc.nsh"
-!include "nsDialogs.nsh"
 !include "WordFunc.nsh"
 !include "x64.nsh"
 !include "WinVer.nsh"
@@ -23,9 +21,6 @@ SetDatablockOptimize on
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoldenSpatulaBuddy"
 !define WEBVIEW "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 Var ConfirmedPortable
-Var FreshInstall
-Var RosterSource
-Var RosterField
 
 Name "${APP}"
 OutFile "${OUTPUT}"
@@ -46,11 +41,11 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "Golden Spatula Buddy contributors"
 !define MUI_DIRECTORYPAGE_TEXT_TOP "首次安装请选择可写的空文件夹。更新请保留原路径。要沿用便携版的本机资料，请选择原程序所在文件夹并确认转换。"
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE ValidateInstall
 !insertmacro MUI_PAGE_DIRECTORY
-Page custom RosterPage RosterPageLeave
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "启动${APP}"
-!define MUI_FINISHPAGE_TEXT "已为当前账户安装${APP}，可从开始菜单打开。$\r$\n$\r$\n以后可在 Windows 的“已安装的应用”中卸载，个人资料将保留在原目录。"
+!define MUI_FINISHPAGE_TEXT_LARGE
+!define MUI_FINISHPAGE_TEXT "已安装${APP}。卸载后个人资料仍保留在原目录。$\r$\n$\r$\n换目录沿用阵容时，请取消勾选下方的启动选项。将旧目录的 profile\rosters.json 复制到新目录的 profile 文件夹后再启动。已有同名文件请先备份，两份阵容不会自动合并。"
 !define MUI_FINISHPAGE_SHOWREADME
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "在桌面创建快捷方式"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION MakeDesktopLink
@@ -182,21 +177,16 @@ FunctionEnd
 ; Check the neutral Unicode version resource emitted by our Tauri build. Reading
 ; the resource does not load executable code from the selected directory.
 Function ReadProduct
-  StrCpy $R6 "$INSTDIR\${EXE}"
-  Call ReadProductFile
-FunctionEnd
-
-Function ReadProductFile
   StrCpy $5 ""
   StrCpy $6 ""
-  System::Call 'version::GetFileVersionInfoSizeW(w R6, p 0) i.r0'
+  System::Call 'version::GetFileVersionInfoSizeW(w "$INSTDIR\${EXE}", p 0) i.r0'
   ${If} $0 <= 0
   ${OrIf} $0 > 1048576
     Return
   ${EndIf}
   System::Alloc $0
   Pop $1
-  System::Call 'version::GetFileVersionInfoW(w R6, i 0, i r0, p r1) i.r2'
+  System::Call 'version::GetFileVersionInfoW(w "$INSTDIR\${EXE}", i 0, i r0, p r1) i.r2'
   ${If} $2 != 0
     System::Call 'version::VerQueryValueW(p r1, w "\StringFileInfo\000004b0\ProductName", *p .r3, *i .r4) i.r2'
     ${If} $2 != 0
@@ -216,7 +206,6 @@ FunctionEnd
 
 Function ValidateInstall
   SetRegView 64
-  StrCpy $FreshInstall 0
   StrLen $0 $INSTDIR
   ${If} $0 > 215
     !insertmacro StopSetup 5 "目录太长，请选择更短的路径。"
@@ -256,10 +245,10 @@ Function ValidateInstall
     Return
   ${EndIf}
   System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR") i.r0'
-  StrCmp $0 -1 fresh
+  StrCmp $0 -1 vacant
   System::Call 'shlwapi::PathIsDirectoryEmptyW(w "$INSTDIR") i.r0'
   ${If} $0 != 0
-    Goto fresh
+    Return
   ${EndIf}
   !insertmacro RequireVacant "$INSTDIR\${REMOVE}"
   ${If} $2 == "preserved"
@@ -288,94 +277,8 @@ Function ValidateInstall
     StrCpy $ConfirmedPortable $INSTDIR
   vacant:
     Return
-  fresh:
-    StrCpy $FreshInstall 1
-    Return
   occupied:
     !insertmacro StopSetup 5 "此目录包含其他文件或无法核对便携版。为避免覆盖，请选择空文件夹。"
-FunctionEnd
-
-; Only a fresh installation needs a separate source. The installer records
-; the chosen folder, never opens a browser profile or starts the old program.
-Function RosterPage
-  StrCpy $RosterSource ""
-  IfSilent skip
-  StrCmp $FreshInstall 1 0 skip
-  !insertmacro MUI_HEADER_TEXT "带回自定义阵容（可选）" "以前使用过便携版？选择旧程序所在的文件夹。"
-  nsDialogs::Create 1018
-  Pop $0
-  StrCmp $0 error skip
-  ${NSD_CreateLabel} 0 2u 100% 24u "请先退出旧版搭子，再选择包含 ${EXE} 的文件夹。"
-  Pop $0
-  ${NSD_CreateText} 0 30u 100% 15u ""
-  Pop $RosterField
-  ${NSD_Edit_SetReadOnly} $RosterField 1
-  ${NSD_Edit_SetCueBannerText} $RosterField 1 "未选择，直接安装即可跳过"
-  ${NSD_CreateButton} 0 50u 88u 17u "选择旧目录…"
-  Pop $0
-  ${NSD_OnClick} $0 ChooseRosterSource
-  ${NSD_CreateButton} 94u 50u 54u 17u "清除选择"
-  Pop $0
-  ${NSD_OnClick} $0 ClearRosterSource
-  ${NSD_CreateLabel} 0 80u 100% 34u "首次启动后自动导入本赛季的自定义阵容。保留本机已有阵容，旧目录、接口密钥和其他设置保持不变。"
-  Pop $0
-  ${NSD_CreateLabel} 0 118u 100% 20u "不需要导入时，留空并继续安装。"
-  Pop $0
-  nsDialogs::Show
-  Return
-  skip:
-    Abort
-FunctionEnd
-
-Function ChooseRosterSource
-  Pop $0
-  nsDialogs::SelectFolderDialog "选择便携版 ${EXE} 所在的文件夹" "$RosterSource"
-  Pop $0
-  StrCmp $0 error done
-  StrCmp $0 "" done
-  StrCpy $RosterSource $0
-  ${NSD_SetText} $RosterField "$RosterSource"
-  done:
-FunctionEnd
-
-Function ClearRosterSource
-  Pop $0
-  StrCpy $RosterSource ""
-  ${NSD_SetText} $RosterField ""
-FunctionEnd
-
-Function RosterPageLeave
-  StrCmp $RosterSource "" done
-  StrCmp $RosterSource $INSTDIR invalid
-  ; A local drive path only. Reject mapped network drives, UNC paths and
-  ; reparse points before reading the executable's version resource.
-  StrCpy $0 $RosterSource 2 1
-  StrCmp $0 ":\" 0 invalid
-  StrCpy $0 $RosterSource 3
-  StrCmp $0 $RosterSource invalid
-  System::Call 'kernel32::GetDriveTypeW(w r0) i.r1'
-  ${If} $1 != 2
-  ${AndIf} $1 != 3
-    Goto invalid
-  ${EndIf}
-  StrCpy $R6 "$RosterSource\${EXE}"
-  StrCpy $0 $R6
-  check_component:
-    System::Call 'kernel32::GetFileAttributesW(w r0) i.r1'
-    IntOp $1 $1 & 0x400
-    StrCmp $1 0 0 invalid
-    ${GetParent} "$0" $0
-    StrLen $1 $0
-    IntCmp $1 3 checked checked check_component
-  checked:
-  IfFileExists "$RosterSource\${STAMP}" invalid
-  IfFileExists "$RosterSource\${REMOVE}" invalid
-  Call ReadProductFile
-  StrCmp $5 "${APP}" done
-  invalid:
-    MessageBox MB_ICONEXCLAMATION|MB_OK "找不到可核对的便携版。请选择本机上包含 ${EXE} 的原始文件夹，或清除选择后继续安装。" /SD IDOK
-    Abort
-  done:
 FunctionEnd
 
 !macro CheckWritable path
@@ -459,16 +362,6 @@ Section "安装${APP}"
     !insertmacro StopSetup 7 "无法在当前 Windows 账户登记卸载信息，请检查权限后重试。"
   ${EndIf}
   !insertmacro MakeLink "$SMPROGRAMS" "StartShortcut"
-  IfSilent finish
-  ${If} $FreshInstall == 1
-  ${AndIf} $RosterSource != ""
-    ClearErrors
-    WriteRegStr HKCU "${ARP}" "RosterSource" "$RosterSource"
-    ${If} ${Errors}
-      MessageBox MB_ICONEXCLAMATION|MB_OK "程序已安装，但未保存旧目录。启动搭子后请手动导入自定义阵容。" /SD IDOK
-    ${EndIf}
-  ${EndIf}
-  finish:
   SetErrorLevel 0
 SectionEnd
 
