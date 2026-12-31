@@ -16,6 +16,15 @@
   }
   const reward=gold=>Number.isInteger(gold)?Math.max(0,Math.min(3,Math.floor(gold/10)-5)):null;
   const streakLabel=n=>n>0?n+' 连胜':n<0?-n+' 连败':'';
+  // The round is painted separately. Keep zero gold and omit unknown readings.
+  function scene(b){
+    const {level,hp,gold,levelHeld}=b.economy||{};
+    const valid=(n,min,max)=>Number.isInteger(n)&&n>=min&&n<=max;
+    const parts=[valid(level,1,11)&&(levelHeld?'沿用':'')+level+'级',valid(hp,0,100)&&hp+'血',
+      valid(gold,0,999)&&gold+'金',valid(b.streak,-30,30)&&streakLabel(b.streak).replace(' ','')].filter(Boolean);
+    const line=parts.join(' · ');
+    return line.length<=22?line:parts.join('·');
+  }
   // Keep the accepted rounds in sync with coach/tools/tempo.rs. Treat a
   // missing, malformed or future observation as unusable, never as age zero.
   function turn(round){
@@ -190,6 +199,6 @@
       previous(){return prior.map(t=>({...t}));}
     };
   }
-  const api={funds,levelCost,reward,streakLabel,turn,age,damage,checkpoint,tracker,situation,scouts,reasoningLabel,decisionKey,memory};
+  const api={funds,levelCost,reward,streakLabel,scene,turn,age,damage,checkpoint,tracker,situation,scouts,reasoningLabel,decisionKey,memory};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.Tempo=api;
 })(globalThis);

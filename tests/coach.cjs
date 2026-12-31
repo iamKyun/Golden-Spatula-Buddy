@@ -512,7 +512,7 @@ console.log('PASS • visible missions, actionable counts, shop evidence, correc
   strict.match(advice({}).action,/存钱升 7 级.*先不 D/);
   strict.match(advice({}).budget,/48 金.*留 50 金还差 24 金/);
   strict.match(advice({gold:98}).budget,/升完剩 50 金/);
-  strict.match(advice({hp:21}).action,/补两星.*暂不 D/);
+  strict.match(advice({hp:21}).action,/核对棋盘.*暂不 D/);
   strict.match(advice({gold:null}).budget,/金币未读清/);
   strict.match(advice({level:9}).budget,/解锁前不单独搜/);
   const waiting=P.operatingAdvice(b,{...route,cost:null},b.tasks.carry);

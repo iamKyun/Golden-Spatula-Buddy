@@ -399,7 +399,7 @@ function positioning(db,b,r,review,swap){
       hp!=null&&(info.tempo||info.danger)?'push':'check';
     const next=level+1,who=tempo.fill?name(tempo.fill.id):'';
     tempo.checkpoint={round,level:next,mode};
-    const reason=info.losing&&route.funds?.cap!==0?'连败先保利息':info.tempo?'保连胜':info.danger?'稳血':route.funds?.cap===0?'看场面强度':'看补位与利息';
+    const reason=info.losing&&route.funds?.cap!==0?(gold<10?'连败先攒到 10 金':'连败先保利息'):info.tempo?'保连胜':info.danger?'稳血':route.funds?.cap===0?'看场面强度':'看补位与利息';
     tempo.next=round+' '+(mode==='wait'?'暂缓升 '+next+'，'+(info.losing?reason:'等经验和余额再算'):
       mode==='push'?'守住 '+floor+' 金就升 '+next+' 补'+who+'，'+reason:
       '复核升 '+next+(who?' 补'+who:'，有补位再升')+'，'+(route.cost==null?'先核对经验':reason));
@@ -415,8 +415,8 @@ function positioning(db,b,r,review,swap){
     if(funds.protect>gold&&Number.isInteger(gold)){
       const count=T.reward(gold);
       return {bank:funds.protect,hold:true,action:funds.name+' · 存到 '+funds.protect+' 金',
-        budget:'还差 '+(funds.protect-gold)+' 金，当前余额在回合开始时可得 '+count+' 次永久刷新',
-        next:'先用现有牌补强，买牌、升级和付费刷新都留 '+funds.protect+' 金'};
+        budget:'还差 '+(funds.protect-gold)+' 金，'+(count?'按当前余额进入下回合可得 '+count+' 次永久刷新':'到 60 金才有第一档投资奖励'),
+        next:'暂不买牌、升级或付费刷新，攒到 '+funds.protect+' 金再算可用预算'};
     }
     if(!level||gold==null){
       const missing=!level?'等级':'金币';
@@ -446,13 +446,15 @@ function positioning(db,b,r,review,swap){
       const left=up.left>=0?'现在升 '+up.level+' 级只剩 '+up.left+' 金':'现在升 '+up.level+' 级要 '+cost+' 金';
       return {guarding:true,hold:true,upgrade:up,action:funds.name+' · 守住 '+funds.protect+' 金',
         budget:left+'，守住投资还差 '+(funds.protect-up.left)+' 金',
-        next:'只花超过 '+funds.protect+' 金的部分，经验变化后重算'};
+        next:gold>funds.protect?'只花超过 '+funds.protect+' 金的部分，目前最多可花 '+(gold-funds.protect)+' 金':
+          '目前没有可花的余钱，等余额或经验变化再算'};
     }
     if(info.losing&&!quest&&funds.cap>0){
       const at=(Math.floor(gold/10)+1)*10;
       return {hold:true,saving:up&&at<=funds.cap&&at<up.threshold?at:undefined,upgrade:up&&up.gap>0?up:null,
-        action:at<=funds.cap?'保利息，存到 '+at+' 金':'先留钱，不刷新',
-        budget:'血量还能承受，优先接对子，暂缓升级',next:'若一轮掉 12 血或场面落后，再考虑补强'};
+        action:gold<10?'先存到 10 金':at<=funds.cap?'保利息，存到 '+at+' 金':'先留钱，不刷新',
+        budget:gold<10?'再攒 '+(10-gold)+' 金到第一档利息':'血量还能承受，先看新商店，暂缓升级',
+        next:'若一轮掉 12 血或场面落后，再考虑补强'};
     }
     const when=Math.max(target,(track?.price||0)+2);
     const reserveGold=(stabilize?fastFloor:floor)+Math.max(route.carryPrice||0,track?.price||0);
@@ -466,10 +468,19 @@ function positioning(db,b,r,review,swap){
       return {roll,stabilize,action:'最多 D '+rolls+' 次'+(low||stabilize?'稳血':''),budget:'到 '+keep+' 金停，'+stop,
         next:'目标来牌、换店或余额不足就停，按新局势重算'};
     }
-    if(canSeek&&stopAt!=null&&gold<stopAt+2)return {action:'这轮停 D',budget:'已到本轮停手线',next:'等下一轮重算',
+    if(canSeek&&stopAt!=null&&gold<stopAt+2)return {action:'这轮停 D',budget:'已到本轮停手线',
+      next:'这轮不再搜，只等自然来牌，下轮再算预算',
       roll:{id:track.id,max:0,level,stopped:true,keep:stopAt}};
-    if(low)return {action:'先补两星，暂不 D',budget:'血量偏低，优先用现有对子补战力，暂缓升级',
-      next:'战斗后复核掉血和前排星级'};
+    const pair=track?.merge===2&&!track.locked&&!track.uncertain&&E.mergeStar(b,track.id)===2;
+    if(low){
+      // Low HP alone is not evidence that the player holds a pair or can roll.
+      const action=pair?'留住对子':info.known?'先调站位':'先核对棋盘';
+      const budget=gold<2?'当前 '+gold+' 金，不够付费刷新':gold<funds.protect+2?'投资保底外的余钱不够刷新':
+        pair?'先留买牌钱，暂缓升级':'还没确认能直接合星的目标，先留钱';
+      const next=pair?'下轮核对来牌和余额，够买再合星':info.known?
+        '看对手站位，避开集火，战后按掉血和新商店重算':'核对场上和备战席的弈子、星级，再判断补谁';
+      return {action:action+'，暂不 D',budget,next};
+    }
     if(level<target){
       const label='升 '+(level+1)+' 级',gap=up?.gap;
       const budget=cost==null?[reserve,'经验未读清，先不 D'].filter(Boolean).join('，'):
@@ -490,7 +501,7 @@ function positioning(db,b,r,review,swap){
     if(canSeek&&level>=when&&gold<reserveGold+2)return {action:'先留钱，不刷新',
       budget:'攒到 '+(reserveGold+2)+' 金再 D，留 '+reserveGold+' 金',next:'先核对新商店和星级',
       roll:{id:track.id,max:0,level:when,keep:reserveGold,stop:'等金币',threshold:reserveGold+2}};
-    return {action:'先留钱，不刷新',budget:[reserve,'优先补现有对子'].filter(Boolean).join('，'),next:'核对主力星级和新商店'};
+    return {action:'先留钱，不刷新',budget:[reserve,pair?'留住已确认的对子':'等新商店再判断补谁'].filter(Boolean).join('，'),next:'核对主力星级和新商店'};
   }
   // Spend decisions are bound to the exact snapshot separately. This key only
   // determines when a new paid review is useful. Keep augment slots ordered.
@@ -625,7 +636,7 @@ function positioning(db,b,r,review,swap){
       delete tempo.upgrade;delete tempo.roll;delete tempo.saving;
       Object.assign(tempo,{action:quest.step,budget:quest.detail,next:'换人或结算后重新核对'});
     }
-    if(route.fill&&!tempo.bank&&!tempo.guarding&&!tempo.roll?.max)tempo.fill=route.fill;
+    if(route.fill&&!tempo.bank&&!tempo.guarding&&!tempo.roll?.max&&!tempo.roll?.stopped)tempo.fill=route.fill;
     if(!inactive&&!transfer&&!quest&&!r.offer&&!route.funds?.checking)nextCheckpoint(b,tempo,route,name);
     if(inactive)delete tempo.roll;
     tempo.window=key&&tempo.roll?.max?{key,keep:tempo.roll.keep,have:seek.have}:
@@ -646,7 +657,9 @@ function positioning(db,b,r,review,swap){
     if(tempo.fill&&!tempo.checkpoint)tempo.next='升 '+tempo.fill.level+' 级后补'+name(tempo.fill.id)+'，'+tempo.fill.reason+'。'+tempo.next;
     tempo.why=[route.funds?.cap===0&&'花到上头 · 无利息',
       route.funds?.xpPerBuy===6&&'升级咯！每次买 6 经验',route.funds?.xpPrice===3&&'上进心 · 每次 3 金',
-      tempo.guarding?tempo.budget:route.funds?.protect&&route.funds.name+' 保留 '+route.funds.protect+' 金',info.summary,tempo.review].filter(Boolean).join(' · ');
+      tempo.guarding?tempo.budget:tempo.bank?'投资奖励按回合开始时的余额结算':
+        route.funds?.protect&&Number.isInteger(b.economy.gold)&&route.funds.name+' 保留 '+route.funds.protect+' 金',
+      info.summary,tempo.review].filter(Boolean).join(' · ');
     if(info.streak&&tempo.checkpoint&&!tempo.bank)tempo.action=T.streakLabel(info.streak)+' · '+tempo.action.replace('，先不 D','');
     if(!quest||quest.ready)route.next=tempo.action;
     const choice=b.choices.some(Boolean);
@@ -663,7 +676,7 @@ function positioning(db,b,r,review,swap){
     const goal=route.focus?'目标 '+route.target+' 级追'+name(route.focus)+'三星':
       '目标 '+route.target+' 级，主力'+name(carry.heroId);
     const close=b.economy.level&&route.target<=b.economy.level+1;
-    const memory=[change,tempo.action,tempo.why,tempo.budget,tempo.next,close&&goal,...gear.assigned.map(u=>u.tip),sell,close&&aim,close&&forecast,mission,layout.side?layout.note:'',b.draft&&draft.length?'选秀 '+draft.slice(0,2).join(' 或 '):'']
+    const memory=[change,tempo.action,tempo.why,!tempo.why.includes(tempo.budget)&&tempo.budget,tempo.next,close&&goal,...gear.assigned.map(u=>u.tip),sell,close&&aim,close&&forecast,mission,layout.side?layout.note:'',b.draft&&draft.length?'选秀 '+draft.slice(0,2).join(' 或 '):'']
       .filter(Boolean).join('。').slice(0,205);
     const play={move,gear,money,layout,refresh,transfer,timing,change,sell,equip,aim,mission,missionId:urgentTask?.id,immediate,memory,draft,transition,tempo,adapt};
     play.adjustment=quest?.remix||quest?.dynamic?quest.detail:explain(db,b,r,play,route);
@@ -686,7 +699,7 @@ function positioning(db,b,r,review,swap){
     const rival=route.plan.byId.get(lead),parts=[];
     if(buy)parts.push(buy.heroName+(buy.merge?'可合'+buy.merge+'星':'本店可拿'));
     if(a.loss>=12)parts.push('上轮掉 '+a.loss+' 血');
-    else if(b.economy.hp!=null&&b.economy.hp<=35&&id===a.front)parts.push('剩 '+b.economy.hp+' 血，先补前排');
+    else if(b.economy.hp!=null&&b.economy.hp<=35&&(route.situation?.known||play.tempo.roll?.max)&&id===a.front)parts.push('剩 '+b.economy.hp+' 血，先补前排');
     if(who&&card){
       if(!buy&&card.merge)parts.push(who+'差一张合'+card.merge+'星');
       if(!buy&&h[lead]&&rival?.contested&&id!==lead){
@@ -727,6 +740,214 @@ function positioning(db,b,r,review,swap){
       const keep=b.economy.gold-2*n;
       if(title==='最多 D '+n+' 次找'+name+' · '+keep+' 金停')return {...roll,max:n,keep};
     }
+  }
+  // Only surface concrete results from this request. A simulated purchase is
+  // neither a recommendation nor a newly held piece. Recheck the live price.
+  function reviewProgress(db,{b,r,route,play},event){
+    const d=event.details||{},gold=b.economy.gold;
+    if(event.stage==='purchase'){
+      const {h}=index(db);
+      const ids=E.unique(b.shop.filter(id=>h[id]&&h[id].name===d.name));
+      const id=ids.length===1&&ids[0];
+      const cost=id&&h[id].price===d.cost&&E.shopCost(gold,d.cost,b.funds);
+      if(cost&&d.left===cost.left&&d.interest===cost.after)
+        return {phase:'已试算买牌预算',compare:'试买'+h[id].name+'花 '+d.cost+' 金，剩 '+d.left+' 金，预计 '+d.interest+' 金利息。'};
+    }else if(event.stage==='tempo'){
+      const {level,xp}=b.economy,{protect,cap}=b.funds,round=play.tempo.checkpoint?.round;
+      if(protect&&Number.isInteger(gold)&&gold<protect)return {phase:'已核对投资预算',
+        compare:'存到 '+protect+' 金，每回合可得 '+T.reward(protect)+' 次永久刷新。'};
+      const keep=protect&&d.keep===protect?'保留 '+protect+' 金，超出部分才可花。':'';
+      const cost=T.levelCost(xp,b.funds),point=round&&d.next===round?round+' 前，':'';
+      const interest=cash=>Math.floor(Math.min(cash,cap)/10);
+      let compare=keep;
+      if(cost!=null&&Number.isInteger(gold)&&level>0&&level<10&&!b.draft&&!b.combat&&!b.rolling){
+        const hold=protect?'守住 '+protect+' 金':cap?'不花钱有 '+interest(gold)+' 金利息':'当前不计利息';
+        const alternative=gold<cost+protect?'还差 '+(cost+protect-gold)+' 金':
+          '会剩 '+(gold-cost)+' 金'+(cap?'，可得 '+interest(gold-cost)+' 金利息':'');
+        compare=point+hold+'。按现有经验升 '+(level+1)+' 级'+alternative+'。';
+      }
+      return {phase:'已比较三种方案',compare};
+    }else if(event.stage==='compared'){
+      const same=d.name===r.c.name&&Number.isInteger(d.count)&&d.count>0;
+      const matched=same&&d.matched>0&&d.matched===r.matched.length?'已持有 '+d.matched+' 名目标弈子':'';
+      const reserve=Number.isInteger(d.reserve)&&d.reserve>0&&d.reserve===route.floor&&d.reserve<=gold?
+        '按本轮预算留 '+d.reserve+' 金':'';
+      const details=[matched,reserve].filter(Boolean).join('，');
+      return {phase:'正在核对决策',compare:details&&details+'。'};
+    }
+  }
+  // Each line answers a different question about the current, already
+  // validated action. None of these strings can create an action or a mark.
+  function brief(db,turn,view){
+    const {b,r,route,play,quest,synergy,picks=[]}=turn,{h,i}=index(db);
+    const {phase,reason,line,trial,hud,shopHero,title,progress,watchIds=[],missionId}=view;
+    const {tempo,transfer,transition}=play,{level,gold,xp}=b.economy,funds=b.funds;
+    const {pace,change}=hud||{},info=route.situation||{},card=id=>h[id]?.name;
+    const words=ids=>ids.map(card).filter(Boolean).slice(0,2).join('、');
+    const unique=(values,avoid)=>values.find(s=>typeof s==='string'&&s.trim()&&!avoid.includes(s))||'';
+    const fit=(s,n)=>{
+      if([...s].length<=n)return s;
+      const part=[...s].slice(0,n-1).join(''),end=part.lastIndexOf('。');
+      return end>=n/2?part.slice(0,end+1):part+'…';
+    };
+    const finish=(why,compare,next)=>{
+      const checked=reason||unique([why,tempo.budget,tempo.why],[line]);
+      const extra=unique([progress?.compare,compare],[line,checked,next]);
+      return {phase:fit(phase,14),scene:T.scene(b),why:fit(checked,130),compare:fit(extra,70),
+        next:fit(unique([next],[line,checked,extra]),96)};
+    };
+    if(b.draft)return finish(play.draft.length?'优先补当前阵容缺的装备。':'选秀装备还没读清。','',
+      '选秀结束后，按实际拿到的装备和弈子安排分配。');
+    if(view.choosing){
+      const pick=picks.find(p=>title==='选第 '+(p.i+1)+' 项 · '+p.name)||picks[0];
+      const alt=pick?.score&&picks.find(p=>p.i!==pick.i&&p.score>0&&p.why!==pick.why);
+      const compare=alt?'第 '+(alt.i+1)+' 项'+alt.name+'，'+alt.why+'。':'';
+      const invest=pick&&T.funds(db,{augments:[pick.id]}).protect;
+      return finish(pick?.why||'等强化名称和位置读清再选。',compare,invest?
+        '如果选了投资，确认图标后按 80 金重算能花多少。':'选定后核对已选图标，再按新效果算买牌和升级费用。');
+    }
+    if(funds.checking)return finish('投资图标只读到一次，还不能确定已选强化。','',
+      '下一帧再次读到相同图标，就按 80 金保留线重算。');
+    if(b.rolling)return finish('商店正在换牌，旧卡位已失效。','','等五格稳定后，再按新来牌和余额算预算。');
+    if(b.combat)return finish('战斗尚未结算，先看本轮掉血和连胜变化。','',
+      '回到备战后，用结算血量和新商店判断是否需要补强。');
+    const cash=Number.isInteger(gold),protect=funds.protect;
+    const income=n=>Math.floor(Math.min(n,funds.cap)/10);
+    const loss=amount=>income(gold)-income(gold-amount);
+    const contested=route.plan?.byId.get(pace?.id||route.plan.lead?.heroId);
+    const rivals=contested?.contested&&contested.seen>=1&&card(contested.id)?
+      '侦察估计对手已持有约 '+Math.round(contested.seen)+' 张'+card(contested.id)+'。':'';
+    const peers=rivals||(info.peers?'近期记录中约有 '+info.peers+' 家同行。':'');
+    const stronger=info.behind?'侦察到的 '+info.boards+' 家里，有 '+info.behind+' 家人口或星级领先。':'';
+    const danger=info.damage>0?'上轮掉了 '+info.damage+' 血。':info.low?
+      (info.known?'血量偏低，优先稳住这轮。':'还没读清场上弈子，无法判断换谁。'):'';
+    const pending=missionId&&synergy?.safe&&synergy.goal===missionId&&!synergy.partial&&!synergy.needLevel?synergy:null;
+    const gap=pending&&Number.isInteger(pending.target)&&pending.target>0?
+      (pending.panel!=null?'任务栏 ':'棋盘估计 ')+(pending.panel??pending.current)+'/'+pending.target+' '+pending.unit:'';
+    const bench=(id,slot)=>card(id)&&b.pieces.some(p=>p[0]===id&&p[1]===slot&&trusted(p,b))?
+      '备战席第 '+(slot+1)+' 格的'+card(id):'';
+    if(trial)return finish(trial.why||pending?.hint||'任务条件还需要核实。',gap,trial.next);
+    if(change&&transfer?.add===change.add){
+      const on=bench(change.add,change.slot-1);
+      const delta=transfer.delta||transfer.reason||'';
+      const why=quest?.recovery?'已确认解锁，临时上场的牌可以换回了。':
+        quest&&!quest.ready?transfer.detail:delta?.startsWith('开 ')?'上场可'+delta+'。':delta||transfer.detail;
+      const proof=on&&on+'已到手'+(transfer.star?'，当前 '+transfer.star+' 星':'')+'。';
+      const next=quest?.recovery?'换回后核对装备归属和羁绊，避免拆掉已成型的组合。':
+        quest&&!quest.ready?quest.returnHint||'换后先核对任务栏，保留换下的牌，确认解锁再换回。':
+        change.off?'先留住'+card(change.off)+'，等新阵容站稳再处理装备。':'补位后核对新羁绊和装备，再决定是否换人。';
+      return finish(why,proof||gap,next);
+    }
+    const hold=title==='先留钱，不刷新';
+    const allowed=r.offer?.budget&&(!turn.context||turn.context.buyable.includes(shopHero))&&
+      (title?title==='拿下'+card(shopHero)+' · '+h[shopHero]?.price+' 金':r.offer.targets[0]?.heroId===shopHero);
+    const selected=allowed&&b.shop.includes(shopHero)&&h[shopHero];
+    const cost=selected&&E.shopCost(gold,selected.price,funds);
+    if(selected&&cost&&!hold){
+      const merge=E.mergeStar(b,shopHero),best=quest?.completion===shopHero&&quest.projection?.best;
+      const core=E.playable(r.c).find(t=>t.heroId===shopHero);
+      const why=merge?'已核对持牌和星级，补这一张就能合 '+merge+' 星。':
+        best?'本店这张能补任务缺口，买到后还得核对上场条件。':
+        core&&E.core(core)?'本店已有主力，先留买牌钱，刷新会错过这张。':'这张能补当前阵容，先确认入手再考虑刷新。';
+      const compare='买后剩 '+cost.left+' 金'+(protect?'，仍保留 '+protect+' 金。':
+        funds.cap===0?'，花到上头不计利息。':cost.loss?'，本轮会少 '+cost.loss+' 金利息。':
+          cost.after?'，仍有 '+cost.after+' 金利息。':'，不影响本轮利息。');
+      const off=best?.complete&&best.affordable&&!best.adds.length&&best.remove.length===1&&card(best.remove[0]);
+      const next=off?'买后核对备战席和星级，再试换下'+off+'，达标后等结算。':
+        merge?'买后核对'+selected.name+'是否已合 '+merge+' 星，合星后停搜。':
+        best?'买后核对备战席，确认能上场再调整任务阵容。':
+        '买后确认'+selected.name+'已到手，再用实际余额重算升级和刷新。';
+      return finish(why,compare,next);
+    }
+    if(protect&&cash&&(gold<protect||tempo.guarding)){
+      const count=T.reward(gold),reward='回合开始时按余额结算，'+gold+' 金可得 '+count+' 次永久刷新。';
+      const why=gold<protect?funds.name+'还差 '+(protect-gold)+' 金到上限。'+
+        (count?reward:'回合开始时至少有 60 金，才有第一档永久刷新。'):tempo.budget;
+      const compare=gold<protect?'存到 '+protect+' 金每回合可得 '+T.reward(protect)+' 次'+
+        (count?'，比现在多 '+(T.reward(protect)-count)+' 次。':'。'):reward;
+      const target=60+count*10;
+      const next=(target<protect?'到 '+target+' 金时多得 1 次刷新。':'')+tempo.next;
+      return finish(why,compare,gold<protect?next:tempo.next);
+    }
+    if(quest?.met&&!quest.ready||pending?.hold)return finish(quest?.detail||'进度已满足，还没有解锁确认。',gap,
+      quest?.returnHint||'等结算确认解锁或看到目标来牌，再核对换回位置。');
+    if(pending?.conflict)return finish(pending.hint,'','先核对场上星级和转职，等读数一致再换人。');
+    if(quest&&!quest.ready||pending?.best&&line===play.mission){
+      const best=quest?.projection?.best||pending?.best;
+      const missing=best&&words(best.missing);
+      const compare=gap&&best?gap+'，按方案上场预计到 '+Math.min(best.value,pending.target)+'。':gap;
+      const next=quest?.returnHint||(best&&!best.fits?'先核对备战席空间和留牌，再考虑任务牌。':
+        missing?'等'+missing+'到手再核对位置，先别拆阵。':
+        quest?.dynamic?'场上和备战席读清后，再试算能补羁绊的换法。':tempo.next);
+      return finish(quest?.detail||pending?.hint,compare,next);
+    }
+    if(turn.swap||title?.startsWith('考虑转向'))return finish(turn.swap?.reason,peers,
+      '先核对备选阵容能复用的牌和装备，再决定是否转阵。');
+    const gear=play.gear.assigned.find(g=>g.receiver&&hud?.gear?.some(x=>x.item===g.equipId&&x.to===g.receiver));
+    if(gear&&line===play.equip){
+      const owner=card(gear.heroId),holder=card(gear.receiver);
+      const recipe=gear.recipe?.map(id=>i[id]?.name).filter(Boolean);
+      const components=recipe?.length===2?'现有'+recipe.join('和')+'可合成这件装备。':'';
+      const why=gear.temp?owner+'还没上场，'+holder+'能先用这件装备。':
+        owner+'已在场，能直接用上这件装备。';
+      const next=gear.temp?'等'+owner+'到场且能卸下装备，再从'+holder+'手里转交。':
+        '换人前先核对'+owner+'的位置和装备，再决定是否交接。';
+      return finish(why,components||stronger||danger,next);
+    }
+    if(pace?.kind==='roll'){
+      const who=card(pace.id),merge=E.mergeStar(b,pace.id);
+      const why=(danger||stronger)+(merge?who+'只差一张就能合 '+merge+' 星。':play.adjustment||'先找能立刻补强的目标牌。');
+      const compare=stronger&&!why.includes(stronger)?stronger:peers||('这轮最多花 '+(gold-pace.keep)+' 金刷新'+
+        (loss(gold-pace.keep)?'，会少 '+loss(gold-pace.keep)+' 金利息。':'，买牌钱已留出。'));
+      return finish(why,compare,'见到'+who+'就停，没来牌也在 '+pace.keep+' 金停，不往下追。');
+    }
+    if(tempo.roll?.stopped)return finish('本轮停手线是 '+tempo.roll.keep+' 金。',
+      gold>=2?'再 D 一次只剩 '+(gold-2)+' 金。':'当前余额不够付费刷新。',tempo.next);
+    if(E.benchFull(b)&&!shopHero&&!r.offer?.budget)return finish('备战席已满，买新牌前要先确认能否合星。',
+      peers||danger,'先核对装备和任务留牌，腾出空位再看商店。');
+    if(r.offer&&!r.offer.budget&&!hold)return finish('本店有目标牌，当前还不能确认能买。',r.offer.detail,
+      '等金币足够且目标仍在店里，再核对是否购买。');
+    if(hold&&(tempo.purchase||tempo.roll?.max||tempo.rush||play.timing.level)){
+      const offered=r.offer?.targets?.[0],buy=offered&&E.shopCost(gold,offered.price,funds);
+      const compare=buy?'若拿'+offered.heroName+'会剩 '+buy.left+' 金'+(buy.loss?'，少 '+buy.loss+' 金利息。':'。'):
+        peers||stronger||danger;
+      return finish(tempo.why||'先保留本轮预算。',compare,play.timing.level?
+        '等经验或备战席变化，再核对升 '+(level+1)+' 级能补谁。':
+        '等来牌、余额或血量变化，再核对'+(offered?.heroName||card(tempo.roll?.id)||'主力')+'的预算。');
+    }
+    const up=tempo.upgrade,point=tempo.checkpoint,fill=tempo.fill;
+    const supply=fill&&pace?.fill===fill.id&&bench(fill.id,fill.slot);
+    const xpCost=T.levelCost(xp,funds);
+    if(!level||!cash)return finish(!level?'等级没读清，无法核对棋盘容量。':'金币没读清，无法核对花费。',
+      stronger||peers||danger,'等等级和金币读清后，再比较补人和留钱。');
+    if(xpCost==null&&point)return finish('经验没读清，升级费用还不能确定。',stronger||peers||
+      (supply&&supply+'可以补位。'),tempo.next);
+    if(up&&up.level===level+1&&cash&&xpCost===up.cost){
+      const needed='升 '+up.level+' 级还差 '+(xp[1]-xp[0])+' 经验';
+      const left=gold-up.cost;
+      const compare='现在升一级要 '+up.cost+' 金'+(left<0?'，还缺 '+(-left)+' 金。':'，升完剩 '+left+' 金'+
+        (loss(up.cost)?'，少 '+loss(up.cost)+' 金利息。':'。'));
+      const modifier=[funds.cap===0&&'花到上头不计利息',funds.xpPerBuy===6&&'每次买 6 经验',
+        funds.xpPrice===3&&'每次只花 3 金'].filter(Boolean).join('，');
+      const due=tempo.review&&tempo.review.replace('复核 ','回看 ').replace(' 的计划 · ',' 的计划，')+'。';
+      const basis=info.danger&&(danger||stronger)||due||peers||modifier&&modifier+'。';
+      const why=tempo.rush&&supply?(basis||(info.tempo?'有机会保住连胜。':'这回合需要尽快补强。'))+supply+'上场可'+fill.reason+'。':
+        info.losing&&funds.cap?(gold<10?'先攒到 10 金再吃第一档利息。':'暂缓升级可以保住利息。')+needed+'。':
+        needed+'。'+(basis||(supply?supply+'能补位，'+fill.reason+'。':point?.mode==='check'?'还没有确认能补位的牌。':
+          tempo.saving?'再存 '+(tempo.saving-gold)+' 金能多吃一档利息。':''));
+      const next=point?tempo.next+(point.mode==='push'&&info.tempo?'。连胜断了再评估。':''):
+        supply&&pace.now?'升到 '+up.level+' 级再上'+card(fill.id)+'。补位变化时先重新核对。':
+        up.gap>0?'经验或金币变化时重算升级费用'+(fill&&bench(fill.id,fill.slot)?
+          '，升到 '+up.level+' 级再看'+card(fill.id)+'能否补位':'')+'。':
+        tempo.next;
+      return finish(why,compare,next);
+    }
+    const pair=watchIds.find(id=>E.mergeStar(b,id)&&h[id]);
+    const held=pair&&card(pair)+'再来一张可合 '+E.mergeStar(b,pair)+' 星。';
+    const next=point||tempo.bank||tempo.hold?tempo.next:held||tempo.next||
+      (transition.find.length?'等'+words(transition.find)+'来牌后核对预算。':route.later);
+    const why=unique([tempo.review,stronger,peers,danger,play.adjustment,tempo.budget,tempo.why],[line,next]);
+    return finish(why,unique([stronger,peers,danger,held,tempo.budget],[line,why,next]),next);
   }
   function hudPlan(db,{b,r,play,quest,swap},title=''){
     if(b.combat||b.rolling||b.draft||b.choices.some(Boolean)||swap||title.startsWith('考虑转向'))return;
@@ -840,6 +1061,6 @@ function positioning(db,b,r,review,swap){
       turn.play.layout.positions.some(p=>p.id!==mark.id&&p.row===row&&p.col===col))return;
     return {...option,row,col};
   }
-  const api={reviewSignal,reviewSchedule,reviewDelay,boardMarks,occupiedCells,checkedMark,plan,hudPlan,checkedRoll,operatingAdvice,levelBudget,transitionPlan,reviewKey,overlayFocus,odds,finishChance,scout,rivalSlot,reroll,chase,positioning,equipment,swaps};
+  const api={reviewSignal,reviewSchedule,reviewDelay,boardMarks,occupiedCells,checkedMark,plan,hudPlan,checkedRoll,operatingAdvice,levelBudget,transitionPlan,reviewKey,overlayFocus,odds,finishChance,scout,rivalSlot,reroll,chase,positioning,equipment,swaps,brief,reviewProgress};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.Playbook=api;
 })(globalThis);

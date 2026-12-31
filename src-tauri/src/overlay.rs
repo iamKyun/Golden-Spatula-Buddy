@@ -45,7 +45,9 @@ enum BoardCue {
 #[derive(Default, Clone, PartialEq, Debug)]
 struct Brief {
     phase: String,
+    scene: String,
     why: String,
+    compare: String,
     next: String,
 }
 #[derive(Default, Clone, PartialEq, Debug)]
@@ -85,6 +87,13 @@ struct View {
     plan: Plan,
 }
 impl View {
+    fn panel_height(&self) -> f32 {
+        if self.detailed {
+            briefing::height(&self.plan, self.width as i32, self.height as i32)
+        } else {
+            glass::HEIGHT
+        }
+    }
     fn set_detailed(&mut self, detailed: bool) {
         if self.detailed != detailed {
             self.detailed = detailed;
@@ -298,9 +307,9 @@ impl Hub {
     pub fn sample(&self, pixels: &crate::capture::Pixels, pc: bool) -> Option<Frost> {
         let s = self.state.lock().unwrap();
         let position = s.enabled.then_some(s.view.position)?;
-        let detailed = s.view.detailed;
+        let height = s.view.panel_height();
         drop(s);
-        Some(Frost::sample(pixels, pc, position, detailed))
+        Some(Frost::sample(pixels, pc, position, height))
     }
     pub fn fast(&self) -> bool {
         let s = self.state.lock().unwrap();
@@ -345,7 +354,7 @@ impl Hub {
             return serial;
         }
         let frost = frost.filter(|sample| {
-            sample.position == s.view.position && sample.detailed == s.view.detailed
+            sample.position == s.view.position && sample.height == s.view.panel_height()
         });
         if s.view.frost != frost {
             s.view.frost = frost;
@@ -426,7 +435,9 @@ impl Hub {
         let mut plan = Plan {
             brief: Brief {
                 phase: short(&brief["phase"], 14),
-                why: short(&brief["why"], 96),
+                scene: short(&brief["scene"], 45),
+                why: short(&brief["why"], 130),
+                compare: short(&brief["compare"], 70),
                 next: short(&brief["next"], 96),
             },
             progress: None,
@@ -668,9 +679,9 @@ pub(crate) fn tactics_preview(
         .ok_or_else(|| anyhow::anyhow!("浮层测试缺少赛季资料"))?;
     let scale = glass::scale(2560, 22);
     let px = |value: f32| (value * scale).round() as u32;
-    let (width, short, tall) = (px(glass::WIDTH), px(glass::HEIGHT), px(glass::DETAIL));
+    let (width, short) = (px(glass::WIDTH), px(glass::HEIGHT));
     let mut out =
-        image::RgbaImage::from_pixel(width, 4 * short + tall + 42, image::Rgba([25, 25, 26, 255]));
+        image::RgbaImage::from_pixel(width, 4 * short + 42, image::Rgba([25, 25, 26, 255]));
     let mut v = View::default();
     v.plan.heading = "已锁定 · 五杀摇滚".into();
     v.width = 2560;
@@ -770,9 +781,16 @@ pub(crate) fn tactics_preview(
     v.plan.step = format!("最多 D 4 次找{carry}，剩 54 金或两星停");
     v.plan.brief = Brief {
         phase: "AI 已复核".into(),
-        why: format!("{carry}差一张两星，前排可以撑住这一轮。"),
-        next: "主力两星后存钱升 9，再补羁绊。".into(),
+        scene: "8 级 · 48 血 · 62 金 · 2 连败".into(),
+        why: format!("上轮掉了 12 血，{carry}差一张两星。先补约里克稳住前排，再找最后一张。"),
+        compare: "升 9 还差 28 金。现在小 D 四次，仍能留足买主力的钱和满额利息。".into(),
+        next: format!("{carry}来牌就停。没来就守住 54 金，下轮看掉血再决定。"),
     };
+    let tall = px(v.panel_height());
+    let mut sheet =
+        image::RgbaImage::from_pixel(width, 4 * short + tall + 42, image::Rgba([25, 25, 26, 255]));
+    image::imageops::overlay(&mut sheet, &out, 0, 0);
+    out = sheet;
     let robot = hud.anchor.map(Anchor::robot);
     {
         let mut sample = v.clone();
@@ -787,7 +805,7 @@ pub(crate) fn tactics_preview(
             },
             true,
             sample.position,
-            true,
+            sample.panel_height(),
         ));
         hud.at(&sample, origin, 2560, 1440)?;
         let a = hud.anchor.unwrap();
@@ -954,6 +972,7 @@ pub(crate) fn tactics_preview(
     out.save(file)?;
     Ok(drawn)
 }
+mod briefing;
 mod canvas;
 mod control;
 mod glass;
@@ -1286,11 +1305,12 @@ impl Windows {
             w >= 640 && h >= 360 && w as usize == v.width && h as usize == v.height,
             "等待新尺寸"
         );
-        let (x, y, scale, above) = glass::placement(w, h, v.strip.pc, v.position, v.detailed);
+        let height = v.panel_height();
+        let (x, y, scale, above) = glass::placement(w, h, v.strip.pc, v.position, height);
         // Mouse focus is visual only. The caption remains click-through.
         let focused = self.button.pressed()
             || cursor.is_some_and(|pt| {
-                glass::contains(pt.x - pos.x - x, pt.y - pos.y - y, scale, v.detailed)
+                glass::contains(pt.x - pos.x - x, pt.y - pos.y - y, scale, height)
             });
         let focus_changed = self.art.focused != focused;
         if !focus_changed
@@ -1646,9 +1666,9 @@ pub fn smoke(
     let glass = [0, caption.0 - 1]
         .into_iter()
         .all(|x| plate.get_pixel(x, 0)[3] == 0 && plate.get_pixel(x, caption.1 - 1)[3] == 0)
-        && [15, 65, 131, 331, 386]
+        && [65, 131, 331, 386]
             .into_iter()
-            .all(|x| (150..=165).contains(&plate.get_pixel(x, 53)[3]));
+            .all(|x| plate.get_pixel(x, 53)[3] == 255);
     let robot = plate
         .enumerate_pixels()
         .filter(|(x, y, p)| {
@@ -1657,6 +1677,7 @@ pub fn smoke(
         .count();
     let compact = caption == (401, 106) && bars.art.spots.is_empty();
     let idle = plate.get_pixel(200, 53)[3];
+    let rim_idle = plate.get_pixel(13, 53)[3];
     let shop_height = bars.shop.pixels.as_ref().unwrap().height();
     let button = bars.button.handle_for_test();
     let mut button_box = RECT::default();
@@ -1696,8 +1717,10 @@ pub fn smoke(
     };
     bars.at_pointer(&v, origin, 2560, 1440, Some(text))?;
     let focused = bars.top.pixels.as_ref().unwrap().get_pixel(200, 53)[3];
+    let rim_focused = bars.top.pixels.as_ref().unwrap().get_pixel(13, 53)[3];
     bars.at_pointer(&v, origin, 2560, 1440, Some(origin))?;
     let faded = bars.top.pixels.as_ref().unwrap().get_pixel(200, 53)[3];
+    let rim_exit = bars.top.pixels.as_ref().unwrap().get_pixel(13, 53)[3];
     let event = |message, pt| MSG {
         hwnd: button,
         message,
@@ -1746,7 +1769,7 @@ pub fn smoke(
     b.save(dir.join("hud.png"))?;
     Ok(
         serde_json::json!({"mark":display_log(&v)["boardMark"],"markPixel":marked_pixel,"fonts":canvas::available(),"aligned":aligned,"mousePass":pass,"toggle":toggle,"noActivate":same,"hidden":hidden,"blended":blended,"glass":glass,"robot":robot,"compact":compact,"caption":caption,"shopHeight":shop_height,
-      "dragged":dragged,"alpha":[idle, focused, faded],"foreground":before==game,"hitTest":hits,"centers":marks(&v).iter().map(|v|v.center).collect::<Vec<_>>()}),
+      "dragged":dragged,"alpha":[idle, focused, faded],"rimAlpha":[rim_idle,rim_focused,rim_exit],"foreground":before==game,"hitTest":hits,"centers":marks(&v).iter().map(|v|v.center).collect::<Vec<_>>()}),
     )
 }
 
@@ -1878,7 +1901,11 @@ mod tests {
         }
         assert!(result["robot"].as_u64().unwrap() >= 12, "{result}");
         let alpha = &result["alpha"];
-        assert!((150..=165).contains(&alpha[0].as_u64().unwrap()));
+        assert_eq!(alpha[0], 255);
+        let rim = &result["rimAlpha"];
+        assert!((1..255).contains(&rim[0].as_u64().unwrap()));
+        assert_eq!(rim[1], 255);
+        assert_eq!(rim[2], rim[0]);
         assert_eq!(alpha[1], 255);
         assert_eq!(alpha[2], alpha[0]);
         Ok(())
@@ -1934,7 +1961,8 @@ mod tests {
                     let idle = hud.top.pixels.as_ref().unwrap().clone();
                     let handle = hud.top.hwnd;
                     let gap = (a.width as u32 / 2, a.robot_y as u32);
-                    assert!((150..=165).contains(&idle.get_pixel(gap.0, gap.1)[3]));
+                    assert_eq!(idle.get_pixel(gap.0, gap.1)[3], 255);
+                    assert!((1..255).contains(&idle.get_pixel(12, gap.1)[3]));
                     for cursor in [
                         a.robot(),
                         POINT {
@@ -2099,7 +2127,10 @@ mod tests {
             assert_eq!(state.view.plan, before.plan);
             windows.at(&state.view, origin, 2560, 1440)?;
             let a = windows.anchor.unwrap();
-            assert_eq!(a.height, if detailed { 280 } else { 106 });
+            assert_eq!(
+                a.height,
+                (state.view.panel_height() * glass::scale(2560, 22)).round() as i32
+            );
             assert_eq!(windows.top.hwnd, handle);
             assert_eq!(windows.button.handle_for_test(), robot);
             assert!(windows
@@ -2450,6 +2481,37 @@ mod tests {
         );
     }
     #[test]
+    fn a_new_health_streak_or_augment_reading_retires_the_explanation() {
+        let hud = Hub::default();
+        hud.configure(&serde_json::json!({"enabled":true}));
+        let mut frame = crate::reader::Frame {
+            matched: true,
+            streak: Some(3),
+            ..Default::default()
+        };
+        frame.economy.hp = Some(88);
+        let mut serial = hud.publish((1, 2), (2560, 1440), Strip::default(), false, 2500);
+        assert_eq!(hud.prime(serial, &frame, None), serial);
+        for change in 0..4 {
+            let reply = serde_json::json!({"serial":serial,"heading":"本轮","title":"当前阵容",
+                "brief":{"why":"先观察一轮","scene":"5 级 · 88 血 · 3 连胜"}});
+            hud.targets(&reply);
+            assert!(!hud.state.lock().unwrap().view.plan.brief.why.is_empty());
+            match change {
+                0 => frame.economy.hp = Some(80),
+                1 => frame.streak = Some(-1),
+                2 => frame.picked.push("投资++".into()),
+                _ => frame.augment_icons.push(vec!["123".into()]),
+            }
+            let next = hud.prime(serial, &frame, None);
+            assert_ne!(serial, next);
+            hud.targets(&reply);
+            assert_eq!(hud.state.lock().unwrap().view.plan.brief, Brief::default());
+            serial = next;
+        }
+    }
+
+    #[test]
     fn same_shop_board_changes_expire_arrows_and_late_replies() {
         let hud = Hub::default();
         hud.configure(&serde_json::json!({"enabled":true}));
@@ -2579,7 +2641,7 @@ mod tests {
         strip.ids[0] = Some("3558".into());
         let serial = hud.publish((1, 2), (2560, 1440), strip.clone(), false, 2650);
         let heading = "史密奇 · 凑齐羁绊";
-        let msg = serde_json::json!({"serial":serial,"title":"卡奇丽95","heading":heading,"transfer":true,"portrait":"3558","season":19,
+        let msg = serde_json::json!({"serial":serial,"title":"解锁过渡","heading":heading,"transfer":true,"portrait":"3558","season":19,
             "step":"上奎桑提，补心之钢","ai":"拿下奎桑提 · 3 金","watch":"留意 · 奎桑提、布隆",
             "hints":[{"x":465,"y":726,"label":"上场"}]});
         hud.targets(&msg);
@@ -2781,7 +2843,7 @@ mod tests {
                 ..Default::default()
             };
             v.strip.pc = true;
-            v.frost = Some(Frost::sample(&pixels, true, None, false));
+            v.frost = Some(Frost::sample(&pixels, true, None, glass::HEIGHT));
             v.strip.gold = Some(if source == "pc-public-0" { 7 } else { 22 });
             v.plan.round = "2-5".into();
             v.plan.heading = "史密奇 · 凑齐羁绊".into();
@@ -2843,7 +2905,7 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         canvas::register_fonts(|name| std::fs::read(root.join("ui").join(name)).ok());
         let count = tactics_preview(
-            &root.join(".work/smoke/data/img"),
+            &root.join(".work/sync-test/img"),
             &root.join(".work/temp/hud-plans.png"),
             &image::open(root.join(".work/full-sim.png"))?.to_rgba8(),
             &root.join(".work/temp/hud-focus.png"),
@@ -2858,8 +2920,12 @@ mod tests {
         use serde_json::json;
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         canvas::register_fonts(|name| std::fs::read(root.join("ui").join(name)).ok());
-        let mut art = wing::Art::new(root.join(".work/smoke/data/img"));
-        let mut v = View::default();
+        let mut art = wing::Art::new(root.join(".work/sync-test/img"));
+        let mut v = View {
+            width: 2560,
+            height: 1440,
+            ..Default::default()
+        };
         v.plan.season = 19;
         v.plan.heading = "已锁定 · 当前阵容".into();
         v.strip.gold = Some(67);
@@ -2928,8 +2994,8 @@ mod tests {
         }
         image::imageops::overlay(&mut sheet, &c.image(), 0, 6 * 108);
         sheet.save(root.join(".work/temp/hud-round-decisions.png"))?;
-        let mut details =
-            image::RgbaImage::from_pixel(824, 2 * 286, image::Rgba([29, 30, 45, 255]));
+        let mut details = image::RgbaImage::from_pixel(824, 1440, image::Rgba([29, 30, 45, 255]));
+        let mut offset = 0;
         v.set_detailed(true);
         v.plan.round = "2-3".into();
         v.plan.heading = "5 级过渡 · 留意凯尔、约里克".into();
@@ -2937,15 +3003,18 @@ mod tests {
         for (row, index) in [0, 3].into_iter().enumerate() {
             v.plan.tactics.pace = Some(serde_json::from_value(samples[index].1.clone())?);
             if row == 0 {
-                v.plan.step = "3 连胜 · 存到 50 金".into();
-                v.plan.brief.why = "3 连胜 · 已看 3 家，2 家场面更强 · 约 2 家同行".into();
-                v.plan.brief.next =
-                    "2-5 守住 20 金就升 6 补约里克，保连胜。来牌后先复核余额和备战席".into();
+                v.plan.step = samples[index].0.into();
+                v.plan.brief.scene = "5 级 · 94 血 · 17 金".into();
+                v.plan.brief.why = "已经连胜 3 场，但刚看过的 3 家里有 2 家前排更强。约里克在备战席，升 6 后能直接上场。".into();
+                v.plan.brief.compare = "现在买经验还升不了级，先把钱留到野怪回合结束。".into();
+                v.plan.brief.next = "2-5 算一次余额。升完能留 20 金就补约里克，否则先不升。".into();
             } else {
                 v.plan.step = samples[index].0.into();
+                v.plan.brief.scene = "5 级 · 68 血 · 67 金".into();
                 v.plan.brief.why =
-                    "投资++ 保留 80 金 · 上轮掉 12 血 · 已看 3 家，2 家场面更强".into();
-                v.plan.brief.next = "先用现有牌补强，买牌、升级和付费刷新都留 80 金".into();
+                    "上轮掉了 12 血，先把备战席的两星前排换上去，不花钱也能补强。".into();
+                v.plan.brief.compare = "投资++ 还差 13 金。现在升级会推迟攒够 80 金的时间。".into();
+                v.plan.brief.next = "攒到 80 金后，再用超出的部分考虑升级。".into();
             }
             for (col, above) in [false, true].into_iter().enumerate() {
                 v.text_size = if above {
@@ -2957,19 +3026,26 @@ mod tests {
                 let mut c = Canvas::new(cap.width, cap.height)?;
                 cap.paint(&mut c, &v, &mut art, above);
                 let image = c.image();
-                let divider = if above { 181 } else { 99 };
+                let divider = if above { image.height() - 99 } else { 99 };
                 assert!(!image
                     .enumerate_pixels()
-                    .any(|(x, y, p)| x > 70 && y.abs_diff(divider) < 4 && p[3] > 230));
+                    .any(|(x, y, p)| (70..image.width() - 18).contains(&x)
+                        && y.abs_diff(divider) < 4
+                        && p[1] > 160));
                 image::imageops::overlay(
                     &mut details,
                     &image,
                     (col * 412 + 6) as i64,
-                    (row * 286) as i64,
+                    i64::from(offset),
                 );
+                if above {
+                    offset += image.height() + 6;
+                }
             }
         }
-        details.save(root.join(".work/temp/hud-round-details.png"))?;
+        image::imageops::crop_imm(&details, 0, 0, 824, offset)
+            .to_image()
+            .save(root.join(".work/temp/hud-round-details.png"))?;
         Ok(())
     }
 

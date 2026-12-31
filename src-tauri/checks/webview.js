@@ -368,6 +368,9 @@
     check.decoration=await submit({type:'smokeDecorations'}).then(()=>document.body.dataset.decorated);
     toggleSettings();pane('help');
     check.noHelpHints=!q('#helpPane').hidden&&!/Ctrl\s*\+|快捷键/i.test(q('#helpPane').textContent);
+    const coachHelp=q('#helpPane').textContent;
+    check.hudHelp=['深色不透明','边缘和机器人栏','拖动时加深','只有机器人栏接收点击'].every(t=>coachHelp.includes(t))&&
+      !coachHelp.includes('移开后恢复半透明');
     document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
     check.escape=!dialog.open&&!q('main').inert&&!q('main').hidden&&q('#settingsPage').hidden;
     q('[data-do=clear]').click();
@@ -449,8 +452,10 @@
     document.body.append(fixture);await pause(280);
     await snap('board');
     check.slimHud=check.board.hud?.caption[0]===401&&check.board.hud.caption[1]===106&&check.board.hud?.shopHeight<=29;
-    const [idleAlpha,focusedAlpha,exitAlpha]=check.board.hud?.alpha||[];
-    check.hudInteraction=check.board.hud?.dragged&&idleAlpha>=150&&idleAlpha<=165&&focusedAlpha===255&&exitAlpha===idleAlpha;
+    const {alpha=[],rimAlpha=[]}=check.board.hud||{};
+    const [idleRim,focusedRim,exitRim]=rimAlpha;
+    check.hudInteraction=check.board.hud?.dragged&&alpha.length===3&&alpha.every(a=>a===255)&&
+      rimAlpha.length===3&&idleRim>0&&idleRim<255&&focusedRim===255&&exitRim===idleRim;
     check.pcPlate=check.board.hud?.glass&&check.board.hud?.robot>=12&&check.board.hud?.compact&&check.board.hud?.plans===3;
     fixture.remove();await pause(320);
     check.recommendation=guideName();
@@ -471,6 +476,15 @@
       !boardNow().units.includes('4558')&&!q('.isCurrent .ai');
     clearBoard();render(true);
     check.previewClosed=q('#boardDrawer').hidden;
+    // Inspect the actual WebView -> native payload on each turn. A zero
+    // wallet is a reading, while an unverified streak must stay absent.
+    const matchesBrief=(brief,level,hp,gold,streak='')=>{
+      const readings=brief?.scene?.split(/\s*·\s*/)||[];
+      const expected=[level+'级',hp+'血',gold+'金',streak].filter(Boolean);
+      const lines=[brief?.why,brief?.compare,brief?.next].filter(Boolean);
+      return readings.length===expected.length&&expected.every(t=>readings.includes(t))&&
+        !!brief.why&&!!brief.next&&lines.every(t=>!/^\s*(策略|应用|判断|决策)(?:[\s：:·]|$)/.test(t));
+    };
     if(db.set===19){
       const taskFrame=missions=>receive({type:'frame',data:{source:'live',frame:{
         ...check.board.frame,round:'3-5',shop:[],units:[],pieces:[],choices:[],missions
@@ -485,13 +499,15 @@
       }}});
       opening(0);
       const early=Coach.current(),compact=Coach.overlayPlan(),pace=compact?.hud?.pace;
-      const visible=[compact?.step,compact?.ai,compact?.heading,compact?.brief?.why,compact?.brief?.next,
+      const visible=[compact?.step,compact?.ai,compact?.heading,compact?.brief?.scene,compact?.brief?.why,compact?.brief?.compare,compact?.brief?.next,
         q('.isCurrent .turnPlan summary')?.textContent,early.context.tactics,early.context.local].join(' ');
+      check.briefOpening=matchesBrief(compact?.brief,5,100,0)&&!!compact.brief.compare&&
+        compact.brief.compare!==compact.brief.why&&compact.brief.compare!==compact.brief.next;
       check.earlySaving=early.route.target===9&&early.play.tempo.upgrade?.threshold===70&&
         early.play.timing.saving===10&&pace?.kind==='plan'&&pace.round==='2-5'&&pace.level===6&&pace.mode==='wait'&&
         !early.play.tempo.roll&&!q('.isCurrent .rollStep')&&!!q('.isCurrent .savings')&&
         compact.watchIds.length>0&&compact.watchIds.every(id=>early.recruits.some(h=>h.heroId===id&&h.price<5))&&
-        visible.includes('存到 10 金')&&compact.brief.why.includes('还差 18 经验')&&
+        visible.includes('存到 10 金')&&[compact.brief.why,compact.brief.compare].some(t=>t?.includes('还差 18 经验'))&&
         compact.brief.next.includes('2-5 暂缓升 6')&&!/9 级|70 金/.test(visible)&&
         q('.isCurrent .turnPlan').textContent.includes('成型计划 · 目标 9 级');
       await submit({tempo:compact});
@@ -513,10 +529,16 @@
       }}});
       forecastFrame();forecastFrame();
       const planned=Coach.overlayPlan(),nextUnit=planned?.nextFill;
+      check.briefForecast=matchesBrief(planned?.brief,5,94,40,'3连胜')&&/20\s*金/.test(planned.brief.compare)&&
+        planned.brief.compare!==compact.brief.compare;
       check.forecast=planned?.hud?.pace?.mode==='push'&&nextUnit?.level===6&&nextUnit.id==='1558'&&nextUnit.slot===4&&
         Coach.current().context.streak===3&&planned.brief.next.includes('奥拉夫');
       coach('overview');switchPage('board');
       q('#number-streak').value='-3';coach('applyNumbers');
+      const revisedBrief=Coach.overlayPlan()?.brief;
+      check.briefRevised=matchesBrief(revisedBrief,5,94,40,'3连败')&&
+        !/3\s*连胜/.test([revisedBrief.why,revisedBrief.compare,revisedBrief.next].join(' '))&&
+        revisedBrief.next!==planned.brief.next;
       check.manualStreak=boardNow().streak===-3&&boardNow().streakManual&&Coach.overlayPlan()?.hud?.pace?.mode==='wait'&&!Coach.overlayPlan().nextFill;
       coach('restore');q('[data-do=close]').click();
       forecastFrame({round:'2-5',streak:4});
@@ -530,6 +552,10 @@
       forecastFrame(bankFrame);
       check.iconGuard=check.iconGuard&&boardNow().investmentGroup&&boardNow().augments.length===0&&
         Coach.overlayPlan()?.hud?.pace?.kind==='bank'&&Coach.current().context.buyable.length===0&&!!q('.isCurrent .bank');
+      const banking=Coach.overlayPlan()?.brief;
+      check.briefBank=matchesBrief(banking,5,85,67,'2连败')&&/13\s*金/.test(banking.why)&&
+        /80\s*金/.test([banking.compare,banking.next].join(' '))&&
+        !/投资\+/.test([banking.why,banking.compare,banking.next].join(' '));
       coach('overview');switchPage('hex');q('[data-coach=take][data-id="30009"]').click();
       check.iconGuard=check.iconGuard&&boardNow().augments.includes('30009')&&!boardNow().investmentGroup;
       q('[data-coach=dropHex][data-id="30009"]').click();
@@ -754,7 +780,8 @@
       !!q('#matchPanel .liveGrid > div:nth-child(3) > .aiCell:nth-child(2) [data-id="3563"]');
     await snap('markerTurn');
     const savedBrief=Coach.overlayPlan()?.brief;
-    check.briefReview=check.briefReview&&savedBrief?.phase==='AI 已复核'&&!!savedBrief.why&&!savedBrief.next.includes('买后');
+    check.briefReview=check.briefReview&&savedBrief?.phase==='AI 已复核'&&matchesBrief(savedBrief,7,73,52)&&
+      !/买后|升级后/.test(savedBrief.next);
     check.done=all('#railProgress li.done').length===3&&q('#railProgress').hidden;
     const count=all('.railMessage').length;
     const beforeFlicker=Coach.current().signature;
@@ -786,7 +813,9 @@
     for(let n=0;n<58&&replies.length<2;n++)await pause(105);
     await pause(160);
     const buyPlan=Coach.overlayPlan();
-    check.briefBuy=buyPlan?.shopHero==='4558'&&buyPlan.brief.phase==='AI 已复核'&&buyPlan.brief.why.includes('主力优先')&&buyPlan.brief.next.includes('买后');
+    check.briefBuy=buyPlan?.shopHero==='4558'&&buyPlan.brief.phase==='AI 已复核'&&matchesBrief(buyPlan.brief,7,73,52)&&
+      buyPlan.brief.why.includes('主力优先')&&/48\s*金/.test(buyPlan.brief.compare)&&
+      /1\s*金利息/.test(buyPlan.brief.compare)&&buyPlan.brief.next.includes('买后');
     check.second=window.__calls===3&&window.__clean&&q('.isCurrent .ai strong')?.textContent.includes('拿下凯尔');
     check.linkedBuy=buyPlan.mark?.kind==='shop'&&buyPlan.mark.id==='4558'&&!buyPlan.hud?.change&&
       !!q('.isCurrent .boardCue [data-id="4558"]');

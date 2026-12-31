@@ -7,15 +7,6 @@ use tiny_skia::Pixmap;
 const COLS: usize = 57;
 pub(crate) const WIDTH: f32 = 456.;
 pub(crate) const HEIGHT: f32 = 120.;
-pub(super) const DETAIL: f32 = 318.;
-
-pub(super) fn panel_height(detailed: bool) -> f32 {
-    if detailed {
-        DETAIL
-    } else {
-        HEIGHT
-    }
-}
 pub(crate) const BOT_X: f32 = 39.;
 const MID_X: f32 = WIDTH / 2.;
 pub(super) const MID_Y: f32 = HEIGHT / 2.;
@@ -35,11 +26,11 @@ fn distance(x: f32, y: f32, mid_y: f32) -> f32 {
     dx.max(0.).hypot(dy.max(0.)) + dx.max(dy).min(0.) - radius
 }
 
-pub(super) fn contains(x: i32, y: i32, u: f32, detailed: bool) -> bool {
+pub(super) fn contains(x: i32, y: i32, u: f32, panel_height: f32) -> bool {
     distance(
         (x as f32 + 0.5) / u,
         (y as f32 + 0.5) / u,
-        panel_height(detailed) / 2.,
+        panel_height / 2.,
     ) <= 0.
 }
 
@@ -99,22 +90,22 @@ pub(super) fn placement(
     height: i32,
     pc: bool,
     position: Option<Position>,
-    detailed: bool,
+    panel_height: f32,
 ) -> (i32, i32, f32, bool) {
     let (left, top, u) = geometry(width, height, pc, position);
-    let full = (DETAIL * u).round() as i32;
-    let above = detailed && top + full > height;
+    let full = (panel_height * u).round() as i32;
+    let above = panel_height > HEIGHT && top + full > height;
     let y = if above {
         top + (HEIGHT * u).round() as i32 - full
     } else {
         top
     };
-    (left, y, u, above)
+    (left, y.clamp(0, (height - full).max(0)), u, above)
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Frost {
-    pub(super) detailed: bool,
+    pub(super) height: f32,
     pixels: Arc<image::RgbImage>,
     pub(super) position: Option<Position>,
 }
@@ -133,18 +124,12 @@ impl Frost {
             },
             pc,
             None,
-            false,
+            HEIGHT,
         )
     }
-    pub(super) fn sample(
-        src: &Pixels,
-        pc: bool,
-        position: Option<Position>,
-        detailed: bool,
-    ) -> Self {
+    pub(super) fn sample(src: &Pixels, pc: bool, position: Option<Position>, height: f32) -> Self {
         let (left, top, u, _) =
-            placement(src.width as i32, src.height as i32, pc, position, detailed);
-        let height = panel_height(detailed);
+            placement(src.width as i32, src.height as i32, pc, position, height);
         let rows = (height / 8.).round() as u32;
         let color = image::RgbImage::from_fn(COLS as u32, rows, |i, j| {
             let mut rgb = [0u16; 3];
@@ -164,7 +149,7 @@ impl Frost {
         Self {
             pixels: Arc::new(image::imageops::blur(&color, 1.4)),
             position,
-            detailed,
+            height,
         }
     }
 
@@ -172,7 +157,7 @@ impl Frost {
     fn at(&self, x: f32, y: f32) -> [f32; 3] {
         let x = (x * COLS as f32 / WIDTH - 0.5).clamp(0., (COLS - 1) as f32);
         let rows = self.pixels.height() as f32;
-        let y = (y * rows / panel_height(self.detailed) - 0.5).clamp(0., rows - 1.);
+        let y = (y * rows / self.height - 0.5).clamp(0., rows - 1.);
         let color = image::imageops::interpolate_bilinear(&*self.pixels, x, y)
             .unwrap_or(image::Rgb([47; 3]));
         let gray = color.0.iter().map(|n| *n as f32).sum::<f32>() / 3.;
@@ -180,7 +165,7 @@ impl Frost {
     }
 }
 
-pub(super) fn plate(u: f32, frost: Option<&Frost>, height: f32) -> Option<Pixmap> {
+pub(super) fn plate(u: f32, frost: Option<&Frost>, height: f32, focused: bool) -> Option<Pixmap> {
     let mid_y = height / 2.;
     let (w, h) = ((WIDTH * u).round() as u32, (height * u).round() as u32);
     let mut pix = Pixmap::new(w, h)?;
@@ -211,12 +196,16 @@ pub(super) fn plate(u: f32, frost: Option<&Frost>, height: f32) -> Option<Pixmap
             )
         });
         let shine = (1. - (y - PAD_Y) / (height - 2. * PAD_Y)).clamp(0., 1.);
-        let material = 9. + 19. * shine + 6. * shine.powi(7) + 4. * (1. - shine).powi(6);
-        // Cache the opaque material. Only the background is faded at rest.
-        let a = coverage;
+        // Only the bevel and left margin transmit the game. Behind every
+        // line of text the surface stays opaque even on a white battle flash.
+        let margin = ((49. - x) / 16.).clamp(0., 1.);
+        let edge = (1. - depth / 10.).clamp(0., 1.);
+        let mist = edge.max(margin * 0.6);
+        let a = coverage * if focused { 1. } else { 1. - 0.35 * mist };
+        let light = 5. * shine + 1.5 * (1. - shine).powi(5);
         for k in 0..3 {
-            let base = material + scene[2 - k] * (0.29 + 0.10 * bend);
-            px[k] = ((base * (1. - reflection) + 255. * reflection) * a).round() as u8;
+            let base = [33., 26., 21.][k] + light + scene[2 - k] * (0.055 + 0.27 * mist);
+            px[k] = ((base * (1. - reflection) + 243. * reflection) * a).round() as u8;
         }
         px[3] = ((a + shadow * (1. - coverage)) * 255.).round() as u8;
     }
@@ -226,6 +215,39 @@ pub(super) fn plate(u: f32, frost: Option<&Frost>, height: f32) -> Option<Pixmap
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_rim_and_handle_show_the_game_even_during_a_flash() {
+        for height in [HEIGHT, 370.] {
+            for value in [0, 255] {
+                let sample = Frost {
+                    pixels: Arc::new(image::RgbImage::from_pixel(
+                        COLS as u32,
+                        (height / 8.).round() as u32,
+                        image::Rgb([value; 3]),
+                    )),
+                    position: None,
+                    height,
+                };
+                for focus in [false, true] {
+                    let frame = plate(1., Some(&sample), height, focus).unwrap();
+                    let rail = frame.pixel(22, 60).unwrap().alpha();
+                    assert!(if focus {
+                        rail == 255
+                    } else {
+                        (1..255).contains(&rail)
+                    });
+                    for y in (22..frame.height() - 21).step_by(7) {
+                        for x in (53..430).step_by(11) {
+                            let p = frame.pixel(x, y).unwrap();
+                            assert_eq!(p.alpha(), 255, "{x} {y}");
+                            assert!(p.red().max(p.green()).max(p.blue()) <= 60);
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn sample_is_local_to_the_hud_and_blurs_game_pixels() {
@@ -246,8 +268,8 @@ mod tests {
         let sample = Frost::from_image(&img, true);
         let middle = sample.at(WIDTH / 2., HEIGHT / 2.);
         assert!(middle[0] > middle[2] && middle[0] > 50. && middle[0] < 200.);
-        let frame = plate(u, Some(&sample), HEIGHT).unwrap();
-        let black = plate(u, Some(&dark), HEIGHT).unwrap();
+        let frame = plate(u, Some(&sample), HEIGHT, false).unwrap();
+        let black = plate(u, Some(&dark), HEIGHT, false).unwrap();
         let at = |p: &Pixmap, x: f32, y: f32| p.pixel((x * u) as u32, (y * u) as u32).unwrap();
         assert_eq!(at(&frame, 0., 0.).alpha(), 0);
         assert!(at(&frame, 90., 55.).red() > at(&black, 90., 55.).red());
@@ -266,7 +288,7 @@ mod tests {
             },
             true,
             None,
-            false,
+            HEIGHT,
         );
         assert_eq!(sample, native);
     }

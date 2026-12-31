@@ -1,4 +1,4 @@
-//! Translucent coach panel and local icons. Only the HUD thread owns this cache.
+//! High-contrast coach panel and local icons. Only the HUD thread owns this cache.
 use super::*;
 use std::{collections::VecDeque, io::Read, path::PathBuf, rc::Rc};
 use tiny_skia::{IntSize, Pixmap};
@@ -94,7 +94,7 @@ pub(super) struct Art {
     dir: PathBuf,
     icons: VecDeque<Icon>,
     skin: Option<Skin>,
-    panel: Option<(Option<Frost>, Pixmap)>,
+    panel: Option<(Option<Frost>, bool, Pixmap)>,
     pub focused: bool,
     pub spots: Vec<Spot>,
 }
@@ -118,16 +118,16 @@ impl Art {
         self.skin.as_ref()
     }
     fn draw_panel(&mut self, c: &mut Canvas, v: &View, u: f32) {
-        if self
-            .panel
-            .as_ref()
-            .is_none_or(|(f, pixels)| f != &v.frost || pixels.height() != c.h as u32)
-        {
-            let height = glass::panel_height(v.detailed);
-            self.panel = glass::plate(u, v.frost.as_ref(), height).map(|p| (v.frost.clone(), p));
+        let height = v.panel_height();
+        let frost = v.frost.as_ref().filter(|sample| sample.height == height);
+        if self.panel.as_ref().is_none_or(|(f, focused, pixels)| {
+            f.as_ref() != frost || *focused != self.focused || pixels.height() != c.h as u32
+        }) {
+            self.panel = glass::plate(u, frost, height, self.focused)
+                .map(|p| (frost.cloned(), self.focused, p));
         }
-        if let Some((_, p)) = &self.panel {
-            c.blit_alpha(p, 0., 0., if self.focused { 1. } else { 0.62 });
+        if let Some((_, _, p)) = &self.panel {
+            c.blit(p, 0., 0.);
         }
     }
     pub(super) fn icon(&mut self, season: u16, kind: char, id: &str, u: f32) -> Option<Rc<Pixmap>> {
@@ -220,7 +220,7 @@ impl<'a> Caption<'a> {
             line,
             scale,
             width: (glass::WIDTH * scale).round() as i32,
-            height: ((glass::panel_height(v.detailed)) * scale).round() as i32,
+            height: (v.panel_height() * scale).round() as i32,
         })
     }
     pub fn paint(&self, c: &mut Canvas, v: &View, art: &mut Art, above: bool) {
@@ -229,7 +229,7 @@ impl<'a> Caption<'a> {
         let u = self.scale;
         let font = u * v.text_size.factor();
         let mid = if above {
-            glass::DETAIL - glass::MID_Y
+            v.panel_height() - glass::MID_Y
         } else {
             glass::MID_Y
         };
@@ -238,7 +238,7 @@ impl<'a> Caption<'a> {
         art.skin(u);
         art.draw_panel(c, v, u);
         if v.detailed {
-            briefing(c, p, self.line, u, font, above);
+            briefing::paint(c, p, u, font, above);
         }
         if let Some(skin) = &art.skin {
             c.blit(&skin.robot, (glass::BOT_X - 19.) * u, (mid - 23.) * u);
@@ -917,126 +917,8 @@ impl Row<'_> {
     }
 }
 
-// Prefer a clause boundary when the text needs a second line. Leave the
-// complete explanation in the timeline and never shrink the action icons.
-fn two_lines(text: &str) -> (&str, &str) {
-    let mut width = 0.;
-    let mut split = 0;
-    for (i, ch) in text.char_indices() {
-        width += if ch.is_ascii() { 0.56 } else { 1. };
-        if width > 20.5 {
-            return text.split_at(if split == 0 { i } else { split });
-        }
-        if width >= 12. && "，。；、 ·".contains(ch) {
-            split = i + ch.len_utf8();
-        }
-    }
-    (text, "")
-}
-
-fn briefing(c: &mut Canvas, p: &Plan, action: &str, u: f32, font: f32, above: bool) {
-    let top = if above { 8. } else { glass::HEIGHT - 8. };
-    let edge = (if above {
-        glass::DETAIL - glass::HEIGHT + 8.
-    } else {
-        top
-    }) * u;
-    c.poly(
-        &[
-            (26. * u, edge),
-            (430. * u, edge),
-            (430. * u, edge + u),
-            (26. * u, edge + u),
-        ],
-        0xffffff,
-        46,
-    );
-    let fallback = |s: &str, default: &str| {
-        if s.is_empty() {
-            default.to_owned()
-        } else {
-            s.to_owned()
-        }
-    };
-    use crate::board_mark::BoardMark;
-    let phase = match &p.board_mark {
-        Some(BoardMark::Shop { .. }) => "AI 已标商店".to_owned(),
-        Some(BoardMark::Deploy { .. })
-            if matches!(p.cue, Some(mission::Cue::Move { back: true, .. })) =>
-        {
-            "AI 已标换回".to_owned()
-        }
-        Some(BoardMark::Deploy { off, .. }) if off.is_empty() => "AI 已标补位".to_owned(),
-        Some(BoardMark::Deploy { .. }) => "AI 已标换人".to_owned(),
-        Some(BoardMark::Position { .. }) => "AI 已标站位".to_owned(),
-        Some(BoardMark::Equip { .. }) => "AI 已标装备".to_owned(),
-        None => fallback(&p.brief.phase, "核对局势中"),
-    };
-    let detail = p.progress.as_ref().map(mission::Progress::detail);
-    let header = [
-        p.round.as_str(),
-        detail.as_deref().unwrap_or_else(|| {
-            if matches!(p.tactics.pace, Some(tactics::Pace::Save { .. })) && !p.title.is_empty() {
-                &p.title
-            } else {
-                p.heading.trim_start_matches("已锁定 · ")
-            }
-        }),
-    ]
-    .into_iter()
-    .filter(|s| !s.is_empty())
-    .collect::<Vec<_>>()
-    .join("  ·  ");
-    let stage = fit(&phase, 17., 153. * u, font);
-    // Use the measured status width so a short phase leaves the full
-    // roster/round label readable even at the largest text setting.
-    let h = fit(&header, 15., (430. - 26. - 16.) * u - stage.width(), font);
-    c.write(&stage, 26. * u, (top + 23.) * u, AQUA);
-    c.write(&h, 430. * u - h.width(), (top + 23.) * u, 0xc3cad2);
-
-    let offer = p.focus.offer.as_ref();
-    let why = fallback(
-        &p.brief.why,
-        if offer.is_some() {
-            "关注的弈子出现在当前商店"
-        } else {
-            "等待核对棋盘、商店和持有弈子"
-        },
-    );
-    let next = fallback(&p.brief.next, "读到新局势后更新建议");
-    let watch;
-    let decision = if offer.is_some_and(|o| !o.buy) {
-        watch = format!("留意{action}");
-        watch.as_str()
-    } else {
-        action
-    };
-    for (i, (key, text, color)) in [
-        ("判断", why.as_str(), 0xe0e3e7),
-        ("决策", decision, WHITE),
-        ("接着", next.as_str(), 0xe0e3e7),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let y = (top + 57. + i as f32 * 51.) * u;
-        let (a, b) = two_lines(text);
-        let dy = if b.is_empty() { 8. * u } else { 0. };
-        c.write(
-            &fit(key, 16., 42. * u, font),
-            26. * u,
-            y + dy,
-            if i == 1 { AQUA } else { 0xaeb8c5 },
-        );
-        c.write(&fit(a, 17., 351. * u, font), 79. * u, y + dy, color);
-        if !b.is_empty() {
-            c.write(&fit(b, 17., 351. * u, font), 79. * u, y + 21. * u, color);
-        }
-    }
-}
-
 // Measure the available advance before asking the font cache to ellipsize.
-fn fit(text: &str, size: f32, budget: f32, u: f32) -> Rc<canvas::Run> {
+pub(super) fn fit(text: &str, size: f32, budget: f32, u: f32) -> Rc<canvas::Run> {
     let advance: f32 = text
         .chars()
         .map(|c| {

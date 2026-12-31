@@ -1,7 +1,7 @@
 'use strict';
 const Coach=(()=>{
   let config={enabled:false},book={entries:[],count:0},ui='',last=null,scout=0,scoutTimer=0,lookupTimer=0;
-  let reviewStage='',request=0,inflight=0,busy=false,nextReview=null,scheduled=0,errCount=0,lastSent='',answer='',answerFor='',report='',calls=0,elapsed=0;
+  let reviewProgress=null,request=0,inflight=0,busy=false,nextReview=null,scheduled=0,errCount=0,lastSent='',answer='',answerFor='',report='',calls=0,elapsed=0;
   let boardMark=null,askedSerial,askedMarks='';
   let lastAiKey='',responseCalls=0,responseEffort='';
   const reviewedCards=new Set();
@@ -105,19 +105,24 @@ const Coach=(()=>{
         (b.lock?'已锁定 · ':'推荐 · ')+r.c.name);
     // Only present the visible review stage, checked recommendation and public explanation.
     const [title,...notes]=answer&&answerFor===last.signature&&realtime()?answer.split('\n'):[];
-    const phase=accept(inflight)?reviewStage:b.combat?'战斗中':'本地判断';
+    const progress=accept(inflight)?reviewProgress:null;
+    const phase=progress?.phase||(b.combat?'战斗中':b.rolling?'商店刷新中':'本地判断');
+    const describe=(line,reviewed,extra)=>Playbook.brief(db,last,{
+      phase:reviewed?'AI 已复核':phase,line,progress,reason:reviewed?notes.join(' '):'',
+      title:reviewed?title:'',...extra
+    });
     if(b.draft){
-      const brief={phase:'选秀',why:play.draft.length?'按装备缺口和当前阵容排序':'还没有可核对的装备',next:'选秀结束后核对装备和持有弈子'};
+      const brief=describe(play.immediate,false,{phase:'选秀'});
       return {serial,heading,title:r.c.name,round:b.round,step:play.immediate,ai:'',targets,brief};
     }
     if(b.choices.some(Boolean)||auto.choices?.length){
       const pick=picks[0];
       const step=pick?.score?'第 '+(pick.i+1)+' 项 · '+pick.name:'';
-      const brief={phase:title?'AI 已复核':phase,why:notes.join(' ')||pick?.why||'等待识别强化选项',next:'选定后再按实际强化调整阵容'};
+      const brief=describe(title||step,!!title,{choosing:true});
       return {serial,heading,title:r.c.name,round:b.round,step:play.refresh!=null?play.immediate:step,ai:title||'',targets,brief};
     }
     if(b.funds.checking)return {serial,round:b.round,season:db.set,title:r.c.name,heading:'核对已选强化',
-      step:'确认投资图标前，先不花钱',targets,hints,brief:{phase:'核对中',why:'需要两次完整画面确认已选强化',next:'下一次读盘后复核余额'}};
+      step:'确认投资图标前，先不花钱',targets,hints,brief:describe('',false,{phase:'核对中'})};
     const full=E.benchFull(b);
     const wanted=new Set(recruits.filter(h=>!full||h.merge).map(h=>h.heroId));
     function add(id,priority){
@@ -197,20 +202,7 @@ const Coach=(()=>{
     const savingNow=saving&&['save','bank','plan','hold'].includes(hud?.pace?.kind)&&!hud.change&&!hud.gear.length;
     const objective=savingNow?b.economy.level+' 级过渡'+(watchNames.length?' · 留意'+watchNames.join('、'):''):
       !relevant?r.c.name:quest&&!quest.ready?'史密奇 · '+(transfer&&quest.phase==='8 级 → 9 级'?'升九过渡':quest.phase):heading;
-    const why=[play.tempo.guarding&&play.tempo.budget,reviewed&&notes.join(' '),play.tempo.why,savingNow&&play.adjustment,trial?.why,swap?.reason,transfer&&play.transfer.detail,
-      quest?.detail,last.synergy?.hint,play.adjustment,play.tempo.budget,play.goal].find(t=>t&&t!==line);
-    const pair=savingNow&&recruits.find(h=>h.merge&&watchIds.includes(h.heroId));
-    const next=[(play.tempo.checkpoint||play.tempo.bank||play.tempo.guarding)&&play.tempo.next,trial?.next,quest?.returnHint,quest?.dynamic&&quest.met&&'确认已解锁或看到史密奇来牌，再换回成型阵容',
-      quest?.dynamic&&last.synergy?.conflict&&'核对转职和场上星级，等任务栏与棋盘一致再换',
-      quest?.dynamic&&quest.projection?.best?.missing.length>1&&'先别拆阵，等两张都到手再核对位置',
-      quest?.dynamic&&!icon.shopHero&&'核对备战席和商店，达标后等结算',
-      icon.shopHero&&'买后核对合星和余额，再决定升人口或刷新',
-      pair&&'留意'+label(pair.heroId)+'，再来一张可合 '+pair.merge+' 星',
-      savingNow&&watchNames.length&&'留意'+watchNames.join('、')+'，来牌再看余额',
-      reviewed&&title==='先留钱，不刷新'&&(play.tempo.purchase||play.tempo.roll?.max)&&'来牌或余额变化后复核',
-      play.tempo.next,play.transition.phase&&play.transition.swap,
-      play.transition.swap,route.later,play.goal].find(t=>typeof t==='string'&&t&&t!==line&&t!==why);
-    const brief={phase:reviewed?'AI 已复核':phase,why,next};
+    const brief=describe(line,reviewed,{trial,hud,shopHero:icon.shopHero,missionId,watchIds});
     const fill=play.tempo.fill;
     const nextFill=fill&&hud?.pace?.fill===fill.id?
       {id:fill.id,level:fill.level,slot:fill.slot+1,star:fill.star,row:fill.row,col:fill.col}:undefined;
@@ -234,7 +226,7 @@ const Coach=(()=>{
     taskLog.clear();
     returnPlan.clear();
     quiet();beforeScout=false;signals=Tempo.tracker();agenda=Tempo.memory();settling=null;
-    boardMark=null;askedSerial=undefined;askedMarks='';
+    boardMark=null;askedSerial=undefined;askedMarks='';reviewProgress=null;
     watch.clear();traitFocus='';dirty=false;history=[];events=[];rollWindow=null;
     custom={};lock='';inventory=null;augments=[];choices=null;rivals=Array(7).fill(null);confirmed=new Set();
     runInfo='';calls=0;nextReview=null;errCount=0;answer='';last=null;report='';answerFor='';lastSent='';lastAiKey='';reviewedCards.clear();sample=[];chosenHero=-1;
@@ -624,7 +616,7 @@ const Coach=(()=>{
     for(const id of context.buyable)if(E.shopCost(context.gold,heroes[id]?.price,last.b.funds))reviewedCards.add(id);
     lastAiKey=reviewKey;
     busy=true;calls++;inflight=++request;lastSent=last.signature;nextReview=null;report='';
-    reviewStage='正在核对阵容';Timeline.begin();Timeline.usage(config,calls,'');updateOverlay();
+    reviewProgress={phase:'正在核对阵容'};Timeline.begin();Timeline.usage(config,calls,'');updateOverlay();
     const id=inflight;
     const marks=markOptions();
     askedSerial=serial;askedMarks=JSON.stringify(marks);boardMark=null;
@@ -724,7 +716,7 @@ const Coach=(()=>{
       '<div class="chipwrap">'+(augments.map(id=>'<span class="chip picked">'+esc(db.hex[id])+act('dropHex','移除 '+db.hex[id],id,'text')+'</span>').join('')||
         (b.uncertainHex.length?'':tip('还没读到已选强化，可直接按名称补记。')))+'</div>'+
       b.uncertainHex.map(group=>'<div class="cRow chipwrap"><small>共用图标，核对档位</small>'+group.map(id=>'<span class="chip">'+esc(db.hex[id])+act('take','确认 '+db.hex[id],id,'text')+'</span>').join('')+act('dropHex','忽略这组图标',group[0],'text')+'</div>').join('')+
-      (b.funds.protect?tip(b.funds.name+' · 先攒到 80 金，买牌、升级和付费刷新都保留 80 金。'):b.funds.cap>50?tip('当前利息上限按 '+b.funds.cap+' 金计算。'):'');
+      (b.funds.protect?tip(b.funds.name+' · 未满 80 金先不花，攒够后只用超出的部分。'):b.funds.cap>50?tip('当前利息上限按 '+b.funds.cap+' 金计算。'):'');
   }
   function rivalsPage(){
     const target=last.r.c;
@@ -832,15 +824,15 @@ const Coach=(()=>{
     }else if(type==='coachProgress'){
       if(accept(data.request)){
         Timeline.update(data);
-        reviewStage=data.stage==='tempo'?'已比较三种方案':data.stage==='purchase'?'已试算买牌预算':'正在核对决策';
-        updateOverlay();
+        const progress=Playbook.reviewProgress(db,last,data);
+        if(progress){reviewProgress=progress;updateOverlay();}
       }
     }else if(type==='coachReply'){
       if(data.test){AIProfiles.reply(data);return true;}
       if(!busy||inflight!==data.request)return true;
       const fresh=accept(data.request);
       logOutcome(data.request,!fresh?'stale':data.error?'rejected':'accepted');
-      busy=false;inflight=0;
+      busy=false;inflight=0;reviewProgress=null;
       calls=Math.max(0,calls+(data.calls??1)-1);
       if(!fresh){
         lastSent='';report='';

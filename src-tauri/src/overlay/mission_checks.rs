@@ -753,20 +753,20 @@ fn preview_mission_steps() -> anyhow::Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     canvas::register_fonts(|name| std::fs::read(root.join("ui").join(name)).ok());
     preview(
-        &root.join(".work/smoke/data/img"),
+        &root.join(".work/sync-test/img"),
         &root.join(".work/temp/hud-missions.png"),
     )?;
     let plans = (0..4)
         .map(|stage| linked_scene(stage).1)
         .collect::<Vec<_>>();
     linked_preview(
-        &root.join(".work/smoke/data/img"),
+        &root.join(".work/sync-test/img"),
         &root.join(".work/temp/hud-linked.png"),
         &plans,
     )?;
     // Render each size through the native layout with the same pieces and
     // real scale. Changing type must leave all portrait hit areas in place.
-    let mut art = wing::Art::new(root.join(".work/smoke/data/img"));
+    let mut art = wing::Art::new(root.join(".work/sync-test/img"));
     let hub = Hub::default();
     let mut sheet = image::RgbaImage::from_pixel(840, 470, image::Rgba([24, 28, 34, 255]));
     for (row, (size, title)) in [

@@ -241,3 +241,209 @@ function turn({economy,history=[],prior,...state}={}){
   strict.deepEqual([mix.b.funds.cap,mix.route.floor,mix.pace.kind,mix.pace.at],[0,80,'bank',80]);
 }
 console.log('PASS • conditional level previews, fresh scouting, verified pairs, investment floor, XP and interest modifiers');
+
+// Explanations use the checked public reason and the current snapshot only.
+// Previews are deliberately separate from ownership and marking permissions.
+function expanded(t,view={}){
+  const {title='',reason='',progress}=view;
+  const line=title||t.play.immediate;
+  const result=P.brief(db,t,{line,hud:t.hud(title),watchIds:t.play.transition.find,
+    phase:reason?'AI 已复核':progress?.phase||'本地判断',...view});
+  for(const [key,n] of Object.entries({phase:14,scene:22,why:130,compare:70,next:96})){
+    strict.equal(typeof result[key],'string',key);
+    strict.ok([...result[key]].length<=n,key+' '+result[key]);
+  }
+  strict.ok(result.why&&result.next,JSON.stringify(result));
+  strict.ok(!result.compare||result.compare!==result.why&&result.compare!==result.next);
+  return result;
+}
+
+{
+  const noSpend={economy:{hp:30,gold:0},streak:0};
+  for(const pieces of [field,[],[...field,['101',4,0,496,650,98]],[...field,['101',4,1,496,650,81]]]){
+    const t=turn({...noSpend,pieces}),detail=expanded(t);
+    strict.match(t.play.immediate,pieces.length?/调站位.*暂不 D/:/核对棋盘.*暂不 D/);
+    strict.deepEqual([t.timing.max,t.timing.level,t.r.offer],[0,false,null]);
+    strict.match(detail.compare,/0 金.*不够付费刷新/);
+    strict.doesNotMatch(t.play.memory+JSON.stringify(detail),/对子|补两星|免费刷新|合 2 星/);
+    strict.doesNotMatch(detail.compare,/血量偏低/);
+    if(!pieces.length){
+      strict.match(detail.why,/没读清场上弈子/);
+      strict.doesNotMatch(t.play.adjustment+t.play.memory,/前排|后排|现有牌/);
+    }
+  }
+  const held=turn({...noSpend,pieces:[...field,pair]});
+  strict.match(held.tempo.action,/留住对子.*暂不 D/);
+  strict.match(expanded(held).next,/弈子1再来一张可合 2 星/);
+  strict.equal(held.timing.max,0);
+  const safe=turn({pieces:field,economy:{gold:40,hp:30},streak:0});
+  strict.doesNotMatch(safe.tempo.budget,/不够付费刷新|现有对子/);
+  strict.equal(safe.timing.max,0);
+}
+{
+  const b={pieces:[...field,fill,pair],streak:0,round:'2-5'};
+  const burst=turn({...b,economy:{hp:30,gold:40}});
+  strict.deepEqual([burst.timing.max,burst.timing.keep],[3,34]);
+  const stopped=turn({...b,economy:{hp:30,gold:34},prior:burst.tempo.window});
+  const detail=expanded(stopped);
+  strict.equal(stopped.play.immediate,'这轮停 D');
+  strict.equal(stopped.pace.kind,'done');
+  strict.deepEqual([stopped.tempo.fill,stopped.timing.fill,stopped.timing.max],[undefined,undefined,0]);
+  strict.match(detail.why,/停手线.*34 金/);
+  strict.match(detail.compare,/再 D 一次.*32 金/);
+  strict.match(detail.next,/不再搜.*自然来牌.*下轮/);
+  strict.doesNotMatch(stopped.tempo.next+detail.next,/升 6|补弈子6|合 2 星/);
+  for(const gold of [0,5,9,10]){
+    const lost=turn({...b,streak:-2,economy:{hp:65,gold}});
+    const why=expanded(lost).why;
+    if(gold<10){
+      strict.equal(lost.timing.saving,10);
+      strict.match(why,/攒到 10 金.*第一档利息/);
+      strict.doesNotMatch(lost.play.memory+why,/保住?利息/);
+    }else{
+      strict.match(why,/保住利息/);
+      strict.equal(lost.timing.saving,20);
+    }
+  }
+}
+{
+  for(const evidence of [{augments:['30009']},{investmentGroup:true}]){
+    const protectedTurn=gold=>turn({...evidence,round:'2-5',streak:3,economy:{gold},pieces:field});
+    const short=protectedTurn(67),guarded=protectedTurn(87);
+    const shortDetail=expanded(short),guardedDetail=expanded(guarded);
+    const progress=P.reviewProgress(db,short,{stage:'tempo',details:{keep:80}});
+    strict.match(short.tempo.action,/存到 80 金/);
+    strict.match(shortDetail.next,/暂不买牌、升级或付费刷新/);
+    strict.doesNotMatch(short.play.memory+short.play.adjustment+shortDetail.next+progress.compare,
+      /(?:都留|保留|守住) 80 金|免费刷新|现有牌/);
+    strict.match(progress.compare,/存到 80 金/);
+    strict.match(guardedDetail.why,/只剩 67 金.*还差 13 金/);
+    strict.match(guardedDetail.next,/最多可花 7 金/);
+    strict.equal(guarded.play.memory.split(guarded.tempo.budget).length,2);
+    strict.match(guarded.play.memory,/3 连胜/);
+    strict.deepEqual([guarded.tempo.upgrade.threshold,guarded.timing.level,guarded.timing.max],[100,false,0]);
+    strict.equal(protectedTurn(100).timing.level,true);
+    strict.match(expanded(protectedTurn(80)).next,/没有可花的余钱/);
+    strict.doesNotMatch(protectedTurn(0).play.memory,/0 次永久刷新|免费刷新/);
+  }
+  console.log('PASS • low-health evidence, no-spend guidance, investment thresholds and concise turn memory');
+}
+
+{
+  const opening=expanded(turn({economy:{gold:0},streak:null,pieces:[]}));
+  strict.equal(opening.scene,'5级 · 88血 · 0金');
+  strict.match(opening.why,/还差 18 经验/);
+  strict.match(opening.compare,/20 金/);
+  strict.match(opening.next,/2-5 暂缓升 6/);
+  strict.doesNotMatch(JSON.stringify(opening),/9 级|70 金|对手|同行|连胜|连败/);
+  const ready=expanded(turn());
+  strict.equal(ready.scene,'5级 · 88血 · 40金 · 3连胜');
+  strict.match(ready.why,/备战席第 3 格.*弈子6/);
+  strict.match(ready.compare,/剩 20 金.*少 2 金利息/);
+  strict.match(ready.next,/2-5.*升 6.*弈子6/);
+  const lost=expanded(turn({streak:-3}));
+  strict.match(lost.scene,/3连败/);
+  strict.match(lost.next,/2-5 暂缓升 6/);
+  strict.doesNotMatch(lost.next,/弈子6|保连胜/);
+  strict.ok(T.scene({economy:{level:11,levelHeld:true,hp:100,gold:999},streak:-30}).length<=22);
+  strict.equal(T.scene({economy:{level:-1,hp:null,gold:NaN},streak:31}),'');
+  const xp=expanded(turn({economy:{xp:null}}));
+  strict.match(xp.why,/经验没读清/);
+  strict.doesNotMatch(xp.compare,/升一级要/);
+  const noGold=expanded(turn({economy:{gold:null}}));
+  strict.match(noGold.why,/金币没读清/);
+  strict.doesNotMatch(noGold.scene+noGold.next,/金.*金|升 6 级后/);
+  const noBench=expanded(turn({pieces:[...field,['106',2,1,379,650,81]]}));
+  strict.doesNotMatch(noBench.why+noBench.next,/第 3 格|补弈子6/);
+  const expired=expanded(turn({rivals:[{observed:'2-5',inferred:true,id:comp.compId,field:5,known:5,strong:5,units:['101']}]}));
+  strict.doesNotMatch(expired.why+expired.compare,/同行|侦察到/);
+}
+{
+  const current=turn({shop:['101'],pieces:[...field,pair]});
+  const title='拿下弈子1 · 2 金',reason='主力优先，买了能合两星。';
+  const bought=expanded(current,{title,reason,shopHero:'101'});
+  strict.equal(bought.why,reason);
+  strict.equal(bought.phase,'AI 已复核');
+  strict.match(bought.compare,/买后剩 38 金.*少 1 金利息/);
+  strict.match(bought.next,/买后.*弈子1.*2 星/);
+  const denied=expanded(current,{title:'先留钱，不刷新',reason:'留住本轮利息。'});
+  strict.doesNotMatch(denied.next,/买后|升 6 级后/);
+  const small=turn({streak:0,economy:{hp:30},pieces:[...field,pair]});
+  const roll=expanded(small,{title:'最多 D 1 次找弈子1 · 38 金停',reason:'前排差一张合星。'});
+  strict.match(roll.compare,/2 金刷新/);
+  strict.match(roll.next,/弈子1.*38 金停/);
+  strict.doesNotMatch(JSON.stringify(roll),/34 金停/);
+  const seen=observed=>({observed,field:5,known:5,strong:2,units:['201','202']});
+  const behind=expanded(turn({streak:0,economy:{hp:62},pieces:[...field,pair],rivals:[seen('2-1'),seen('2-2')]}));
+  strict.match(behind.why,/侦察到的 2 家.*2 家.*领先.*只差一张/);
+  const bank=expanded(turn({investmentGroup:true,economy:{gold:67},shop:['107']}));
+  strict.match(bank.why,/还差 13 金.*1 次永久刷新/);
+  strict.match(bank.compare,/80 金.*3 次.*多 2 次/);
+  strict.doesNotMatch(bank.next,/升级后|买后/);
+  const toggle=expanded(turn({economy:{gold:81},augments:['30009']}));
+  strict.match(toggle.why,/只剩 61 金.*还差 19 金/);
+  strict.match(toggle.next,/超过 80 金/);
+  const granted=expanded(turn({augments:['3008','30028']}));
+  strict.match(granted.compare,/升一级要 9 金/);
+  strict.doesNotMatch(expanded(turn({augments:['1003']})).compare,/少 \d+ 金利息/);
+}
+{
+  const current=turn({shop:['106'],pieces:field});
+  const details={name:'弈子6',cost:2,left:38,interest:3};
+  const progress=P.reviewProgress(db,current,{stage:'purchase',details});
+  strict.match(progress.compare,/试买弈子6.*38 金.*3 金利息/);
+  strict.equal(expanded(current,{progress,shopHero:'106'}).compare,progress.compare);
+  for(const state of [{shop:[]},{shop:['107']},{shop:['106'],economy:{gold:39}},
+    {shop:['106'],augments:['30009']},{shop:['106'],augments:['1003']}]){
+    strict.equal(P.reviewProgress(db,turn(state),{stage:'purchase',details}),undefined);
+  }
+  strict.equal(P.reviewProgress(db,current,{stage:'purchase',details:{...details,name:'过时来牌'}}),undefined);
+  strict.equal(P.reviewProgress(db,current,{stage:'unrecognized',details}),undefined);
+  strict.match(P.reviewProgress(db,turn(),{stage:'tempo',details:{next:'2-5'}}).compare,/2-5/);
+  strict.doesNotMatch(P.reviewProgress(db,turn(),{stage:'tempo',details:{next:'9-5'}}).compare,/9-5/);
+  const waiting=P.reviewProgress(db,current,{stage:'compared',details:{name:comp.name,
+    count:1,matched:current.r.matched.length,reserve:40}});
+  strict.match(waiting.compare,/持有 5 名.*留 40 金/);
+  for(const inactive of [{combat:true},{rolling:true}])
+    strict.doesNotMatch(JSON.stringify(expanded(turn({...inactive,shop:['106']}))),/买后|试买|现在升一级/);
+  const sample=turn();
+  sample.quest={dynamic:true,met:true,ready:false,detail:'已达到要求，等结算。',returnHint:'先留吉格斯，确认解锁后再换回'};
+  strict.match(expanded(sample).next,/吉格斯.*确认解锁/);
+  sample.quest=null;
+  const prior=expanded(sample,{trial:{why:'补齐后可达标。',next:'只作试算，到手后再核对位置'},shopHero:'106'});
+  strict.doesNotMatch(prior.compare+prior.next,/买后|已到手/);
+}
+{
+  const transfer=turn({pieces:[...field.slice(0,4),fill]});
+  const changed=expanded(transfer);
+  strict.match(changed.why,/开 2护卫/);
+  strict.match(changed.compare,/备战席第 3 格.*弈子6.*1 星/);
+  const sale=turn({shop:['107'],pieces:field});
+  sale.context={buyable:[]};
+  sale.r.offer=null;
+  sale.quest={dynamic:true,ready:false,detail:'只有候选牌，还不能换。',
+    projection:{best:{complete:true,fits:true,missing:['107'],adds:[],remove:['101'],affordable:false}}};
+  const preview=expanded(sale,{shopHero:'107'});
+  strict.match(preview.next,/等弈子7到手/);
+  strict.doesNotMatch(JSON.stringify(preview),/买后|试换下/);
+  const offer=turn({choices:['30009']});
+  offer.picks=[{id:'30009',i:0,name:'投资++',score:4,why:'前期补经济'}];
+  const choice=expanded(offer,{choosing:true});
+  strict.match(choice.next,/如果选了投资/);
+  strict.doesNotMatch(choice.why,/已选|还差.*金/);
+  const ramp={at:'2-5',round:'2-3',streak:3,goal:6,fill:'106'};
+  const changedPace=expanded(turn({round:'2-5',streak:0,priorTurns:[ramp]}));
+  strict.match(changedPace.why,/连胜已断/);
+  strict.doesNotMatch(changedPace.next,/保连胜/);
+  const confirmed=expanded(turn({augments:['30009'],economy:{gold:65}}),{
+    title:'先留钱，不刷新',reason:'先完成投资，给后续刷新留下空间。'});
+  strict.equal(confirmed.why,'先完成投资，给后续刷新留下空间。');
+  strict.match(confirmed.compare,/80 金/);
+  const guarded=turn({augments:['30009'],economy:{gold:108,xp:[0,56]}});
+  const progress=P.reviewProgress(db,guarded,{stage:'tempo',details:{keep:80}});
+  strict.match(progress.compare,/守住 80 金.*还差 28 金/);
+  strict.equal(P.reviewProgress(db,guarded,{stage:'purchase',details:{name:'未知目标',cost:2,left:106,interest:5}}),undefined);
+  const longest='核对余钱与补位。'.repeat(16)+'好。';
+  strict.equal(expanded(turn(),{title:'先留钱，不刷新',reason:longest}).why,longest);
+}
+console.log('PASS • current-turn brief, real XP and bench costs, validated progress, public explanations and stop conditions');

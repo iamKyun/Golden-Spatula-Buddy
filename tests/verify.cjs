@@ -116,7 +116,8 @@ assert.ok(smoke.coachNormal.width>=Math.min(400,smoke.coachNormal.viewport*.45))
 assert.ok(smoke.coachNormal.center>=smoke.coachNormal.viewport*.47);
 assert.ok(smoke.coachWide.width>=smoke.coachNormal.width&&smoke.coachWide.width<=740);
 assert.ok(smoke.coachNarrow.width>=344&&smoke.coachNarrow.center>=smoke.coachNarrow.viewport*.50);
-for(const field of ['meterHint','historyHeld','jumpBack','briefReview','briefBuy','briefStale'])assert.equal(smoke[field],true,field);
+for(const field of ['meterHint','historyHeld','jumpBack','briefReview','briefBuy','briefStale','briefOpening','briefForecast','briefRevised','briefBank'])
+  assert.equal(smoke[field],true,field);
 assert.deepEqual(smoke.fits,[true,true,true,true,true]);
 for(const key of ['guideCatalog','guideSearch','strictSplit','seaRoster','heldLevel','asheSeen','seaPath','seaHold','seaFinish','seaFlex','rosterGear','routeCatalog','roleFaces','liveRoute','strategyCatalog','strategySearch','strategyMatch','nativePlan','tacticFaces','tacticBudget','tacticItems','tacticHint','tacticDetails','tacticFonts','tacticFits','suppressSwap'])assert.equal(smoke[key],true,key);
 for(const key of ['readOnlyHints','budgetSimulation','autoPick','autoScout','draftMode','summaries','purge','matchRefresh','oneRival','matchPivotOffer','matchSwitch','matchUnlock','matchEnter','matchLock','matchChoices','matchTaken','matchBrowse','matchReturn','codeBeforeMatch','codeFits','codeLock','codeInvalid','codeBatch','codeSwap','codeRejectBoard','codeScan','codeCarry','codeCustom','codeSeparate','codeRemember','codeForget','matchReset','matchPaused','idle','noPrematch','previewLocal','clipThumbs','clipEdit','previewClosed','readFirst','comparing','done','paused','cleared'])assert.equal(smoke[key],true,key);
@@ -140,6 +141,10 @@ assert.deepEqual(hud.fonts,[true,true]);
 assert.equal(smoke.railFonts,true);
 assert.equal(smoke.pcPlate,true,JSON.stringify(hud));
 assert.deepEqual(hud.caption,[401,106]);
+assert.deepEqual(hud.alpha,[255,255,255],'text background stays opaque across hover and exit');
+assert.ok(hud.rimAlpha?.[0]>0&&hud.rimAlpha[0]<255,'idle rim is translucent');
+assert.deepEqual(hud.rimAlpha,[hud.rimAlpha[0],255,hud.rimAlpha[0]],'hover deepens the rim and exit restores it');
+assert.equal(smoke.hudHelp,true,'settings describe the opaque text area and click-through behavior');
 assert.ok(smoke.hudInteraction&&hud.dragged,JSON.stringify(hud));
 assert.ok(hud.glass&&hud.robot>=12&&hud.shopHeight>=25,JSON.stringify(hud));
 if(hud.foreground)assert.equal(hud.hitTest,3);

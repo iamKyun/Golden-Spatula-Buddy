@@ -1,4 +1,4 @@
-//! The HUD only gets IDs and bounded decisions, never a screenshot or model prose.
+//! The tactical layer only accepts validated IDs and bounded decisions.
 use super::{BoardCue, Hint, Plan, Strip, Target, Value};
 use crate::board_mark::BoardMark;
 use crate::coach::economy::Funds;
@@ -25,6 +25,10 @@ pub(super) struct Board {
     pub(super) level: Option<u16>,
     xp: Option<[u16; 2]>,
     low: bool,
+    hp: Option<u16>,
+    streak: Option<i16>,
+    picked: Vec<String>,
+    augment_icons: Vec<Vec<String>>,
     pub(super) field: Vec<(String, u8)>,
     pub(super) bench: Vec<(String, usize, u8)>,
     pub(super) owned: Vec<String>,
@@ -62,6 +66,10 @@ impl Board {
             level: f.economy.level,
             xp: f.economy.xp,
             low: f.economy.hp.is_some_and(|hp| hp <= 35),
+            hp: f.economy.hp,
+            streak: f.streak,
+            picked: f.picked.clone(),
+            augment_icons: f.augment_icons.clone(),
             missions: f.missions.clone(),
             traits: f.traits.clone(),
             owned: f.units.clone(),
