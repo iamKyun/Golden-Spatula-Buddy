@@ -52,6 +52,11 @@ if(native){
   $('#minWindow').onclick=()=>frame.minimize().catch(failed);
   max.onclick=()=>frame.toggleMaximize().then(updateCaption).catch(failed);
   $('#closeWindow').onclick=()=>frame.close().catch(failed);
+  frame.onCloseRequested(async event=>{
+    while(RosterFile.pending){
+      if(!await RosterFile.flush()){event.preventDefault();break;}
+    }
+  }).catch(failed);
   let resizeTimer;
   window.addEventListener('resize',()=>{
     clearTimeout(resizeTimer);
@@ -426,7 +431,6 @@ document.addEventListener('click',e=>{
   if(!db&&!['sync','settings','tab','source','close','hud'].includes(action))return;
   switch(action){
     case 'rosterStage':Roster.showStage(+id);break;
-    case 'importRosters':RosterTransfer.start();break;
     case 'mainToggle':Mains.change(id,'toggle');break;
     case 'mainFix':Mains.change(id,'fix');break;
     case 'mainMove':Mains.move(id,Number(el.dataset.dir));break;
@@ -577,7 +581,7 @@ function receive(msg){
       AppUpdates.version();
       break;
     case 'appUpdate':AppUpdates.receive(data);break;
-    case 'rosterImport':Roster.prepare(data);break;
+    case 'rosterImport':Roster.prepare(RosterFile.templates(data));break;
     case 'library':
       TargetScan.cancel();
       if(db && (db.set!==data.set||db.version!==data.version)){Journal.finish();clearBoard();}
@@ -598,7 +602,6 @@ function receive(msg){
       render(true);Settings.refreshData();
       if(!started){
         started=true;
-        RosterTransfer.start(true);
         if(native&&!live&&!source){
           send('autoStart');
         }
@@ -649,7 +652,11 @@ function receive(msg){
 $('#list').innerHTML='<div class="blank"><h2>正在加载阵容</h2>可在「设置 → 数据与更新」点击刷新图标重试。</div>';
 setStatus();
 if(native){
-  native.event.listen('buddy-message',ev=>receive(ev.payload)).then(()=>{
+  native.event.listen('buddy-message',ev=>receive(ev.payload)).then(async()=>{
+    await RosterFile.open(native.core.invoke,localStorage,message=>{
+      if(db){Roster.load();Notebook.invalidate();render(true);}
+      toast(message);
+    });
     Roster.sync();send('ready');AppUpdates.read();Settings.syncOverlay();send('config');
     if(interval!==2)send('interval',{value:interval*1000});
   }).catch(e=>toast('连接失败 · '+String(e)));

@@ -129,7 +129,9 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 有上述素材时，`cargo test --release --locked --manifest-path src-tauri/Cargo.toml preview_hud_2k -- --ignored` 在屏幕外创建原生分层窗口，在 `.work/` 生成 `hud-preview-sim.png` 和 `hud-preview-board_ingame.png`。`bench::more::season_boundary` 将模拟的 S19 棋盘换成 S16 羁绊，再遮挡羁绊并恢复原图，检查隔离与自动恢复。
 
-**跨目录迁移**　`node tests/roster-transfer.cjs` 使用合成记录验证三阶段手改、空装备、未定主 C、删除标记、重复 ID、赛季和存储异常。原生测试检查目录边界、LevelDB 白名单、文件占用与读取结果。桌面测试的 `rosterTransfer` 复核手改棋盘、收藏置顶和本局锁定。安装向导人工验收时，新装到空目录，选择已退出的旧便携版目录，启动后核对导入数量、重启去重、源目录不变。请使用隔离测试资料。
+**自定义阵容文件**　运行 `node tests/roster-file.cjs` 和 `./build-rust.ps1 -CheckOnly`。用合成记录检查多赛季隔离、同目录旧键迁移和模板删除保护。首次成功创建或打开 `profile/rosters.json` 后，检查 `buddyRosterFile1Migrated` 标记。分别用空列表、损坏文件和迁移后移走文件验证旧键都不会回填。已有文件时只核验已登记模板的更正，不额外添加目标目录的模板。另检查手改棋盘、明确清空的出装、收藏和置顶能在重启后保留。
+
+跨目录验收请使用两个隔离测试目录。先在来源目录启动新版生成文件，退出两边，备份目标同名文件，再按[迁移步骤](../使用说明.md#迁移自定义阵容)只复制 `profile/rosters.json`。重启目标程序，检查各赛季的记录和模板标记，确认没有混入目标旧阵容，也没有带入来源的主玩固定、接口或复盘。安装包和便携包均不得包含个人阵容文件。
 
 **我的阵容**　普通测试覆盖异季、重复候选、混合界面、说明文字过滤和切源重置。`-Smoke` 使用合成的 `lineupSaved` 事件，核对阶段合并、暗色站位、编辑保护、删除、锁定及教练上下文隔离。桌面测试使用独立配置，避免触碰玩家资料。
 

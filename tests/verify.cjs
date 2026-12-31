@@ -202,7 +202,7 @@ if(smoke.initial[0]>=1032&&smoke.initial[1]===815)assert.ok(smoke.visibleRows>=2
 assert.deepEqual(smoke.initial,smoke.expanded.slice(0,2));
 assert.ok(smoke.sharedLineup.width>=800);
 for(const k of ['myRosters','rosterPanel','rosterEdit','rosterBoard','scanTarget','markerTurn','rosterLocked'])assert.ok(smoke[k].width>=800,k);
-for(const k of ['rosterReject','rosterSave','rosterList','rosterGuide','rosterBoardFits','rosterEditSaved','rosterTarget','editLocked','applyEdited','copyRoster','datajList','rosterRemove','rosterPin','rosterCreate','formationEditor','formationSplit','rosterUnpin','rosterNoRestore','rosterTransfer'])assert.equal(smoke[k],true,k);
+for(const k of ['rosterReject','rosterSave','rosterList','rosterGuide','rosterBoardFits','rosterEditSaved','rosterTarget','editLocked','applyEdited','copyRoster','datajList','rosterRemove','rosterPin','rosterCreate','formationEditor','formationSplit','rosterUnpin','rosterNoRestore','rosterReload','rosterFile'])assert.equal(smoke[k],true,k);
 for(const k of ['targetSmall','targetUnpinned','targetArmed','targetWait','targetFold',
   'targetApplied','targetFollows','targetQuest','targetPending','targetCompleted','targetAgain','targetOverride','targetTimeout','targetDirect','targetPaused'])assert.equal(smoke[k],true,k);
 assert.equal(smoke.board.width,2560);assert.equal(smoke.board.height,1440);

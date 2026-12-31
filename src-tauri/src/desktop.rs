@@ -470,7 +470,8 @@ pub fn run(base: PathBuf) {
         .invoke_handler(tauri::generate_handler![
             dispatch,
             clipboard_code,
-            crate::roster_transfer::read_rosters
+            crate::roster_file::read_rosters,
+            crate::roster_file::write_rosters
         ])
         .register_uri_scheme_protocol("portrait", move |_, req| {
             let key = req.uri().path().trim_start_matches('/');

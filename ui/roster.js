@@ -5,7 +5,7 @@ const Roster=(()=>{
   const form=()=>$('#rosterForm');
   const sync=()=>send('archiveLineups',{enabled:$('#autoArchive').checked});
   const deleted=new Set();
-  let key='',records=[],teams=[],draft=null,unreadable=false;
+  let season,records=[],teams=[],draft=null,unreadable='';
   const phase=Formation.names;
   let incoming,opened=false;
   function prepare(data){incoming=data;}
@@ -59,16 +59,17 @@ const Roster=(()=>{
     const rank=a=>Number(!!a.pinned)*2+Number(!!a.favorite);
     teams=records.map(teamFor).filter(Boolean).sort((a,b)=>rank(b.archive)-rank(a.archive));
   }
+  // Rust may return JSON object keys in a different order. Array order,
+  // especially board positions and items, still matters for exact corrections.
+  const canonical=value=>JSON.stringify(value,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
+    Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
   function load(){
-    const next='buddyGameRosters1:'+db.set;
-    if(next!==key){deleted.clear();opened=false;}
-    key=next;
-    if(draft&&draft.set!==db.set)form().hidePopover();
-    try{
-      const rows=JSON.parse(localStorage.getItem(key)||'[]');
-      unreadable=!Array.isArray(rows);
-      refresh(unreadable?[]:rows);
-    }catch{unreadable=true;refresh([]);}
+    if(db.set!==season){deleted.clear();opened=false;}
+    season=db.set;
+    if(draft&&draft.set!==season)form().hidePopover();
+    unreadable=RosterFile.problem;
+    try{refresh(RosterFile.season(season).records);}
+    catch{unreadable='阵容格式有误，请检查 profile/rosters.json 后重启';refresh([]);}
     if(!unreadable&&incoming)for(const row of Array.isArray(incoming)?incoming:[incoming])if(row)importLocal(row);
   }
   // Local imports can populate this player's profile on startup. Never
@@ -88,7 +89,7 @@ const Roster=(()=>{
       const slot=next?.slots.find(p=>p.id===fix.id);
       if(!current||!slot?.items.length||slot.items.length!==page.stage.slots.find(p=>p.id===fix.id)?.items?.length)continue;
       const previous={...next,slots:next.slots.map(p=>p===slot?{...p,items:fix.before}:p)};
-      if(JSON.stringify(previous)!==JSON.stringify(current)||JSON.stringify(next)===JSON.stringify(current))continue;
+      if(canonical(previous)!==canonical(current)||canonical(next)===canonical(current))continue;
       stages[fix.index]=next;
       changed=true;
     }
@@ -120,7 +121,7 @@ const Roster=(()=>{
     const replace=id=>swaps.get(id)||id;
     const slots=row.stages[2].slots.map(p=>swaps.has(p.id)?{...p,id:replace(p.id),name:heroes[replace(p.id)].name}:p);
     // No positional guesses. Every slot, star, item and temporary ID must agree.
-    if(JSON.stringify({...row.stages[2],slots})!==JSON.stringify(stage))return;
+    if(canonical({...row.stages[2],slots})!==canonical(stage))return;
     if(current===previous&&(swaps.has(row.carry)||[...swaps.keys()].some(id=>row.loadouts?.[id]?.length)))return;
     const units=row.units.map(u=>swaps.has(u[0])?[replace(u[0]),heroes[replace(u[0])].name]:u);
     const notes={...row.notes},topic='换人顺序';
@@ -131,13 +132,16 @@ const Roster=(()=>{
   function importLocal(data){
     if(data.schema!==1||data.set!==db.set||!/^mine-[a-z0-9-]{1,48}$/.test(data.id)||typeof data.title!=='string'||
        !Array.isArray(data.units)||!data.units.length||data.units.length>Formation.capacity||typeof data.version!=='string')return;
-    const marker=key+':import:'+data.id;
+    const {imported}=RosterFile.season(season);
     try{
-      if(localStorage.getItem(marker)){
+      if(imported.includes(data.id)){
         correctFinish(data);
         return correctGear(data);
       }
-      if(records.some(r=>r?.id===data.id)){localStorage.setItem(marker,'yes');return;}
+      if(records.some(r=>r?.id===data.id)){
+        RosterFile.save(season,records,[...imported,data.id]);
+        return;
+      }
       const units=data.units;
       if(units.some(u=>!Array.isArray(u)||u.length!==2||typeof u[0]!=='string'||!heroes[u[0]]||heroes[u[0]].name!==u[1])||
           new Set(units.map(u=>u[0])).size!==units.length||data.carry!==units[0][0])return;
@@ -153,50 +157,27 @@ const Roster=(()=>{
       const row={id:data.id,set:db.set,version:data.version.slice(0,20),original,sourceTitle:'',title:data.title.trim().slice(0,40),
         units,carry:data.carry,notes,stages,tasks:{},changed:[],edited:true,unitsEdited:true,local:true,
         estimated:!!data.estimated,pinned:data.pinned===true,favorite:data.favorite===true,updated:Date.now()};
-      if(!row.title||!store(row))return;
-      localStorage.setItem(marker,'yes');
-    }catch{toast('本机阵容导入未完成，已有记录保留');}
-  }
-  function merge(incoming){
-    if(unreadable||key!=='buddyGameRosters1:'+db.set)throw Error('本机阵容表无法读取，已保留原数据');
-    const plan=RosterTransfer.plan(incoming,records,{
-      season:db.set,cards:heroes,items,topics,readStage,teamFor,
-      removed:id=>localStorage.getItem(key+':import:'+id)!==null
-    });
-    if(!plan.added.length)return plan;
-    const rows=[...records,...plan.added];
-    try{
-      // Recheck the destination after the asynchronous folder read. Never
-      // replace data changed by another writer, even with an empty list.
-      const current=JSON.parse(localStorage.getItem(key)??'[]');
-      if(JSON.stringify(current)!==JSON.stringify(records))throw Error();
-      localStorage.setItem(key,JSON.stringify(rows));
-    }catch{throw Error('本机记录有变化或空间不足，未导入，请重试');}
-    refresh(rows);
-    Notebook.invalidate();
-    return plan;
+      if(row.title)store(row,false,[...imported,row.id]);
+    }catch{toast('未能处理本机阵容模板，已有记录保留');}
   }
   const find=id=>teams.find(c=>c.compId===id);
   // Only a saved record ID can identify an edit destination. An unrelated
   // import or a deleted snapshot may be saved as a new local record.
   const source=c=>c?.archive&&find(c.archive.sourceId||c.archive.id);
-  function store(row,remove=false){
-    if(unreadable){toast('本机阵容表读取失败，已保留原数据');return false;}
+  function store(row,remove=false,imported){
+    if(unreadable){toast(unreadable);return false;}
     const rows=records.filter(r=>r?.id!==row.id);
     if(!remove){
       if(!teamFor(row)){toast('请核对本赛季弈子和装备，阵容未保存');return false;}
       rows.unshift(row);
     }
     if(rows.length>200&&!remove){toast('本赛季已收录 200 套，请先整理自定义阵容');return false;}
-    try{
-      if(remove)localStorage.setItem(key+':import:'+row.id,'deleted');
-      localStorage.setItem(key,JSON.stringify(rows));
-    }
-    catch{toast('本机存储空间不足，阵容未保存');return false;}
+    const write=RosterFile.save(season,rows,imported);
+    if(!write){toast('阵容文件尚未就绪，未保存');return false;}
     refresh(rows);
     Notebook.invalidate();
     if(tab==='library')renderList(boardNow());
-    return true;
+    return write;
   }
   function readStage(s,ids){
     const temporary=s?.temporary??[];
@@ -227,7 +208,8 @@ const Roster=(()=>{
     const title=typeof data.title==='string'?data.title.trim().slice(0,40):'';
     return {ids,stage,original,title};
   }
-  function receive(data){
+  async function receive(data){
+    if(unreadable)return;
     const current=observation(data);
     if(!current||data.folded!==undefined)return;
     const {ids,stage,original,title}=current;
@@ -276,9 +258,9 @@ const Roster=(()=>{
       carry,notes,portraits:!!data.portraits&&(!old||old.portraits),
       boards:old?.boards,loadouts:old?.loadouts,edited:!!old?.edited,changed:old?.changed||[],stages,tasks,unitsEdited:!!old?.unitsEdited
     };
-    if(old&&JSON.stringify(row)===JSON.stringify({...old,updated:undefined}))return;
+    if(old&&canonical(row)===canonical({...old,updated:undefined}))return;
     row.updated=Date.now();
-    if(!store(row))return;
+    if(!await store(row)||row.set!==season||!find(row.id))return;
     if(tab!=='library'||mode!=='mine')$('nav [data-id="library"]').classList.add('rosterNew');
     toast((old?'已补充':'已收录')+' · '+row.title+'　阵容库 / 自定义阵容');
   }
@@ -330,12 +312,11 @@ const Roster=(()=>{
   }
   function html(rows,query){
     if(!rows.length){
-      const hint=unreadable?'读取失败，已保留本机数据':query?'试试弈子名或运营关键词':
+      const hint=unreadable?esc(unreadable):query?'试试弈子名或运营关键词':
         !$('#autoArchive').checked?'在设置里开启自动收录阵容':!live?'开启实时识别后，在游戏里打开阵容详情':'在游戏里打开阵容详情，停留几秒即可自动收录';
-      return '<div class="blank"><h2>'+(query?'未找到阵容':'自定义阵容')+'</h2>'+hint+
-        (query||unreadable?'':'<p>用过便携版？选择原程序目录导入 '+action('importRosters','folder','导入旧版自定义阵容','','text')+'</p>')+'</div>';
+      return '<div class="blank"><h2>'+(query?'未找到阵容':'自定义阵容')+'</h2>'+hint+'</div>';
     }
-    return '<div class="rosterTable">'+rows.map(c=>{
+    return (unreadable?'<p class="smallnote" role="alert">'+esc(unreadable)+'</p>':'')+'<div class="rosterTable">'+rows.map(c=>{
       const a=c.archive,n=Object.keys(a.notes).length;
       const stages=stagesFor(a).map(s=>phase[s.index]).join(' / ');
       const meta=[a.version,c.heroes.length+' 人',stages||(a.local?'手动创建':'游戏识别'),n?n+' 条思路':'',a.edited?'已编辑':'',!a.carry?'主 C 待核对':''];
@@ -397,7 +378,7 @@ const Roster=(()=>{
     const previous=board(),next=structuredClone(previous);
     mutate(next);
     if(!Formation.valid(next,draft.index,heroes,items))return;
-    if(JSON.stringify(previous)!==JSON.stringify(next)){
+    if(canonical(previous)!==canonical(next)){
       history().push(previous);
       if(history().length>30)history().shift();
       draft.boards[draft.index]=next;
@@ -502,10 +483,10 @@ const Roster=(()=>{
     const last=draft.boards[2],missing=!last.slots.length,title=$('#rosterTitle').value.trim();
     const populated=draft.boards.filter(b=>b.population);
     const overlap=populated.some((b,i)=>i>0&&Formation.threshold(populated[i-1])>=Formation.threshold(b));
-    const invalid=!!draft.error||missing||!title||overlap;
+    const invalid=!!unreadable||!!draft.error||missing||!title||overlap;
     $('#rosterSave').disabled=invalid||draft.use&&!last.carry;
     $('#rosterApply').disabled=invalid||!last.carry||mismatch;
-    $('#rosterInfo').textContent=draft.error||(overlap?'请让前期、中期、后期的启用等级依次升高':missing?'请先在后期棋盘放置弈子':!title?'请填写阵容名':
+    $('#rosterInfo').textContent=unreadable||draft.error||(overlap?'请让前期、中期、后期的启用等级依次升高':missing?'请先在后期棋盘放置弈子':!title?'请填写阵容名':
       last.carry?'后期主 C · '+heroes[last.carry].name+'　·　'+last.population+' 人':'可在后期选中弈子，点击剑形按钮设为主 C');
   }
   function renderBoard(typing=false){
@@ -576,7 +557,7 @@ const Roster=(()=>{
     form().showPopover();
     $('#rosterFields').scrollTop=$('#studio').scrollTop=0;
   }
-  function handle(action,id,el){
+  async function handle(action,id,el){
     if(action==='buildTeam'){edit(null,false);pick('ai');$('#studioIdea').focus();return;}
     if(action==='newRoster'){edit(null,false);return;}
     const c=action==='editRoster'?Lineup.find(id):find(id);
@@ -585,7 +566,7 @@ const Roster=(()=>{
       const prop=action==='starRoster'?'favorite':'pinned',on=!c.archive[prop];
       const row={...c.archive,updated:Date.now()};
       if(on)row[prop]=true;else delete row[prop];
-      if(store(row))toast((on?'已':'已取消')+(prop==='favorite'?'收藏':'置顶')+' · '+c.name);
+      if(await store(row)&&row.set===season)toast((on?'已':'已取消')+(prop==='favorite'?'收藏':'置顶')+' · '+c.name);
       return;
     }
     if(action==='deleteRoster'){
@@ -594,11 +575,13 @@ const Roster=(()=>{
         setTimeout(()=>{if(el.isConnected){delete el.dataset.yes;Actions.set(el,'trash','删除本机阵容');}},3500);
         return;
       }
-      if(store(c.archive,true)){
-        Mains.change(id,'remove');
-        render(true);
+      const write=store(c.archive,true);
+      if(write){
         deleted.add(c.archive.original+'|'+c.archive.sourceTitle);
         for(const s of Object.values(c.archive.stages))deleted.add(s.slots.filter(p=>p.id).map(p=>p.id).sort().join(',')+'|'+c.archive.sourceTitle);
+        if(!await write||c.archive.set!==season)return;
+        Mains.change(id,'remove');
+        render(true);
         toast('已删除 · '+c.name);
       }
       return;
@@ -682,9 +665,9 @@ const Roster=(()=>{
       }else if(target.dataset.row)place(id,point(target));
       else if(placed)remove(id);
     });
-    form().onsubmit=e=>{
+    form().onsubmit=async e=>{
       e.preventDefault();
-      if(!draft)return;
+      if(!draft||form().inert)return;
       const {id,base,active}=draft,final=draft.boards[2],carry=final.carry;
       validate();
       const {team}=E.customTeam('',final.slots.map(p=>p.name).join(' '),db,true);
@@ -719,15 +702,23 @@ const Roster=(()=>{
       if(boards[2])row.loadouts=Object.fromEntries(boards[2].slots.map(p=>[p.id,p.items]));
       if(old.carry!==row.carry)delete row.estimated;
       if(draft.proposal){row.sources=draft.proposal.sources;row.buildVersion=db.version;}
-      if(!store(row))return;
+      const editing=draft,prior=Lineup.custom,lock=boardNow().lock;
+      const write=store(row);
+      if(!write)return;
+      form().inert=true;
+      const ok=await write;
+      form().inert=false;
+      if(draft!==editing||row.set!==season)return;
+      if(!ok){validate();return;}
       const saved=find(row.id);
+      if(!saved)return;
       if(Mains.has(saved)!==$('#rosterMain').checked)Mains.change(row.id,'toggle');
       if(draft.proposal&&$('#saveKnowledge').checked){
         const fields=Object.keys(draft.proposal.notes).filter(k=>notes[k]);
         if(fields.length)Notebook.remember(saved,{...draft.proposal,notes:Object.fromEntries(fields.map(k=>[k,notes[k]]))});
       }
       form().hidePopover();
-      if(use&&!mismatch)Lineup.useRoster(find(row.id));
+      if(use&&!mismatch&&Lineup.custom===prior&&boardNow().lock===lock)Lineup.useRoster(saved);
       else{
         render(true);
         toast(active?'已保存到阵容库，本局仍用原阵容':'已保存 · '+row.title);
@@ -747,7 +738,7 @@ const Roster=(()=>{
       if(!boards){$('#rosterInfo').textContent='三阶段棋盘不完整，原草稿已保留';return false;}
       for(const b of boards){
         const old=draft.boards[b.index];
-        if(JSON.stringify(old)!==JSON.stringify(b)){
+        if(canonical(old)!==canonical(b)){
           const stack=draft.history[b.index];
           stack.push(old);if(stack.length>30)stack.shift();
           draft.boards[b.index]=b;
@@ -769,7 +760,7 @@ const Roster=(()=>{
     pick('notes');validate();$('#rosterInfo').textContent=plan.keep?'已更新运营，棋盘不变':'三阶段已摆好，切换棋盘核对后保存';
     return true;
   }
-  return {init,sync,load,prepare,merge,snapshot,applyPlan,all:()=>teams.slice(),firstPinned,flags,receive,observation,target,find,source,search,html,notes,positions,showStage,handle,get count(){return teams.length;}};
+  return {init,sync,load,prepare,snapshot,applyPlan,all:()=>teams.slice(),firstPinned,flags,receive,observation,target,find,source,search,html,notes,positions,showStage,handle,get count(){return teams.length;}};
 })();
 
 // One player action authorizes one change. Ordinary collection events can

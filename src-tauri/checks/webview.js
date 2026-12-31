@@ -113,7 +113,11 @@
       hudMain.dataset.tip.includes(on?'点击关闭':'在游戏内置顶');
     check.oneCoach=all('button[data-do=hud]').length===1&&all('[data-do=scanTarget]').length===1&&
       !q('#mini,#autoMini,#dockPeek,.railFoot,[data-do=mini],[data-do=dock],[data-do=fold],[data-do=dockOpen]');
+    const rosterKey='buddyGameRosters1:'+db.set;
     if(!sessionStorage.getItem('buddySettingsReload')){
+      // An existing file wins on reload, even over a damaged legacy key.
+      await RosterFile.save(db.set-1,[],['mine-reload']);
+      localStorage.setItem(rosterKey,'{');
       localStorage.setItem('yikeTheme','jade'); // old installations keep their other preferences
       localStorage.setItem('autoMini','yes');
       receive({type:'coachDetailed',data:true});
@@ -127,6 +131,8 @@
       return;
     }
     sessionStorage.removeItem('buddySettingsReload');
+    check.rosterReload=!RosterFile.problem&&RosterFile.season(db.set-1).imported[0]==='mine-reload'&&
+      localStorage.getItem(rosterKey)==='{'&&Roster.count===0;
     check.singleGlass=glassStyle()&&localStorage.getItem('yikeTheme')==='jade';
     check.glassPrimary=getComputedStyle(q('#start')).backgroundImage;
     check.hudRestored=hudSynced(false)&&q('#rapidShop').disabled&&q('#fieldMarks').disabled;
@@ -275,7 +281,7 @@
     readyPack(2,db.set+1);
     const older=!features.hidden&&features.textContent.includes('商店卡名')&&!features.textContent.includes('弈子身份')&&!features.textContent.includes('强化图标');
     model('checking','正在检查');
-    check.visionClassifiers=verified&&older&&features.hidden&&!q('#importRosters').disabled;
+    check.visionClassifiers=verified&&older&&features.hidden;
     readyPack(2);
     audit();check.lookups=all('#lookupHits .sourceRow').length;await snap('knowledge');
     // Keep this sequence synchronous. Only the local update fixture may receive
@@ -1197,9 +1203,16 @@
     check.codeForget=!Lineup.remembered&&localStorage.getItem('buddySharedRosters1')==='[]'&&boardNow().lock==='imported';
     q('#guideBar [data-coach=lock]')?.click();
     // Synthetic observations only. Never read the desktop, clipboard or live game here.
-    const rosterKey='buddyGameRosters1:'+db.set;
-    const rosterBackup=localStorage.getItem(rosterKey);
-    localStorage.setItem(rosterKey,'[]');Roster.load();
+    const rosterBackup=RosterFile.season(db.set);
+    const rosterText=()=>JSON.stringify(RosterFile.season(db.set).records);
+    const putRosters=(rows,imported=RosterFile.season(db.set).imported)=>{
+      RosterFile.save(db.set,rows,imported);
+      Roster.load();
+    };
+    const savedRosters=async()=>{
+      if(!await RosterFile.flush())throw Error(RosterFile.problem);
+    };
+    putRosters([],[]);
     const observePage=data=>receive({type:'lineupSaved',data});
     const makePage=(index,ids)=>({set:db.set,version:db.version,title:'星光阵容',ids,portraits:true,
       carry:index===2?ids[0]:null,notes:{'前期过渡':'前期保留两星前排。','装备分析':'优先留攻速装。'},
@@ -1216,9 +1229,9 @@
     observePage(earlyPage);observePage(finalPage);observePage(middlePage);
     const withTasks={...finalPage,notes:{'搜牌节奏':'保留经济升八级。'},tasks:{'5560':'七级后留足金币。'}};
     observePage(withTasks);
-    const beforeRepeat=localStorage.getItem(rosterKey);
+    const beforeRepeat=rosterText();
     observePage(withTasks);Roster.load();
-    check.rosterSave=beforeRepeat===localStorage.getItem(rosterKey)&&Roster.count===1&&boardNow().lock===priorTarget&&
+    check.rosterSave=beforeRepeat===rosterText()&&Roster.count===1&&boardNow().lock===priorTarget&&
       Roster.search('升八级').length===1&&Roster.search('星光')[0]?.heroes.length===9&&Roster.search('薇恩')[0]?.equips.length===2;
     showTab('library');q('.filter[data-id=mine]').click();
     audit();await snap('myRosters');
@@ -1245,7 +1258,7 @@
     q('#rosterFields [data-note="前期过渡"]').value='个人笔记 <b> 原样显示';
     q('#rosterFaces [data-unit="5560"]').click();
     audit();await snap('rosterEdit');
-    q('#rosterSave').click();
+    q('#rosterSave').click();await savedRosters();
     observePage(earlyPage);Roster.load();
     check.rosterEditSaved=q('#guideName').textContent==='自用目标'&&Roster.count===1&&Roster.search('个人笔记').length===1&&
       q('.rosterNote p').textContent.includes('<b>')&&!q('.rosterNote p b')&&!q('#rosterForm').matches(':popover-open');
@@ -1271,22 +1284,20 @@
     q('#rosterDone').click();
     await snap('rosterLocked');
     const applyReady=!q('#rosterApply').hidden&&!q('#rosterApply').disabled;
-    q('#rosterSave').click();
+    q('#rosterSave').click();await savedRosters();
     observePage(finalPage);Roster.load();
     check.editLocked=added&&applyReady&&Lineup.custom===snapshot&&!equipped(snapshot)&&edited(Roster.find(sourceId))&&
       snapshot.heroes.some(h=>h.heroId==='1558')&&Roster.count===1&&Roster.find(sourceId).archive.stages[2].slots.some(s=>s.id==='1558');
     q('#guideBar [data-do=editRoster]').click();
     const preserved=all('#rosterGear [data-unequip]').length===1&&!!q('#rosterFaces [data-unit="4558"]');
-    q('#rosterApply').click();
+    q('#rosterApply').click();await savedRosters();
     check.applyEdited=preserved&&Lineup.custom!==snapshot&&edited(Lineup.custom)&&boardNow().lock==='imported'&&
       Coach.current().context.lineup.includes('4558')&&!Coach.current().context.lineup.includes('1558')&&
       !JSON.stringify(Coach.current().context).includes('个人笔记')&&Roster.count===1;
     showTab('library');q('.filter[data-id=mine]').click();
-    q('[data-do=deleteRoster]').click();q('[data-do=deleteRoster]').click();
+    q('[data-do=deleteRoster]').click();q('[data-do=deleteRoster]').click();await savedRosters();
     observePage(finalPage);
     check.rosterRemove=Roster.count===0&&boardNow().lock==='imported'&&Lineup.custom.heroes.length===9;
-    const rosterPinKey=rosterKey+':import:mine-regression';
-    localStorage.removeItem(rosterPinKey);
     const customIds=['5564','4569','3566','3558','2556','4554','1551','5565','5567'];
     const gearPage=equip=>({set:db.set,version:db.version,ids:['2551','1562'],stage:{index:1,population:2,slots:[
       {id:'2551',col:1,row:4,stars:1,items:[equip]},{id:'1562',col:2,row:4,stars:1,items:[]}]}});
@@ -1340,11 +1351,11 @@
     q('#rosterUnits').dispatchEvent(new Event('input',{bubbles:true}));
     q('#rosterFaces [data-unit]').click();
     const allPlaced=all('#rosterBoardEditor [data-board-unit]').length===28&&q('#rosterCount').textContent==='28';
-    q('#rosterSave').click();Roster.load();render(true);
+    q('#rosterSave').click();await savedRosters();Roster.load();render(true);
     const fullSaved=Roster.search('满盘校验')[0];
     check.allBoardCells=allPlaced&&fullSaved.heroes.length===28&&fullSaved.archive.boards[2].population===28;
     const clearFull=()=>q('.rosterRow[data-id="'+fullSaved.compId+'"] [data-do=deleteRoster]').click();
-    clearFull();clearFull();
+    clearFull();clearFull();await savedRosters();
     q('#newRoster').click();
     q('#rosterTitle').value='临时自选';q('#rosterUnits').value=heroes['4558'].name+' '+heroes['5560'].name;
     q('#rosterUnits').dispatchEvent(new Event('input',{bubbles:true}));
@@ -1381,7 +1392,7 @@
     q('#rosterGear [data-unequip]').click();
     editPhase(2);dragTo(onHex('4558'),hexAt(4,7));
     const teamOnly=Roster.snapshot().units.join() === '4558,5560'&&!onHex('2551');
-    editPhase(0);audit();q('#rosterSave').click();Roster.load();render(true);
+    editPhase(0);audit();q('#rosterSave').click();await savedRosters();Roster.load();render(true);
     const built=Roster.search('临时自选')[0];
     Roster.handle('editRoster',built.compId);
     const lateOnly=onHex('4558')===hexAt(4,7)&&!onHex('2551')&&built.heroes[0].position==='4,7';
@@ -1397,18 +1408,17 @@
     Roster.load();render(true);
     check.rosterUnpin=!q('.rosterRow.pinned')&&!q('.rosterFlag[aria-pressed=true]')&&Roster.count===2;
     const removePlan=()=>q('.rosterRow[data-id=mine-regression] [data-do=deleteRoster]').click();
-    removePlan();removePlan();Roster.load();
+    removePlan();removePlan();await savedRosters();Roster.load();
     check.rosterNoRestore=Roster.count===1&&!Roster.find('mine-regression');
-    const migrated={...structuredClone(built.archive),id:'mine-transfer-test',pinned:true,favorite:true};
-    const oldLock=boardNow().lock,copyResult=Roster.merge([migrated,built.archive,
-      {...migrated,id:'mine-regression'},{...migrated,id:'mine-wrong-season',set:db.set+1}]);
-    Roster.load();
-    const savedCopy=Roster.find(migrated.id)?.archive;
-    check.rosterTransfer=copyResult.added.length===1&&copyResult.skipped===2&&copyResult.invalid===1&&
-      savedCopy?.pinned&&savedCopy?.favorite&&JSON.stringify(savedCopy.boards)===JSON.stringify(built.archive.boards)&&
-      !Roster.merge([migrated]).added.length&&Roster.count===2&&boardNow().lock===oldLock&&!Roster.find('mine-regression');
-    Roster.prepare(null);localStorage.removeItem(rosterPinKey);
-    if(rosterBackup===null)localStorage.removeItem(rosterKey);else localStorage.setItem(rosterKey,rosterBackup);
+    const disk=await window.__TAURI__.core.invoke('read_rosters');
+    const bucket=disk.data.seasons[db.set],record=bucket.records[0];
+    check.rosterFile=/^[0-9a-f]{64}$/.test(disk.revision)&&disk.data.schema===1&&
+      bucket.records.length===1&&record.id===built.compId&&Object.keys(record.boards).length===3&&
+      record.boards[0].slots.some(p=>p.id==='2551'&&p.items[0]==='2013')&&
+      record.boards[1].slots.some(p=>p.id==='2551'&&!p.items.length)&&record.boards[2].carry==='4558'&&
+      bucket.imported.includes('mine-regression')&&disk.data.seasons[db.set-1].imported[0]==='mine-reload'&&
+      localStorage.getItem(rosterKey)==='{'&&!q('#importRosters,#transferRow');
+    Roster.prepare(null);putRosters(rosterBackup.records,rosterBackup.imported);
     Roster.load();mode='all';showTab('live');Guide.open('imported');
     q('#guideBar [data-coach=lock]')?.click();
     // Arm explicitly, keep the old target until the requested roster is complete.
@@ -1418,7 +1428,7 @@
     q('#autoArchive').click();
     sendMock({...real,round:'3-2'});
     Coach.select(byCode.compId);
-    const baseline=boardNow().units.join(),beforeTarget=localStorage.getItem(rosterKey);
+    const baseline=boardNow().units.join(),beforeTarget=rosterText();
     targetBtn.click();
     const oldToken=TargetScan.request;
     check.targetArmed=oldToken>0&&all('[data-do=scanTarget]').every(b=>b.getAttribute('aria-pressed')==='true')&&
@@ -1448,7 +1458,7 @@
     const captured=Lineup.custom;
     check.targetApplied=!TargetScan.pending&&state.held&&boardNow().lock==='imported'&&
       captured?.heroes.length===9&&captured.archive.estimated&&captured.heroes[0].heroId==='5564'&&
-      boardNow().units.join()===baseline&&localStorage.getItem(rosterKey)===beforeTarget;
+      boardNow().units.join()===baseline&&rosterText()===beforeTarget;
     sendMock({...real,round:'3-2',shop:['5564']});
     Timeline.update({stage:'compared',details:{name:byCode.name,count:1}});
     check.targetFollows=result[0].c===captured&&Coach.current().r.c===captured&&
@@ -1647,21 +1657,20 @@
     const wrongMiddle={...split2,ids:[...endIds.slice(0,7),'1551'],stage:{...split2.stage,slots:split2.stage.slots.map(p=>p.id==='2556'?{...p,id:'1551'}:p)}};
     check.strictSplit=!Roster.target(wrongMiddle);
     {
-      const id='mine-sea-regression',marker=rosterKey+':import:'+id;
+      const id='mine-sea-regression';
       const changes=[['5565','5559'],['5561','3557']],prev=new Map(changes.map(([a,b])=>[b,a]));
       const units=endIds.map(k=>[k,heroes[k].name]);
-      localStorage.removeItem(marker);
-      localStorage.setItem(rosterKey,'[]');
+      putRosters([],[]);
       Roster.prepare({id,schema:1,set:db.set,version:db.version,title:'本机验证',carry:'5564',units,pinned:true,
         pages:[split2],notes:{'换人顺序':'新前排'},finishFix:{changes,beforeNote:'旧前排'}});
       Roster.load();
-      const row=JSON.parse(localStorage.getItem(rosterKey))[0];
+      const row=JSON.parse(rosterText())[0];
       row.units=[units[0],...units.slice(1).reverse()];
       row.original=endIds.map(k=>prev.get(k)||k).sort().join(',');
       row.notes['换人顺序']='旧前排';
       row.loadouts={'5559':['2011']};
       for(const p of row.stages[2].slots)if(prev.has(p.id)){p.id=prev.get(p.id);p.name=heroes[p.id].name;}
-      const save=()=>{localStorage.setItem(rosterKey,JSON.stringify([row]));Roster.load();return Roster.find(id).archive;};
+      const save=()=>{putRosters([structuredClone(row)]);return Roster.find(id).archive;};
       const updated=save();
       const migrated=updated.pinned&&updated.notes['换人顺序']==='新前排'&&updated.loadouts['5559'][0]==='2011'&&
         updated.units.map(u=>u[0]).join()===row.units.map(u=>u[0]).join()&&
@@ -1674,7 +1683,7 @@
       Mains.change(id,'toggle');
       Roster.handle('editRoster',id);
       const onlyFinal=all('#rosterBoardEditor [data-board-unit]').length===8&&split2.stage.temporary.every(k=>!onHex(k));
-      dragTo(onHex(endIds[0]),hexAt(1,1));q('#rosterSave').click();Roster.load();
+      dragTo(onHex(endIds[0]),hexAt(1,1));q('#rosterSave').click();await savedRosters();Roster.load();
       const splitSaved=Roster.find(id).archive;
       check.formationSplit=onlyFinal&&splitSaved.boards?.[2].population===8&&
         JSON.stringify(splitSaved.stages)===JSON.stringify(updated.stages)&&splitSaved.stages[2].temporary.length===9;
@@ -1682,11 +1691,11 @@
       const preserved=save().notes['换人顺序']==='我的换人';
       row.stages[2].slots[0].stars=3;
       const blocked=save().original===row.original;
-      localStorage.setItem(rosterKey,'[]');Roster.load();
+      putRosters([]);
       check.seaRoster=migrated&&preserved&&blocked&&!Roster.find(id);
-      Roster.prepare(null);localStorage.removeItem(marker);
-      if(beforeTarget===null)localStorage.removeItem(rosterKey);else localStorage.setItem(rosterKey,beforeTarget);
-      Roster.load();
+      Roster.prepare(null);putRosters(JSON.parse(beforeTarget),rosterBackup.imported);
+      await savedRosters();
+      localStorage.removeItem(rosterKey);
     }
     sendMock({...frame95,round:'4-4',units:[],pieces:[],missions:[]});
     targetBtn.click();targetPage(TargetScan.request,split2);

@@ -23,8 +23,7 @@ use winreg::{
 
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const LATEST: &str = "https://github.com/iamKyun/Golden-Spatula-Buddy/releases/latest";
-pub(crate) const KEY: &str =
-    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\GoldenSpatulaBuddy";
+const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\GoldenSpatulaBuddy";
 const REMOVE: &str = "Uninstall-GoldenSpatulaBuddy.exe";
 
 fn registration_marker(file: &Path) -> bool {
@@ -74,7 +73,7 @@ fn registration_marker(file: &Path) -> bool {
     found
 }
 
-pub(crate) fn installed(root: &Path) -> bool {
+fn installed(root: &Path) -> bool {
     fn registered(root: &Path) -> Option<bool> {
         let app = RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey_with_flags(KEY, KEY_READ | KEY_WOW64_64KEY)
