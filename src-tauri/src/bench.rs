@@ -346,6 +346,57 @@ fn offline() -> anyhow::Result<()> {
 
 // Only run on explicitly supplied PC samples. Never include source frames in git.
 #[test]
+#[ignore = "requires the local S19 augment model and native PC game samples"]
+fn pc_augments() -> anyhow::Result<()> {
+    let dir = Path::new("../.work/sync-test");
+    let db = crate::data::load(dir).unwrap();
+    let mut vision = crate::reader::vision::Local::open(&dir.join("img"), &db);
+    let selected = [vec!["1002"], vec!["10810", "20810"], vec!["20857"]];
+    for (source, expected_icons, expected_streak) in [
+        ("pc-reference-1", selected.as_slice(), Some(1)),
+        ("pc-reference-2", selected.as_slice(), Some(-1)),
+        ("pc-reference-3", selected.as_slice(), Some(1)),
+        ("pc-reference", &[], Some(14)),
+        ("pc-public-0", &[], None),
+        ("pc-public-1", &[vec![]], Some(-4)),
+    ] {
+        let img = image::open(format!("../.work/{source}.png"))?.to_rgba8();
+        let input = px(&img);
+        let icons = vision.augment_icons(&input);
+        let streak = crate::reader::shop::rail::locate(&input)
+            .and_then(|rail| crate::reader::readouts::streak(&input, rail));
+        println!("{source} {icons:?} {streak:?}");
+        assert_eq!(icons, expected_icons, "{source} selected augments");
+        assert_eq!(streak, expected_streak, "{source} signed streak");
+        assert_eq!(
+            vision.augment_icons(&input),
+            icons,
+            "{source} repeated scan"
+        );
+        if source == "pc-reference-1" {
+            let mut masked = img.clone();
+            for y in 311..358 {
+                for x in 806..853 {
+                    masked.put_pixel(x, y, image::Rgba([30, 48, 96, 255]));
+                }
+            }
+            assert_eq!(
+                vision.augment_icons(&px(&masked)),
+                [vec!["1002"], vec![], vec!["20857"]]
+            );
+            let rail = crate::reader::shop::rail::locate(&input).unwrap();
+            for y in 1156..1199 {
+                for x in 1487..1552 {
+                    masked.put_pixel(x, y, image::Rgba([45, 45, 45, 255]));
+                }
+            }
+            assert_eq!(crate::reader::readouts::streak(&px(&masked), rail), None);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires four private PC fixtures, Chinese OCR and the matching S19 model"]
 fn pc_sample() -> anyhow::Result<()> {
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
@@ -408,6 +459,17 @@ fn pc_sample() -> anyhow::Result<()> {
         assert!(frame.matched && frame.pc && !frame.scout);
         assert_eq!(frame.combat, combat);
         assert_eq!(
+            frame.streak,
+            match source {
+                "pc-reference" => None,
+                "pc-reference-2" => Some(-1),
+                _ => Some(1),
+            }
+        );
+        if combat {
+            assert!(frame.augment_icons.is_empty());
+        }
+        assert_eq!(
             (frame.economy.hp, frame.economy.xp),
             (Some(hp), xp),
             "{source} hp and xp"
@@ -433,6 +495,20 @@ fn pc_sample() -> anyhow::Result<()> {
         assert_eq!(fresh, frame.strip, "{source} fast");
         let path = dir.parent().unwrap().join(format!("hud-{source}.png"));
         if xp.is_some() {
+            // A desaturated XP label defeats cyan segmentation. Only the
+            // local contrast pass and a matching gauge can recover it.
+            let mut faded = img.clone();
+            for y in 1164..1194 {
+                for x in 660..758 {
+                    let p = faded.get_pixel_mut(x, y);
+                    *p = image::Rgba([p[1], p[1], p[1], 255]);
+                }
+            }
+            let recovered = reader.scan(px(&faded), true)?;
+            assert_eq!(
+                (recovered.economy.level, recovered.economy.xp),
+                (Some(level), xp)
+            );
             // Remove only the local score and the blue XP gauge. Leave all seven
             // opponent scores and the XP text in place. Neither is enough on its own.
             let mut masked = img.clone();
@@ -474,6 +550,7 @@ fn pc_replay() -> anyhow::Result<()> {
         let f = reader.scan(px(&image), false)?;
         println!("{width} {:?} {:?} {:?}", f.round, f.traits, f.economy);
         assert!(f.replay && f.pc && f.matched && !f.scout);
+        assert!(f.augment_icons.is_empty() && f.streak.is_none());
         assert_eq!(f.round.as_deref(), Some("1-2"));
         assert_eq!(f.traits.len(), 2);
         assert_eq!(f.traits["花式射手"], 1);

@@ -4,7 +4,7 @@
 
 ## 安装增强包
 
-支持自动更新的客户端（1.2.0 起）在阵容数据就绪后自动安装，玩家只需下载 Windows 便携版。启动、同步阵容资料后以及每 6 小时检查一次。检查失败会在 15 分钟后重试。对局中推迟更新。打开「设置 → 数据与知识库 → 视觉增强包」可查看匹配赛季、进度及已安装的模型修订号，刷新图标可立即重试。
+支持自动更新的客户端（1.2.0 起）在阵容数据就绪后自动安装，玩家只需下载 Windows 便携版。启动、同步阵容资料后以及每 6 小时检查一次。检查失败会在 15 分钟后重试。对局中推迟更新。打开「设置 → 数据与更新 → 视觉增强包」可查看匹配赛季、进度及已安装的模型修订号，刷新图标可立即重试。
 
 搭子只向 GitHub 获取公共清单和发布附件，在本机比较格式、赛季、弈子 ID 与名称。赛季一致且名单未变时，游戏小版本和程序版本变化无需重下相同的模型。新名单尚无匹配包时，会继续使用可用的本地识别。更新阵容数据不会自动训练新模型。
 
@@ -45,6 +45,61 @@ $python = 'D:\path\to\venv\Scripts\python.exe'
 ```
 
 `-VerifyOnly` 不重训，重跑棋子定位评估并安装测试模型包。`-Deploy` 另写入本机 `GoldenSpatulaBuddy/models/vision`。再次训练同一数据用 `-ReuseSplit`。只更新卡名可在已有定位权重和测试集时加 `-NamesOnly`，可用 `-Library` 指定同步文件。其他实验请选 `.work` 下全新目录并传入 `-Work`。所有命令都要保留原有第三方许可。
+
+## PC 已选强化图标
+
+强化 CNN 只在己方备战、有回合和商店定位的 16∶9 PC 画面里查找蓝色已选强化栏，接受 720 至 2880 像素的客户区高度。每次只读取一至三格，缩成 24 × 24 的 RGB 图标后在本机分类。切到侦察、战斗、回放或强化选择页时不沿用这次读数。商店快读不会触发此模型或下载。连胜连败另看商店上方火苗颜色与数字，读不到时保持未知。
+
+### 获取与训练
+
+训练仅用本地赛季库对应的 [DataJ](https://www.dataj.cc/comp) 与[腾讯官方图鉴](https://jcc.qq.com/ingame/#/view-buff-mode19s20-l3)公开图标。先同步赛季资料并按上文准备 Python 环境。在项目根目录运行下列命令。首次同步会下载官网版本表、图鉴和 PNG，训练脚本只补本地缺失的 DataJ 图标。旧库的强化记录如果没有 `icon`，先重新同步，也可用 `-AugmentCatalog` 传入同季含 `hex` 或 `data.hex` 的 DataJ 原始 JSON。
+
+```powershell
+$library = 'GoldenSpatulaBuddy/data/library.json'
+$official = '.work/ml/qq19/catalog.json'
+& $python tools/vision/official_catalog.py --library $library --work .work/ml/qq19 --reference .work/ml/augments/catalog.json
+./tools/vision/train.ps1 -Python $python -Library $library -AugmentsOnly -OfficialAugmentCatalog $official
+```
+
+官网模式号、本地赛季与官网页面赛季字样分别保存。对照同版的 ID、名称、等级和规则文本后，再核对官方图标域名、文件名和摘要。保留本地独有条目，相同图案归在同一输出组，同一强化有两种图案则训练到同一组。训练输入中没有对局帧、录像、个人笔记或识别记录。资料、图标、训练检查点和外部样本均留在 `.work/`，不提交、不随包分发。
+
+### 离线复验
+
+训练后 `.work/ml/augments/` 中有本地图标清单、缓存、权重和 `eval.json`。首次生成本地图标清单后，用 `--offline` 据缓存补全两边图标的比较结果。用 `--verify` 只读复验官方清单、图标和对照报告。需要离线重训时再运行第三条，缺图即停。复验同一份缓存需保持赛季库、工作目录和 `--reference` 一致。
+
+```powershell
+& $python tools/vision/official_catalog.py --library $library --reference .work/ml/augments/catalog.json --offline
+& $python tools/vision/official_catalog.py --library $library --reference .work/ml/augments/catalog.json --verify
+./tools/vision/train.ps1 -Python $python -Library $library -AugmentsOnly -OfficialAugmentCatalog $official -AugmentsOffline
+```
+
+本地测试安装目录为 `.work/models/augments/`。常规测试检查名单、同图多级、低置信度和文件损坏。带 `--ignored` 的测试另需对应的 `.work/sync-test/library.json`、匹配的测试版 Vision 运行库、原生 PC 图、公开对照图和本机录像缩略图。投资系列的裁片测试从 `.work/ml/augment-checks/` 读取 `investment-0610.jpg`、`investment-0700.jpg`、`investment-2479.jpg`、`investment-2515.jpg`、`investment-2533.jpg`、`investment-2569.jpg`、`investment-2587.jpg`。这些 640 × 360 样本按测试帧号命名，原始录像与来源编号留在本机。缺少外部样本时请分开报告已运行的项目。
+
+```powershell
+cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml reader::vision::augment_icons
+cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml pc_augments -- --ignored --nocapture
+cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml bench::pc_sample -- --ignored --nocapture
+```
+
+在模式 19、资料版本 19.2d 的一次对照中，本地 368 条强化有 364 条通过官网核实，4 条保留本地版本。原始像素不同的 6 个官方版本均参与训练，其中一个缩到训练尺寸后与本地图案相同。298 个图标组里有 242 组只对应一个 ID，另有 56 组对应多个 ID。模型还保留一个拒识类。
+
+下表按同一批训练图标合成不同扰动的测试图，阈值均为 0.99。`eval.json` 记录 PyTorch 训练检查点。CPU ONNX 复验时，首批有两张图的分数跨过阈值。三次接收结果均未发现错报，低分样本保留未知。
+
+| 推理方式与测试种子 | 合成图总数 | 其中负样本 | 接收总数 |
+| --- | ---: | ---: | ---: |
+| PyTorch 82041 | 16,384 | 1,357 | 13,659 |
+| ONNX 82041 | 16,384 | 1,357 | 13,661 |
+| ONNX 92754 | 16,384 | 1,410 | 13,581 |
+
+两批 ONNX 测试里，投资系列分别接收 39／45 和 46／51 张正样本。官网的「投资+」与「投资++」使用同一个 PNG，图标得分再高也只能确认系列。七个未参与训练的同一段录像缩略图裁片都返回这一候选组。测试直接裁取了已知位置，不能据此判断整盘能否找到投资图标或能否区分等级。
+
+原生 PC 测试另用三张备战图和一张战斗图，外加两张公开对照图和遮挡回归。三张备战图中的三格均识别为预期图标组，未覆盖所有强化或所有分辨率。合成测试和少量录像不足以推算全赛季实战准确率。
+
+### 单独安装与恢复
+
+退出程序，备份原有的 `models/augments/`，只把审核过的 `augments.json` 和 `augments.onnx` 一起复制到 `GoldenSpatulaBuddy/models/augments/`。同模式训练时可用 `-Deploy` 写入这两份文件。已有匹配的 Vision 运行库时直接复用。独立安装可把经程序内置 SHA-256 校验的同版 `onnxruntime.dll` 和许可放在该目录，无需覆盖棋盘、商店、弈子模型或自动更新目录。此模型不在现有 Vision 自动更新包中。
+
+程序按需核对格式、赛季、完整强化 ID 与名称、分组顺序、重复项、权重摘要、输出形状和分数。缺模型或校验失败时跳过图标识别。低置信度的格子留空，后续格子保留原位置。同图多级会保留所有候选，需结合已确认的选择。若要停用，退出程序后移走 `models/augments/` 并重启。若要恢复，成对还原此前备份的清单和权重并重启。
 
 ## PC 场上与备战席弈子分类
 

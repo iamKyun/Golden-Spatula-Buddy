@@ -5,6 +5,10 @@ param(
   [string]$Work = '.work/ml',
   [string]$Library = 'GoldenSpatulaBuddy/data/library.json',
   [string]$IdentityRecords,
+  [switch]$AugmentsOnly,
+  [string]$AugmentCatalog,
+  [string]$OfficialAugmentCatalog,
+  [switch]$AugmentsOffline,
   [ValidateSet('cpu','cuda','auto')][string]$IdentityDevice = 'cpu',
   [ValidateRange(1,500)][int]$IdentityEpochs = 54,
   [switch]$InstallDependencies,
@@ -15,6 +19,9 @@ param(
   [switch]$Deploy
 )
 $ErrorActionPreference = 'Stop'
+if ($AugmentsOffline -and (!$AugmentsOnly -or $InstallDependencies)) {
+  throw 'Offline augment training requires -AugmentsOnly and preinstalled dependencies.'
+}
 $pythonPath = (Get-Item -LiteralPath $Python).FullName
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $workDir = [IO.Path]::GetFullPath($Work, $root)
@@ -49,6 +56,23 @@ try {
   }
   if ($InstallDependencies) {
     Invoke-VisionPython -m pip install --target "$workDir\packages" --only-binary=:all: --no-deps -r "$PSScriptRoot/requirements.txt"
+  }
+  if ($AugmentsOnly) {
+    if ($IdentityRecords -or $VerifyOnly -or $PackageVision -or $NamesOnly -or $ReuseSplit) {
+      throw 'Augment training runs separately from Vision packaging.'
+    }
+    $source = @()
+    if ($AugmentCatalog) { $source += @('--catalog',(Get-Item -LiteralPath $AugmentCatalog).FullName) }
+    if ($OfficialAugmentCatalog) { $source += @('--official',(Get-Item -LiteralPath $OfficialAugmentCatalog).FullName) }
+    if ($AugmentsOffline) { $source += '--offline' }
+    Invoke-VisionPython "$PSScriptRoot/train_augments.py" --work "$workDir/augments" --library $lib @source
+    $targets = @("$root/.work/models/augments")
+    if ($Deploy) { $targets += "$root/GoldenSpatulaBuddy/models/augments" }
+    foreach ($target in $targets) {
+      New-Item -ItemType Directory -Force -Path $target | Out-Null
+      Copy-Item -LiteralPath "$workDir/augments/augments.onnx","$workDir/augments/augments.json" -Destination $target -Force
+    }
+    return
   }
   if ($IdentityRecords) {
     if ($VerifyOnly -or $PackageVision -or $NamesOnly -or $Deploy -or $ReuseSplit) {

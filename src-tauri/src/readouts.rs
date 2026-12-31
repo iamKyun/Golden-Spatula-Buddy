@@ -8,6 +8,8 @@ pub struct Economy {
     pub gold: Option<u16>,
     pub hp: Option<u16>,
     pub level: Option<u16>,
+    #[serde(rename = "levelHeld", skip_serializing_if = "std::ops::Not::not")]
+    pub level_held: bool,
     pub xp: Option<[u16; 2]>,
     pub timer: Option<u16>,
 }
@@ -345,13 +347,69 @@ fn desktop_gold(b: &Pixels, rail: Rail, band: bool) -> Option<u16> {
     }
 }
 
+// Adjacent to the PC wallet. An orange flame is a win streak, a blue
+// flame a loss streak. A missing or grey flame never implies a victory.
+pub(crate) fn streak(b: &Pixels, rail: Rail) -> Option<i16> {
+    if b.height < 720 {
+        return None;
+    }
+    let (x, y, w, h) = Region(581, rail.line(-43, false), 606, rail.line(-20, false)).bounds(b);
+    let mut clusters = [(0usize, 0usize, 0usize); 2];
+    for j in y..y + h {
+        for i in x..x + w {
+            let [r, g, z] = rgb(b, i, j);
+            let k = if r > 195 && (80..186).contains(&g) && z < 107 && r.saturating_sub(g) > 52 {
+                0
+            } else if z > 182 && g > 120 && r < 82 && z.saturating_sub(r) > 100 {
+                1
+            } else {
+                continue;
+            };
+            let s = &mut clusters[k];
+            s.0 += 1;
+            s.1 += i;
+            s.2 += j;
+        }
+    }
+    let k = usize::from(clusters[1].0 > clusters[0].0);
+    let (area, sx, sy) = clusters[k];
+    let square = b.height * b.height;
+    if area < square / 90000 || area > square / 6000 || clusters[1 - k].0 * 6 > area {
+        return None;
+    }
+    let cx = (sx * 1000 / area / b.width) as u16;
+    let cy = (sy * 1000 / area / b.height) as u16;
+    if !(582..=602).contains(&cx) || !(25..=38).contains(&rail.edge.saturating_sub(cy)) {
+        return None;
+    }
+    let zone = Region(cx + 4, cy - 10, cx + 21, cy + 10);
+    let number = |cut| parse(&run_digits(b, zone, 7, 17, cut), 30).filter(|&n| n > 0);
+    let n = number(154)?;
+    (number(132) == Some(n) || number(178) == Some(n)).then_some(if k == 0 {
+        n as i16
+    } else {
+        -(n as i16)
+    })
+}
+
 // Adjacent cyan digits sometimes touch. Separate the two groups at the
 // slash, then check the decoded ratio against the independent blue gauge.
 fn desktop_xp(b: &Pixels, rail: Rail) -> Option<[u16; 2]> {
+    // Thin diagonal strokes can touch a digit at one contrast and separate
+    // at another. Retry only inside the label and require the same gauge.
+    [125, 151, 174, 110]
+        .into_iter()
+        .find_map(|cut| xp_label(b, rail, cut))
+}
+fn xp_label(b: &Pixels, rail: Rail, cut: u8) -> Option<[u16; 2]> {
     let (x, y, w, h) = Region(253, rail.line(-39, false), 296, rail.line(-20, false)).bounds(b);
     let cyan = |u: usize, v: usize| {
         let [r, g, z] = rgb(b, x + u, y + v);
-        g > 125 && z > 145 && z.saturating_sub(r) > 39
+        if cut == 125 {
+            g > 125 && z > 145 && z.saturating_sub(r) > 39
+        } else {
+            g > cut && z > cut && z.saturating_add(10) >= r
+        }
     };
     let active = |u| (0..h).any(|v| cyan(u, v));
     let start = (0..w).find(|&u| active(u))?;
@@ -388,13 +446,6 @@ fn desktop_xp(b: &Pixels, rail: Rail) -> Option<[u16; 2]> {
         }
         Some(value)
     };
-    let (gx, gy, gw, _) = Region(210, rail.line(-13, false), 296, rail.line(-8, false)).bounds(b);
-    let filled = (0..gw)
-        .rfind(|&i| {
-            let [r, _, z] = rgb(b, gx + i, gy);
-            z > 95 && z.saturating_sub(r) > 69
-        })
-        .map_or(0, |i| i + 1);
     for a in start + 1..end {
         if !active(a) || active(a - 1) {
             continue;
@@ -418,15 +469,67 @@ fn desktop_xp(b: &Pixels, rail: Rail) -> Option<[u16; 2]> {
         let (Some(cur), Some(goal)) = (number(start, left), number(right, end)) else {
             continue;
         };
-        if (4..=150).contains(&goal)
-            && goal % 2 == 0
-            && cur <= goal
-            && (cur as usize * gw).abs_diff(goal as usize * filled) * 100 <= 5 * goal as usize * gw
-        {
+        if checked_xp(b, rail, [cur, goal]) {
             return Some([cur, goal]);
         }
     }
     None
+}
+
+// Both the cyan and contrast passes must agree with the visible XP bar.
+// A hidden or covered bar is not evidence of zero experience.
+fn checked_xp(b: &Pixels, rail: Rail, [cur, goal]: [u16; 2]) -> bool {
+    if !(4..=150).contains(&goal) || goal % 2 != 0 || cur >= goal {
+        return false;
+    }
+    let (x, y, w, h) = Region(210, rail.line(-13, false), 296, rail.line(-8, false)).bounds(b);
+    let (mut filled, mut blue, mut visible) = (0, 0, 0);
+    for i in 0..w {
+        let (mut ink, mut track) = (0, 0);
+        for v in 0..h {
+            let [r, g, z] = rgb(b, x + i, y + v);
+            if z > 95 && z.saturating_sub(r) > 69 {
+                ink += 1;
+            } else if (48..=100).contains(&g) && r.abs_diff(z) <= 25 {
+                track += 1;
+            }
+        }
+        if ink * 2 > h {
+            filled = i + 1;
+            blue += 1;
+        }
+        visible += usize::from((ink + track) * 2 > h);
+    }
+    w > 0
+        && visible * 4 >= w * 3
+        && blue * 4 >= filled * 3
+        && (cur == 0) == (filled == 0)
+        && (cur as usize * w).abs_diff(goal as usize * filled) * 100 <= 5 * goal as usize * w
+}
+
+#[test]
+#[ignore = "requires the S19 PC lineup fixture with a visible level 6 wallet"]
+fn pc_xp_label() {
+    let img = image::open("../.work/pick-pc-0.png").unwrap().to_rgba8();
+    let b = Pixels {
+        data: img.as_raw(),
+        width: img.width() as usize,
+        height: img.height() as usize,
+        stride: img.width() as usize * 4,
+        bgra: false,
+    };
+    // The collection page covers the shop. This fixture checks the visible
+    // label alone at its known position, never its availability for live play.
+    assert_eq!((b.width, b.height), (2560, 1440));
+    let rail = Rail {
+        top: 1222,
+        edge: 849,
+        centers: [0; 5],
+    };
+    let mut wallet = Economy::default();
+    desktop_wallet(&b, rail, &mut wallet);
+    assert_eq!((wallet.level, wallet.xp), (Some(6), Some([20, 36])));
+    assert!(!checked_xp(&b, rail, [2, 36]));
 }
 
 // The PC standings show the local player's HP on a single line. Other
@@ -489,11 +592,16 @@ pub(super) fn desktop_wallet(b: &Pixels, rail: Rail, e: &mut Economy) {
     let level = |x, z| Region(x, rail.line(-41, false), z, rail.line(-14, false));
     let shift = if rail.edge > 858 { 2 } else { 0 };
     // The level suffix touches the last digit, particularly at level 10.
-    let a = digit(b, level(210 + shift, 217 + shift), 8, 21, 9);
+    let a = digit(b, level(210 + shift, 217 + shift), 8, 21, 9)
+        .filter(|n| *n > 0)
+        .or_else(|| {
+            let wide = level(208 + shift, 218 + shift);
+            let fallback = |cut| parse(&run_digits(b, wide, 8, 21, cut), 9).filter(|n| *n > 0);
+            let n = fallback(154)?;
+            (fallback(122) == Some(n) || fallback(192) == Some(n)).then_some(n)
+        });
     let z = digit(b, level(216 + shift, 222 + shift), 8, 21, 9);
-    if let Some(n) = a.filter(|n| *n > 0) {
-        e.level = Some(if n == 1 && z == Some(0) { 10 } else { n });
-    }
+    e.level = a.map(|n| if n == 1 && z == Some(0) { 10 } else { n });
 }
 
 pub(super) fn desktop_timer(b: &Pixels) -> Option<u16> {
@@ -564,6 +672,7 @@ pub fn pc_wallet(b: &Pixels) -> Economy {
     }
     Economy {
         level,
+        level_held: false,
         gold,
         xp,
         hp: None,

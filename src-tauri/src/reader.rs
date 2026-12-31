@@ -22,7 +22,7 @@ pub mod missions;
 #[path = "pieces.rs"]
 pub mod pieces;
 #[path = "readouts.rs"]
-mod readouts;
+pub(crate) mod readouts;
 #[path = "scenes.rs"]
 mod scenes;
 #[path = "season_guard.rs"]
@@ -48,6 +48,9 @@ pub struct Frame {
     pub strip: shop::Strip,
     pub traits: BTreeMap<String, u8>,
     pub shop: Vec<String>,
+    // Local availability evidence only. Never a purchase or a held piece.
+    #[serde(rename = "verifiedShop", skip_serializing_if = "Vec::is_empty")]
+    pub verified_shop: Vec<String>,
     pub units: Vec<String>,
     pub economy: readouts::Economy,
     pub pieces: Vec<pieces::Piece>,
@@ -59,6 +62,10 @@ pub struct Frame {
     pub place: Option<u8>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub picked: Vec<String>,
+    #[serde(rename = "augmentIcons", skip_serializing_if = "Vec::is_empty")]
+    pub augment_icons: Vec<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub streak: Option<i16>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missions: Vec<missions::Reading>,
     pub learned: usize,
@@ -158,6 +165,7 @@ fn normalize(s: &str) -> String {
         .collect::<String>()
         .replace('／', "/")
         .replace('＆', "&")
+        .replace('＋', "+")
         .replace("羁绊", "")
         .replace("护衞", "护卫")
 }
@@ -940,7 +948,7 @@ impl Reader {
             self.cache.stamps[4] = None;
         } else if self.cache.changed(
             4,
-            Region(136, 746, 572, 847),
+            Region(136, 746, 572, 869),
             &src,
             force || self.cache.data.strip.rail.map(|r| r.edge) != rail.map(|r| r.edge),
         ) {
@@ -1390,6 +1398,13 @@ impl Reader {
             }
             board.units = units;
         }
+        let own_rail = rail.filter(|_| !replay && !scout && !self.cache.data.combat && pc);
+        self.cache.data.streak = own_rail.and_then(|r| readouts::streak(&src, r));
+        self.cache.data.augment_icons = if own_rail.is_some() && self.cache.data.round.is_some() {
+            self.local.augment_icons(&src)
+        } else {
+            Vec::new()
+        };
         self.cache.data.strip.gold = self.cache.data.economy.gold;
         self.cache.data.matched = true;
         Ok(self.cache.data.clone())
