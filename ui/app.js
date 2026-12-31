@@ -257,7 +257,8 @@ function card(r,index,b){
     '<div class="cta"><div class="hint">'+(Mains.pinned(c)?'<b>固定主玩</b> ':r.exclusive?'<b>已选专属强化</b> ': '')+
     (c.archive&&tab==='live'&&!r.hasBoard?'自定义 · '+c.heroes.length+' 人':why(r,b))+'</div>'+
     (tab==='live'?(Mains.pinned(c)&&!b.lock?'':Mains.fixButton(c))+(Coach.inGame()&&!r.required.length?action('playComp',b.lock===c.compId?'check':'swords','本局使用 · '+c.name,c.compId,'outline',null,b.lock===c.compId?'本局已选':'本局使用'):''):'')+
-    action('detail','book',tab==='live'?'在阵容库查看详情':'运营与站位',c.compId,'text',null,'详情')+(c.archive?'':copyButton(c,lead))+Mains.button(c)+'</div></article>';
+    action('detail','book',tab==='live'?'在阵容库查看详情':'运营与站位',c.compId,'text',null,'详情')+(c.archive?'':copyButton(c,lead))+
+    (tab==='live'?Mains.orderButtons(c):'')+Mains.button(c)+'</div></article>';
 }
 function renderList(b,reset=false){
   const pool=mismatch?null:Mains.rank(b);

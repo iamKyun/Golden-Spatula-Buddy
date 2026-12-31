@@ -84,14 +84,14 @@ const Mains=(()=>{
     renderList(boardNow());
     LiveDesk.restore(mark);
     if(kind==='fix'?next.fixed:!exists)Motion.reward(kind==='fix'?'mainFix':'mainToggle',id,mark?.point);
-    toast(kind==='fix'?(next.fixed?'只玩 · '+c.name:'已恢复自动选阵'):exists?'已移出主玩阵容':'已加入主玩阵容 · '+c.name);
+    toast(kind==='fix'?(next.fixed?'只玩 · '+c.name:'已恢复自动选阵'):exists?'已从主玩阵容移除':'已加入主玩阵容 · '+c.name);
   }
   function button(c){
     if(!c||c.compId==='imported')return '';
     const on=has(c);
-    return (on?orderButtons(c):'')+
-      Actions.button('class="mainToggle '+(on?'chosen':'')+'" data-do="mainToggle" data-id="'+esc(c.compId)+'" aria-pressed="'+on+'"',
-        on?'check':'plus',(on?'移出主玩阵容':'加入主玩阵容')+' · '+c.name,null,on?'移出主玩':'加入主玩');
+    const caption=on?'移除主玩':'加入主玩';
+    return Actions.button('class="mainToggle '+(on?'chosen':'')+'" data-do="mainToggle" data-id="'+esc(c.compId)+'" aria-pressed="'+on+'"',
+      on?'mainRemove':'mainAdd',caption+'阵容 · '+c.name,null,caption);
   }
   function orderButtons(c){
     if(!has(c))return '';
@@ -105,6 +105,7 @@ const Mains=(()=>{
       '</span>';
   }
   function move(id,delta,el){
+    if(tab!=='live'||!el?.closest('#teamShelf:popover-open'))return;
     read();
     const i=state.entries.findIndex(e=>e.id===id),j=Math.max(0,Math.min(state.entries.length-1,i+Number(delta||0)));
     if(i<0||i===j)return;

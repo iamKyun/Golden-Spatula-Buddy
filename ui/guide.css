@@ -9,7 +9,6 @@
 #guideBar [aria-pressed=true] {color:var(--gold);background:var(--tint);border-color:var(--accent-line)}
 .guideActions {display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;margin-left:auto}
 #guideBar .guideActions button[data-caption] {width:auto;min-width:max-content;padding-inline:9px;gap:5px}
-#guideBar .guideActions .mainOrder button {min-width:25px;width:25px;height:26px}
 @container (max-width:780px){
   #guideBar .guideActions {gap:4px}
   #guideBar .guideActions button[data-caption] {font-size:12px;padding-inline:7px}

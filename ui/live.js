@@ -68,12 +68,13 @@ const LiveDesk=(()=>{
     const info=clash||(team?(b.lock?'已锁定 · 仅本局生效':'已固定 · 跨局生效'):
       count?(pool.fallback?'先用热门阵容过渡，确认专属强化后再匹配':'根据来牌、装备和局势，从 '+count+' 套主玩中选择'):
        '还没有主玩，开局后从热门阵容中匹配');
-    const glyph=clash?'shield':team?'lock':'spark';
-    const html='<div class="targetText"><span class="targetIcon">'+icon(glyph)+'</span><div><h2>'+esc(title)+'</h2><p>'+esc(info)+'</p></div></div>'+
+    const badge=clash||team?'<span class="targetIcon">'+icon(clash?'shield':'lock')+'</span>':
+      '<img class="targetIcon" src="auto-team.png" alt="" draggable="false">';
+    const html='<div class="targetText">'+badge+'<div><h2>'+esc(title)+'</h2><p>'+esc(info)+'</p></div></div>'+
       (team&&!clash?'<div class="targetFaces">'+E.playable(team).map(h=>heroButton(h.heroId,image('h',h.heroId))).join('')+'</div>':'')+
       '<div class="targetActions">'+(clash?action('settings','settings','打开设置','','outline',null,'设置'):
        team?action('detail','book','在阵容库查看详情',team.compId,'outline',null,'阵容详情')+action('openMains','library','管理主玩阵容','','text',null,'管理主玩'):
-       action('showLibrary','plus','从阵容库添加主玩','','outline',null,'添加主玩')+action('showMine','book','我的自定义阵容','','text',null,'自定义阵容'))+'</div>';
+       action('showLibrary','mainAdd','从阵容库添加主玩','','outline',null,'添加主玩')+action('showMine','book','我的自定义阵容','','text',null,'自定义阵容'))+'</div>';
     if(card._rendered!==html){card.innerHTML=html;card._rendered=html;}
   }
   function openLibrary(id){

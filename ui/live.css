@@ -27,6 +27,7 @@
 .targetText p,#matchTarget>p {color:var(--muted);font-size:13px;margin-top:3px;line-height:1.6}
 .targetIcon {flex:none;display:grid;place-items:center;width:42px;height:42px;border-radius:15px;background:var(--honey-bg);color:var(--honey)}
 .targetIcon svg {width:23px;height:23px;fill:color-mix(in srgb,currentColor 20%,transparent)}
+img.targetIcon {border-radius:0;background:none;filter:drop-shadow(0 3px 4px #16396726)}
 .targetActions {gap:8px;margin-top:17px;flex-wrap:wrap}
 .targetActions button[data-caption] {font-size:13px;padding:0 12px;border-radius:11px}
 .targetActions .outline {background:var(--tint);border-color:var(--accent-line);color:var(--swatch)}
@@ -205,7 +206,7 @@ button[data-do=mainToggle]:not(:disabled):hover {color:var(--mint);border-color:
 button[data-do=mainToggle].chosen[aria-pressed=true],#guideBar .mainToggle.chosen[aria-pressed=true] {
   color:var(--mint);background:var(--mint-bg);border-color:var(--mint-line)
 }
-button.mainToggle.chosen svg {stroke-width:2.5}
+.actionArt {pointer-events:none;flex:none}
 button.mainFix[aria-pressed=true],.mainIntro button.mainFix[aria-pressed=true] {
   color:var(--peach);background:var(--peach-bg);border-color:color-mix(in srgb,var(--peach) 54%, transparent)
 }

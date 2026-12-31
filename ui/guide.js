@@ -177,7 +177,7 @@ const Guide=(()=>{
     const routeKey=active?JSON.stringify([active.play.adjustment,active.play.adapt?.seek,active.play.tempo.roll,active.route.target,active.route.focus,!!active.play.tempo.purchase]):'';
     const saved=Roster.source(c);
     const key=JSON.stringify([artRev,playing,c.compId,Mains.has(c),Mains.pinned(c),c.archive?.updated,saved?.archive.updated,b.lock,b.units,!!b.shop.length,b.traits,b.economy.level,Season.forComp(c,b),b.tours,
-      c.archive?.favorite,c.archive?.pinned,Mains.has(c)&&Mains.entries().map(t=>t.compId)]);
+      c.archive?.favorite,c.archive?.pinned]);
     if(!fresh&&lastView===key&&lastData===db){
       if(playing){
         Match.paint(active);

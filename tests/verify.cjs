@@ -25,7 +25,7 @@ assert.equal(smoke.versionFits,true);
 assert.equal(smoke.scoutOrder,true,'older scouting frame must not replace newer evidence');
 assert.deepEqual(smoke.settingsLabels,['通用','AI 教练','知识库','数据','使用说明','关于']);
 for(const key of ['dataSettings','about','aboutSmall'])assert.ok(smoke[key].width>=800,key);
-for(const key of ['mainPool','notebook','studio','studioBoards','allBoardCells','autoSea','learnedTeam'])assert.equal(smoke[key],true,key);
+for(const key of ['mainPool','mainPriority','notebook','studio','studioBoards','allBoardCells','autoSea','learnedTeam'])assert.equal(smoke[key],true,key);
 assert.equal(smoke.error,undefined,smoke.error);
 for(const key of ['coachText','coachDraw','coachHand','coachHold','coachReturn','coachPath'])assert.equal(smoke[key],true,key);
 for(const key of ['traitCompare','traitTrack','traitExplain','traitByName','traitWatch','traitBudget','traitStale','traitFits','traitHeld','traitConflict','traitOff','traitNearby','trackOther'])

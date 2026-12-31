@@ -94,7 +94,7 @@
       const c=Lineup.find(check.boardOrder[0]);
       q('.card [data-do=mainToggle]').click();
       const added=Mains.has(c)&&all('#list .card').length===1&&result[0].c===c;
-      check.mainCaptions&&=hasCaption('.card [data-do=mainFix]','固定主玩')&&hasCaption('.card [data-do=mainToggle]','移出主玩');
+      check.mainCaptions&&=hasCaption('.card [data-do=mainFix]','固定主玩')&&hasCaption('.card [data-do=mainToggle]','移除主玩');
       q('.card [data-do=mainFix]').click();
       const pinnedMain=added&&Mains.pinned(c)&&!boardNow().lock&&q('#sub').textContent.includes('固定主玩');
       await snap('mainPool');
@@ -700,6 +700,27 @@
     check.mainCaptions&&=hasCaption('[data-do=filter][data-id=mine]','自定义阵容')&&hasCaption('#list .card [data-do=mainToggle]','加入主玩');
     await snap('libraryView');
     audit();check.library=all('article').length;
+    {
+      const [a,b]=all('#list .card').map(el=>el.dataset.id).filter(id=>!Lineup.find(id).conditions.length);
+      const toggle=id=>q('#list [data-do=mainToggle][data-id="'+id+'"]');
+      const priorLock=boardNow().lock;
+      check.mainPriority=toggle(a).dataset.glyph==='mainAdd'&&toggle(a).querySelector('img').naturalWidth>0;
+      toggle(a).click();toggle(b).click();
+      check.mainPriority&&=toggle(a).dataset.glyph==='mainRemove'&&toggle(b).getAttribute('aria-pressed')==='true'&&
+        !q('#list .mainOrder,#list [data-do=mainMove]');
+      toggle(a).closest('article').click();
+      check.mainPriority&&=guideOpen()&&!q('#guideBar .mainOrder')&&hasCaption('#guideBar [data-do=mainToggle]','移除主玩');
+      guideBack();showTab('live');mainList();
+      const order=id=>toggle(id).closest('article').querySelector('.mainOrder');
+      check.mainPriority&&=shelfOpen()&&order(a).querySelector('b').textContent==='1'&&order(b).querySelector('b').textContent==='2';
+      order(b).querySelector('.up').click();
+      check.mainPriority&&=order(b).querySelector('b').textContent==='1'&&order(b).querySelector('.up').disabled&&
+        Mains.entries()[0].compId===b&&JSON.parse(localStorage.getItem('buddyMains1:'+db.set)).entries[0].id===b;
+      showTab('library');
+      check.mainPriority&&=!q('#list .mainOrder')&&!!toggle(b).querySelector('img.actionArt');
+      toggle(b).click();toggle(a).click();
+      check.mainPriority&&=!Mains.entries().length&&boardNow().lock===priorLock;
+    }
     q('#search').value='烈娜塔'; q('#search').dispatchEvent(new Event('input'));
     check.search=all('article').length;
     q('article').click();

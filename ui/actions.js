@@ -103,8 +103,11 @@ const Actions=(()=>{
   }
   // Omitted captions keep compact tools icon-only. An empty one follows
   // the accessible name, including changes such as Save -> Confirm.
+  const artwork={mainAdd:'main-add.png',mainRemove:'main-remove.png'};
   function content(glyph,label,caption){
-    return icon(glyph)+(caption==null?'':'<span class="actionLabel">'+esc(caption||label)+'</span>');
+    const image=artwork[glyph];
+    const symbol=image?'<img class="actionArt" src="'+image+'" alt="" width="18" height="18" draggable="false">':icon(glyph);
+    return symbol+(caption==null?'':'<span class="actionLabel">'+esc(caption||label)+'</span>');
   }
   function set(el,glyph,label,caption=el.dataset.caption){
     if(el.dataset.glyph===glyph&&el.getAttribute('aria-label')===label&&el.dataset.caption===caption)return;

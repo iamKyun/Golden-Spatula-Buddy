@@ -75,12 +75,7 @@ const Motion=(()=>{
     const buttons=document.querySelectorAll('button[data-do="'+action+'"]');
     const button=[...buttons].find(b=>b.dataset.id===id&&point(b));
     if(!button){sparkle(origin,color);return;}
-    const icon=button.querySelector('svg');
-    if(action==='mainToggle'&&icon){
-      play(icon.querySelector('path'),'check',[
-        {strokeDasharray:'30',strokeDashoffset:30},{strokeDasharray:'30',strokeDashoffset:0}
-      ],390);
-    }
+    const icon=button.querySelector('svg,.actionArt');
     play(icon,'reward',[{scale:'.6',rotate:'-28deg'},{scale:'1.38',rotate:'9deg',offset:.46},{scale:'1',rotate:'0deg'}],435);
     play(button,'ring',[{boxShadow:'0 0 0 0 var(--accent-line)'},{boxShadow:'0 0 0 8px transparent'}],465);
     sparkle(point(icon)||point(button)||origin,color);
