@@ -144,8 +144,7 @@ fn select(bytes: &[u8], current: &str, installed: bool) -> Result<Release> {
         && rows.iter().any(|r| r["name"] == sidecar)
     {
         let (size, digest) = attachment(&rows, version, &name, MAX_PACKAGE)?;
-        let (checksum_size, checksum_digest) =
-            attachment(&rows, version, &format!("{name}.sha256"), MAX_CHECKSUM)?;
+        let (checksum_size, checksum_digest) = attachment(&rows, version, &sidecar, MAX_CHECKSUM)?;
         Some(Asset {
             name,
             size,
@@ -452,6 +451,31 @@ mod tests {
     }
 
     #[test]
+    fn reuse_requires_the_exact_published_asset_and_digest() -> Result<()> {
+        let mut data = metadata();
+        let setup = parse(&data, true)?;
+        let asset = setup.asset.as_ref().unwrap();
+        let ready = super::super::Ready {
+            file: Path::new(&asset.name).to_owned(),
+            size: PAYLOAD.len() as u64,
+            hash: hex(&Sha256::digest(PAYLOAD)),
+        };
+        assert!(ready.matches(&setup));
+        assert!(!ready.matches(&parse(&data, false)?));
+        data["assets"][0]["size"] = json!(ready.size + 1);
+        assert!(!ready.matches(&parse(&data, true)?));
+        data["assets"][0]["size"] = json!(ready.size);
+        data["assets"][0]["digest"] = json!(format!("sha256:{}", "a".repeat(64)));
+        assert!(!ready.matches(&parse(&data, true)?));
+        data["assets"][0]["digest"] = Value::Null;
+        assert!(!ready.matches(&parse(&data, true)?));
+        data["assets"].as_array_mut().unwrap().remove(1);
+        assert!(parse(&data, true)?.asset.is_none());
+        assert!(parse(&data, false)?.asset.is_some());
+        Ok(())
+    }
+
+    #[test]
     fn invalid_or_misplaced_release() {
         for invalid in [
             "",
@@ -602,6 +626,34 @@ mod tests {
         assert!(save(transfer, &target, size, &digest, |n| seen.push(n)).is_err());
         assert_eq!(seen, [size / 2]);
         assert_eq!(std::fs::read_dir(dir.path())?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "downloads the public portable package into a temporary directory, never runs it"]
+    fn github_portable_download() -> Result<()> {
+        use std::io::Seek;
+        let release = check("0.0.0", false)?;
+        let asset = release.asset.as_ref().context("缺少便携包或校验文件")?;
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join(&asset.name);
+        let mut received = 0;
+        let hash = download(&release, &file, |n| {
+            assert!(n > received && n <= asset.size);
+            received = n;
+        })?;
+        assert_eq!(received, asset.size);
+        let ready = super::super::Ready {
+            file,
+            size: received,
+            hash,
+        };
+        let mut verified = ready.verify()?;
+        verified.rewind()?;
+        let mut prefix = [0; 4];
+        verified.read_exact(&mut prefix)?;
+        assert_eq!(&prefix, b"PK\x03\x04");
+        println!("{} · {} bytes · {}", asset.name, received, ready.hash);
         Ok(())
     }
 

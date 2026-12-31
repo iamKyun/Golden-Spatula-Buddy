@@ -53,6 +53,8 @@ rustc --version
 
 单独执行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml app_update::release::tests::github_latest -- --ignored --nocapture` 可读取本项目实际的 GitHub 最新正式版和校验文件，不启动安装。历史发布早于安装器时只核验便携包。
 
+需要验证下载全程时，单独运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml app_update::release::tests::github_portable_download -- --ignored --exact --nocapture`。此测试通过应用更新代码下载完整的正式版 ZIP 到临时目录，检查进度、大小、SHA-256、下载后的复验和 ZIP 文件头。测试结束后删除临时文件，不安装或运行下载内容。
+
 ### 视觉增强包更新测试
 
 普通 `-CheckOnly` 覆盖名单变化、修订号比较、损坏下载、解压失败和对局暂缓。以下两项单独运行，使用 `.work/sync-test/library.json` 与临时安装目录。第一项还需将已发布的 S19 ZIP 放入 `.work/download-v110/`，验证安装、升级、故障恢复、复用和换季。第二项直接访问 GitHub，验证当前名单对应的正式附件及二次检查，无需运行桌面程序。桌面冒烟测试仅模拟更新消息。

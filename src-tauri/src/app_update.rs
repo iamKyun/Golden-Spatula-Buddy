@@ -37,13 +37,15 @@ fn registration_marker(file: &Path) -> bool {
         return false;
     }
     let text = if let Some(wide) = bytes.strip_prefix(&[0xff, 0xfe]) {
-        if wide.len() % 2 != 0 {
+        let (pairs, trailing) = wide.as_chunks::<2>();
+        if !trailing.is_empty() {
             return false;
         }
         String::from_utf16(
-            &wide
-                .chunks_exact(2)
-                .map(|p| u16::from_le_bytes([p[0], p[1]]))
+            &pairs
+                .iter()
+                .copied()
+                .map(u16::from_le_bytes)
                 .collect::<Vec<_>>(),
         )
         .ok()
@@ -397,6 +399,10 @@ mod tests {
                 .collect::<Vec<_>>(),
         )?;
         assert!(registration_marker(&file));
+        let mut truncated = fs::read(&file)?;
+        truncated.pop();
+        fs::write(&file, truncated)?;
+        assert!(!registration_marker(&file));
         for invalid in [
             "[other]\nState=installed",
             "[cc.yike.jcchelper]\nState=preserved",

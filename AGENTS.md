@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 桌面与窗口 | `src-tauri/src/desktop.rs` | `ui/app.js` 的 dispatch 消息、窗口恢复与单实例行为 |
 | AI 置顶与浮层 | `overlay.rs`、`overlay/canvas.rs`、`overlay/glass.rs`、`overlay/wing.rs`、`overlay/briefing.rs`、`overlay/control.rs`、`overlay/tactics.rs`、`overlay/mission.rs`、`overlay/mission_checks.rs`、`board_mark.rs`、`overlay/paint.rs`、`shop.rs`、`shop/rail.rs`、`worker.rs`、`voice.rs` | `ui/coach.js` 的目标与时效、`settings.js`、`smoke.rs` 的多尺寸抓窗、定位与穿透验证 |
-| 应用升级 | `app_update.rs`、`app_update/release.rs`、`tools/installer.ps1`、`tools/installer.nsi` | `desktop.rs`、`worker.rs`、`ui/settings.js`、`tests/installer.ps1` 和发布附件文件名 |
+| 应用升级 | `app_update.rs`、`app_update/release.rs`、`tools/installer.ps1`、`tools/installer.nsi` | `desktop.rs`、`worker.rs`、`ui/settings.js`、`tests/installer.ps1` 和[发布附件与下载验证](docs/DEVELOPMENT.md#应用更新测试) |
 | 画面识别 | `capture.rs`、`viewport.rs`、`worker.rs`、`clipboard_image.rs`、`reader.rs`、`lineup.rs`、`lineup_watch.rs`、`lineup_pc.rs`、`lineup_faces.rs` | `season_guard.rs`、`scenes.rs`、`missions.rs`、`readouts.rs`、`augment_icons.rs`、`pieces.rs`、`appearance.rs`、`identity.rs`、`tracking.rs`、`vision.rs`、`vision_update.rs`、`symbols.rs` |
 | 数据与知识库 | `data.rs`、`knowledge.rs`、`knowledge/strategy.rs`、`knowledge/routes.rs`、`knowledge/guides.rs`、`retrieval.rs` | `ui/season.js` 的任务判断、`ui/engine.js` 的数据结构和 `ui/guide.js` 的版本来源 |
 | 玩法与交互 | `ui/index.html`、`app.js`、`lineup.js`、`roster.js`、`formation.js`、`guide.js`、`match.js`、`playbook.js`、`journal.js` | `arena.css` 与对应模块 CSS、`actions.js`、`settings.js`、`theme.css` |

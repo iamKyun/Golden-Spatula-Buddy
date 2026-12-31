@@ -151,12 +151,10 @@ pub(super) fn paint(c: &mut Canvas, p: &Plan, u: f32, font: f32, above: bool) {
     let header = (top + 25.) * u;
     let name = p.heading.trim_start_matches("已锁定 · ");
     let context = p.progress.as_ref().map(super::mission::Progress::detail);
-    let context = context.as_deref().unwrap_or_else(|| {
-        if p.brief.scene.is_empty() {
-            name
-        } else {
-            p.brief.scene.as_str()
-        }
+    let context = context.as_deref().unwrap_or(if p.brief.scene.is_empty() {
+        name
+    } else {
+        p.brief.scene.as_str()
     });
     let facts = [p.round.as_str(), context]
         .into_iter()
