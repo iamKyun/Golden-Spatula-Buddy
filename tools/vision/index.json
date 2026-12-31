@@ -9,6 +9,17 @@
       "size": 32876430,
       "sha256": "848dffb9508113d93a42172b71096047713e5c81c46725d42646dcd21a853f11",
       "manifest": "4e69b0d3b419f737bf358504530eddd736a27f706a00cd56fceb5fe204027a3a"
+    },
+    {
+      "format": 2,
+      "set": 19,
+      "roster": "3b7df7834104a2a60087edfbe1d35ff71ca74306f362660f332ccdb404358c5e",
+      "manifest": "d7ad76f27b633b856c1d5c77cdd103d8ad22fec1e090d1076afcb3cfc81cd154",
+      "augments": "b1d3960a705e7fe43600196522da40ab3995e980794a62fd264d0cbd5ca75fd9",
+      "revision": 2,
+      "tag": "v1.3.1",
+      "size": 35862228,
+      "sha256": "f43c82665ff68bf8673a3ec56bf5e466546883a002dd32b5bf1218567ef861fa"
     }
   ]
 }
