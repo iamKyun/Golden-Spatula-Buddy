@@ -2,6 +2,7 @@
 // One accessible name per control, shared with the visible hover / focus hint.
 const Actions=(()=>{
   const paths={
+    info:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 11v6m0-10v.2',
     shop:'M5 8h14l2 13H3L5 8zM8 10V7a4 4 0 0 1 8 0v3',
     swap:'M3 7h17l-4-4m5 14H4l4 4',
     importCode:'M12 3v12m-5-5 5 5 5-5M4 14v5q0 2 2 2h12q2 0 2-2v-5',
@@ -77,7 +78,9 @@ const Actions=(()=>{
   }
   function install(){
     tip=$('#buttonTip');
-    for(const button of $$('button[data-glyph]'))button.innerHTML=icon(button.dataset.glyph);
+    for(const button of $$('button[data-glyph]')){
+      button.innerHTML=content(button.dataset.glyph,button.getAttribute('aria-label'),button.dataset.caption);
+    }
     const target=e=>e.target.closest('button[aria-label]:not([data-pane]),label[data-tip],#callCount[data-tip],#railLog [data-tip],#matchPanel [data-tip],.dataCredits a');
     document.addEventListener('pointerover',e=>{
       const el=target(e);
@@ -95,16 +98,27 @@ const Actions=(()=>{
     window.addEventListener('resize',hide);
     window.addEventListener('blur',hide);
   }
-  function set(el,glyph,label){
-    if(el.dataset.glyph===glyph&&el.getAttribute('aria-label')===label)return;
-    if(el.dataset.glyph!==glyph)el.innerHTML=icon(glyph);
+  // Omitted captions keep compact tools icon-only. An empty one follows
+  // the accessible name, including changes such as Save -> Confirm.
+  function content(glyph,label,caption){
+    return icon(glyph)+(caption==null?'':'<span class="actionLabel">'+esc(caption||label)+'</span>');
+  }
+  function set(el,glyph,label,caption=el.dataset.caption){
+    if(el.dataset.glyph===glyph&&el.getAttribute('aria-label')===label&&el.dataset.caption===caption)return;
+    if(caption!=null)el.dataset.caption=caption;
+    if(el.dataset.glyph!==glyph||caption!=null){
+      const count=el.querySelector('.count');
+      el.innerHTML=content(glyph,label,caption);
+      if(count)el.append(count);
+    }
     el.dataset.glyph=glyph;
     el.setAttribute('aria-label',label);
     if(owner===el)hide();
   }
-  function button(attrs,glyph,label,number){
+  function button(attrs,glyph,label,number,caption){
     const badge=number==null?'':'<span aria-hidden="true" class="count">'+esc(number)+'</span>';
-    return '<button '+attrs+' data-glyph="'+glyph+'" aria-label="'+esc(label)+'">'+icon(glyph)+badge+'</button>';
+    const text=caption==null?'':' data-caption="'+esc(caption)+'"';
+    return '<button '+attrs+' data-glyph="'+glyph+'" aria-label="'+esc(label)+'"'+text+'>'+content(glyph,label,caption)+badge+'</button>';
   }
   return {paths,install,set,button,hint,hide};
 })();

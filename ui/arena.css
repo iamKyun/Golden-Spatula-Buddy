@@ -62,9 +62,20 @@ header {
 .brand .tag {border:1px solid var(--frame);background:var(--veil);color:var(--muted);border-radius:8px;font:600 11px/1.4 "Segoe UI",sans-serif;letter-spacing:.25px}
 header nav {height:44px;padding:3px;gap:2px;border-radius:16px;background:var(--glass);border:1px solid #ffffff35;box-shadow:var(--lip)}
 header nav button[data-glyph],header .tools button[data-glyph],header #settingsButton {color:var(--muted);border-radius:11px}
+header nav button[data-caption],header #settingsButton[data-caption] {width:auto;gap:7px;padding-inline:13px;font-size:14px}
+header nav button[data-caption] svg,header #settingsButton[data-caption] svg {width:18px;height:18px}
+@media(max-width:920px){
+  header {padding-left:13px;gap:12px}
+  header nav button[data-caption],header #settingsButton[data-caption] {gap:5px;padding-inline:9px;font-size:13px}
+  .brand {gap:7px}
+  .brand b {font-size:18px}
+}
+@media(max-width:675px){
+  header nav button[data-caption] svg,header #settingsButton[data-caption] svg {display:none}
+}
 header nav button.on[data-glyph] {color:#fff;background:#ffffff1c;box-shadow:inset 0 1px #fff3}
 header nav button.on[data-glyph]:after {
-  display:block;content:"";position:absolute;left:15px;bottom:2px;width:12px;height:3px;
+  display:block;content:"";position:absolute;left:50%;transform:translateX(-50%);bottom:2px;width:14px;height:3px;
   border-radius:4px;background:var(--swatch)
 }
 header .tools button[data-glyph]:hover,header #settingsButton:hover,header #settingsButton[aria-expanded=true] {background:var(--s);color:var(--gold)}

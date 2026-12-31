@@ -135,34 +135,61 @@ const Timeline=(()=>{
   }
   // Anchor only a visible history entry. The live / auto-follow path never
   // measures the list. Group synchronous tool events into one adjustment.
-  let anchor=null,scrollFrame=0;
+  let anchor=null,scrollFrame=0,bookmark=null;
   // A collapsed turn or a hidden pane can temporarily clamp scrollTop to
   // zero. Don't interpret that layout change as a user reading history.
   let openedFromEnd=null;
   function followEnd(){
-    if(!follow||scrollFrame||log.hidden)return;
+    if(!follow||scrollFrame||log.hidden||byId('coachRail').hidden)return;
     scrollFrame=requestAnimationFrame(()=>{
       scrollFrame=0;
-      if(follow&&!log.hidden)jump();
+      if(follow&&log.clientHeight)jump();
     });
   }
-  function preserveHistory(){
-    if(follow||anchor||!log.clientHeight)return;
+  function readingPosition(){
+    if(follow||!log.clientHeight)return null;
     const bounds=log.getBoundingClientRect();
     for(const row of log.children){
       if(row===current&&row.classList.contains('isCurrent'))continue;
       const {top,bottom}=row.getBoundingClientRect();
       if(top>=bounds.bottom)break;
       if(bottom<=bounds.top)continue;
-      anchor=row;
-      requestAnimationFrame(()=>{
-        if(anchor!==row)return;
-        anchor=null;
-        if(!follow&&row.isConnected&&log.clientHeight){
-          log.scrollTop+=row.getBoundingClientRect().top-top;
-        }
-      });
-      break;
+      return {row,top};
+    }
+    return null;
+  }
+  function preserveHistory(){
+    if(anchor)return;
+    const reading=readingPosition();
+    if(!reading)return;
+    const {row,top}=reading;
+    anchor=row;
+    requestAnimationFrame(()=>{
+      if(anchor!==row)return;
+      anchor=null;
+      if(!follow&&row.isConnected&&log.clientHeight){
+        log.scrollTop+=row.getBoundingClientRect().top-top;
+      }
+    });
+  }
+  function setVisible(visible){
+    const rail=byId('coachRail');
+    if(rail.hidden===!visible)return;
+    // The 20-turn history can lose its first entries while another tab is
+    // open. Restore the actual entry being read, not the old scroll offset.
+    if(!visible){
+      bookmark=readingPosition();
+      if(bookmark)bookmark.top-=log.getBoundingClientRect().top;
+      anchor=null;
+    }
+    rail.hidden=!visible;
+    if(visible&&bookmark){
+      const {row,top}=bookmark;
+      bookmark=null;
+      if(!follow&&log.clientHeight){
+        if(row.isConnected)log.scrollTop+=row.getBoundingClientRect().top-log.getBoundingClientRect().top-top;
+        else log.scrollTop=0;
+      }
     }
   }
   function jump(){
@@ -204,7 +231,7 @@ const Timeline=(()=>{
   });
   function clear(resetSession=false){
     if(resetSession)lastLiveRound='';
-    anchor=null;openedFromEnd=null;current=null;signature='';groupKey='';previous=null;kind='';
+    anchor=null;bookmark=null;openedFromEnd=null;current=null;signature='';groupKey='';previous=null;kind='';
     log.replaceChildren();log.hidden=true;
     latest.hidden=true;follow=true;progress.hidden=true;empty.hidden=false;
     meter.hidden=true;vitals.hidden=true;
@@ -779,5 +806,5 @@ const Timeline=(()=>{
   function invalidate(){
     if(kind==='live'&&current?.classList.contains('isCurrent'))signature='';
   }
-  return {tactics,rollRow,pinHint,clear,stale,invalidate,newGame,hasSession:()=>kind==='live'&&!!current,idle,observe,local,waiting,begin,update,finish,failure,usage,resized,preserveHistory};
+  return {tactics,rollRow,pinHint,clear,stale,invalidate,newGame,hasSession:()=>kind==='live'&&!!current,idle,observe,local,waiting,begin,update,finish,failure,usage,resized,preserveHistory,setVisible};
 })();

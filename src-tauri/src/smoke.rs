@@ -373,6 +373,7 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
             | "matchHex"
             | "sharedLineup"
             | "myRosters"
+            | "libraryView"
             | "rosterPanel"
             | "rosterBoard"
             | "scanTarget"

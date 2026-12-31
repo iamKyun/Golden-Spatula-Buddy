@@ -22,6 +22,11 @@ button[data-glyph=check]:not(.primary):not([data-yes]) {color:var(--mint);backgr
 button[data-yes],button[data-yes]:hover:not(:disabled),button[data-glyph=trash]:hover:not(:disabled) {color:var(--warning);background:var(--warning-bg)}
 button[data-glyph]:has(.count) {min-width:48px;width:auto;gap:5px;padding:0 8px}
 button[data-glyph] .count {font:600 13px/1 "Segoe UI",sans-serif}
+button[data-glyph][data-caption] {
+  width:auto;min-width:max-content;gap:6px;padding-inline:11px;font-size:13px;font-weight:500
+}
+button[data-caption].primary {font-weight:600}
+.actionLabel {pointer-events:none;line-height:1.4}
 header {gap:24px}
 header nav {gap:5px}
 header nav button[data-glyph] {width:42px;height:36px;border-radius:9px;color:var(--muted)}

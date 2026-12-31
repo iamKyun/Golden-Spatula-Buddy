@@ -31,8 +31,8 @@ const paths={
 const icon=name=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[name]+'"/></svg>';
 $$('i[data-icon]').forEach(el=>el.outerHTML=icon(el.dataset.icon));
 Actions.install();
-const action=(type,glyph,name,id='',cls='',count)=>Actions.button(
-  'class="'+cls+'" data-do="'+type+'" data-id="'+esc(id)+'"',glyph,name,count);
+const action=(type,glyph,name,id='',cls='',count,caption)=>Actions.button(
+  'class="'+cls+'" data-do="'+type+'" data-id="'+esc(id)+'"',glyph,name,count,caption);
 const native=window.__TAURI__;
 if(native){
   const frame=native.window.getCurrentWindow();
@@ -402,15 +402,18 @@ function clearBoard(){
 function showTab(id){
   const returning=Settings.visible()&&tab===id;
   Settings.close();
-  if(!db||returning)return;
+  if(returning)return;
   if(Guide.active()&&tab===id){Guide.back();return;}
   Guide.leave();
   tab=id;
-  if(id==='library'&&Roster.firstPinned())mode='mine';
+  // Only the match view shares its space with the coach. Keep its DOM and
+  // session alive while browsing the library or reading a review.
+  Timeline.setVisible(tab==='live');
+  if(db&&id==='library'&&Roster.firstPinned())mode='mine';
   if(id==='library'&&$('nav [data-id="library"]').classList.contains('rosterNew')){mode='mine';$('#search').value='';}
   $('#review').hidden=tab!=='review';
+  $('#heading').hidden=$('#list').hidden=tab==='review';
   if(tab==='review')Journal.paint(true);
-  else if(!Guide.active()){$('#heading').hidden=false;$('#list').hidden=false;}
   $('#sort').value='fit';
   $$('[data-do="tab"]').forEach(el=>{
     const selected=el.dataset.id===tab;
@@ -418,6 +421,7 @@ function showTab(id){
     if(selected)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');
   });
   render(true);
+  if(tab==='live')Timeline.resized();
 }
 function start(){
   if(!db)return;

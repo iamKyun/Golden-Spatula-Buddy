@@ -24,7 +24,9 @@
     const audit=()=>{
       for(const b of all('button')){
         const glyph=b.querySelector('svg,img,canvas');
-        const invalidText=b.matches('.settingsSide button[data-pane]')?b.textContent.trim()!==name(b):/[a-zA-Z\u4e00-\u9fff]/.test(b.textContent);
+        const invalidText=b.matches('.settingsSide button[data-pane]')?b.textContent.trim()!==name(b):
+          b.hasAttribute('data-caption')?b.querySelector('.actionLabel')?.textContent!==(b.dataset.caption||name(b)):
+          /[a-zA-Z\u4e00-\u9fff]/.test(b.textContent);
         if(!name(b)||!glyph||glyph.querySelector('path[d="undefined"]')||invalidText)
           throw Error('unexpected button label or glyph '+b.outerHTML.slice(0,115));
       }
@@ -48,6 +50,14 @@
       return false;
     };
     const leave=b=>b.dispatchEvent(new PointerEvent('pointerout',{bubbles:true}));
+    const tabFits=id=>{
+      const main=q('main'),rail=q('#coachRail'),content=q('#content');
+      return q('nav [aria-current=page]')?.dataset.id===id&&
+        (id==='live'?rail.clientWidth>0&&content.clientWidth>0&&rail.clientWidth+content.clientWidth<=main.clientWidth+1:
+          !rail.getClientRects().length&&Math.abs(content.clientWidth-main.clientWidth)<=1)&&
+        q('#review').hidden===(id!=='review');
+    };
+    check.tabLabels=all('header nav button').map(b=>b.textContent.trim());
     check.noHints=!q('#shortcut')&&!q('kbd')&&!/Ctrl\s*\+|快捷键/i.test(document.body.innerHTML);
     check.coachHomeLayout=!q('aside,#importShot,#autoRead,[data-do=picture],[data-do=once],button[data-do=paste]')&&
       ['#start','#scanTarget','#importCode','.assistantBtn','#board','#boardToggle','#railLog'].every(sel=>!!q('#coachRail '+sel))&&
@@ -514,14 +524,18 @@
     check.escape=!dialog.open&&!q('main').inert&&!q('main').hidden&&q('#settingsPage').hidden;
     q('[data-do=clear]').click();
     q('[data-do=tab][data-id=library]').click();
+    check.libraryFull=tabFits('library');
+    await snap('libraryView');
     audit();check.library=all('article').length;
     q('#search').value='烈娜塔'; q('#search').dispatchEvent(new Event('input'));
     check.search=all('article').length;
     q('article').click();
     check.libraryGuide=guideOpen()&&guideName().includes('护卫');
+    check.libraryFull&&=tabFits('library');
     document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
     toggleSettings();toggleSettings();
     check.restoreLibrary=tab==='library'&&q('#search').value==='烈娜塔'&&all('article').length===check.search;
+    check.libraryFull&&=tabFits('library');
     q('#search').value=''; q('#search').dispatchEvent(new Event('input'));
     q('[data-do=filter][data-id=other]').click();check.noCode=all('article').length;
     q('article').click();check.noCodeGuide=guideOpen()&&!!q('#guideBar button[disabled]')&&!!q('#guideBar [data-do=mainToggle]')&&!q('#guideBar [data-coach=lock]');
@@ -1115,6 +1129,18 @@
     check.readingPosition=[readingTop,reading.getBoundingClientRect().top,reading.open,reading.isConnected,q('#railLatest').hidden];
     check.historyHeld=reading.open&&reading.isConnected&&!q('#railLatest').hidden&&
       Math.abs(reading.getBoundingClientRect().top-readingTop)<=2;
+    const offset=reading.getBoundingClientRect().top-historyLog.getBoundingClientRect().top;
+    const locked=boardNow().lock,hud=q('#hudEnabled').checked;
+    q('nav [data-id=library]').click();
+    check.tabHistory=tabFits('library');
+    q('nav [data-id=review]').click();
+    sendMock({...real,round:'5-7',shop:[],economy:{...real.economy,gold:48}});
+    await pause(100);
+    check.tabHistory&&=tabFits('review')&&live&&boardNow().lock===locked&&q('#hudEnabled').checked===hud;
+    q('nav [data-id=live]').click();
+    await pause(130);
+    check.tabHistory&&=tabFits('live')&&reading.isConnected&&reading.open&&!q('#railLatest').hidden&&
+      q('#railGold').textContent==='48'&&Math.abs(reading.getBoundingClientRect().top-historyLog.getBoundingClientRect().top-offset)<=2;
     q('#railLatest').click();
     check.jumpBack=historyLog.scrollHeight-historyLog.clientHeight-historyLog.scrollTop<2&&q('#railLatest').hidden;
     q('#boardToggle').click();
@@ -1847,6 +1873,7 @@
     sendMock({finished:true,place:3,match:false});
     q('nav [data-id="review"]').click();
     check.summaries=!q('#review').hidden&&all('.reviewRow').length===4&&q('#reviewSelect').textContent.includes('第 3 名')&&!!q('.recordStats');
+    check.reviewFull=tabFits('review');
     audit();await snap('review');
     toggleSettings();pane('knowledge');q('#knowledgePane input[value=memory]').click();
     check.learnedTeam=Journal.memories(0).some(r=>r.id===kayle.compId&&r.places.includes(3))&&q('#learnedCards').textContent.includes(kayle.name);

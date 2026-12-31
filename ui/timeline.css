@@ -1,5 +1,6 @@
 /* The coach owns the left column. Board controls stay in reach while reading history. */
 main {grid-template-columns:clamp(344px,46vw,740px) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+main:has(> #coachRail[hidden]) {grid-template-columns:minmax(0,1fr)}
 #content {container-type:inline-size}
 #coachRail {
   --inset:clamp(16px,1.8vw,28px);

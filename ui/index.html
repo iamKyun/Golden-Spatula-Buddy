@@ -42,9 +42,13 @@
 <body>
 <header data-tauri-drag-region="deep">
   <div class="brand"><img src="mark.svg" width="34" height="34" draggable="false" alt=""><b>金铲铲搭子</b><span class="tag" id="version">S19</span></div>
-  <nav aria-label="功能导航"><button class="on" data-do="tab" data-id="live" aria-current="page" data-glyph="swords" aria-label="本局教练与推荐"></button><button data-do="tab" data-id="library" data-glyph="library" aria-label="阵容库"></button><button data-do="tab" data-id="review" data-glyph="chart" aria-label="对局复盘与战绩"></button></nav>
+  <nav aria-label="功能导航">
+    <button class="on" data-do="tab" data-id="live" aria-current="page" data-glyph="swords" data-caption="对局" aria-label="对局 · 本局教练与推荐"></button>
+    <button data-do="tab" data-id="library" data-glyph="library" data-caption aria-label="阵容库"></button>
+    <button data-do="tab" data-id="review" data-glyph="chart" data-caption="复盘" aria-label="对局复盘与战绩"></button>
+  </nav>
   <div class="tools">
-    <button id="settingsButton" data-do="settings" aria-controls="settingsPage" aria-expanded="false" data-glyph="cog" aria-label="设置"></button>
+    <button id="settingsButton" data-do="settings" aria-controls="settingsPage" aria-expanded="false" data-glyph="cog" data-caption aria-label="设置"></button>
   </div>
   <div class="windowButtons" hidden data-tauri-drag-region="false">
     <button id="minWindow" aria-label="最小化"><svg viewBox="0 0 16 16"><path d="M2 8.5H14"/></svg></button>
