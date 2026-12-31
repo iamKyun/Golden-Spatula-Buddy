@@ -1,14 +1,50 @@
 // Shared by the Windows app and deterministic offline tests.
 (function (root) {
   'use strict';
+  const strategy=typeof module==='object'?require('./strategy'):root.Strategy;
+  const tempo=typeof module==='object'?require('./tempo'):root.Tempo;
+  const formation=typeof module==='object'?require('./formation'):root.Formation;
   const unique = a => [...new Set(a)];
   const playable = c => c.heroes.filter(h=>!h.heroType);
   const core = h => h.isCarry || h.isCore || h.isSubCarry;
+  // Shared version gate for shop odds and for filtering impossible draws.
+  const rates={3:[75,25,0,0,0],4:[55,30,15,0,0],5:[45,33,20,2,0],6:[30,40,25,5,0],
+    7:[16,30,43,10,1],8:[15,20,32,30,3],9:[10,17,25,33,15],10:[5,10,20,40,25]};
+  const shopRates=(db,level)=>db.set===19&&/^19\.2[a-z]?$/i.test(db.version)?rates[level]:undefined;
   const clamp = x => Math.min(1, Math.max(0,x));
+  // One observed position counts once. Keep uncertain identities out of
+  // both the instant-upgrade badge and the agent's copy count.
+  function verifiedPosition(p,b){
+    const [id,slot,,x,y,confidence]=p;
+    if(!id||!b.units.includes(id)||!(confidence>=82))return false;
+    if(slot==null?!(Number.isFinite(x)&&Number.isFinite(y)):!(Number.isInteger(slot)&&slot>=0&&slot<9))return false;
+    return b.pieces.filter(q=>slot==null?q[1]==null&&q[3]===x&&q[4]===y:q[1]===slot).length===1;
+  }
+  function verifiedStar(p,b){
+    return [1,2,3].includes(p[2])&&verifiedPosition(p,b)?p[2]:null;
+  }
+  function mergeStar(b,id){
+    const stars=(b.pieces||[]).filter(p=>p[0]===id).map(p=>verifiedStar(p,b));
+    if(stars.includes(null)||stars.includes(3)||stars.filter(s=>s===1).length!==2)return 0;
+    return stars.length===4?3:stars.length<4?2:0;
+  }
+  function benchFull(b){
+    return (b.pieces||[]).filter(p=>p[1]!=null).length>=9;
+  }
+  function shopCost(gold,price,funds){
+    if(funds?.checking||!Number.isInteger(gold)||!Number.isInteger(price)||price<=0||gold-price<(funds?.protect||0))return null;
+    const cap=(funds?.cap??50)/10;
+    const left=gold-price,before=Math.min(cap,Math.floor(gold/10)),after=Math.min(cap,Math.floor(left/10));
+    return {gold,price,left,before,after,loss:before-after};
+  }
   // A shop sighting affects the match even when the player cannot buy the card.
   // Alternatives are priced separately. Recommend at most one purchase per frame.
-  function shopOffer(cards,gold){
-    if(!cards.length)return null;
+  function shopOffer(cards,gold,funds){
+    if(!cards.length||funds?.checking)return null;
+    if(funds?.protect){
+      cards=cards.filter(h=>shopCost(gold,h.price,funds));
+      if(!cards.length)return null;
+    }
     const priced=cards.filter(h=>Number.isInteger(h.price)&&h.price>0);
     if(!Number.isInteger(gold)||!priced.length){
       return {targets:cards.slice(0,3),title:'商店来牌',focus:'商店有 '+cards[0].heroName,detail:'核对金币和费用后再买。'};
@@ -19,12 +55,11 @@
       const gap=first.price-gold;
       return {targets:[first],title:'金币不足',focus:first.heroName+'还差 '+gap+' 金',detail:'还差 '+gap+' 金，先存钱。'};
     }
-    const first=options[0],left=gold-first.price;
-    const interest=n=>Math.min(5,Math.floor(n/10));
-    const loss=interest(gold)-interest(left);
-    const focus=loss?'买'+first.heroName+'会少 '+loss+' 金利息':'先拿 '+first.heroName;
+    const first=options[0],budget=shopCost(gold,first.price,funds),{left,loss}=budget;
+    const focus=first.merge?first.heroName+'可合 '+first.merge+' 星'+(loss?'，少 '+loss+' 金利息':''):
+      loss?'买'+first.heroName+'会少 '+loss+' 金利息':'先拿 '+first.heroName;
     const detail='买'+first.heroName+'后剩 '+left+' 金，'+(loss?'少 '+loss+' 金利息。':'利息不变。');
-    return {targets:options.slice(0,3),title:options.length>1?'商店可选':'商店可拿',focus,detail};
+    return {targets:options.slice(0,3),title:options.length>1?'商店可选':'商店可拿',focus,detail,budget};
   }
   function gear(c,inventory,items) {
     const pool=inventory.slice(),pairs=[];
@@ -41,19 +76,24 @@
     }
     return pairs;
   }
-  function age(round,observed){
-    const index=s=>{const m=/^(\d+)-(\d+)$/.exec(s||'');return m?+m[1]*7+(+m[2]):null;};
-    const a=index(round),b=index(observed);
-    return a==null||b==null?0:Math.max(0,a-b);
+  const {age,damage}=tempo;
+  function rivalAge(round,rival){
+    // A manually pinned comp stays until removed. It supplies no cards,
+    // positions, or board strength without a dated observation.
+    return !rival.inferred&&!rival.observed?0:age(round,rival.observed);
+  }
+  function scoutedCopies(rival,id){
+    const n=rival.copies?.[id];
+    return Number.isInteger(n)&&n>=1&&n<=27?n:0;
   }
   function competition(c,opponents,round){
-    const carry=playable(c).find(h=>h.isCarry);
+    const members=playable(c),carry=members.find(h=>h.isCarry)||members.find(h=>h.isCore)||members[0];
     const priority=playable(c).filter(core).map(h=>h.heroId);
     return (opponents||[]).filter(Boolean).flatMap(r=>{
       const shared=carry&&r.units?.includes(carry.heroId);
       const same=r.id===c.compId;
       const overlap=priority.filter(id=>r.units?.includes(id)).length;
-      const elapsed=age(round,r.observed);
+      const elapsed=rivalAge(round,r);
       if(!same&&!shared||elapsed>=7)return [];
       const confidence=!r.inferred||shared&&overlap>=2?1:shared?.65:.35;
       return [{...r,pressure:confidence*(elapsed>=4?.4:1),shared:!!shared}];
@@ -63,19 +103,25 @@
   // Do not equate having a trait with owning every champion that provides it.
   // The roster's printed thresholds also distinguish "6 护卫" from splash traits.
   function rank(db,board,options={}) {
+    const funds=tempo.funds(db,board);
     const have = new Set(board.units || []);
     const shop = new Set(board.shop || []);
+    const merges=new Map([...shop].filter(id=>have.has(id)).map(id=>[id,mergeStar(board,id)]));
     const observed = Object.entries(board.traits || {});
     const hasBoard = !!(have.size || observed.length);
-    const pool = db.comps.filter(c => !options.codesOnly || c.gameCode || c.compId===board.lock);
-    if(options.target?.imported&&board.lock===options.target.compId)pool.push(options.target);
+    const pool = options.pool??db.comps.filter(c => !options.codesOnly || c.gameCode || c.compId===board.lock);
+    if(!options.pool&&options.target?.imported&&board.lock===options.target.compId)pool.push(options.target);
     const items = board.items?.length?Object.fromEntries(db.items.map(i=>[i.id,i])):{};
     const count = (f) => Math.max(1,db.comps.filter(f).length);
     const frequency = Object.fromEntries(observed.map(([name])=>[name,count(c=>c.traits.some(t=>t.name===name))]));
+    const full=benchFull(board);
     const results = pool.map(c=>{
       const units=playable(c);
       const matched=units.filter(h=>have.has(h.heroId));
-      const buying=units.filter(h=>!have.has(h.heroId) && shop.has(h.heroId));
+      const buying=units.filter(h=>!have.has(h.heroId)&&shop.has(h.heroId)&&!board.tasks?.[h.heroId]?.blocked);
+      const upgrades=matched.filter(h=>merges.get(h.heroId)&&!board.tasks?.[h.heroId]?.blocked&&
+        (h.heroStarNum===3||!board.pieces.some(p=>p[0]===h.heroId&&p[2]>=2)))
+        .map(h=>({...h,merge:merges.get(h.heroId)})).sort((a,b)=>b.merge-a.merge);
       const missing=units.filter(h=>!have.has(h.heroId)).sort((a,b)=>
         Number(core(b))-Number(core(a)) || Number(shop.has(b.heroId))-Number(shop.has(a.heroId)) ||
         Number(b.isCarry)-Number(a.isCarry) || a.price-b.price);
@@ -103,7 +149,10 @@
       const shopScore=Math.min(1,buying.reduce((s,h)=>s+(core(h)?.53:.25),0));
       const contested=competition(c,board.rivals,board.round);
       const pressure=contested.reduce((n,r)=>n+r.pressure,0);
-      const gears=board.items?.length?gear(c,board.items,items):[];
+      // Allocate each component once, in the same order as the handoff plan.
+      const gears=board.items?.length?gear({equips:units.slice().sort((a,b)=>
+        Number(!!b.isCarry)-Number(!!a.isCarry)||Number(!!core(b))-Number(!!core(a)))
+        .flatMap(h=>(c.equips||[]).filter(e=>e.heroId===h.heroId))},board.items,items):[];
       const good=gears.filter(e=>e.type!=='part').length;
       const selected=board.augments||[];
       const required=c.conditions.filter(t=>!selected.includes(String(t.value)));
@@ -122,9 +171,11 @@
       }
       if(units.some(h=>board.tasks?.[h.heroId]?.blocked))score-=.35;
       if(board.lock===c.compId)score+=4;
-      return {c,matched,buying,offer:shopOffer(buying,board.economy?.gold),missing,overlap,score,hasBoard,fit,gears,contested,pressure,common,required};
+      return {c,matched,buying,funds,offer:shopOffer(full?upgrades:[...upgrades,...buying],board.economy?.gold,funds),missing,overlap,score,hasBoard,fit,gears,contested,pressure,common,required};
     });
     return results.sort((a,b)=>{
+      if(options.sort==='pick')return (b.c.pickRate??-1)-(a.c.pickRate??-1);
+      if(options.sort==='avg')return (a.c.avgPlacement??Infinity)-(b.c.avgPlacement??Infinity);
       if(options.sort==='top4') return b.c.top4Rate-a.c.top4Rate || b.c.sampleCount-a.c.sampleCount;
       if(options.sort==='win') return b.c.topRate-a.c.topRate || b.c.sampleCount-a.c.sampleCount;
       if(options.sort==='sample') return b.c.sampleCount-a.c.sampleCount;
@@ -172,33 +223,55 @@
   function transition(db,b,r){
     const n=b.economy?.level;
     if(!n||!r)return null;
+    const personal=formation.review(db,b,r.c);
+    if(personal)return personal;
     const stage=r.c.steps?.find(s=>s.peopleNum===n);
-    const matches=(stage?.builds||[]).map(p=>{
+    const members=new Set(playable(r.c).map(h=>h.heroId));
+    const matches=(stage?.builds||[]).flatMap(p=>{
       const ids=p.heroes.map(h=>h.heroBaseId);
+      // A sample is one complete option. Never merge incompatible builds or
+      // suggest a missing unlock just because it appears in a popular lineup.
+      if(!(p.sampleCount>0)||!ids.length||ids.length>n||new Set(ids).size!==ids.length||
+        p.heroes.some(h=>h.heroType)||ids.some(id=>!id||db.heroes&&!db.heroes.some(h=>h.id===id)||
+          b.tasks?.[id]&&!b.tasks[id].ready))return [];
       const have=ids.filter(id=>b.units.includes(id));
       const need=ids.filter(id=>!have.includes(id)).sort((a,c)=>Number(b.shop.includes(c))-Number(b.shop.includes(a)));
-      const value=have.length*2+need.filter(id=>b.shop.includes(id)).length*.6+Math.log(1+Number(p.sampleCount||0))*.1;
+      const now=need.filter(id=>b.shop.includes(id)&&shopCost(b.economy?.gold,db.heroes?.find(h=>h.id===id)?.price,b.funds||r.funds));
+      const ready=(r.gears||[]).filter(g=>g.type!=='part'&&ids.includes(g.heroId)).length;
+      const value=have.length*2+need.filter(id=>b.shop.includes(id)).length*.6+
+        now.length*.35+ready*.35+ids.filter(id=>members.has(id)).length*.08+Math.log1p(Number(p.sampleCount||0))*.1;
       return {value,need,have,ids,n,sample:p.sampleCount,build:p.heroes};
     });
     return matches.sort((a,b)=>b.value-a.value)[0]||null;
   }
   // A missing portrait isn't evidence that a held unit needs more copies.
-  function recruits(db,b,r,review){
+  function recruits(db,b,r,review,route){
     const team=playable(r.c),targets=[];
     for(const h of team){
       const id=h.heroId,held=b.units.includes(id);
-      if(b.tasks?.[id]?.blocked)continue;
-      const stars=(b.pieces||[]).filter(p=>p[0]===id&&p[2]>0).map(p=>p[2]);
-      if(held&&(!stars.length||Math.max(...stars)>=(h.heroStarNum===3?3:2)))continue;
-      targets.push({...h,role:held?'升星':h.isCarry?'主力':core(h)?'核心':'补阵'});
+      if(b.tasks?.[id]?.blocked||review?.personal&&b.tasks?.[id]&&!b.tasks[id].ready)continue;
+      const stars=(b.pieces||[]).filter(p=>p[0]===id).map(p=>verifiedStar(p,b));
+      const card=route?.plan?.byId.get(id);
+      if(held&&(!stars.length||stars.includes(null)||Math.max(...stars)>=(h.heroStarNum===3&&!card?.contested?3:2)))continue;
+      targets.push({...h,merge:held?mergeStar(b,id):0,role:held?'升星':h.isCarry?'主力':core(h)?'核心':'补阵'});
     }
-    for(const id of review?.need||[]){
-      if(team.some(h=>h.heroId===id)||b.tasks?.[id]?.blocked||b.units.includes(id))continue;
+    for(const id of review?.personal?review.ids:review?.need||[]){
+      if(team.some(h=>h.heroId===id)||b.tasks?.[id]?.blocked)continue;
+      const held=b.units.includes(id),merge=held?mergeStar(b,id):0;
+      const target=review.personal?review.slots.find(p=>p.id===id).stars:0;
+      if(held&&(!review.personal||!merge||merge>(target||2)))continue;
       const h=db.heroes?.find(h=>h.id===id);
-      if(h)targets.push({heroId:id,heroName:h.name,price:h.price,role:'过渡'});
+      if(h)targets.push({heroId:id,heroName:h.name,price:h.price,merge,role:held?'升星':review?.carry===id?'过渡主 C':'过渡'});
     }
-    const priority=h=>(Number(!!core(h))*8+Number(h.role==='升星')*4+Number(review?.ids.includes(h.heroId)||false)*2+Number(!!h.isCarry));
-    return targets.sort((a,c)=>priority(c)-priority(a)||a.price-c.price);
+    const priority=h=>{
+      const card=route?.plan?.byId.get(h.heroId);
+      const ready=card?.items.length||0;
+      const phase=review?.personal&&review.ids.includes(h.heroId)?(review.carry===h.heroId?22:10):0;
+      return phase+Number(!!core(h)||card?.id===route?.plan?.lead?.heroId&&!!card)*8+Number(h.role==='升星')*4+
+        Number(review?.ids.includes(h.heroId)||false)*2+Number(!!h.isCarry)+Math.min(ready,2)*3+
+        (card&&card.h===route.plan.front&&route.plan.urgent?4:0)+(card?.sample||0);
+    };
+    return targets.sort((a,c)=>(c.merge||0)-(a.merge||0)||priority(c)-priority(a)||a.price-c.price);
   }
   // An advisory never changes the selected comp. Require both a risk and a credible alternative.
   function reconsider(b,r,rows){
@@ -225,16 +298,15 @@
     return null;
   }
   // Recompute at each observed turn. Do not assume future rolls, income or wins.
-  function route(b,r,rows){
+  function route(b,r,rows,history=[]){
     const {gold,level,hp,xp}=b.economy||{};
-    const core=playable(r.c).find(h=>h.isCarry)||playable(r.c)[0];
-    const chase=playable(r.c).filter(h=>h.heroStarNum===3&&h.price<=3);
-    const target=chase.length?Math.max(5,Math.min(...chase.map(h=>h.price))+4):core.price>=5?9:8;
-    const low=hp!=null&&hp<=35,gate=b.tasks?.[core.heroId];
-    const floor=gold==null?null:Math.min(low?10:50,Math.floor(gold/10)*10);
-    const cost=xp&&xp[1]>xp[0]&&xp[1]<=200?4*Math.ceil((xp[1]-xp[0])/4):null;
-    const missing=r.missing.find(h=>h.isCarry)||r.missing[0];
-    const rolls=gold==null?null:Math.floor(Math.max(0,gold-floor-(missing?.price||0))/2);
+    const plan=strategy.assess(api,b,r,history);
+    const {lead:carry,focus,stable,target}=plan;
+    const low=hp!=null&&hp<=35,gate=b.tasks?.[carry.heroId];
+    const funds=b.funds||r.funds||{protect:0,cap:50,name:''};
+    const floor=gold==null?null:Math.max(funds.protect,Math.min(low?10:funds.cap,funds.cap,Math.floor(gold/10)*10));
+    const cost=tempo.levelCost(xp,funds);
+    const rolls=gold==null||!carry.price?null:Math.floor(Math.max(0,gold-floor-carry.price)/2);
     const pivot=!b.lock&&r.pressure>=1.5&&rows.slice(1).find(x=>x.pressure<.6&&!x.required.length&&
       !playable(x.c).some(h=>b.tasks?.[h.heroId]?.blocked)&&(x.matched.length||x.gears.some(g=>g.type!=='part')));
     const next=gate&&!gate.ready?gate.blocked?'主力互斥，先用过渡牌':gate.next||gate.note:
@@ -242,8 +314,8 @@
       (cost==null?'先攒钱升人口':'升一级约 '+cost+' 金')+' · 目标 '+target+' 级':
       rolls==null?'看金币再决定搜牌次数':rolls?'留买牌钱，最多 D '+rolls+' 次':'攒钱，先不 D';
     const later=pivot?'仍有同行，考虑 '+pivot.c.name:r.pressure>=1.5?'主力两星就停，避免硬追三':
-      gate&&!gate.ready?'解锁后再搜主力':chase.length?'来牌顺再追三，同行多就停':'主力两星后再升人口';
-    return {target,floor,rolls,cost,next,later,pivot:pivot?.c?.compId||''};
+      gate&&!gate.ready?'解锁后再搜主力':stable?'升级后按新人口补目标弈子':focus?'来牌顺再追三，同行多就停':'主力两星后再升人口';
+    return {plan,target,funds,floor,rolls,cost,next,later,carryPrice:carry.price,focus:focus?.heroId||'',pivot:pivot?.c?.compId||''};
   }
   // Candidate hints use remaining *field* trait counts. Bench copies never
   // consume a trait. Do not promote an inferred hint to a held unit.
@@ -301,9 +373,11 @@
     if(found.length&&shareId(token))return {code:found[0]};
     return {error:'请核对完整的游戏分享码'};
   }
-  function customTeam(code,raw,db){
+  function customTeam(code,raw,db,preview=false){
     const words=raw.trim().split(/[\s,，、;；]+/).filter(Boolean);
-    if(words.length<2||words.length>12)return {error:'填入 2 至 12 名弈子，主 C 放第一位'};
+    if(preview){
+      if(!words.length||words.length>formation.capacity)return {error:'请按棋盘空位填写本阶段弈子'};
+    }else if(words.length<2||words.length>formation.capacity)return {error:'请至少填入 2 名弈子，名单不能超过棋盘格数'};
     const heroes=[],counts=new Map();
     for(const word of words){
       const exact=db.heroes.filter(h=>h.name===word);
@@ -318,7 +392,14 @@
     return {team:{imported:true,compId:'imported',name:heroes[0].heroName+' · 自选',gameCode:code,
       heroes,traits,conditions:[],steps:[],augments:[],equips:[],sampleCount:0,tier:'',top4Rate:null,topRate:null,avgPlacement:null}};
   }
-  const api={splitShares,resolveCode,customTeam,recruits,reconsider,possible,route,age,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer};
+  // Preserve DataJ's input order when rounded pick rates tie. The full
+  // library and the coach still have the low-sample compositions.
+  function leaderboard(db,sort='fit'){
+    const min=Number.isSafeInteger(db.rankMinSample)?db.rankMinSample:50;
+    const all=rank(db,{}, {sort:sort==='fit'?'pick':sort});
+    return {min,rows:all.filter(r=>r.c.sampleCount>=min)};
+  }
+  const api={levelCost:tempo.levelCost,leaderboard,profile:c=>strategy.profile(api,c),splitShares,resolveCode,customTeam,recruits,reconsider,possible,route,age,damage,rivalAge,scoutedCopies,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer,shopCost,shopRates,verifiedPosition,verifiedStar,mergeStar,benchFull};
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   else root.Engine=api;
 })(globalThis);

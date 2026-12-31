@@ -2,6 +2,10 @@
 // after the current preparation frame, and a filled progress bar alone does not prove that it did.
 (function(root){
   'use strict';
+  const remix=typeof module==='object'?require('./smeech'):root.Smeech;
+  const S=typeof module==='object'?require('./synergy'):root.Synergy;
+  const {activeTraits}=S;
+  const T=typeof module==='object'?require('./tempo'):root.Tempo;
   const catalog=new WeakMap();
   function index(db){
     if(!catalog.has(db)){
@@ -13,7 +17,8 @@
         const gold=Number(text.match(/拥有(\d+)或更多金币/)?.[1]||0);
         const groups=[...text.matchAll(/【([^】]+)】/g)].map(m=>m[1]).filter(n=>db.traits.some(t=>t.name===n));
         const required=[...text.matchAll(/【([^】]+)】/g)].map(m=>m[1]).filter(n=>db.heroes.some(x=>x.name===n));
-        return {h,min,stars,count,gold,groups,required};
+        const helpers=text.includes('2星')?db.heroes.filter(x=>required.includes(x.name)).map(x=>x.id):[];
+        return {h,min,stars,count,gold,groups,required,helpers};
       });
       const tours=new Map((db.augments||[]).filter(a=>a.descText?.includes('棱彩任务')).map(a=>[String(a.id),a]));
       catalog.set(db,{cards,quests,tours});
@@ -37,7 +42,7 @@
     function observe(db,frame,mode,now=Date.now()){
       if(mode!=='live')clear();
       if(db?.set!==19){clear();return;}
-      if(!frame?.match||frame.choices?.some(Boolean)){
+      if(!frame?.match||frame.choices?.some(Boolean)||frame.replay||frame.scout||frame.draft||frame.finished||frame.lineupPage||frame.seasonMismatch){
         hits.clear();
         for(const t of Object.values(last))if(!t.done)t.stale=true;
         return;
@@ -61,10 +66,18 @@
       if(updates.length)latest=updates.length===1?updates[0]:'';
       if(mode==='live'){
         const seen=new Set([...(frame.shop||[]),...(frame.pieces||[]).filter(p=>p.confidence>=90&&frame.units?.includes(p.name)).map(p=>p.name)]);
+        // A real purchase or a recent probe and full read agreeing on the
+        // same shop slot are sufficient even when the player buys immediately.
+        const corroborated=new Set(frame.combat?[]:(frame.verifiedShop||[]).filter(id=>frame.shop?.includes(id)));
+        for(const event of frame.events||[]){
+          if(event.kind==='buy'&&hits.has(event.id)&&!frame.combat){
+            seen.add(event.id);corroborated.add(event.id);
+          }
+        }
         for(const id of seen){
           if(!cat.cards[id]?.unlock||suppressed.has(id))continue;
           available.add(id);
-          if(hits.has(id)&&!last[id]?.done&&!last[opposite(id)]?.done&&!visible.has(id))
+          if((hits.has(id)||corroborated.has(id))&&!last[id]?.done&&!last[opposite(id)]?.done&&!visible.has(id))
             last[id]={id,done:true,source:'seen',round:frame.round,at:now};
         }
         hits=available;
@@ -121,18 +134,14 @@
   function inspect(db,b){
     const tasks={},tours=[];
     if(db?.set!==19)return {tasks,tours};
-    const cat=index(db), field=new Map();
+    const cat=index(db), roster=S.roster(db,b);
+    const field=new Map(roster.field.map(id=>[id,roster.stars[id]]));
     const owned=new Set(b.units),shop=new Set(b.shop),marked=new Set(b.confirmed);
     const {level,gold}=b.economy||{};
-    for(const [id,slot,stars] of b.pieces||[]){
-      if(slot!=null||!owned.has(id)||!cat.cards[id])continue;
-      const rank=Number.isInteger(stars)&&stars>=1&&stars<=4?stars:0;
-      field.set(id,Math.max(field.get(id)||0,rank));
-    }
-    for(const {h,min,stars,count,gold:goal,groups,required} of cat.quests){
+    for(const {h,min,stars,count,gold:goal,groups,required,helpers} of cat.quests){
       const id=h.id,other=opposite(id),reading=b.readings?.[id];
-      const inShop=Number.isInteger(gold)&&gold>=h.price?'商店可拿':'商店有牌';
-      const status=owned.has(id)?'已持有':shop.has(id)?inShop:reading?.done?'已解锁':marked.has(id)?'已确认':
+      const inShop=Number.isInteger(gold)&&gold>=h.price+(b.funds?.protect||0)?'商店可拿':'商店有牌';
+      const status=owned.has(id)?'已持有':shop.has(id)?inShop:reading?.done&&!reading.stale?'已解锁':marked.has(id)?'已确认':
         other&&(owned.has(other)||shop.has(other)||marked.has(other)||b.readings?.[other]?.done)?'形态互斥':'';
       const ready=!!status&&status!=='形态互斥';
       const knownLevel=Number.isInteger(level)&&level>0;
@@ -141,7 +150,7 @@
       const special=id==='7552'&&h.name==='史密奇'&&h.unlock.startsWith('9级起;激活9个及以上的非单人羁绊');
       if(special){
         target=9;
-        const field95=deployed(db,b);
+        const field95=deployed(db,b,roster);
         value=field95.count;
         hint='同场激活 9 个非单人羁绊';
         if(value!=null)next=value>=9?'核对任务栏，等战斗结算':'估计还差 '+(9-value)+' 个羁绊';
@@ -154,10 +163,10 @@
         }
         hint='上场不同的'+groups.join('或')+'弈子，'+(stars?'合计 ':'凑齐 ')+target+' '+unit;
         const fits=key=>!field.has(key)&&cat.cards[key]?.traits?.some(t=>groups.includes(t));
-        const bench=(b.pieces||[]).find(([key,slot])=>slot!=null&&owned.has(key)&&fits(key));
+        const bench=roster.bench.filter(fits).sort((a,z)=>roster.stars[z]-roster.stars[a])[0];
         const offer=[...shop].find(fits);
         if(value==null||value<target){
-          if(bench)next='备战席的'+cat.cards[bench[0]].name+'可上场';
+          if(bench)next='备战席的'+cat.cards[bench].name+'可补任务';
           else if(offer)next='商店有'+cat.cards[offer].name+'，可补任务';
           else if(value!=null)next='场上已识别 '+progressLabel(value,target,unit,partial);
         }
@@ -191,7 +200,8 @@
         deadline?'核对第 2 阶段选秀前的刷新任务':low?'先到 '+min+' 级，'+check:
         value!=null&&value>=target?'核对任务是否已完成 · '+check:check;
       tasks[id]={id,reading,fromPanel,full,ready,blocked:status==='形态互斥',marked:marked.has(id),label,note,next,
-        min,low:!!low,level:knownLevel?level:null,value,target,progress,deadline,special};
+        min,low:!!low,level:knownLevel?level:null,value,target,progress,deadline,special,
+        groups:stars||count?groups:undefined,byStars:!!stars,goldTarget:goal,helpers:status||full||value>=2?[]:helpers};
     }
     for(const id of b.augments||[]){
       const item=cat.tours.get(String(id));
@@ -206,34 +216,27 @@
   const signature95=['伊莉丝','安妮','俄洛伊','布隆','梅尔','芸阿娜','卢锡安','巴德','奎桑提'];
   const ninth95=['3558','2553','1553','1559','1557','1561','3561'];
   function is95(c,b){
-    return c?.imported&&c.compId==='imported'&&b.lock===c.compId&&b.tasks?.['7552']?.special&&
-      c.heroes.length===core95.length&&core95.every(id=>c.heroes.some(u=>u.heroId===id));
+    const selected=c?.compId==='imported'?b.lock==='imported':!b.lock&&!!c?.archive?.carry&&b.main===c.compId;
+    return c?.imported&&selected&&b.tasks?.['7552']?.special&&
+      (remix.core(c)||c.heroes.length===core95.length&&core95.every(id=>c.heroes.some(u=>u.heroId===id)));
   }
   function enabled(t,count){
     const tiers=String(t.numList||'').split('|'),min=Number(tiers[0]);
     return min>0&&(min>1||tiers.length>1)&&count>=min;
   }
-  function deployed(db,b){
-    const owned=new Set(b.units),field=new Map(),bench=new Set();
-    for(const [id,slot,star,,,confidence] of b.pieces||[]){
-      if(!owned.has(id)||!Number.isFinite(confidence)||confidence<82)continue;
-      if(slot==null)field.set(id,Math.max(field.get(id)||1,star||1));else bench.add(id);
-    }
-    const placed=[...field.keys()],traits=activeTraits(db,placed,Object.fromEntries(field));
+  function deployed(db,b,r=S.roster(db,b)){
+    const placed=r.field,traits=r.traits(placed);
+    const field=new Map(placed.map(id=>[id,r.stars[id]])),bench=new Set(r.bench);
     const bar=db.traits.filter(t=>enabled(t,b.traits?.[t.name]));
     // These observations can cover the same units. Never add their counts.
     const count=bar.length||placed.length?Math.max(bar.length,traits.length):null;
-    return {count,placed,field,bench};
+    return {count,placed,field,bench,safe:r.safe};
   }
-  function activeTraits(db,ids,stars={}){
-    const {cards}=index(db),counts={};
-    for(const id of new Set(ids))for(const name of cards[id]?.traits||[])
-      counts[name]=(counts[name]||0)+(name==='K/DA'?stars[id]||1:1);
-    // Multi-tier R&B and Heartsteel count even at their one-unit breakpoint.
-    // Exclude one-off traits and conditional Ensemble without active evidence.
-    return db.traits.filter(t=>t.name!=='合奏'&&enabled(t,counts[t.name])).map(t=>t.name);
+  function split95(db,ids,temporary){
+    return remix.valid(db,index(db).cards,ids,temporary,activeTraits);
   }
   function blueprint95(db,c){
+    if(remix.core(c))return split95(db,c.heroes.map(u=>u.heroId),remix.setup);
     return db?.set===19&&c?.imported&&c.heroes.length===core95.length&&
       core95.every(id=>c.heroes.some(u=>u.heroId===id))&&index(db).cards['7552']?.name==='史密奇'&&
       index(db).cards['7552']?.unlock?.startsWith('9级起;激活9个及以上的非单人羁绊')&&
@@ -241,9 +244,9 @@
   }
   // Only propose a swap between two confirmed locations. The roster diagram
   // is not an observation and a shop card cannot be the incoming unit.
-  function transfer95(db,b,observed,ids,ready){
+  function transfer95(db,b,observed,ready){
     const {field,bench,placed}=observed,{cards}=index(db),level=b.economy?.level;
-    if(!level||b.combat||b.rolling||b.draft||b.choices?.some(Boolean))return;
+    if(!observed.safe)return;
     const trusted=new Map();
     for(const [id,slot,star,,,confidence] of b.pieces||[]){
       if(!cards[id]||!b.units.includes(id)||!(confidence>=82)||!Number.isInteger(star)||star<1||star>4)continue;
@@ -277,30 +280,59 @@
       if(level>=8&&on('2558')&&field.has('3554')&&placed.length<level)return move('2558',null,'卢锡安配巴德开爵士乐');
       return;
     }
-    // A one-for-one alternative can finish the task without rebuilding all nine.
-    // Limit enumeration to the current nine slots and trusted bench pieces.
-    if(placed.length!==9||!placed.every(id=>trusted.get(id)))return;
-    let best;
-    const stars=Object.fromEntries(field);
-    const before=activeTraits(db,placed,stars);
-    for(const add of bench){
-      if(!on(add)||!(ids.includes(add)||core95.includes(add)))continue;
-      for(const remove of placed){
-        if(!off(remove)||['5564','5567'].includes(remove))continue;
-        const after=activeTraits(db,[...placed.filter(id=>id!==remove),add],{...stars,[add]:trusted.get(add).star});
-        if(after.length<9||after.length<=before.length)continue;
-        const gain=after.filter(n=>!before.includes(n));
-        const score=Number(ids.includes(add))*4-Number(ids.includes(remove))*4-trusted.get(remove).star;
-        if(!best||score>best.score)best={score,...move(add,remove,'预计开'+gain.join('、')+'，核对任务栏后再结算')};
-      }
-    }
-    return best;
   }
-  function smeech(db,b,c){
-    if(!is95(c,b)||!blueprint95(db,c))return;
+  function nineGoal(db,c,b){
+    return b.tasks?.['7552']?.special&&
+      (b.traitFocus==='7552'||c.heroes.some(h=>!h.heroType&&h.heroId==='7552')||is95(c,b)&&blueprint95(db,c));
+  }
+  // A visible unrelated mission is only a preview. It cannot change the
+  // player's lock, authorize a purchase or enter the executable nine route.
+  function synergies(db,b,c,review,watch){
+    if(db?.set!==19||b.combat||b.rolling||b.draft||b.choices?.some(Boolean))return;
+    const task=b.tasks?.['7552'];
+    const special=task&&!task.ready&&nineGoal(db,c,b);
+    const goals=forComp(c,b).filter(t=>S.rule(t)&&(!t.special||special));
+    if(review?.personal)for(const id of [...review.ids,review.waitingCarry]){
+      const t=b.tasks[id];
+      if(S.rule(t)&&!t.special&&!goals.includes(t))goals.push(t);
+    }
+    const candidate=focus(c,b),tracked=b.tasks?.[b.traitFocus];
+    // A secondary objective can change the trial order, never the lock or
+    // the authorized shop list. A required nine-trait route takes precedence.
+    if(!special&&S.rule(tracked)&&!tracked.special&&!goals.includes(tracked))goals.unshift(tracked);
+    if(special&&!goals.includes(task))goals.unshift(task);
+    if(!goals.length&&S.rule(candidate)&&(!candidate.special||candidate.fromPanel))goals.push(candidate);
+    if(!goals.length)return S.analyze(db,b,c,review,watch);
+    const plans=goals.map(t=>S.analyze(db,b,c,review,watch,t)).filter(Boolean);
+    // Compare tasks by what can actually be reached, rather than raw stars
+    // versus headcount. Keep a fresh panel reading or an explicit focus first.
+    const priority=p=>{
+      if(p.goal===b.traitFocus&&(!special||p.nine))return -5;
+      if(p.nine&&special&&(p.level>=9||is95(c,b)))return -4;
+      if(candidate?.id===p.goal&&candidate.fromPanel&&!candidate.reading.stale)return -3;
+      if(p.hold)return -2;
+      const option=p.best;
+      if(!option)return 100;
+      const steps=option.adds.length+option.missing.length;
+      return (p.needLevel?20+p.needLevel-p.level:0)+(option.complete?0:10+(p.target-option.value)/p.target)+
+        option.source*2+steps*.1+option.cost*.01;
+    };
+    plans.sort((a,z)=>priority(a)-priority(z));
+    const first=plans.shift();
+    if(first)first.others=plans;
+    return first;
+  }
+  function smeech(db,b,c,review,projection){
+    if(db.set!==19||!nineGoal(db,c,b))return;
+    const named=is95(c,b)&&blueprint95(db,c);
     const {cards}=index(db),task=b.tasks['7552'],hero=cards['7552'];
     const {level,gold,xp,hp}=b.economy||{},owned=new Set(b.units),shop=new Set(b.shop);
     const observed=deployed(db,b),{field,bench,placed,count:estimate}=observed;
+    const dynamic=!task.ready&&level>=9;
+    if(dynamic&&!projection)projection=synergies(db,b,c,review);
+    if(!named)return dynamic?remix.unlock(db,b,c,observed,projection):undefined;
+    if(remix.core(c))return dynamic?remix.unlock(db,b,c,observed,projection,remix.setup):
+      remix.plan(db,b,observed,cards,review);
     const panel=task.fromPanel&&!task.reading.stale;
     const value=panel?task.value:estimate;
     const count=value==null?'待识别':(panel?'任务 ':'估计 ')+Math.min(9,value)+'/9';
@@ -312,9 +344,10 @@
     const sort=id=>field.has(id)?0:owned.has(id)?1:shop.has(id)?2:3;
     const ninth=available.sort((a,b)=>sort(a)-sort(b)).find(id=>activeTraits(db,[...setup95.slice(0,8),id]).length>=9)||'3558';
     const ids=[...setup95.slice(0,8),ninth];
-    const missing=ids.filter(id=>!owned.has(id)),deploy=ids.filter(id=>bench.has(id)&&!field.has(id));
+    if(dynamic)return {...remix.unlock(db,b,c,observed,projection,ids),ninth};
+    const missing=ids.filter(id=>!owned.has(id));
     const names=list=>list.slice(0,3).map(id=>cards[id].name).join('、');
-    const cost=xp?.length===2&&xp[1]>xp[0]&&xp[1]<=200?Math.ceil((xp[1]-xp[0])/4)*4:null;
+    const cost=T.levelCost(xp,b.funds);
     const base=activeTraits(db,setup95.slice(0,8));
     const extra=activeTraits(db,ids).filter(n=>!base.includes(n)).join('、');
     const price=hero.price;
@@ -323,45 +356,30 @@
       phase=owned.has(hero.id)?'已持有':'已解锁';
       if(shop.has(hero.id)&&!owned.has(hero.id))focus={portrait:hero.id};
       step=owned.has(hero.id)?'换回成型牌，补崔斯特和泽丽':
-        shop.has(hero.id)?(gold>=price?'商店有史密奇，留 '+price+' 金拿牌':'商店有史密奇，先核对金币'):
+        shop.has(hero.id)?(gold>=price+(b.funds?.protect||0)?'商店有史密奇，留 '+price+' 金拿牌':'商店有史密奇，先核对金币'):
         '换回成型牌，留 '+price+' 金看下次商店';
       detail='停止留解锁挂件，按战力分批换回成型阵容。';
-    }else if(met){
-      phase=panel?'等结算':'待核对';
-      step=panel?'保持阵容打一轮，留 '+price+' 金':'核对任务栏，等战斗结算';
-      detail='满进度不代表已解锁。结算前别拆，也别为史密奇刷牌。';
-    }else if(!level||level<9){
+    }else{
       phase=level?level+' 级 → 9 级':'先到 9 级';
       step=hp!=null&&hp<=32?'先补两星稳血，暂缓换阵':
-        level===8&&cost&&Number.isInteger(gold)?(gold>=cost+price?'升 9 约 '+cost+' 金，留 '+price+' 金':'升 9 并留牌钱还差 '+(cost+price-gold)+' 金'):
+        level===8&&cost&&Number.isInteger(gold)?(gold>=cost+price+(b.funds?.protect||0)?'升 9 约 '+cost+' 金，留 '+price+' 金':'升 9 并留牌钱还差 '+(cost+price+(b.funds?.protect||0)-gold)+' 金'):
         level&&level>=7?'攒钱上 9，留解锁牌':'先用两星稳血，保利息上 9';
       detail=missing.length?'解锁组还缺 '+names(missing)+(missing.length>3?' 等 '+missing.length+' 张':'')+'，不专门刷牌。':'解锁组已持有，到 9 级再上场核对。';
-    }else{
-      phase='凑齐羁绊';
-      step=deploy.length?'从备战席上'+names(deploy.slice(0,2)):
-        missing.length?'解锁组缺 '+names(missing.slice(0,2)):
-        '核对上场名单，展开任务栏';
-      focus={portrait:deploy[0]||missing[0]};
-      if(ids.slice(0,8).every(id=>field.has(id))&&!field.has(ninth)){
-        step=(bench.has(ninth)?'上':owned.has(ninth)?'核对':'找')+cards[ninth].name+'，补'+extra;
-        focus={portrait:ninth,traitIcon:db.traits.find(t=>t.name===extra)?.id};
-      }
-      detail='9 人同场打一轮。'+(missing.length?'优先找缺牌，成型主力先留着。':'先核对场上与备战席，结算前不要拆。');
     }
     const line='史密奇 · '+phase+(ready?'':' · '+count);
     const early=!ready&&level>=4&&level<=7&&cards['1563']?.name==='吉格斯'&&!owned.has('1563')&&!owned.has('4561');
     const keep=ready?[hero.id]:[...ids,...(early?['1563']:[])];
     const recruit=ready?[hero.id]:need?[...missing,...(early?['1563']:[])]:[];
     const pool=recruit.filter(id=>shop.has(id)&&!owned.has(id)).sort((a,b)=>cards[a].price-cards[b].price);
-    const buy=pool.find(id=>Number.isInteger(gold)&&gold>=cards[id].price);
+    const buy=pool.find(id=>Number.isInteger(gold)&&gold>=cards[id].price+(b.funds?.protect||0));
     if(need&&buy&&!b.combat&&!(hp!=null&&hp<=32)){
       const substitute=buy===ninth&&buy!==setup95[8];
       step='留 '+cards[buy].name+' · '+cards[buy].price+' 金，'+(substitute?'替补':'补')+(buy===ninth?extra:'解锁组');
       if(substitute)detail=cards[buy].name+'可临时替代奎桑提，补'+extra+'。已能开满九羁绊就跳过，结算后换回成型牌。';
       focus={portrait:buy};
     }
-    const transfer=ready?(!shop.has(hero.id)||owned.has(hero.id))&&transfer95(db,b,observed,ids,true):
-      !met&&!(level<9&&hp!=null&&hp<=32)&&transfer95(db,b,observed,ids,false);
+    const transfer=ready?(!shop.has(hero.id)||owned.has(hero.id))&&transfer95(db,b,observed,true):
+      !met&&!(level<9&&hp!=null&&hp<=32)&&transfer95(db,b,observed,false);
     if(transfer){
       step=transfer.step;detail=transfer.detail;focus={portrait:transfer.add};
     }else if(ready&&owned.has(hero.id)&&level===9&&core95.every(id=>field.has(id))){
@@ -390,14 +408,14 @@
   // Never let a list of unrelated unlocks choose the player's target.
   function focus(c,b){
     const target=priority(c,b);
-    if(b.lock||target?.blocked||target?.fromPanel||target?.reading?.fresh)return target;
+    if(b.lock||b.main&&b.main===c.compId||target?.blocked||target?.fromPanel||target?.reading?.fresh)return target;
     const other=Object.values(b.tasks).filter(t=>t.fromPanel&&!t.reading.stale||t.reading?.fresh&&t.next);
     return other.length===1?other[0]:target;
   }
   function progressLabel(n,target,unit,partial){
     return (partial?'至少 ':'')+n+'/'+target+(unit?' '+unit:'');
   }
-  const api={tracker,inspect,smeech,blueprint95,activeTraits,forComp,priority,focus,describe,opposite};
+  const api={tracker,inspect,synergies,smeech,blueprint95,split95,isRemix:remix.core,activeTraits,forComp,priority,focus,describe,opposite};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   else root.Season=api;
 })(globalThis);
