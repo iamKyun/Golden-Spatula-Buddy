@@ -274,6 +274,8 @@ const Timeline=(()=>{
     empty.removeAttribute('data-waiting');
     progress.hidden=true;
     const paused=mode==='paused',hold=mode==='hold';
+    const mood=paused||mismatch?'sleep':TargetScan.pending?'scan':'idle';
+    if(empty.dataset.mood!==mood)empty.dataset.mood=mood;
     vitals.hidden=true;
     const showPast=kind==='live'&&log.childElementCount&&(paused||hold);
     if(!showPast&&log.childElementCount)clear();
@@ -392,6 +394,10 @@ const Timeline=(()=>{
       if(step)step.hidden=body.includes(step.textContent);
       current.querySelector('.ai')?.remove();
       current.append(message);
+      if(follow){
+        Motion.enter(message);
+        Motion.pulse(byId('railTitle').querySelector('svg'));
+      }
     }else{
       current.querySelector('.railEvidence').append(message);
     }
@@ -580,6 +586,9 @@ const Timeline=(()=>{
     evidence.append(heading);
     current.append(head,evidence);
     log.append(current);
+    if(mode==='live'&&round&&previous?.round&&round!==previous.round&&follow){
+      Motion.pulse(vitals.querySelector('.stagePill'));
+    }
     while(log.children.length>20)log.firstElementChild.remove();
     if(replay){
       // Replay controls cover the shop and wallet. Only summarize visible evidence.

@@ -16,7 +16,9 @@
 <link rel="stylesheet" href="match.css">
 <link rel="stylesheet" href="roster.css">
 <link rel="stylesheet" href="studio.css">
+<link rel="stylesheet" href="motion.css">
 <script src="actions.js" defer></script>
+<script src="motion.js" defer></script>
 <script src="strategy.js" defer></script>
 <script src="tempo.js" defer></script>
 <script src="formation.js" defer></script>
@@ -208,7 +210,16 @@
     </div>
     <div id="railEmpty">
       <div class="coachGlass">
-        <span class="coachBot" aria-hidden="true"><img src="coach-bot.png" alt="" draggable="false"></span>
+        <button class="coachBot" type="button" aria-label="和教练打个招呼">
+          <span class="botFloat" aria-hidden="true">
+            <span class="botHead">
+              <img src="coach-bot.png" alt="" draggable="false">
+              <span class="botVisor"><i></i><i></i></span>
+              <span class="botLight"></span>
+            </span>
+          </span>
+          <span class="botSparks" aria-hidden="true"><i></i><i></i><i></i></span>
+        </button>
         <div role="status"><strong id="emptyTitle">等待对局</strong><p id="emptyHint">读盘后自动分析</p></div>
       </div>
     </div>
@@ -264,6 +275,10 @@
             <option value="serif">宋体</option>
             <option value="round">原版圆体</option>
           </select>
+        </label>
+        <label class="prefRow" for="motion">
+          <span>界面动效<small id="motionHint">教练表情、切页和操作反馈</small></span>
+          <input id="motion" class="prefSwitch" type="checkbox" role="switch" checked>
         </label>
       </div>
       <h3 class="prefHeading">对局与识别</h3>

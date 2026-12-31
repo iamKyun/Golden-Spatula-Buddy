@@ -310,6 +310,7 @@ const Guide=(()=>{
     renderList(b);
     $('#list').scrollTop=returnTop;
     $$('#list article').find(el=>el.dataset.id===id)?.focus({preventScroll:true});
+    Motion.enter($('#list'),-10,0);
   }
   function followTarget(id){
     if(tab!=='live'||dialog.open||Settings.visible())return;
@@ -334,6 +335,7 @@ const Guide=(()=>{
     $('#list').hidden=true;
     $('#guide').hidden=false;
     paint(c,b,true,restore);
+    if(!follow&&!restore)Motion.enter($('#guide'),12,0);
   }
   function observe(b,top){
     if(tab==='live'&&liveView){

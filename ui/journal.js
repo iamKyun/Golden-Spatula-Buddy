@@ -164,6 +164,7 @@ const Journal=(()=>{
     const panel=$('.reviewDetail');
     if(getComputedStyle(panel).position!=='sticky')panel.scrollIntoView({block:'nearest'});
     else if(step)current.scrollIntoView({block:'nearest'});
+    Motion.enter(panel,0,step<0?-6:6);
   }
   return {observe,finish,discard,library,paint,preference,memories,clear,select,active:()=>!!session};
 })();

@@ -81,6 +81,7 @@ const Mains=(()=>{
     state=next;previous='';
     if(kind==='remove')return;
     render(true);
+    if(kind==='fix'?next.fixed:!exists)Motion.reward(kind==='fix'?'mainFix':'mainToggle',id);
     toast(kind==='fix'?(next.fixed?'只玩 · '+c.name:'已恢复自动选阵'):exists?'已移出主玩阵容':'已加入主玩阵容 · '+c.name);
   }
   function button(c){

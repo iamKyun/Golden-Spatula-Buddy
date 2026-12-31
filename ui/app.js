@@ -92,6 +92,7 @@ function toast(text){
   const el=$('#toast');
   if($('#dialog').open)$('#dialog').append(el);else document.body.append(el);
   el.textContent=text;el.hidden=false;
+  Motion.enter(el,0,8);
   timer=setTimeout(()=>el.hidden=true,2850);
 }
 function boardNow(){
@@ -139,7 +140,11 @@ function showBoard(open,temporary=false){
   Actions.set(toggle,'board',open?'收起本局棋盘':'展开本局棋盘');
   Timeline.resized();
 }
-$('#boardToggle').onclick=()=>showBoard($('#boardDrawer').hidden);
+$('#boardToggle').onclick=()=>{
+  const drawer=$('#boardDrawer');
+  showBoard(drawer.hidden);
+  if(!drawer.hidden)Motion.enter(drawer,0,-7);
+};
 $('#deskSummary').onclick=()=>$('#boardToggle').click();
 function renderBoard(b){
   const faces=b.units.slice(0,5);
@@ -335,6 +340,7 @@ function showModal(html){
     // Keep the native window controls accessible while reading a guide.
     $$('main,footer,header nav,header .tools').forEach(el=>el.inert=true);
     dialog.show();
+    Motion.enter(dialog);
   }
   dialog.scrollTop=0;
 }
@@ -408,6 +414,7 @@ function showTab(id){
   if(returning)return;
   if(Guide.active()&&tab===id){Guide.back();return;}
   if(id===tab)return;
+  const previousTab=$('header nav .on');
   if(tab!=='review')listOffsets[tab]=Guide.suspend();
   if(tab==='live')Lineup.close();
   tab=id;
@@ -428,6 +435,7 @@ function showTab(id){
   render(true);
   if(tab!=='review'&&!Guide.active())$('#list').scrollTop=listOffsets[tab];
   if(tab==='live')Timeline.resized();
+  Motion.navigate(previousTab,$('header nav .on'));
 }
 function start(){
   if(!db)return;

@@ -474,6 +474,7 @@ const Settings=(()=>{
   function init(){
     AIProfiles.init();
     AppUpdates.init();
+    Motion.init(read,save);
     const typeface=$('#typeface'),savedFace=read('typeface');
     if([...typeface.options].some(o=>o.value===savedFace))typeface.value=savedFace;
     document.documentElement.dataset.typeface=typeface.value;
@@ -540,6 +541,7 @@ const Settings=(()=>{
     if(reset){delete reset.dataset.yes;Actions.set(reset,'trash','删除当前接口和密钥','删除接口');}
   }
   function select(section){
+    const pane=$('#'+section+'Pane'),changed=pane.hidden;
     for(const button of $$('.settingsSide [data-pane]')){
       const current=button.dataset.pane===section;
       if(current)button.setAttribute('aria-current','page');
@@ -553,6 +555,7 @@ const Settings=(()=>{
     if(section==='about')AppUpdates.read();
     if(section==='knowledge'){Notebook.paint();Coach.showKnowledge();}
     $('.settingsBody').scrollTop=0;
+    if(changed)Motion.enter(pane,9,0);
   }
   function vision({set,phase,detail,percent,format,identity,augments}){
     if(!db||db.set!==set)return;
@@ -588,6 +591,7 @@ const Settings=(()=>{
     button.setAttribute('aria-expanded','true');
     $$('header nav button').forEach(el=>{el.classList.remove('on');el.removeAttribute('aria-current');});
     select(section);
+    Motion.enter($('#settingsPage'));
   }
   function close(){
     if(!visible())return;
@@ -606,6 +610,7 @@ const Settings=(()=>{
     current.setAttribute('aria-current','page');
     if(document.activeElement===document.body&&document.body.matches(':focus-visible'))button.focus({preventScroll:true});
     Timeline.resized();
+    Motion.enter($('main'),0,-5);
   }
   return {init,read,save,syncOverlay,coachDetailed:detailed=>save('coachDetailed',detailed?'yes':'no'),
     coachPosition:point=>save('coachPosition',JSON.stringify(point)),

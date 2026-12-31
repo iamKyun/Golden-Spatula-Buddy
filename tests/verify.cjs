@@ -162,6 +162,8 @@ assert.ok(fs.statSync(output('hud-missions.png')).size>16000);
 assert.deepEqual(hud.fonts,[true,true]);
 assert.equal(smoke.railFonts,true);
 assert.equal(smoke.typePreference,true);
+assert.equal(smoke.motionRestored,true);
+assert.equal(smoke.motionFeedback,true);
 assert.equal(smoke.pcPlate,true,JSON.stringify(hud));
 assert.deepEqual(hud.caption,[401,106]);
 assert.deepEqual(hud.alpha,[255,255,255],'text background stays opaque across hover and exit');

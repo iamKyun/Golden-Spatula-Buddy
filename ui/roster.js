@@ -570,7 +570,10 @@ const Roster=(()=>{
       const prop=action==='starRoster'?'favorite':'pinned',on=!c.archive[prop];
       const row={...c.archive,updated:Date.now()};
       if(on)row[prop]=true;else delete row[prop];
-      if(await store(row)&&row.set===season)toast((on?'已':'已取消')+(prop==='favorite'?'收藏':'置顶')+' · '+c.name);
+      if(await store(row)&&row.set===season){
+        if(on)Motion.reward(action,c.compId);
+        toast((on?'已':'已取消')+(prop==='favorite'?'收藏':'置顶')+' · '+c.name);
+      }
       return;
     }
     if(action==='deleteRoster'){

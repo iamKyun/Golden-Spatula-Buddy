@@ -151,6 +151,8 @@
       setPreferences(3000,'safe');
       if(typeface.value!=='sans')throw Error('首次运行应使用思源黑体');
       changeFace('round');
+      if(!q('#motion').checked)throw Error('首次运行应遵循系统动效偏好');
+      q('#motion').click();
       fontSize('78');
       if(!q('#hudEnabled').checked)hudMain.click();
       hudMain.click();
@@ -159,6 +161,21 @@
       return;
     }
     sessionStorage.removeItem('buddySettingsReload');
+    const bot=q('.coachBot'),head=bot.querySelector('.botHead');
+    const animating=(el,id)=>el.getAnimations().some(a=>a.id===id);
+    bot.click();
+    check.motionRestored=!q('#motion').checked&&document.documentElement.dataset.motion==='off'&&
+      !animating(head,'hello')&&getComputedStyle(q('.botFloat')).animationName==='none';
+    q('#motion').click();
+    const moving=!matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const responds=moving&&!document.hidden;
+    bot.click();
+    check.motionFeedback=localStorage.getItem('motion')==='on'&&
+      document.documentElement.dataset.motion===(moving?'on':'off')&&
+      animating(head,'hello')===responds&&bot.classList.contains('greeting')===responds;
+    q('#motion').click();
+    check.motionFeedback&&=!animating(head,'hello');
+    q('#motion').click();
     const faceOf=sel=>getComputedStyle(q(sel)).fontFamily;
     check.typePreference=typeface.value==='round'&&faceOf('#railTitle').includes('Buddy Action')&&
       faceOf('#deskSummary').includes('Buddy Text')&&localStorage.getItem('typeface')==='round';
@@ -609,6 +626,7 @@
     check.minimized=document.body.dataset.minimized;
     check.pinIdle=!!q('.coachGlass').clientHeight&&q('.coachBot img').naturalWidth>0&&
       q('#emptyHint').textContent.includes('已置顶')&&q('.coachGlass').scrollWidth<=q('.coachGlass').clientWidth+1;
+    check.motionFeedback&&=!bot.classList.contains('greeting')&&bot.getAttribute('aria-label')==='和教练打个招呼';
     check.expanded=[innerWidth,innerHeight,document.body.className];
     check.glassExpanded=glassStyle();
 
@@ -627,6 +645,7 @@
     q('[data-do=clear]').click();
     q('[data-do=tab][data-id=library]').click();
     check.libraryFull=tabFits('library');
+    check.motionFeedback&&=animating(q('#content'),'arrival')===(moving&&!document.hidden);
     check.mainCaptions&&=hasCaption('[data-do=filter][data-id=mine]','自定义阵容')&&hasCaption('#list .card [data-do=mainToggle]','加入主玩');
     await snap('libraryView');
     audit();check.library=all('article').length;
