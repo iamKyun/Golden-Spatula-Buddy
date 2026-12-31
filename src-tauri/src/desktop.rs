@@ -125,6 +125,10 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
     let id = msg["id"].as_str();
     let kind = msg["type"].as_str().unwrap_or("");
     match kind {
+        "autoAppUpdate" => crate::app_update::set_automatic(
+            &app,
+            msg["enabled"].as_bool().context("缺少自动检查开关")?,
+        ),
         "appUpdateState" | "checkAppUpdate" | "downloadAppUpdate" | "showAppUpdate"
         | "installAppUpdate" | "openAppRelease" => crate::app_update::dispatch(&app, kind)?,
         "ready" => {

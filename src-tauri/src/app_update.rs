@@ -1,8 +1,10 @@
-//! Manual, per-user updates. The WebView supplies a verb, never a URL,
+//! Background checks, manual downloads and installation. The WebView supplies a verb, never a URL,
 //! package name, destination, version, checksum or command line.
+mod auto;
 mod release;
 use crate::{post, StateRef};
 use anyhow::{ensure, Context, Result};
+pub(crate) use auto::set_automatic;
 use release::Release;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -12,8 +14,9 @@ use std::{
     os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::Command,
-    sync::{atomic::Ordering, Mutex},
+    sync::{atomic::Ordering, Condvar, Mutex},
     thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Manager};
 use winreg::{
@@ -157,6 +160,8 @@ struct State {
     ready: Option<Ready>,
     received: u64,
     message: String,
+    checked_at: u64,
+    automatic: auto::Schedule,
 }
 impl State {
     fn busy(&self) -> bool {
@@ -171,9 +176,17 @@ impl State {
         json!({"phase":self.phase,"current":CURRENT,"installed":self.installed,
             "version":r.map_or("",|r|r.version.as_str()),"notes":r.map_or("",|r|r.notes.as_str()),
             "name":asset.map_or("",|a|a.name.as_str()),"size":asset.map_or(0,|a|a.size),
+            "checkedAt":self.checked_at,"automaticChecking":self.automatic.checking(),
             "received":self.received,"message":self.message,"playing":playing})
     }
     fn checked(&mut self, release: Release) {
+        self.checked_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        self.automatic.success();
+        self.message.clear();
+        self.received = 0;
         self.phase = if release.newer {
             Phase::Available
         } else {
@@ -184,6 +197,14 @@ impl State {
         }
         self.remote = Some(release);
     }
+    fn failed(&mut self, message: String) {
+        if self.phase == Phase::Checking {
+            self.automatic.retry();
+        }
+        self.phase = Phase::Error;
+        self.message = message;
+        self.ready = None;
+    }
     fn start(&mut self, kind: &str, playing: bool) -> Result<Job> {
         ensure!(!self.busy(), "更新任务正在进行");
         let job = match kind {
@@ -191,7 +212,11 @@ impl State {
                 self.phase = Phase::Checking;
                 self.remote = None;
                 self.received = 0;
-                Job::Check(self.installed, self.ready.take())
+                if self.automatic.adopt() {
+                    Job::Adopt
+                } else {
+                    Job::Check(self.installed, self.ready.take())
+                }
             }
             "downloadAppUpdate" => {
                 ensure!(self.phase == Phase::Available, "请先检查应用更新");
@@ -216,25 +241,37 @@ impl State {
             }
             _ => anyhow::bail!("未知更新请求"),
         };
+        self.automatic.cancel();
         self.message.clear();
         Ok(job)
     }
 }
 
 enum Job {
+    Adopt,
     Check(bool, Option<Ready>),
     Download(Release),
     Install(Ready),
 }
 
-pub(crate) struct Updates(Mutex<State>);
+pub(crate) struct Updates {
+    state: Mutex<State>,
+    wake: Condvar,
+}
 
 impl Updates {
     pub fn new(root: &Path) -> Self {
-        Self(Mutex::new(State {
-            installed: installed(root),
-            ..State::default()
-        }))
+        Self {
+            state: Mutex::new(State {
+                installed: installed(root),
+                ..State::default()
+            }),
+            wake: Condvar::new(),
+        }
+    }
+    fn publish(&self, app: &AppHandle, state: &State) {
+        post(app, "appUpdate", state.snapshot(playing(app)));
+        self.wake.notify_one();
     }
 }
 
@@ -243,16 +280,21 @@ fn playing(app: &AppHandle) -> bool {
 }
 fn change(app: &AppHandle, f: impl FnOnce(&mut State)) {
     let updates = app.state::<Updates>();
-    let mut state = updates.0.lock().unwrap();
+    let mut state = updates.state.lock().unwrap();
     f(&mut state);
-    post(app, "appUpdate", state.snapshot(playing(app)));
+    updates.publish(app, &state);
 }
 pub fn notify(app: &AppHandle) {
-    change(app, |_| {});
+    change(app, |s| {
+        if playing(app) {
+            s.automatic.cancel();
+        }
+    });
 }
 
 fn run(app: &AppHandle, job: Job) -> Result<()> {
     match job {
+        Job::Adopt => return Ok(()),
         Job::Check(setup, previous) => {
             let release = release::check(CURRENT, setup)?;
             let reusable =
@@ -278,7 +320,17 @@ fn run(app: &AppHandle, job: Job) -> Result<()> {
                 .tempdir_in(&group)
                 .context("无法创建下载文件夹")?;
             let file = folder.path().join(&asset.name);
-            let hash = release::download(&release, &file, |n| change(app, |s| s.received = n))?;
+            // Progress events carry the complete release notes. Keep the
+            // first and final updates but cap intermediate UI traffic.
+            let mut last = None;
+            let hash = release::download(&release, &file, |n| {
+                if n == asset.size
+                    || last.is_none_or(|at: Instant| at.elapsed() >= Duration::from_millis(200))
+                {
+                    last = Some(Instant::now());
+                    change(app, |s| s.received = n);
+                }
+            })?;
             let _ = folder.keep();
             let ready = Ready {
                 file,
@@ -328,7 +380,7 @@ pub fn dispatch(app: &AppHandle, kind: &str) -> Result<()> {
         return Ok(());
     }
     let updates = app.state::<Updates>();
-    let mut state = updates.0.lock().unwrap();
+    let mut state = updates.state.lock().unwrap();
     if kind == "showAppUpdate" {
         let ready = state
             .ready
@@ -347,16 +399,13 @@ pub fn dispatch(app: &AppHandle, kind: &str) -> Result<()> {
         return Ok(());
     }
     let job = state.start(kind, playing(app))?;
-    post(app, "appUpdate", state.snapshot(playing(app)));
+    updates.publish(app, &state);
     drop(state);
+    if matches!(job, Job::Adopt) {
+        return Ok(());
+    }
     let client = app.clone();
-    let failed = |app: &AppHandle, message: String| {
-        change(app, |s| {
-            s.phase = Phase::Error;
-            s.message = message;
-            s.ready = None;
-        })
-    };
+    let failed = |app: &AppHandle, message: String| change(app, |s| s.failed(message));
     if thread::Builder::new()
         .name("app-update".into())
         .spawn(move || {

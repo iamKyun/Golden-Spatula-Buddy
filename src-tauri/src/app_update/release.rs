@@ -20,6 +20,8 @@ const RELEASES: &str = "https://github.com/iamKyun/Golden-Spatula-Buddy/releases
 // GitHub's signed asset URLs include the numeric repository ID.
 const CDN_PATH: &str = "/github-production-release-asset/1512245356/";
 const MAX_METADATA: u64 = 512 * 1024;
+const MAX_NOTES: usize = 16 * 1024;
+const TRUNCATED: &str = "\n\n（内容较长，完整说明请查看发布页）";
 const MAX_PACKAGE: u64 = 128 * 1024 * 1024;
 const MAX_CHECKSUM: u64 = 1024;
 const SHORT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -155,18 +157,15 @@ fn select(bytes: &[u8], current: &str, installed: bool) -> Result<Release> {
     } else {
         None
     };
-    let notes = data
-        .body
-        .unwrap_or_default()
-        .trim()
-        .chars()
-        .filter(|c| {
-            *c == '\n'
-                || (!c.is_control()
-                    && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
-        })
-        .take(1200)
-        .collect();
+    let body = data.body.unwrap_or_default();
+    let mut chars = body.trim().chars().filter(|c| {
+        matches!(*c, '\n' | '\t')
+            || (!c.is_control() && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+    });
+    let mut notes: String = chars.by_ref().take(MAX_NOTES).collect();
+    if chars.next().is_some() {
+        notes.push_str(TRUNCATED);
+    }
     Ok(Release {
         version: version.to_owned(),
         notes,
@@ -384,6 +383,11 @@ pub(super) fn download(
 }
 
 #[cfg(test)]
+pub(super) fn fixture() -> Result<Release> {
+    tests::parse(&tests::metadata(), false)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -392,7 +396,7 @@ mod tests {
     const PAYLOAD: &[u8] = b"fixture package";
     const CDN: &str = "https://release-assets.githubusercontent.com/github-production-release-asset/1512245356/00000000-0000-0000-0000-000000000001?signature=test";
 
-    fn metadata() -> Value {
+    pub(super) fn metadata() -> Value {
         let mut assets = Vec::new();
         for installed in [true, false] {
             let file = name(VERSION, installed);
@@ -415,7 +419,7 @@ mod tests {
         })
     }
 
-    fn parse(data: &Value, installed: bool) -> Result<Release> {
+    pub(super) fn parse(data: &Value, installed: bool) -> Result<Release> {
         select(&serde_json::to_vec(data)?, "1.9.9", installed)
     }
 
@@ -426,7 +430,7 @@ mod tests {
             let release = parse(&data, installed)?;
             assert!(release.newer);
             assert_eq!(release.version, VERSION);
-            assert_eq!(release.notes.chars().count(), 1200);
+            assert_eq!(release.notes.chars().count(), 1303);
             assert!(release.notes.starts_with("更新\n金"));
             let asset = release.asset.unwrap();
             assert_eq!(asset.size as usize, PAYLOAD.len());
@@ -447,6 +451,21 @@ mod tests {
             let release = select(&serde_json::to_vec(&data)?, current, true)?;
             assert!(!release.newer && release.asset.is_none());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn markdown_and_unicode_are_preserved_with_an_explicit_truncation_notice() -> Result<()> {
+        let mut data = metadata();
+        let header = "## 更新说明\n\n- 运营\n\t- 过渡\n\n";
+        let exact = format!(
+            "{header}{}",
+            "金".repeat(MAX_NOTES - header.chars().count())
+        );
+        data["body"] = json!(exact);
+        assert_eq!(parse(&data, true)?.notes, exact);
+        data["body"] = json!(format!("{exact}更多内容"));
+        assert_eq!(parse(&data, true)?.notes, format!("{exact}{TRUNCATED}"));
         Ok(())
     }
 
