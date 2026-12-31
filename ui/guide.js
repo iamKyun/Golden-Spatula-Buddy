@@ -241,25 +241,25 @@ const Guide=(()=>{
           (c.archive?'':'<div id="compRoute">'+planHint(c,b,playing)+'</div>')+
           (c.steps?.length?'<div id="stage"></div>':'')+'</details>':'');
     }else{
-    header.innerHTML=action('guideBack','back','返回阵容库')+
-      (c.archive?'<span class="rosterEmblem">'+icon('book')+'</span>':'<span class="tier '+esc(c.tier)+'">'+esc(c.tier||'–')+'</span>')+'<h1 id="guideName" title="'+esc(c.name)+'">'+esc(c.name)+'</h1>'+
-      (locked?'<small>已锁定</small>':playing&&!b.lock?'<small>推荐</small>':'')+'<div class="guideActions">'+
-      (c.archive&&(Object.keys(c.archive.stages).length||c.archive.boards)?action('guideJump','board','定位到阶段站位与出装','','text'):'')+
-      edit+(mine?Roster.flags(c):c.imported?forget:action('guideJump','board','定位到成型站位与出装','','text')+
-      action('source','link','在 DataJ 查看原页',c.compId,'text'))+
-      Mains.button(c)+lockAction+(c.archive?'':copyButton(c,true))+'</div>';
-    wrap.innerHTML='<div class="guideSummary"><div class="row">'+stats(c)+
-      (c.imported?'':'<span class="smallnote">'+num(c.sampleCount)+' 局'+(c.sampleCount<50?' · 小样本':'')+'</span>')+'</div>'+
-      '<div class="lineup">'+units.map(h=>face(h,b.units.includes(h.heroId),b.shop.includes(h.heroId),h.isCarry)).join('')+'</div>'+
-      traitsHTML(c,b,true)+(c.conditions.length?'<div class="guideFlag">需强化　'+esc(requirements(c))+'</div>':'')+
-      (chase.length?'<div class="guideFlag">追三星　'+esc(names(chase))+'</div>':'')+'</div>'+
-      '<div class="guideColumns"><div class="guidePlay">'+Roster.notes(c,section)+missions(c,b,active)+(c.archive&&(!c.archive.carry||Season.blueprint95(db,c))?'':section('运营思路','本地推算',true)+'<div id="compRoute">'+planHint(c,b,playing)+'</div>')+
-      (c.imported?'':section('过渡与变阵','DataJ 对局样本')+'<div id="stage">'+(c.steps?.length?'':'暂无过渡样本')+'</div>')+'</div>'+
-      '<div class="guideBuild">'+(c.archive?Roster.positions(c,section,grid,equipment):c.imported?'':section('成型站位','DataJ')+grid(c.heroes)+equipment(c,units))+
-      (c.augments?.length?section('常见强化','DataJ')+'<div class="chipwrap">'+c.augments.map(a=>'<span class="chip">'+esc(a)+'</span>').join('')+'</div>':'')+
-      (unlocks?section('解锁条件','DataJ')+'<div class="describe">'+unlocks+'</div>':'')+mechanics(c,b)+
-      (c.archive?'':c.gameCode?'<details class="guideCode"><summary>阵容码</summary><code>'+esc(c.gameCode)+'</code></details>':'<p class="smallnote">暂无阵容码</p>')+
-      '</div></div>';
+      header.innerHTML=action('guideBack','back','返回阵容库')+
+        (c.archive?'<span class="rosterEmblem">'+icon('book')+'</span>':'<span class="tier '+esc(c.tier)+'">'+esc(c.tier||'–')+'</span>')+'<h1 id="guideName" title="'+esc(c.name)+'">'+esc(c.name)+'</h1>'+
+        (locked?'<small>已锁定</small>':playing&&!b.lock?'<small>推荐</small>':'')+'<div class="guideActions">'+
+        (c.archive&&(Object.keys(c.archive.stages).length||c.archive.boards)?action('guideJump','board','定位到阶段站位与出装','','text'):'')+
+        edit+(mine?Roster.flags(c):c.imported?forget:action('guideJump','board','定位到成型站位与出装','','text')+
+        action('source','link','在 DataJ 查看原页',c.compId,'text'))+
+        Mains.button(c)+lockAction+(c.archive?'':copyButton(c,true))+'</div>';
+      wrap.innerHTML='<div class="guideSummary"><div class="row">'+stats(c)+
+        (c.imported?'':'<span class="smallnote">'+num(c.sampleCount)+' 局'+(c.sampleCount<50?' · 小样本':'')+'</span>')+'</div>'+
+        '<div class="lineup">'+units.map(h=>face(h,b.units.includes(h.heroId),b.shop.includes(h.heroId),h.isCarry)).join('')+'</div>'+
+        traitsHTML(c,b,true)+(c.conditions.length?'<div class="guideFlag">需强化　'+esc(requirements(c))+'</div>':'')+
+        (chase.length?'<div class="guideFlag">追三星　'+esc(names(chase))+'</div>':'')+'</div>'+
+        '<div class="guideColumns"><div class="guidePlay">'+Roster.notes(c,section)+missions(c,b,active)+(c.archive&&(!c.archive.carry||Season.blueprint95(db,c))?'':section('运营思路','本地推算',true)+'<div id="compRoute">'+planHint(c,b,playing)+'</div>')+
+        (c.imported?'':section('过渡与变阵','DataJ 对局样本')+'<div id="stage">'+(c.steps?.length?'':'暂无过渡样本')+'</div>')+'</div>'+
+        '<div class="guideBuild">'+(c.archive?Roster.positions(c,section,grid,equipment):c.imported?'':section('成型站位','DataJ')+grid(c.heroes)+equipment(c,units))+
+        (c.augments?.length?section('常见强化','DataJ')+'<div class="chipwrap">'+c.augments.map(a=>'<span class="chip">'+esc(a)+'</span>').join('')+'</div>':'')+
+        (unlocks?section('解锁条件','DataJ')+'<div class="describe">'+unlocks+'</div>':'')+mechanics(c,b)+
+        (c.archive?'':c.gameCode?'<details class="guideCode"><summary>阵容码</summary><code>'+esc(c.gameCode)+'</code></details>':'<p class="smallnote">暂无阵容码</p>')+
+        '</div></div>';
     }
     if(playing)Match.paint(active);
     if($('#compRoute'))$('#compRoute')._route=routeKey;
@@ -451,5 +451,5 @@ const Guide=(()=>{
     pickerReturn=null;
     return true;
   }
-  return {open,back,choose,jump,rule,observe,suspend,reset,libraryList:()=>{libraryView=null;},preview,hero,followTarget,recommend,returnToPicker,active:()=>!!selected};
+  return {open,back,choose,jump,rule,observe,suspend,reset,clearLibraryView:()=>{libraryView=null;},preview,hero,followTarget,recommend,returnToPicker,active:()=>!!selected};
 })();

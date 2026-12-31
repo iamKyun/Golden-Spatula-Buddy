@@ -71,7 +71,7 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 ## 测试范围
 
-- `node tests/repository.cjs` 离线核对版本号、前端入口、原生与 WebView 共用的字体、桌面截图名称和本地文档链接。无需安装 npm 依赖。
+- `node tests/repository.cjs` 离线核对版本号、前端入口、原生与 WebView 共用的字体、桌面截图名称和本地文档链接。它还会运行 `tests/appearance.cjs`，模拟系统外观变化，检查手动固定、重开恢复和偏好保存失败时的行为。无需安装 npm 依赖。
 - `./tests/fixtures.ps1` 用合成文件检查跨季图标、旧配置、可选模型缺件和完整模型组的隔离。两个检查都随 `-CheckOnly` 和 `-Test` 运行。
 
 - `node tests/coach.cjs` 包含 `tests/tempo.cjs`。覆盖连胜升级、连败保息、侦察失效、危险对子、投资跨线、经验和利息强化。单跑 `node tests/tempo.cjs` 不需要赛季库。

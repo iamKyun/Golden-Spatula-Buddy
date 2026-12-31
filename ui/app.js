@@ -260,11 +260,23 @@ function card(r,index,b){
     action('detail','book',tab==='live'?'在阵容库查看详情':'运营与站位',c.compId,'text',null,'详情')+(c.archive?'':copyButton(c,lead))+Mains.button(c)+'</div></article>';
 }
 function renderList(b,reset=false){
+  const pool=mismatch?null:Mains.rank(b);
+  LiveDesk.update(pool,b);
+  result=pool?.rows||[];
+  const main=result[0]?.c;
+  if(!b.lock&&main&&Mains.has(main))b.main=main.compId;
+  else delete b.main;
+  Coach.update(b,result);
+  if(tab==='review'){Journal.paint();return;}
+  Guide.observe(b,result[0]);
+  if(tab==='library'&&Guide.active())return;
+  LiveDesk.renderShelf(()=>paintTeams(b,pool,reset),mismatch);
+}
+function paintTeams(b,pool,reset){
   const list=$('#list'),top=reset?0:list.scrollTop;
   const active=hasBoard(b);
   const isLib=tab==='library',mine=isLib&&mode==='mine';
-  const coded=db.comps.filter(c=>c.gameCode).length;
-  $('#mainActions').hidden=isLib;
+  const coded=isLib?db.comps.filter(c=>c.gameCode).length:0;
   $('#openStudio').hidden=!mine;
   $('#sort').hidden=mine||!isLib;
   $('#newRoster').hidden=!mine;
@@ -274,12 +286,6 @@ function renderList(b,reset=false){
   select.querySelector('[value=pick]').hidden=browse;
   if(browse&&select.value==='pick')select.value='fit';
   const sort=select.value;
-  const pool=mismatch?null:Mains.rank(b);
-  LiveDesk.update(pool,b);
-  result=pool?.rows||[];
-  const main=result[0]?.c;
-  if(!b.lock&&main&&Mains.has(main))b.main=main.compId;
-  else delete b.main;
   let rows=mine?[]:isLib?E.rank(db,empty(),{sort}):pool?.visible||[];
   $('#title').textContent=mine?'自定义阵容':isLib?'推荐阵容库':'主玩阵容';
   $('#sub').textContent=mine?'S'+db.set+' · 保存在本机':isLib?db.comps.length+' 套 · '+coded+' 套有码':
@@ -298,26 +304,18 @@ function renderList(b,reset=false){
   } else if(pool&&tab==='live'){
     const hot=pool.fallback&&!b.lock;
     filters='<div class="mainIntro">'+icon(b.lock||pool.only?'lock':hot?'library':'spark')+'<div><b>'+
-      (b.lock?'本局使用 · '+esc(result[0]?.c.name):pool.only?'只玩 · '+esc(pool.only.name):hot?pool.selected.length?'等待专属强化':'从这里选出你常玩的阵容':'按局势自动选阵')+
+      (b.lock?'本局使用 · '+esc(pool.rows[0]?.c.name):pool.only?'只玩 · '+esc(pool.only.name):hot?pool.selected.length?'等待专属强化':'从这里选出你常玩的阵容':'按局势自动选阵')+
       '</b><small>'+(b.lock?'本局结束后恢复主玩设置':pool.only?'跨局保留，点「取消固定」恢复自动选阵':hot?'暂用热门阵容，点「加入主玩」添加':'综合来牌、装备、血量、经济与同行，已选专属强化单独考虑')+'</small></div>'+
       (pool.only&&!b.lock?Mains.fixButton(pool.only):action('showLibrary','plus','从推荐阵容库添加','','text',null,'选阵容'))+'</div>'+
       (hot?'<div class="poolSection">热门备选</div>':'');
   }
   if(!isLib&&state?.held)filters+='<div class="noticebar">当前画面不完整，暂时保留最近一次识别。</div>';
-  Coach.update(b,result);
-  if(tab==='review'){
-    $('#heading').hidden=true;list.hidden=true;Journal.paint();
-  }else Guide.observe(b,result[0]);
-  if(tab!=='review'&&(tab==='live'||!Guide.active())){
-    if(mismatch&&!isLib){
-      $('#title').textContent='已暂停推荐';
-      $('#sub').textContent='当前阵容库 S'+db.set;
-    }
-    LiveDesk.list(()=>{
-      const html=mismatch&&!isLib?'<div class="blank"><h2>疑似 S'+mismatch+' 对局</h2>读到 S'+db.set+' 羁绊后自动恢复</div>':filters+(mine?local:rows.length?'<div class="cards">'+rows.map((r,i)=>card(r,i,b)).join('')+'</div>':'<div class="blank"><h2>未找到阵容</h2>换个弈子名，或调整筛选条件</div>');
-      if(list._html!==html){list.innerHTML=html;list._html=html;list.scrollTop=top;}
-    },mismatch);
+  if(mismatch&&!isLib){
+    $('#title').textContent='已暂停推荐';
+    $('#sub').textContent='当前阵容库 S'+db.set;
   }
+  const html=mismatch&&!isLib?'<div class="blank"><h2>疑似 S'+mismatch+' 对局</h2>读到 S'+db.set+' 羁绊后自动恢复</div>':filters+(mine?local:rows.length?'<div class="cards">'+rows.map((r,i)=>card(r,i,b)).join('')+'</div>':'<div class="blank"><h2>未找到阵容</h2>换个弈子名，或调整筛选条件</div>');
+  if(list._html!==html){list.innerHTML=html;list._html=html;list.scrollTop=top;}
 }
 let lastBoard='';
 function render(reset=false){
@@ -429,7 +427,7 @@ function showTab(id){
   Timeline.setVisible(tab==='live');
   if(db&&id==='library'&&Roster.firstPinned())mode='mine';
   if(id==='library'&&$('nav [data-id="library"]').classList.contains('rosterNew')){
-    Guide.libraryList();mode='mine';$('#search').value='';listOffsets.library=0;
+    Guide.clearLibraryView();mode='mine';$('#search').value='';listOffsets.library=0;
   }
   $('#review').hidden=tab!=='review';
   $('#heading').hidden=$('#list').hidden=tab==='review';
@@ -462,7 +460,7 @@ document.addEventListener('click',e=>{
     case 'mainMove':Mains.move(id,Number(el.dataset.dir),el);break;
     case 'openMains':case 'closeMains':LiveDesk.toggle();break;
     case 'showMine':case 'showLibrary':
-      Guide.libraryList();$('#search').value='';listOffsets.library=0;
+      Guide.clearLibraryView();$('#search').value='';listOffsets.library=0;
       showTab('library');
       mode=action==='showMine'?'mine':'all';render(true);break;
     case 'newRoster':case 'buildTeam':case 'starRoster':case 'pinRoster':case 'useRoster':case 'editRoster':case 'deleteRoster':

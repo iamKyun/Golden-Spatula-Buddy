@@ -6,7 +6,7 @@ header nav button.on[data-glyph]::before {
 }
 header nav button.on[data-glyph]::after {pointer-events:none;box-shadow:0 0 9px #79baff66}
 
-/* A separate faceplate keeps the original mascot's illuminated shell and antenna. */
+/* The mascot shell stays crisp at any Windows zoom. Animate only the face and light. */
 .coachBot {isolation:isolate;padding:0}
 .coachBot .botFloat,.coachBot .botHead {display:block;position:relative;width:100%}
 .coachBot .botFloat {width:64px;pointer-events:none}
@@ -14,10 +14,10 @@ header nav button.on[data-glyph]::after {pointer-events:none;box-shadow:0 0 9px 
 .botVisor {
   display:flex;align-items:center;justify-content:space-between;
   position:absolute;left:28%;right:28%;top:44%;height:19%;border-radius:32% 32% 34% 34%;
-  padding:0 7%;background:radial-gradient(ellipse at 50% 50%,#1e4757,#0d2237);
+  padding:0 7%
 }
 .botVisor i {
-  height:72%;width:22%;border-radius:60%;background:#c8ffff;
+  height:67%;width:21%;border-radius:60%;background:#c8ffff;
   box-shadow:0 0 2px #34fffe,0 0 5px #44e8ff;
 }
 .botVisor::after {

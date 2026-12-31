@@ -675,7 +675,7 @@
     check.unifiedFonts=['#typePreview','#appVersion','#version','#source','.dataCredits a','header nav button',
       '#railRound','#deskSummary b','#railTitle','#railState','article .tier','article .stat strong'].every(usesYahei);
     check.minimized=document.body.dataset.minimized;
-    check.pinIdle=!!q('.coachGlass').clientHeight&&q('.coachBot img').naturalWidth>0&&
+    check.pinIdle=!!q('.coachGlass').clientHeight&&q('.coachBot img').naturalWidth>=q('.coachBot img').clientWidth&&
       q('#emptyHint').textContent.includes('已置顶')&&q('.coachGlass').scrollWidth<=q('.coachGlass').clientWidth+1;
     check.motionFeedback&&=!bot.classList.contains('greeting')&&bot.getAttribute('aria-label')==='和教练打个招呼';
     check.expanded=[innerWidth,innerHeight,document.body.className];
@@ -1342,7 +1342,9 @@
     sendMock({...real,round:'3-2'});
     check.targetUnpinned=!boardNow().lock&&q('#guideBar small')?.textContent==='推荐';
     const candidates=all('#matchPanel [data-do=playComp]');
-    check.matchEnter=candidates.length===3&&!q('#dialog').open;
+    check.matchEnter=candidates.length===3&&!q('#dialog').open&&
+      q('#matchPanel .matchCount progress').max===E.playable(Coach.current().r.c).length&&
+      q('#matchPanel .matchShop').getBoundingClientRect().top<q('#matchPanel .matchDirections').getBoundingClientRect().top;
     audit();await snap('matchPick');
     const target=candidates[1].dataset.id;
     candidates[1].click();

@@ -7,7 +7,7 @@ const LiveDesk=(()=>{
   let shelfTop=0,returnAfterDialog=false,wasFocused=false,paintList=null;
   // Retain only the latest render. Showing the list must not request a new
   // analysis or rebuild the timeline, and a closed list needs no card DOM.
-  function list(render,urgent){
+  function renderShelf(render,urgent){
     paintList=null;
     if(tab==='live'&&!opened()&&!urgent)paintList=render;
     else render();
@@ -34,6 +34,9 @@ const LiveDesk=(()=>{
     else {shelf.removeAttribute('popover');shelf.removeAttribute('role');}
     shelf.hidden=tab==='review';
     byId('gameBar').hidden=!game;
+    byId('mainActions').hidden=!game;
+    byId('sort').hidden=game||!db;
+    byId('searchBox').hidden=game||!db;
     standby.hidden=!game;
   }
   function guide(selected){
@@ -53,9 +56,11 @@ const LiveDesk=(()=>{
   function update(pool,b){
     if(tab!=='live')return;
     const count=pool?.selected.length||0;
-    trigger.disabled=false;
-    trigger.dataset.count=String(count);
-    trigger.setAttribute('aria-label','主玩阵容 · '+count+' 套');
+    if(trigger.dataset.count!==String(count)){
+      trigger.disabled=false;
+      trigger.dataset.count=String(count);
+      trigger.setAttribute('aria-label','主玩阵容 · '+count+' 套');
+    }
     const card=byId('matchTarget');
     const team=b.lock?Lineup.find(b.lock):pool?.only;
     const clash=mismatch?'当前阵容库 S'+db.set+'，等待匹配的赛季数据':'';
@@ -75,7 +80,7 @@ const LiveDesk=(()=>{
     if(!Lineup.find(id)){toast('当前版本暂无这套阵容');return;}
     hide();
     if(tab!=='library'){
-      Guide.libraryList();
+      Guide.clearLibraryView();
       showTab('library');
     }
     Guide.open(id);
@@ -141,5 +146,5 @@ const LiveDesk=(()=>{
     sync();
     section();
   }
-  return {init,toggle,hide,list,opened,section,guide,update,openLibrary,beforeDialog,afterDialog,sync,remember,restore};
+  return {init,toggle,hide,renderShelf,opened,section,guide,update,openLibrary,beforeDialog,afterDialog,sync,remember,restore};
 })();

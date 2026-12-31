@@ -268,8 +268,8 @@ const Match=(()=>{
     const sea=plan.quest?.remix;
     const owned=r.matched.length+Number(!!sea&&b.units.includes('7552')),total=E.playable(r.c).length+Number(!!sea);
     const tactics=Timeline.tactics(plan.quest?.path?.length?{...plan.play,transfer:null}:plan.play);
-    const progress=b.lock?'<div class="matchCount"><strong>'+(plan.quest?'成型 ':'已持有 ')+owned+' / '+total+'</strong>'+
-      '<progress aria-label="目标阵容持有进度" max="'+total+'" value="'+owned+'"></progress></div>':(choosing||b.draft?'':'<strong>自动推荐</strong>');
+    const progress=!b.lock&&(choosing||b.draft)?'':'<div class="matchCount"><strong>'+(plan.quest?'成型 ':'已持有 ')+owned+' / '+total+'</strong>'+
+      '<progress aria-label="目标阵容持有进度" max="'+total+'" value="'+owned+'"></progress></div>';
     const html='<div class="matchHeader"><small>'+esc([b.round,phase].filter(Boolean).join(' · '))+'</small>'+
       progress+'</div>'+
       (plan.play.preference?'<details class="matchMemory"><summary>'+icon('book')+'教练记忆</summary><p>'+esc(plan.play.preference)+'</p></details>':'')+
