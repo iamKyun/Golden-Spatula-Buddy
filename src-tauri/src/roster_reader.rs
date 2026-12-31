@@ -47,11 +47,13 @@ fn decode(reply: &str) -> Result<Option<Vec<Value>>> {
         return Ok(None);
     }
     let value = value.as_str().context(INVALID)?;
-    let rows: Vec<Value> = serde_json::from_str(value).map_err(|_| anyhow!(INVALID))?;
-    ensure!(
-        rows.len() <= 200 && rows.iter().all(Value::is_object),
-        INVALID
-    );
+    let mut rows: Vec<Value> = serde_json::from_str(value).map_err(|_| anyhow!(INVALID))?;
+    ensure!(rows.len() <= 200, INVALID);
+    // An invalid row should not block recovery of its valid neighbours.
+    // Only forward a placeholder for the rejected row count.
+    for row in rows.iter_mut().filter(|r| !r.is_object()) {
+        *row = Value::Null;
+    }
     Ok(Some(rows))
 }
 
@@ -135,13 +137,17 @@ mod tests {
         let reply = serde_json::json!({"value":serde_json::to_string(&rows)?});
         assert_eq!(decode(&reply.to_string())?, Some(rows));
         assert_eq!(decode(r#"{"value":"[]"}"#)?, Some(vec![]));
+        assert_eq!(
+            decode(r#"{"value":"[1,{}]"}"#)?,
+            Some(vec![Value::Null, serde_json::json!({})])
+        );
         assert_eq!(decode(r#"{"value":null}"#)?, None);
         for bad in [
             "",
             "null",
             "{}",
             r#"{"value":"null"}"#,
-            r#"{"value":"[1]"}"#,
+            r#"{"value":"{}"}"#,
             r#"{"value":"["}"#,
         ] {
             assert!(decode(bad).is_err());

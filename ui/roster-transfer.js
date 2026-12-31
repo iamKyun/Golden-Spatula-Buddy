@@ -12,6 +12,7 @@ const RosterTransfer=(()=>{
     const card=id=>typeof id==='string'&&Object.hasOwn(cards,id)&&!!cards[id]?.name;
     const gear=ids=>Array.isArray(ids)&&ids.length<=3&&ids.every(id=>typeof id==='string'&&Object.hasOwn(items,id)&&!!items[id]?.name);
     const slot=p=>only(p,['id','name','row','col','stars','items'])&&gear(p.items)&&[0,1,2,3,4].includes(p.stars)&&
+      Number.isInteger(p.row)&&p.row>=1&&p.row<=4&&Number.isInteger(p.col)&&p.col>=1&&p.col<=7&&
       (p.id===null?p.name==='':card(p.id)&&cards[p.id].name===p.name);
     if(!only(row,fields)||row.set!==season||!text(row.id,80)||!/^mine-[a-z0-9-]+$/.test(row.id)||
       !text(row.title,40)||!row.title.trim()||!text(row.version,32)||!text(row.sourceTitle,40)||!text(row.original,512)||
@@ -24,9 +25,9 @@ const RosterTransfer=(()=>{
       !record(row.tasks)||Object.entries(row.tasks).some(([id,s])=>!card(id)||!text(s,180))||
       !only(row.stages,['0','1','2']))return false;
     if('loadouts' in row&&(!record(row.loadouts)||Object.entries(row.loadouts).some(([id,v])=>!card(id)||!gear(v))))return false;
-    if('sources' in row&&(!Array.isArray(row.sources)||row.sources.length>8||!text(row.buildVersion,32)||row.sources.some(s=>
-      !only(s,['title','url','summary','id','site'])||!text(s.title,256)||!text(s.url,2048)||!s.url.startsWith('https://')||
-      Object.values(s).some(v=>!text(v,2048)))))return false;
+    if('buildVersion' in row&&!text(row.buildVersion,32))return false;
+    if('sources' in row&&(!Array.isArray(row.sources)||row.sources.length>8||!row.buildVersion||row.sources.some(s=>
+      !only(s,['title','url'])||!text(s.title,256)||!text(s.url,2048)||!s.url.startsWith('https://'))))return false;
     for(const [index,s] of Object.entries(row.stages)){
       if(!only(s,['index','population','slots','priority','temporary'])||s.index!==+index||!gear(s.priority)||
         !Array.isArray(s.slots)||s.slots.length>Formation.capacity||!s.slots.every(slot)||
@@ -78,4 +79,3 @@ const RosterTransfer=(()=>{
   }
   return {plan,start};
 })();
-if(typeof module==='object')module.exports=RosterTransfer;

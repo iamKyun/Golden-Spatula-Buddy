@@ -50,7 +50,10 @@ function reader(initial){
 }
 {
   const {roster,store}=reader();
+  const badVersion={...sample,buildVersion:{}};
+  delete badVersion.sources;
   const bad=[null,[],{...sample,set:20},{...sample,profile:'ignored'},{...sample,units:[['1','错名']]},
+    badVersion,{...sample,stages:{2:{...sample.stages[2],slots:[slot('1',{toString:null},1),slot('2',3,7)]}}},
     {...sample,units:[sample.units[0],sample.units[0]]},{...sample,loadouts:{1:['404']}},
     {...sample,notes:{我的备注:{}}},{...sample,stages:{2:{...sample.stages[2],slots:[slot('1',3,7),slot('2',3,7)]}}},
     {...sample,boards:{2:{...sample.boards[2],level:55}}},{...sample,boards:{2:{...sample.boards[2],carry:'2'}}},
@@ -58,7 +61,10 @@ function reader(initial){
   assert.equal(roster.merge(bad).invalid,bad.length);
   assert.equal(store.size,0);
   assert.throws(()=>roster.merge(Array(201).fill(sample)),/格式不支持/);
-  assert.equal(roster.merge([sample,sample]).skipped,1);
+  const partial=roster.merge([...bad,sample,sample]);
+  assert.equal(partial.skipped,1);
+  assert.equal(partial.added.length,1);
+  assert.equal(partial.invalid,bad.length);
 }
 {
   const broken=reader('{');
