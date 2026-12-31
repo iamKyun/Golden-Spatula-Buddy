@@ -149,7 +149,7 @@
       receive({type:'coachDetailed',data:true});
       receive({type:'coachPosition',data:{x:12000,y:49500}});
       setPreferences(3000,'safe');
-      if(typeface.value!=='sans')throw Error('首次运行应使用思源黑体');
+      if(typeface.value!=='yahei')throw Error('首次运行应使用微软雅黑');
       changeFace('round');
       if(!q('#motion').checked)throw Error('首次运行应遵循系统动效偏好');
       q('#motion').click();
@@ -179,10 +179,14 @@
     const faceOf=sel=>getComputedStyle(q(sel)).fontFamily;
     check.typePreference=typeface.value==='round'&&faceOf('#railTitle').includes('Buddy Action')&&
       faceOf('#deskSummary').includes('Buddy Text')&&localStorage.getItem('typeface')==='round';
-    for(const [id,family] of [['yahei','Microsoft YaHei UI'],['deng','DengXian'],['serif','Noto Serif SC'],['sans','Buddy Sans']]){
+    for(const [id,family] of [['sans','Buddy Sans'],['deng','DengXian'],['serif','Noto Serif SC'],['yahei','Microsoft YaHei UI']]){
       changeFace(id);
       check.typePreference&&=localStorage.getItem('typeface')===id&&faceOf('#railTitle').includes(family)&&
         faceOf('#typePreview b')===faceOf('#railTitle')&&faceOf('#deskSummary').includes(family)&&coachSize.value==='78';
+      if(id==='sans'){
+        const [loaded]=await document.fonts.load('550 21px "Buddy Sans"','史密奇');
+        check.typePreference&&=loaded?.status==='loaded';
+      }
     }
     check.updatePrefRestored=!q('#autoAppUpdate').checked&&localStorage.getItem('autoAppUpdate')==='no';
     check.rosterReload=!RosterFile.problem&&RosterFile.season(db.set-1).imported[0]==='mine-reload'&&
@@ -618,11 +622,8 @@
 
     await snap('glassList');
     await pause(75);
-    const loadedFont=async (selector,family)=>{
-      const style=getComputedStyle(q(selector));
-      const loaded=await document.fonts.load(style.fontWeight+' '+style.fontSize+' "'+family+'"','史密奇 9/9');
-      return style.fontFamily.includes(family)&&loaded.length===1&&loaded[0].status==='loaded';
-    };
+    const usesYahei=selector=>faceOf(selector).includes('Microsoft YaHei UI')&&
+      faceOf(selector).includes('Segoe UI')&&!faceOf(selector).includes('Buddy');
     check.minimized=document.body.dataset.minimized;
     check.pinIdle=!!q('.coachGlass').clientHeight&&q('.coachBot img').naturalWidth>0&&
       q('#emptyHint').textContent.includes('已置顶')&&q('.coachGlass').scrollWidth<=q('.coachGlass').clientWidth+1;
@@ -1170,8 +1171,8 @@
     hudMain.click();await pause(110);
     check.pinLive=check.pinLive&&live&&hudSynced(true)&&state===priorState&&Coach.current()===priorPlan&&
       window.__calls===beforeHud&&all('.roundGroup').length===originalRows&&priorWidth===innerWidth&&priorHeight===innerHeight;
-    check.railFonts=await loadedFont('.isCurrent>.ai strong','Buddy Sans')&&await loadedFont('.isCurrent>.ai p','Buddy Sans')&&
-      await loadedFont('#railTitle','Buddy Sans')&&getComputedStyle(q('#railTitle')).fontWeight==='550';
+    check.railFonts=['.isCurrent>.ai strong','.isCurrent>.ai p','#railTitle','#railState','#deskSummary b'].every(usesYahei)&&
+      getComputedStyle(q('#railTitle')).fontWeight==='600';
     receive({type:'shopDirty',data:''});await pause(45);
     check.pinStale=!q('.isCurrent .ai');
     sendMock({...real,round:'4-3'});await pause(100);
@@ -1989,8 +1990,7 @@
     check.tacticDetails=q('.isCurrent .turnPlan').textContent.includes('下凯南，上约里克')&&
       q('.isCurrent .turnPlan').textContent.includes('鬼索的狂暴之刃 · 给凯尔');
     await document.fonts.ready;
-    check.tacticFonts=await loadedFont('#matchPanel','Buddy Sans')&&
-      document.fonts.check('600 14px "Buddy Sans"','正主是头脑')&&document.fonts.check('400 13px "Buddy Sans"','装备');
+    check.tacticFonts=usesYahei('#matchPanel')&&usesYahei('#typePreview b');
     check.tacticFits=all('.tactics,.rollStep,.gearStep,.changeStep').every(el=>el.scrollWidth<=el.clientWidth+1);
     audit();await snap('tactics');
     sendMock({...tactics,pieces:tactics.pieces.map(p=>p.name==='1554'?{...p,confidence:55}:p)});

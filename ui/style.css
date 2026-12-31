@@ -6,12 +6,12 @@
 :root{
   --latin:"Segoe UI Variable Text","Segoe UI";
   --fallback:"Microsoft YaHei UI","Microsoft YaHei",sans-serif;
-  --font:var(--latin),"Buddy Sans",var(--fallback);
-  --heading:var(--font);--emphasis:550;
+  --font:var(--latin),var(--fallback);
+  --heading:var(--font);--emphasis:600;
   font:14px/1.5 var(--font);color:var(--light);background:var(--bg);font-variant-numeric:tabular-nums;
   font-synthesis:none
 }
-:root[data-typeface="yahei"]{--font:var(--latin),var(--fallback)}
+:root[data-typeface="sans"]{--font:var(--latin),"Buddy Sans",var(--fallback);--emphasis:550}
 :root[data-typeface="deng"]{--font:var(--latin),"DengXian","等线",var(--fallback)}
 :root[data-typeface="serif"]{--font:Georgia,"Noto Serif SC","Source Han Serif SC","STSong","SimSun",serif}
 :root[data-typeface="round"]{--font:"Buddy Text",var(--fallback);--heading:"Buddy Action",var(--font);--emphasis:400}
