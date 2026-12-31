@@ -23,14 +23,17 @@ fn open(dir: &Path) -> Result<Connection> {
     Ok(db)
 }
 
-const REVISION: i64 = 2;
+pub(crate) mod guides;
+pub(crate) mod routes;
+pub(crate) mod strategy;
+const REVISION: i64 = 6;
 const PATCH: &str = "https://www.taptap.cn/moment/885107342218104714";
 const SEASON: &str = "https://weibo.com/ttarticle/p/show?id=2309405371782596264153";
 const STARTERS: &str = "https://post.smzdm.com/p/az8zx6p5/";
 const VAYNE: &str = "https://shouyou.3dmgame.com/gl/645250.html";
 
 pub fn reference_allowed(url: &str) -> bool {
-    matches!(url, PATCH | SEASON | STARTERS | VAYNE)
+    matches!(url, PATCH | SEASON | STARTERS | VAYNE) || guides::GUIDES.iter().any(|g| g.url == url)
 }
 
 fn transition(lib: &V, c: &V) -> Option<String> {
@@ -106,6 +109,12 @@ pub fn sync(dir: &Path, lib: &V) -> Result<usize> {
         "缺少有效的阵容资料"
     );
     tx.execute("DELETE FROM facts", [])?;
+    for &(key, title, body) in strategy::RULES {
+        insert(key, strategy::SOURCE, title, body, "", "")?;
+    }
+    for g in guides::GUIDES.iter().filter(|g| g.units.is_empty()) {
+        insert("", guides::SOURCE, &g.title(), g.note, g.url, g.date)?;
+    }
     for c in list(&lib["comps"]) {
         let id = s(&c["compId"]);
         if !valid_id(id) {
@@ -114,10 +123,7 @@ pub fn sync(dir: &Path, lib: &V) -> Result<usize> {
         let url = format!("https://www.dataj.cc/comp/{id}");
         let name = s(&c["name"]);
         let roster = names(&c["heroes"], "heroName");
-        let carry = list(&c["heroes"])
-            .iter()
-            .find(|h| h["isCarry"] == true)
-            .or_else(|| list(&c["heroes"]).iter().find(|h| h["isCore"] == true));
+        let carry = routes::lead(c);
         let main = carry.map(|h| s(&h["heroName"])).unwrap_or("未标注");
         let mut targets = vec![];
         for eq in list(&c["equips"]) {
@@ -149,6 +155,16 @@ pub fn sync(dir: &Path, lib: &V) -> Result<usize> {
             &url,
             date,
         )?;
+        if let Some(note) = routes::plan(lib, c) {
+            insert(
+                id,
+                routes::SOURCE,
+                &format!("{name} · 阵容运营"),
+                &note,
+                &url,
+                date,
+            )?;
+        }
         if let Some(note) = transition(lib, c) {
             insert(
                 id,
@@ -190,6 +206,12 @@ pub fn sync(dir: &Path, lib: &V) -> Result<usize> {
                     )?;
                 }
             }
+        }
+        for g in guides::GUIDES
+            .iter()
+            .filter(|g| !g.units.is_empty() && g.fits(lib, c))
+        {
+            insert(id, guides::SOURCE, &g.title(), g.note, g.url, g.date)?;
         }
         if set == 19 && v == "19.2d" {
             if roster.iter().any(|x| x == "内瑟斯" || x == "艾希") {
@@ -307,10 +329,23 @@ pub fn summary(dir: &Path, lib: &V) -> Result<V> {
     } else {
         count
     };
-    let mut stmt=db.prepare("SELECT comp,kind,heading,body,url,stamp FROM facts WHERE version=?1 AND kind IN ('DataJ','本地推算','社区攻略','版本公告') ORDER BY CASE kind WHEN '版本公告' THEN 1 WHEN '社区攻略' THEN 2 WHEN '本地推算' THEN 3 ELSE 4 END")?;
+    let mut stmt=db.prepare("SELECT comp,kind,heading,body,url,stamp FROM facts WHERE version=?1 AND kind IN ('DataJ','本地推算','社区攻略','版本公告','教练策略','阵容运营','运营参考') ORDER BY CASE kind WHEN '版本公告' THEN 1 WHEN '社区攻略' THEN 2 WHEN '本地推算' THEN 3 WHEN '教练策略' THEN 5 ELSE 4 END, rowid")?;
     let mut records = vec![];
     for row in stmt.query_map([version],|r|Ok(json!({"id":r.get::<_,String>(0)?,"source":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?,"url":r.get::<_,String>(4)?,"date":r.get::<_,String>(5)?})))?{records.push(row?);}
+    for row in &mut records {
+        guides::attach(row);
+    }
     Ok(json!({"version":version,"count":count,"entries":records}))
+}
+// A similar name or a higher-scoring candidate must not replace the lock.
+// Use the version/comp index and leave fuzzy search to explicit queries.
+pub(crate) fn for_comp(dir: &Path, version: &str, id: &str) -> Result<V> {
+    let db = open(dir)?;
+    let mut q=db.prepare("SELECT kind,heading,body,stamp FROM facts WHERE version=?1 AND comp=?2
+        AND kind IN ('DataJ','本地推算','社区攻略','阵容运营') ORDER BY CASE kind WHEN 'DataJ' THEN 0 WHEN '阵容运营' THEN 1 WHEN '社区攻略' THEN 2 ELSE 3 END, rowid LIMIT 3")?;
+    let rows=q.query_map([version,id],|r|Ok(json!({"source":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"date":r.get::<_,String>(3)?})))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(V::Array(rows))
 }
 #[path = "retrieval.rs"]
 mod retrieval;
@@ -335,6 +370,20 @@ fn generate() -> Result<()> {
         !list(&search(dir, s(&lib["version"]), "凯尔")?).is_empty(),
         "知识检索失败"
     );
+    let plans = list(&head["entries"])
+        .iter()
+        .filter(|r| r["source"] == routes::SOURCE)
+        .collect::<Vec<_>>();
+    ensure!(plans.len() == list(&lib["comps"]).len(), "阵容运营缺失");
+    let unique = plans
+        .iter()
+        .map(|r| s(&r["body"]))
+        .collect::<std::collections::HashSet<_>>();
+    println!(
+        "{} composition plans, {} distinct",
+        plans.len(),
+        unique.len()
+    );
     ensure!(n > 1000, "知识库未构建");
     Ok(())
 }
@@ -352,6 +401,17 @@ fn replace_same_patch_cache_offline() -> Result<()> {
         "comps":[{"compId":"123","name":"五杀摇滚","heroes":[{"heroId":"1","heroName":"凯尔","isCarry":true}],
           "steps":[{"peopleNum":4,"builds":[{"sampleCount":14,"heroes":[{"heroBaseId":"1"}]}]}]}]});
     let rows = summary(&dir, &lib)?;
+    assert_eq!(
+        list(&rows["entries"])
+            .iter()
+            .filter(|e| e["source"] == strategy::SOURCE)
+            .count(),
+        strategy::RULES.len()
+    );
+    assert_eq!(for_comp(&dir, "19.2d", "123")?[1]["source"], routes::SOURCE);
+    assert_eq!(search(&dir, "19.2d", "低血稳场")?[0]["id"], "stabilize");
+    assert_eq!(for_comp(&dir, "19.2d", "123")?[0]["source"], "DataJ");
+    assert!(list(&for_comp(&dir, "19.2d", "999")?).is_empty());
     assert!(list(&rows["entries"])
         .iter()
         .any(|e| e["source"] == "本地推算" && s(&e["body"]).contains("14 局样本")));

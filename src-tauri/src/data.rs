@@ -338,8 +338,10 @@ impl Season {
             source["compId"] == row["compId"] && source["name"] == row["name"],
             "排行与详情不一致"
         );
+        // The leaderboard and the per-comp detail can refresh separately.
+        // Use the same aggregate snapshot for every card, details for builds.
         let mut c = project(
-            &source,
+            row,
             &[
                 "compId",
                 "name",
@@ -349,9 +351,9 @@ impl Season {
                 "top4Rate",
                 "topRate",
                 "pickRate",
-                "desc",
             ],
         );
+        c["desc"] = source["desc"].clone();
         c["gameCode"] = json!(code(&source));
         let mut units = vec![];
         for h in list(&source["heroes"]) {
@@ -473,6 +475,63 @@ fn hero_stats(page: &str, set: u32, version: &str, units: &[V], items: &[V]) -> 
     Ok(stats)
 }
 
+// The website defaults to a minimum sample and sorts the resulting rows in
+// the browser. Keep the full ranking for the library, including uncoded rows.
+fn ranking_page(page: &str, set: u32, version: &str) -> Option<V> {
+    page.match_indices(r#"{"initialRows":["#)
+        .filter_map(|(i, _)| {
+            serde_json::Deserializer::from_str(&page[i..])
+                .into_iter::<V>()
+                .next()?
+                .ok()
+        })
+        .find(|v| {
+            v["initialSetId"] == set
+                && v["initialGameVersion"] == version
+                && v["initialDataMode"] == "stats"
+                && valid_ranking(&v["initialRows"])
+        })
+}
+
+fn valid_ranking(data: &V) -> bool {
+    let rows = list(data);
+    let mut ids = BTreeSet::new();
+    (1..=250).contains(&rows.len())
+        && rows.iter().all(|r| {
+            let id = strval(&r["compId"]);
+            valid_id(id)
+                && ids.insert(id)
+                && !strval(&r["name"]).trim().is_empty()
+                && r["sampleCount"].is_u64()
+                && r["pickRate"].as_f64().is_some_and(|n| n >= 0.)
+                && r["avgPlacement"].is_number()
+                && ["top4Rate", "topRate"]
+                    .iter()
+                    .all(|k| r[*k].as_f64().is_some_and(|n| (0.0..=100.0).contains(&n)))
+        })
+}
+
+pub fn sync_summary(old: &V, db: &V) -> String {
+    let rows = list(&db["comps"]);
+    let same = old["set"] == db["set"]
+        && old["version"] == db["version"]
+        && old["battles"] == db["battles"]
+        && old["comps"] == db["comps"]
+        && old["rankMinSample"].as_u64().unwrap_or(50)
+            == db["rankMinSample"].as_u64().unwrap_or(50);
+    let caption = if same {
+        "阵容榜无变化"
+    } else {
+        "阵容榜已更新"
+    };
+    format!(
+        "{caption} · {} · {} 局 · 共 {} 套",
+        strval(&db["version"]),
+        db["battles"],
+        rows.len()
+    )
+}
+
 pub fn sync(dir: &Path, old: &V, status: impl Fn(String) + Sync) -> Result<V> {
     let client = Client::builder()
         .timeout(Duration::from_secs(15))
@@ -497,15 +556,26 @@ pub fn sync(dir: &Path, old: &V, status: impl Fn(String) + Sync) -> Result<V> {
         .unwrap()
         .to_string();
     let query = format!("{base}&{escaped}");
-    let ranking = get(&client, &format!("comp/rank{query}"))?;
+    let (ranking, min_sample) = if let Some(mut page) = ranking_page(&page, set, ver) {
+        (
+            page["initialRows"].take(),
+            page["initialMinSample"].as_u64().unwrap_or(50),
+        )
+    } else {
+        (get(&client, &format!("comp/rank{query}"))?, 50)
+    };
+    ensure!(
+        valid_ranking(&ranking),
+        "排行榜为空或数据异常，保留本地缓存"
+    );
     let rows = list(&ranking);
-    ensure!((1..=250).contains(&rows.len()), "排行榜为空或数据异常");
     let versions = get(&client, &format!("gamedata/gameVersion{base}"))?;
     let battles = list(&versions)
         .iter()
         .find(|x| x["gameVersion"] == ver)
         .and_then(|v| v["battleCount"].as_u64())
-        .unwrap_or(0);
+        .filter(|n| *n > 0)
+        .context("当前版本对局数缺失")?;
     let cat = get(&client, &format!("gamedata{base}"))?;
     let season = Season::new(&cat, set, ver)?;
     let done = AtomicUsize::new(0);
@@ -568,7 +638,7 @@ pub fn sync(dir: &Path, old: &V, status: impl Fn(String) + Sync) -> Result<V> {
         .collect();
     let augments: Vec<_> = list(&cat["hex"])
         .iter()
-        .map(|h| project(h, &["id", "name", "descText", "level"]))
+        .map(|h| project(h, &["id", "name", "descText", "level", "icon"]))
         .collect();
     status("同步英雄与推荐装备…".into());
     let mut stats = if old["set"] == set && old["version"] == ver && old["heroStats"].is_object() {
@@ -589,7 +659,7 @@ pub fn sync(dir: &Path, old: &V, status: impl Fn(String) + Sync) -> Result<V> {
             }
         }
     }
-    let db = json!({"set":set,"version":ver,"battles":battles,"updated":Local::now().to_rfc3339(),"comps":comps,
+    let db = json!({"set":set,"version":ver,"battles":battles,"rankMinSample":min_sample,"updated":Local::now().to_rfc3339(),"comps":comps,
         "heroes":season.units,"heroStats":stats,"traits":season.traits,"items":items,"hex":hex,"augments":augments});
     ensure!(valid(&db), "资料不完整，保留本地缓存");
     fs::create_dir_all(dir.join("img"))?;
@@ -623,6 +693,26 @@ pub fn sync(dir: &Path, old: &V, status: impl Fn(String) + Sync) -> Result<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn leaderboard_is_scoped_and_sync_feedback_tracks_same_patch_changes() {
+        let row = json!({"compId":"123","name":"无分享码","sampleCount":88,"pickRate":0.42,"top4Rate":50,"topRate":10,"avgPlacement":4.5});
+        let page = format!(
+            r#"prefix{{"initialRows":[{row}],"initialSetId":19,"initialGameVersion":"19.2d","initialDataMode":"stats","initialMinSample":50}}suffix"#
+        );
+        assert!(ranking_page(&page, 19, "19.2").is_none());
+        assert!(ranking_page(&page, 18, "19.2d").is_none());
+        let found = ranking_page(&page, 19, "19.2d").unwrap();
+        assert_eq!(found["initialMinSample"], 50);
+        assert_eq!(found["initialRows"][0], row);
+        assert!(!valid_ranking(&json!([row, row])));
+        assert!(!valid_ranking(&json!([{"compId":"123"}])));
+        let db = json!({"set":19,"version":"19.2d","comps":[row],"battles":200});
+        let mut next = db.clone();
+        next["updated"] = json!("different");
+        assert!(sync_summary(&db, &next).contains("无变化"));
+        next["comps"][0]["sampleCount"] = json!(89);
+        assert!(sync_summary(&db, &next).contains("已更新"));
+    }
     #[test]
     fn check_inputs() {
         assert!(is_icon("19-h2563.png"));

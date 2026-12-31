@@ -376,7 +376,7 @@ impl<'a> Panel<'a> {
             notes = read_notes(&side);
         }
         let temporary = if self.stage == 2 && self.personal {
-            temporary_units(&slots, &notes)?
+            temporary_units(&slots, &notes, db)?
         } else {
             Vec::new()
         };
@@ -416,7 +416,11 @@ impl<'a> Panel<'a> {
 // unlock exercise from the actual lineup. Only trust an explicit note that
 // identifies both sides. The author's count may refer to the required level.
 // Never invent a missing piece to satisfy a number in free text.
-fn temporary_units(slots: &[Slot], notes: &BTreeMap<String, String>) -> Option<Vec<String>> {
+fn temporary_units(
+    slots: &[Slot],
+    notes: &BTreeMap<String, String>,
+    db: &Value,
+) -> Option<Vec<String>> {
     for text in notes.values() {
         let (left, right) = if let Some(parts) = text.split_once("右边") {
             parts
@@ -434,20 +438,64 @@ fn temporary_units(slots: &[Slot], notes: &BTreeMap<String, String>) -> Option<V
         }
         let temp: Vec<_> = slots
             .iter()
-            .filter(|s| s.col < 4)
+            .filter(|s| s.col <= 4)
             .filter_map(|s| s.id.clone())
             .collect();
-        if slots.iter().any(|s| s.col == 4 || s.id.is_none())
+        if slots.iter().any(|s| s.col == 4) {
+            let core = slots
+                .iter()
+                .filter(|s| s.col > 4)
+                .filter_map(|s| s.id.clone())
+                .collect::<Vec<_>>();
+            if !crate::smeech::matches(db, &core, &temp) {
+                return None;
+            }
+        }
+        if slots.iter().any(|s| s.id.is_none())
             || temp.is_empty()
             || !right.contains("体系卡")
             || !slots.iter().any(|s| s.col > 4 && !s.items.is_empty())
-            || slots.iter().any(|s| s.col < 4 && !s.items.is_empty())
+            || slots.iter().any(|s| s.col <= 4 && !s.items.is_empty())
         {
             return None;
         }
         return Some(temp);
     }
     Some(Vec::new())
+}
+
+#[test]
+fn middle_column_requires_an_exact_split_and_explicit_evidence() {
+    use crate::smeech::{CORE, TEMP};
+    let db: Value = serde_json::from_str(include_str!("../../tests/smeech.json")).unwrap();
+    let mut slots: Vec<_> = TEMP
+        .iter()
+        .chain(&CORE)
+        .enumerate()
+        .map(|(i, (id, _))| Slot {
+            id: Some((*id).to_owned()),
+            row: if i < 9 {
+                1 + i as u8 / 4
+            } else {
+                1 + (i as u8 - 9) / 2
+            },
+            col: if i < 9 {
+                1 + i as u8 % 4
+            } else {
+                6 + (i as u8 - 9) % 2
+            },
+            stars: 1,
+            items: if i == 9 { vec!["2010".into()] } else { vec![] },
+        })
+        .collect();
+    let notes = BTreeMap::from([("前期过渡".into(), "左边登场解锁，右边成型体系卡".into())]);
+    assert_eq!(temporary_units(&slots, &notes, &db).unwrap().len(), 9);
+    assert_eq!(temporary_units(&slots, &BTreeMap::new(), &db), Some(vec![]));
+    slots[1].items.push("2010".into());
+    assert!(temporary_units(&slots, &notes, &db).is_none());
+    slots[1].items.clear();
+    slots[0].id = Some("1551".into());
+    assert!(temporary_units(&slots, &notes, &db).is_none());
 }
 
 fn unlock_text(lines: &[Line], db: &Value) -> BTreeMap<String, String> {

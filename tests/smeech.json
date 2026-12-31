@@ -14,14 +14,24 @@
     {"id":"1559","name":"瑟提","price":1,"traits":["心之钢","主唱"]},
     {"id":"1563","name":"吉格斯","price":1,"traits":["迅击鼓手","法师"]},
     {"id":"7552","name":"史密奇","price":5,"unlock":"9级起;激活9个及以上的非单人羁绊","traits":["爵士乐","舞者"]},
-    {"id":"5564","name":"崔斯特","price":5,"traits":["探戈"]},
+    {"id":"5564","name":"崔斯特","price":5,"traits":["花式射手","探戈"]},
+    {"id":"2564","name":"雷克顿","price":2,"traits":["海之歌","主唱"]},
+    {"id":"1560","name":"塔里克","price":1,"traits":["海之歌","主宰"]},
+    {"id":"2551","name":"艾希","price":2,"traits":["海之歌","迅击鼓手"],"unlock":"1个【海之歌】弈子携带着2件装备。"},
+    {"id":"5553","name":"蒙多医生","price":5,"traits":["经纪人","唱片大亨"]},
+    {"id":"5561","name":"芮尔","price":5,"traits":["R&B","节奏大师"]},
+    {"id":"3557","name":"加里奥","price":3,"traits":["爵士乐","主唱"]},
+    {"id":"5559","name":"努努和威朗普","price":5,"traits":["迪斯科","主唱"]},
+    {"id":"3559","name":"卡莎","price":3,"traits":["花式射手","K/DA"]},
+    {"id":"4559","name":"蕾欧娜","price":4,"traits":["经纪人","护卫","K/DA"]},
+    {"id":"4568","name":"永恩","price":4,"traits":["心之钢","舞者"]},
     {"id":"4569","name":"约里克","price":4},
-    {"id":"3566","name":"佛耶戈","price":3},
-    {"id":"2556","name":"贾克斯","price":2},
+    {"id":"3566","name":"佛耶戈","price":3,"traits":["五杀乐队","编舞师","舞者"]},
+    {"id":"2556","name":"贾克斯","price":2,"traits":["护卫","电子舞曲","迅击鼓手"]},
     {"id":"4554","name":"盖伦","price":4},
     {"id":"1551","name":"纳尔","price":1},
-    {"id":"5565","name":"蔚","price":5},
-    {"id":"5567","name":"泽丽","price":5}
+    {"id":"5565","name":"蔚","price":5,"traits":["主宰","电子舞曲"]},
+    {"id":"5567","name":"泽丽","price":5,"traits":["哥特","迅击鼓手"]}
   ],
   "traits": [
     {"name":"离子火花","numList":"3|5|7"}, {"name":"主唱","numList":"2|4"},
@@ -29,6 +39,9 @@
     {"name":"大触打击乐","numList":"2|3"}, {"name":"R&B","numList":"1|2"},
     {"name":"迅击鼓手","numList":"2|3"}, {"name":"爵士乐","numList":"2|3"},
     {"name":"心之钢","numList":"1|3"}, {"name":"安可","numList":"2|4"},
-    {"name":"音乐制作人","numList":"2|4"}, {"name":"探戈","numList":"1"}
+    {"name":"音乐制作人","numList":"2|4"}, {"name":"探戈","numList":"1"},
+    {"name":"舞者","numList":"2|4|6"},{"name":"海之歌","numList":"3|5|7"},{"name":"花式射手","numList":"2|3"},
+    {"name":"护卫","numList":"2|4"},{"name":"电子舞曲","numList":"2"},
+    {"name":"经纪人","numList":"2|3"},{"name":"K/DA","numList":"3|5|7"}
   ]
 }

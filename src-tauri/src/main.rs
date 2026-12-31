@@ -10,6 +10,8 @@ mod knowledge;
 mod overlay;
 mod panel;
 mod reader;
+mod smeech;
+mod synergy;
 #[cfg(feature = "smoke")]
 mod smoke;
 mod symbols;
