@@ -22,10 +22,22 @@ struct Press {
     missing_up: Option<Instant>,
 }
 
+// SetWindowRgn takes ownership on success. Keep a separate copy of that
+// polygon for queued clicks so hit testing never reads back a changing HWND.
+struct HitRegion(HRGN);
+impl Drop for HitRegion {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DeleteObject(self.0.into());
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Button {
     hwnd: HWND,
     bounds: Option<(i32, i32, i32, i32)>,
+    region: Option<HitRegion>,
     press: Option<Press>,
 }
 
@@ -59,7 +71,7 @@ impl Button {
         }
     }
     fn hit(&self, pt: POINT) -> bool {
-        let Some((x, y, w, h)) = self.bounds else {
+        let (Some((x, y, w, h)), Some(region)) = (self.bounds, &self.region) else {
             return false;
         };
         if !(x..x + w).contains(&pt.x) || !(y..y + h).contains(&pt.y) {
@@ -75,14 +87,7 @@ impl Button {
             {
                 return false;
             }
-            let region = CreateRectRgn(0, 0, 0, 0);
-            if region.0.is_null() {
-                return false;
-            }
-            let hit = GetWindowRgn(self.hwnd, region) != RGN_ERROR
-                && PtInRegion(region, pt.x - x, pt.y - y).as_bool();
-            let _ = DeleteObject(region.into());
-            hit
+            PtInRegion(region.0, pt.x - x, pt.y - y).as_bool()
         }
     }
     pub fn handle(&mut self, msg: &MSG) -> Option<Action> {
@@ -196,6 +201,7 @@ impl Button {
     pub fn hide(&mut self) {
         self.cancel();
         if self.bounds.take().is_some() {
+            self.region = None;
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
@@ -267,11 +273,20 @@ impl Button {
                     x: width / 2 + (dx * u).round() as i32,
                     y: height / 2 + (dy * u).round() as i32,
                 });
+                let local = CreatePolygonRgn(&shape, WINDING);
+                if local.0.is_null() {
+                    anyhow::bail!("教练按钮轮廓创建失败");
+                }
+                let local = HitRegion(local);
                 let region = CreatePolygonRgn(&shape, WINDING);
-                if region.0.is_null() || SetWindowRgn(self.hwnd, Some(region), false) == 0 {
+                if region.0.is_null() {
+                    anyhow::bail!("教练按钮区域创建失败");
+                }
+                if SetWindowRgn(self.hwnd, Some(region), false) == 0 {
                     let _ = DeleteObject(region.into());
                     anyhow::bail!("教练按钮定位失败");
                 }
+                self.region = Some(local);
             }
             SetWindowPos(
                 self.hwnd,
@@ -357,33 +372,40 @@ mod tests {
         };
         view.plan.heading = "本回合".into();
         let at = |p| unsafe { WindowFromPoint(p) };
-        let mut previous = None;
-        for position in [
-            None,
-            Some(glass::Position::from_handle(w, h, 512, 1320, view.zoom)),
-        ] {
-            view.position = position;
-            for detailed in [false, true] {
-                view.detailed = detailed;
-                hud.at(&view, origin, w, h)?;
-                let mascot = hud.anchor.unwrap().mascot();
-                let point = |x, y| POINT {
-                    x: mascot.x + x,
-                    y: mascot.y + y,
-                };
-                assert_eq!(at(mascot), hud.button.hwnd);
-                assert_eq!(at(point(0, -30)), hud.button.hwnd);
-                for (x, y) in [(21, 0), (16, -29), (0, 31), (70, 0), (168, 0)] {
-                    assert_eq!(at(point(x, y)), client.0, "blocked offset ({x}, {y})");
+        for percent in [50, 100, 150] {
+            view.zoom = glass::Zoom::percent(percent);
+            let mut previous = None;
+            for position in [
+                None,
+                Some(glass::Position::from_handle(w, h, 512, 1320, view.zoom)),
+            ] {
+                view.position = position;
+                for detailed in [false, true] {
+                    view.detailed = detailed;
+                    hud.at(&view, origin, w, h)?;
+                    let anchor = hud.anchor.unwrap();
+                    let mascot = anchor.mascot();
+                    let u = anchor.width as f32 / glass::WIDTH;
+                    let point = |x: i32, y: i32| POINT {
+                        x: mascot.x + (x as f32 * u).round() as i32,
+                        y: mascot.y + (y as f32 * u).round() as i32,
+                    };
+                    assert_eq!(at(mascot), hud.button.hwnd);
+                    assert_eq!(at(point(0, -30)), hud.button.hwnd);
+                    assert!(hud.button.hit(mascot) && hud.button.hit(point(0, -30)));
+                    for (x, y) in [(21, 0), (16, -29), (0, 31), (70, 0), (168, 0)] {
+                        assert_eq!(at(point(x, y)), client.0, "blocked offset ({x}, {y})");
+                        assert!(!hud.button.hit(point(x, y)));
+                    }
+                    if let Some(old) = previous.filter(|old| *old != mascot) {
+                        assert_eq!(at(old), client.0, "old button still intercepts clicks");
+                    }
+                    previous = Some(mascot);
                 }
-                if let Some(old) = previous.filter(|old| *old != mascot) {
-                    assert_eq!(at(old), client.0, "old button still intercepts clicks");
-                }
-                previous = Some(mascot);
             }
+            hud.hide();
+            assert_eq!(at(previous.unwrap()), client.0);
         }
-        hud.hide();
-        assert_eq!(at(previous.unwrap()), client.0);
         Ok(())
     }
 
@@ -391,9 +413,10 @@ mod tests {
     fn native_hit_area_follows_the_handle_only_and_survives_shop_loss() -> anyhow::Result<()> {
         use windows::Win32::UI::Input::KeyboardAndMouse::GetCapture;
 
+        // Keep this test clear of the other off-screen overlay windows.
         let origin = POINT {
-            x: -30000,
-            y: -30000,
+            x: -13500,
+            y: -15200,
         };
         let mut hud = Windows::default();
         let mut view = View::default();
@@ -433,7 +456,11 @@ mod tests {
                             y: mascot.y + (y * u).round() as i32,
                         };
                         for (x, y) in [(-6., -35.), (6., -30.), (0., 0.), (0., 21.)] {
-                            assert!(hud.button.hit(point(x, y)), "{w}×{h} {x},{y}");
+                            assert!(
+                                hud.button.hit(point(x, y)),
+                                "{w}×{h} {percent}% at {x},{y}, bounds {:?}",
+                                hud.button.bounds
+                            );
                         }
                         let hwnd = hud.button.hwnd;
                         for (x, y) in [(18., -33.), (-22., 0.), (0., 33.), (25., 0.), (117., 0.)] {
@@ -486,6 +513,7 @@ mod tests {
         Button {
             hwnd: HWND::default(),
             bounds: Some((-123, 30, 46, 81)),
+            region: None,
             press: Some(Press {
                 start,
                 mascot: POINT { x: -100, y: 70 },
