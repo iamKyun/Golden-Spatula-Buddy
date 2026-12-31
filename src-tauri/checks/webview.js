@@ -212,6 +212,13 @@
     check.demoRemoved=!q('[data-do="demo"]')&&!/示例棋盘/.test(document.body.textContent);
     audit();await snap('main');
     const sources=all('footer .dataCredits a');
+    const groupedCredits=()=>{
+      const info=q('footer .dataCredits #source');
+      if(!info||!/局.*同步/.test(info.textContent))return false;
+      const box=info.getBoundingClientRect(),gap=sources[0].getBoundingClientRect().left-box.right;
+      return box.left>innerWidth/2&&gap>0&&gap<100;
+    };
+    check.creditsGrouped=groupedCredits();
     const opened=[];
     const stopLinks=await window.__TAURI__.event.listen('buddy-message',ev=>{
       if(ev.payload.type==='smokeLink')opened.push(ev.payload.data);
@@ -1139,6 +1146,7 @@
     await submit({type:'smokeResize',width:800});await pause(400);
     receive({type:'progress',data:'更新攻略与对局知识库…'});
     check.versionFits=check.versionFits&&versionFits();
+    check.creditsGrouped&&=groupedCredits();
     check.creditsFit=['footer','#source','#progress','.dataCredits'].every(sel=>q(sel).scrollWidth<=q(sel).clientWidth+1)
       &&q('#progress').getBoundingClientRect().right<q('.dataCredits').getBoundingClientRect().left;
     receive({type:'progress',data:''});
