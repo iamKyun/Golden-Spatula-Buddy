@@ -246,7 +246,7 @@ FROM facts GROUP BY version, kind ORDER BY version, kind;
 
 ### 实战诊断日志
 
-[diagnostics.rs](../src-tauri/src/diagnostics.rs) 读取便携目录内的 `profile/match-diagnostics.json` 布尔开关。只有原生读盘线程在己方对局帧上可以开始新文件。读盘和浮层用有界队列投递事件，低优先级线程在 `logs/matches/` 写入 UTF-8 JSON Lines。以 `match-YYYYMMDD-HHMMSS-SSS.jsonl` 命名，最多 10 份，每份 12 MiB。关闭开关、结算、切局、清空、版本变化会结束文件。暂停、切窗、详情和侦察画面中断当前观测。异常退出时最后一份可能缺少结束事件。
+[diagnostics.rs](../src-tauri/src/diagnostics.rs) 读取程序目录内的 `profile/match-diagnostics.json` 布尔开关。只有原生读盘线程在己方对局帧上可以开始新文件。读盘和浮层用有界队列投递事件，低优先级线程在 `logs/matches/` 写入 UTF-8 JSON Lines。以 `match-YYYYMMDD-HHMMSS-SSS.jsonl` 命名，最多 10 份，每份 12 MiB。关闭开关、结算、切局、清空、版本变化会结束文件。暂停、切窗、详情和侦察画面中断当前观测。异常退出时最后一份可能缺少结束事件。
 
 按文件内 `seq` 追踪事件顺序。用 `serial` 对照棋盘、商店、教练和浮层，AI 事件另按 `request` 关联。局势不变时会去重，序号不代表刷新次数或实际按键。若 `dropped` 大于零，该行之前曾有事件因队列拥堵丢失。
 
