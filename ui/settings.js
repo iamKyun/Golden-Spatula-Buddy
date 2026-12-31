@@ -474,6 +474,13 @@ const Settings=(()=>{
   function init(){
     AIProfiles.init();
     AppUpdates.init();
+    const typeface=$('#typeface'),savedFace=read('typeface');
+    if([...typeface.options].some(o=>o.value===savedFace))typeface.value=savedFace;
+    document.documentElement.dataset.typeface=typeface.value;
+    typeface.onchange=()=>{
+      document.documentElement.dataset.typeface=typeface.value;
+      save('typeface',typeface.value);
+    };
     $('#openLogs').onclick=()=>send('openLogs');
     $('#matchLog').onchange=e=>send('diagnostics',{enabled:e.target.checked});
     const font=$('#coachText'),size=read('coachText');

@@ -1,4 +1,20 @@
-:root{--font:"Microsoft YaHei UI","Microsoft YaHei","Noto Sans SC",sans-serif;font:14px/1.5 var(--font);color:var(--light);background:var(--bg);font-variant-numeric:tabular-nums}
+/* The desktop face is local to the application. In-game text has its own native renderer. */
+@font-face {
+  font-family:"Buddy Sans";src:url("fonts/SourceHanSansCN-VF.ttf.woff2") format("woff2");
+  font-style:normal;font-weight:250 900;font-display:swap
+}
+:root{
+  --latin:"Segoe UI Variable Text","Segoe UI";
+  --fallback:"Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  --font:var(--latin),"Buddy Sans",var(--fallback);
+  --heading:var(--font);--emphasis:550;
+  font:14px/1.5 var(--font);color:var(--light);background:var(--bg);font-variant-numeric:tabular-nums;
+  font-synthesis:none
+}
+:root[data-typeface="yahei"]{--font:var(--latin),var(--fallback)}
+:root[data-typeface="deng"]{--font:var(--latin),"DengXian","等线",var(--fallback)}
+:root[data-typeface="serif"]{--font:Georgia,"Noto Serif SC","Source Han Serif SC","STSong","SimSun",serif}
+:root[data-typeface="round"]{--font:"Buddy Text",var(--fallback);--heading:"Buddy Action",var(--font);--emphasis:400}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;height:100vh;display:grid;--bar:61px;grid-template-rows:var(--bar) minmax(0,1fr) 34px;overflow:hidden;user-select:none}
@@ -8,6 +24,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,[tabindex]:focus-v
 button:hover{color:var(--gold)}
 button:disabled{opacity:.48;cursor:default}
 h1,h2,h3,p{margin:0}
+h1,h2,h3{font-weight:600}
 h1{font-size:23px;letter-spacing:.5px}
 h2{font-size:18px}
 h3{font-size:16px}

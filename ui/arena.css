@@ -20,7 +20,7 @@
 #lineupFaces img {width:100%;display:block;aspect-ratio:1;border-radius:4px}
 #lineupFaces button:first-child {outline:2px solid var(--brass);outline-offset:0}
 #lineupInfo {min-width:0;font-size:12px;color:var(--muted);overflow-wrap:anywhere;line-height:1.6}
-/* Shared with the native HUD. Upright numbers stay readable at small sizes. */
+/* Original round style, also used by the native HUD. */
 @font-face {
   font-family:"Buddy Text";src:url("fonts/ResourceHanRoundedCN-Medium.ttf") format("truetype");
   font-style:normal;font-weight:500;font-display:swap
@@ -51,16 +51,11 @@ header {
   background:var(--veil);backdrop-filter:blur(20px);
   border-bottom:1px solid #ffffff20;box-shadow:inset 0 1px #ffffff17
 }
-.brand b {font-weight:700;font-size:20px;letter-spacing:.3px;color:var(--light);white-space:nowrap}
-#coachRail,#matchPanel {
-  --font:"Buddy Text","Microsoft YaHei UI",sans-serif;
-  font-family:var(--font);font-synthesis:none
-}
+.brand b {font-weight:600;font-size:20px;letter-spacing:.3px;color:var(--light);white-space:nowrap}
 #coachRail .railHead h2,.isCurrent>.ai strong,
 #coachRail .compactRead>strong,#coachRail .upgradeBudget,#coachRail .offerPrice,
 #coachRail #railVitals span b,#matchPanel .matchMove strong,#matchPanel .playTitle b {
-  font-family:"Buddy Action","Buddy Text",var(--font);font-weight:400;
-  letter-spacing:0;font-synthesis:none
+  font-family:var(--heading);font-weight:var(--emphasis);letter-spacing:0
 }
 .brand img {width:35px;height:35px;border-radius:10px;box-shadow:0 2px 5px #06142324}
 .brand .tag {border:1px solid var(--frame);background:var(--veil);color:var(--muted);border-radius:8px;font:600 11px/1.4 "Segoe UI",sans-serif;letter-spacing:.25px}

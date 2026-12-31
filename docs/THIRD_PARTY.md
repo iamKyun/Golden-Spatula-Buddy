@@ -6,8 +6,9 @@
 
 | 组件 | 来源与说明 |
 | --- | --- |
-| 思源黑体 Source Han Sans CN Heavy 2.005 | [Adobe 简体中文字体](https://github.com/adobe-fonts/source-han-sans/tree/release/SubsetOTF/CN)中的原版 `SourceHanSansCN-Heavy.otf`，用于行动提示、标题与重点数字。[SIL OFL 1.1 与版权声明](../ui/fonts/SourceHanSans-LICENSE.txt) |
-| 资源圆体 Resource Han Rounded CN Medium 0.990 | [CyanoHao 简体中文发布包](https://github.com/CyanoHao/Resource-Han-Rounded/releases/tag/v0.990)中的原版 `ResourceHanRoundedCN-Medium.ttf`，用于主窗口教练栏和局内教练正文。[SIL OFL 1.1 与版权声明](../ui/fonts/ResourceHanRounded-LICENSE.txt) |
+| 思源黑体 Source Han Sans CN Variable 2.005 | [Adobe 发布的简体中文可变字体](https://github.com/adobe-fonts/source-han-sans/blob/2.005R/Variable/WOFF2/TTF/Subset/SourceHanSansCN-VF.ttf.woff2)原版 WOFF2 文件，主窗口默认使用。[SIL OFL 1.1 与版权声明](../ui/fonts/SourceHanSans-LICENSE.txt) |
+| 思源黑体 Source Han Sans CN Heavy 2.005 | [Adobe 简体中文字体](https://github.com/adobe-fonts/source-han-sans/tree/release/SubsetOTF/CN)中的原版 `SourceHanSansCN-Heavy.otf`，用于局内行动提示、重点数字和主窗口原版样式的标题。[SIL OFL 1.1 与版权声明](../ui/fonts/SourceHanSans-LICENSE.txt) |
+| 资源圆体 Resource Han Rounded CN Medium 0.990 | [CyanoHao 简体中文发布包](https://github.com/CyanoHao/Resource-Han-Rounded/releases/tag/v0.990)中的原版 `ResourceHanRoundedCN-Medium.ttf`，用于主窗口原版圆体和局内教练正文。[SIL OFL 1.1 与版权声明](../ui/fonts/ResourceHanRounded-LICENSE.txt) |
 | MobileNetV3-Small 特征模型 | [timm 原始权重](https://huggingface.co/timm/mobilenetv3_small_100.lamb_in1k) · [t9749 ONNX 导出](https://huggingface.co/t9749/mobilenetv3-small-features-onnx)。仅重命名，见 [模型说明](../models/说明.txt) 与 [Apache-2.0](../models/LICENSE-Apache-2.0.txt) |
 | Rust 依赖 | [Cargo.lock](../src-tauri/Cargo.lock) 固定版本。[打包工具](../tools/notices.cjs)从 Cargo 依赖元数据及源码包整理许可文本和对应源码链接，写入安装版和便携版的 `THIRD-PARTY-NOTICES.txt` |
 | WebView2 | [webview2-rs](https://github.com/wravery/webview2-rs) 绑定及 Microsoft WebView2 SDK 1.0.3800.47 加载器。[绑定许可](../tools/licenses/webview2-rs-MIT.txt) · [SDK 许可](../tools/licenses/WebView2-LICENSE.txt) · [SDK 声明](../tools/licenses/WebView2-NOTICE.txt) |

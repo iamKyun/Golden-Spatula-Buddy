@@ -32,6 +32,8 @@ label.prefRow {cursor:pointer}
   border-left:1px solid var(--edge);border-bottom:1px solid var(--edge);border-radius:0 0 0 3px
 }
 .prefRow select {min-width:106px;font-weight:400}
+#typePreview {font-size:14px}
+#typePreview b {color:var(--light);font:var(--emphasis) 17px/1.6 var(--heading)}
 .prefRow>span small {display:block;margin-top:3px}
 .prefRow>span {min-width:0;overflow-wrap:anywhere}
 .settingsBody button[data-glyph][data-caption] {width:auto;min-width:max-content;gap:6px;padding-inline:11px}

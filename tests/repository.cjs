@@ -31,10 +31,12 @@ const nodeIds=captures(html,/\sid=["']([^"']+)["']/g);
 assert.equal(new Set(nodeIds).size,nodeIds.length,'Duplicate HTML IDs');
 
 const css=modules.filter(f=>f.endsWith('.css')).map(file=>read('ui/'+file)).join('\n');
-const webFonts=captures(css,/url\(["']?(fonts\/[^"')]+\.(?:ttf|otf))/gi);
+const webFonts=captures(css,/url\(["']?(fonts\/[^"')]+\.(?:ttf|otf|woff2))(?=["')])/gi);
 const nativeFonts=captures(read('src-tauri/src/overlay/canvas.rs'),/"(fonts\/[^"]+\.(?:ttf|otf))"/gi);
 assert.ok(webFonts.length);
-assert.deepEqual([...new Set(webFonts)].sort(),[...new Set(nativeFonts)].sort(),'Main and pinned coach fonts disagree');
+const shared=webFonts.filter(file=>!file.endsWith('.woff2'));
+assert.deepEqual([...new Set(shared)].sort(),[...new Set(nativeFonts)].sort(),'Original and pinned coach fonts disagree');
+assert.ok(webFonts.includes('fonts/SourceHanSansCN-VF.ttf.woff2'),'Missing local desktop face');
 for(const file of webFonts)assert.ok(fs.statSync(path.join(root,'ui',file)).size>0,'Missing '+file);
 const notices=read('tools/notices.cjs');
 for(const license of list('ui/fonts').filter(f=>f.endsWith('-LICENSE.txt'))){

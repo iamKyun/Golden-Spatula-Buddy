@@ -27,7 +27,7 @@ main:has(> #coachRail[hidden]) {grid-template-columns:minmax(0,1fr)}
 .coachDesk {flex:none;margin:0 var(--inset) 11px;background:var(--glass);border-radius:16px;border:1px solid #ffffff30;box-shadow:var(--lip)}
 .deskBar {gap:6px;padding:7px 9px}
 #deskSummary {flex:1;min-width:0;cursor:pointer;gap:12px;line-height:32px}
-#deskSummary b {font-size:14px;white-space:nowrap;display:flex;align-items:center;gap:9px}
+#deskSummary b {font-size:14px;font-weight:550;white-space:nowrap;display:flex;align-items:center;gap:9px}
 #deskSummary b:after {content:'';width:6px;height:6px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:translateY(-2px) rotate(45deg)}
 #boardToggle[aria-expanded=true]+#deskSummary b:after {transform:translateY(2px) rotate(225deg)}
 #boardToggle[aria-expanded=true],#boardToggle:hover,#deskSummary:hover,#scanTarget {color:var(--swatch)}
@@ -64,7 +64,7 @@ main:has(> #coachRail[hidden]) {grid-template-columns:minmax(0,1fr)}
 .coachBot img {width:57px;height:auto}
 .coachBot:after {content:'';position:absolute;bottom:7px;width:18px;height:3px;border-radius:2px;background:var(--edge)}
 #coachRail:has(.railPin[aria-pressed=true]) .coachBot:after {background:var(--swatch);box-shadow:0 0 10px #7ac6ff66}
-#railEmpty strong {font:400 20px/1.45 'Buddy Action',var(--font);color:var(--light)}
+#railEmpty strong {font:var(--emphasis) 20px/1.45 var(--heading);color:var(--light)}
 #railEmpty p {font-size:14px;color:var(--muted);line-height:1.65;margin-top:7px;text-wrap:pretty}
 @container coach (max-width:445px) {
   .railHead {gap:7px}
@@ -243,7 +243,7 @@ main:has(> #coachRail[hidden]) {grid-template-columns:minmax(0,1fr)}
 .tactics:empty {display:none}
 .changeStep,.gearStep,.rollStep {display:flex;align-items:center;flex-wrap:wrap;gap:7px;min-width:0}
 .tactics .railStat:first-child,.rollStep .railStat:first-child {
-  min-width:62px;color:var(--gold);font:400 13px/1.5 "Buddy Action",var(--font)
+  min-width:62px;color:var(--gold);font:var(--emphasis) 13px/1.5 var(--heading)
 }
 .tactics .planFace,.rollStep .planFace {width:32px}
 .tactics .planFace.outgoing {--costColor:#ce727b!important}
