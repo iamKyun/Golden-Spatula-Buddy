@@ -48,6 +48,25 @@ try {
   }
   Assert-BuddySample $full 'models/vision/extra.onnx' $false
   Assert-BuddySample $case 'smoke/profile/coach.json' $true
+  # A brief file lock must not fail the entire build after the WebView exits.
+  $busy=New-BuddyTestDirectory $case
+  $handle=[IO.File]::Open("$busy/test.exe",'Create','Write','None')
+  try {
+    $release=Start-ThreadJob -ArgumentList $handle -ScriptBlock {
+      param($file)
+      Start-Sleep -Milliseconds 200
+      $file.Dispose()
+    }
+    Remove-BuddyTestDirectory $case $busy
+    if (Test-Path -LiteralPath $busy) {throw 'Temporary desktop test directory still exists'}
+    Receive-Job -Job $release -Wait -AutoRemoveJob -ErrorAction Stop
+  } finally {
+    $handle.Dispose()
+  }
+  $refused=$false
+  try { Remove-BuddyTestDirectory $case "$case/smoke" } catch { $refused=$_.Exception.Message -like 'Refusing to remove*' }
+  if (!$refused) {throw 'Cleanup allowed a directory outside the temporary desktop test area'}
+  Assert-BuddySample $case 'smoke/profile/coach.json' $true
   Write-Output 'PASS • fresh desktop fixtures, same-season icons, optional packs and private profile isolation'
 } finally {
   Remove-BuddyTestDirectory $work $case

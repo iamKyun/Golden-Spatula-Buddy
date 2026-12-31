@@ -32,12 +32,22 @@ function New-BuddyTestDirectory {
 function Remove-BuddyTestDirectory {
   param([string]$Work,[string]$Directory)
   $parent = (Resolve-Path -LiteralPath "$Work/temp" -ErrorAction Stop).ProviderPath
-  $item = Get-Item -LiteralPath (Resolve-Path -LiteralPath $Directory -ErrorAction Stop).ProviderPath -Force
-  if (!$item.PSIsContainer -or $item.Parent.FullName -ne $parent -or $item.Name -cnotmatch '^buddy-test-[a-f0-9]{32}$' -or
-      ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-    throw 'Refusing to remove a directory outside the temporary desktop test area.'
+  # Windows can briefly retain the test executable after WaitForExit succeeds.
+  # Revalidate the directory on each attempt and retry only sharing/lock violations.
+  for ($attempt=0; ; $attempt++) {
+    $item = Get-Item -LiteralPath (Resolve-Path -LiteralPath $Directory -ErrorAction Stop).ProviderPath -Force -ErrorAction Stop
+    if (!$item.PSIsContainer -or $item.Parent.FullName -ne $parent -or $item.Name -cnotmatch '^buddy-test-[a-f0-9]{32}$' -or
+        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw 'Refusing to remove a directory outside the temporary desktop test area.'
+    }
+    try {
+      Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop
+      return
+    } catch [System.IO.IOException] {
+      if ($attempt -ge 5 -or ($_.Exception.HResult -band 0xffff) -notin 32,33) {throw}
+      Start-Sleep -Milliseconds (100 -shl $attempt)
+    }
   }
-  Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop
 }
 
 function Initialize-BuddySmoke {
