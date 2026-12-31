@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="366" viewBox="0 0 1040 366" role="img" aria-labelledby="title description" xml:lang="zh-CN">
+  <title id="title">史密奇解锁换人示意</title>
+  <desc id="description">先买商店第三格的永恩。确认进了备战席第四格后，换下吉格斯并留住他。等游戏确认解锁，换回备战席原来的吉格斯。</desc>
+  <defs>
+    <linearGradient id="background" x2="0.8" y2="1">
+      <stop stop-color="#1b2c40"/>
+      <stop offset="1" stop-color="#101720"/>
+    </linearGradient>
+    <linearGradient id="glass" x2="0" y2="1">
+      <stop stop-color="#263847"/>
+      <stop offset="1" stop-color="#18242f"/>
+    </linearGradient>
+    <linearGradient id="card" x2="0" y2="1">
+      <stop stop-color="#44433d"/>
+      <stop offset="1" stop-color="#332e25"/>
+    </linearGradient>
+    <pattern id="board" width="54" height="48" patternUnits="userSpaceOnUse">
+      <path d="M1 0 14 23H40L53 0 40-23H14ZM-26 24-13 47H13L26 24 13 1H-13ZM28 24 41 47H67L80 24 67 1H41Z" stroke="#445363" fill="none" stroke-width="1"/>
+    </pattern>
+    <g id="seat" fill="#263544" stroke="#586b7d">
+      <rect width="25" height="27" rx="5"/>
+    </g>
+    <g id="bench">
+      <use href="#seat"/>
+      <use href="#seat" x="30"/>
+      <use href="#seat" x="60"/>
+      <use href="#seat" x="90"/>
+      <use href="#seat" x="120"/>
+      <use href="#seat" x="150"/>
+      <use href="#seat" x="180"/>
+      <use href="#seat" x="210"/>
+      <use href="#seat" x="240"/>
+      <rect x="90" width="25" height="27" rx="5" fill="#143d3b" stroke="#70ebd5" stroke-width="2"/>
+      <text x="102.5" y="20" font-size="17" font-weight="700" fill="#92f3df" text-anchor="middle">4</text>
+    </g>
+    <g id="shop" fill="#263544" stroke="#5d7181">
+      <rect width="45" height="67" rx="6"/>
+      <rect x="52" width="45" height="67" rx="6"/>
+      <rect x="156" width="45" height="67" rx="6"/>
+      <rect x="208" width="45" height="67" rx="6"/>
+      <rect x="104" width="45" height="67" rx="6" fill="url(#card)" stroke="#ffce78" stroke-width="2"/>
+      <path d="M-1 48H46M52 48H97M156 48H201M208 48H253" stroke-width="1.5"/>
+      <path d="m118 19 9 10 9-10-9 4z" fill="#ffce78" stroke="none"/>
+      <text x="126.5" y="56" font-size="17" text-anchor="middle" fill="#ffdf9a" stroke="none">永恩</text>
+    </g>
+    <g id="robot" stroke-linecap="round" stroke-width="2.5">
+      <path d="M17 1V9" stroke="#96f4ee"/>
+      <circle cx="17" cy="1" r="3" fill="#96f4ee"/>
+      <rect x="2" y="9" width="30" height="23" rx="8" fill="#182632" stroke="#f6ce83"/>
+      <path d="M11 18V22M23 18V22" stroke="#96f4ee" stroke-width="4"/>
+      <path d="M-2 17V24M36 17V24" stroke="#f6ce83"/>
+    </g>
+    <g id="path" stroke="#72e0ce" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M0 26C1 12 9 9 25 6L34 4M23-1 34 4 27 13"/>
+    </g>
+    <g id="scene">
+      <rect x="0" y="0" width="284" height="97" rx="12" fill="url(#board)" opacity=".55"/>
+      <use href="#bench" x="10" y="127"/>
+      <rect x="78" y="26" width="128" height="40" rx="12" fill="#372a26" stroke="#e49a74"/>
+      <use href="#path" x="78" y="74"/>
+    </g>
+    <path id="next" d="M0 0 7 7 0 14" stroke="#8fa7bc" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </defs>
+  <rect x="1" y="1" width="1038" height="364" rx="22" fill="url(#background)" stroke="#3b5166"/>
+  <g font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" fill="#f3f7fa">
+    <g transform="translate(30 20)">
+      <use href="#robot" x="5" y="1"/>
+      <text x="60" y="26" font-size="23" font-weight="700">解锁史密奇</text>
+      <path d="M207 5V31" stroke="#62778a"/>
+      <text x="228" y="25" font-size="20" fill="#c4d6e5">还差一个羁绊，先用永恩过渡</text>
+      <text x="980" y="24" font-size="16" text-anchor="end" fill="#a9c1d5">操作示意</text>
+    </g>
+    <g transform="translate(22 74)">
+      <rect width="314" height="270" rx="16" fill="url(#glass)" stroke="#395166"/>
+      <text x="20" y="36" font-weight="700" font-size="20"><tspan fill="#ffcf7e">01</tspan><tspan dx="13">先看商店</tspan></text>
+      <g text-anchor="middle">
+        <text x="157" y="91" fill="#ffdc97" font-weight="700" font-size="19">买</text>
+        <use href="#shop" x="30.5" y="103"/>
+        <text x="157" y="207" font-size="18" fill="#ffdc97">买后换下吉格斯</text>
+        <text x="157" y="247" font-size="16" fill="#c2d3e2">先买永恩，等备战席读清再换。</text>
+      </g>
+    </g>
+    <use href="#next" x="346" y="198"/>
+    <g transform="translate(363 74)">
+      <rect width="314" height="270" rx="16" fill="url(#glass)" stroke="#395166"/>
+      <text x="20" y="36" font-weight="700" font-size="20"><tspan fill="#7ae5d1">02</tspan><tspan dx="13">临时换人</tspan></text>
+      <use href="#scene" x="15" y="57"/>
+      <g text-anchor="middle">
+        <text x="157" y="110" font-size="18" fill="#ffbd98">换下 吉格斯</text>
+        <text x="186" y="169" font-size="18" fill="#93f3da">上场 永恩</text>
+        <text x="157" y="247" font-size="16" fill="#c2d3e2">吉格斯留在备战席，等游戏结算。</text>
+      </g>
+    </g>
+    <use href="#next" x="687" y="198"/>
+    <g transform="translate(704 74)">
+      <rect width="314" height="270" rx="16" fill="url(#glass)" stroke="#395166"/>
+      <text x="20" y="36" font-weight="700" font-size="20"><tspan fill="#7ae5d1">03</tspan><tspan dx="13">确认解锁再换回</tspan></text>
+      <use href="#scene" x="15" y="57"/>
+      <g text-anchor="middle">
+        <text x="157" y="110" font-size="18" fill="#ffbd98">换下 永恩</text>
+        <text x="194" y="169" font-size="18" fill="#93f3da">换回 吉格斯</text>
+        <text x="157" y="247" font-size="16" fill="#c2d3e2">核对原牌还在，再按标记复原。</text>
+      </g>
+    </g>
+  </g>
+</svg>
