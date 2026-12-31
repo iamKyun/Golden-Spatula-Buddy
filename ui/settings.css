@@ -75,7 +75,7 @@ label.prefRow {cursor:pointer}
 .releaseNotesBody :is(ul,ol) {padding-left:1.55em}
 .releaseNotesBody li+li {margin-top:4px}
 .releaseNotesBody strong,.releaseNotesBody li::marker {color:var(--light)}
-.releaseNotesBody code {display:inline;user-select:text;font:12px/1.65 Consolas,"Microsoft YaHei UI",monospace;background:var(--mist);border-radius:4px;padding:2px 5px}
+.releaseNotesBody code {display:inline;user-select:text;font:12px/1.65 var(--font);background:var(--mist);border-radius:4px;padding:2px 5px}
 .releaseNotesBody pre {padding:9px 12px;background:var(--bloom);border-radius:7px;white-space:pre-wrap}
 .releaseNotesBody pre code {padding:0;background:none}
 .releaseNotesBody blockquote {border-left:3px solid var(--swatch);padding:2px 12px;color:var(--muted)}

@@ -31,6 +31,11 @@ const nodeIds=captures(html,/\sid=["']([^"']+)["']/g);
 assert.equal(new Set(nodeIds).size,nodeIds.length,'Duplicate HTML IDs');
 
 const css=modules.filter(f=>f.endsWith('.css')).map(file=>read('ui/'+file)).join('\n');
+// A numeric badge or a Latin label must follow the same preference as the surrounding Chinese.
+for(const [,value] of css.matchAll(/(?:^|[;{\s])font(?:-family)?\s*:\s*([^;}]+)/gm)){
+  assert.ok(/var\(--(?:font|heading)\)|^inherit$|^"Buddy (?:Text|Action|Sans)"$/.test(value.trim()),
+    'Use the shared desktop typeface for mixed scripts: '+value);
+}
 const webFonts=captures(css,/url\(["']?(fonts\/[^"')]+\.(?:ttf|otf|woff2))(?=["')])/gi);
 const nativeFonts=captures(read('src-tauri/src/overlay/canvas.rs'),/"(fonts\/[^"]+\.(?:ttf|otf))"/gi);
 assert.ok(webFonts.length);

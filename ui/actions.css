@@ -21,7 +21,7 @@ button[data-glyph].copy {color:var(--gold)}
 button[data-glyph=check]:not(.primary):not([data-yes]) {color:var(--mint);background:var(--mint-bg)}
 button[data-yes],button[data-yes]:hover:not(:disabled),button[data-glyph=trash]:hover:not(:disabled) {color:var(--warning);background:var(--warning-bg)}
 button[data-glyph]:has(.count) {min-width:48px;width:auto;gap:5px;padding:0 8px}
-button[data-glyph] .count {font:600 13px/1 "Segoe UI",sans-serif}
+button[data-glyph] .count {font:600 13px/1 var(--font)}
 button[data-glyph][data-caption] {
   width:auto;min-width:max-content;gap:6px;padding-inline:11px;font-size:13px;font-weight:500
 }

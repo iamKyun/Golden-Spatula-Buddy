@@ -162,6 +162,7 @@ assert.ok(fs.statSync(output('hud-missions.png')).size>16000);
 assert.deepEqual(hud.fonts,[true,true]);
 assert.equal(smoke.railFonts,true);
 assert.equal(smoke.typePreference,true);
+assert.equal(smoke.unifiedFonts,true);
 assert.equal(smoke.motionRestored,true);
 assert.equal(smoke.motionFeedback,true);
 assert.equal(smoke.pcPlate,true,JSON.stringify(hud));

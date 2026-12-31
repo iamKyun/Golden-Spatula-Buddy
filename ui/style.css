@@ -4,21 +4,21 @@
   font-style:normal;font-weight:250 900;font-display:swap
 }
 :root{
-  --latin:"Segoe UI Variable Text","Segoe UI";
   --fallback:"Microsoft YaHei UI","Microsoft YaHei",sans-serif;
-  --font:var(--latin),var(--fallback);
+  --font:var(--fallback);
   --heading:var(--font);--emphasis:600;
   font:14px/1.5 var(--font);color:var(--light);background:var(--bg);font-variant-numeric:tabular-nums;
   font-synthesis:none
 }
-:root[data-typeface="sans"]{--font:var(--latin),"Buddy Sans",var(--fallback);--emphasis:550}
-:root[data-typeface="deng"]{--font:var(--latin),"DengXian","等线",var(--fallback)}
-:root[data-typeface="serif"]{--font:Georgia,"Noto Serif SC","Source Han Serif SC","STSong","SimSun",serif}
+:root[data-typeface="sans"]{--font:"Buddy Sans",var(--fallback);--emphasis:550}
+:root[data-typeface="deng"]{--font:"DengXian","等线",var(--fallback)}
+:root[data-typeface="serif"]{--font:"Noto Serif SC","Source Han Serif SC","STSong","SimSun",serif}
 :root[data-typeface="round"]{--font:"Buddy Text",var(--fallback);--heading:"Buddy Action",var(--font);--emphasis:400}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;height:100vh;display:grid;--bar:61px;grid-template-rows:var(--bar) minmax(0,1fr) 34px;overflow:hidden;user-select:none}
-button,input,select{font:inherit;color:inherit;outline:none}
+button,input,textarea,select{font:inherit;color:inherit;outline:none}
+code,pre,kbd,samp,option{font-family:inherit}
 button,select{border:0;background:none;display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;padding:0;white-space:nowrap;transition:background .15s,color .15s,border-color .15s}
 button:focus-visible,select:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 button:hover{color:var(--gold)}
@@ -34,7 +34,7 @@ header,footer,.brand,nav,.tools,.pair,.board-head,#heading,#filters,#searchBox,.
 header{padding:0 0 0 21px;gap:36px;background:var(--s);border-bottom:1px solid var(--line);position:relative;z-index:15;white-space:nowrap}
 .brand{gap:9px}.brand img{pointer-events:none}
 .brand b{font-size:22px;letter-spacing:1px}
-.tag{font:600 12px/18px "Segoe UI",sans-serif;padding:2px 8px;background:var(--tint);color:var(--text);border-radius:5px;white-space:nowrap}
+.tag{font:600 12px/18px var(--font);padding:2px 8px;background:var(--tint);color:var(--text);border-radius:5px;white-space:nowrap}
 nav{gap:28px;height:100%}
 nav button{position:relative;height:100%;font-size:15px;color:var(--muted)}
 nav .on{color:var(--gold);font-weight:700}
@@ -87,7 +87,7 @@ main{display:grid;min-height:0}
 .rtitle{min-width:0;gap:10px}
 .rtitle h2{font-size:18px;line-height:1.45;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .rtitle h2.long{font-size:15px}
-.tier{width:27px;height:29px;font:italic 800 19px/29px "Segoe UI",sans-serif;flex-shrink:0;text-align:center;padding-right:1px;border-radius:7px;color:var(--text);background:var(--s2)}
+.tier{width:27px;height:29px;font:italic 800 19px/29px var(--font);flex-shrink:0;text-align:center;padding-right:1px;border-radius:7px;color:var(--text);background:var(--s2)}
 .tier.S{color:var(--tier-s);background:var(--tier-s-bg)}
 .tier.A{color:var(--tier-a);background:var(--tier-a-bg)}
 .tier.B{color:var(--tier-b);background:var(--tier-b-bg)}
@@ -95,7 +95,7 @@ main{display:grid;min-height:0}
 .mini-tag.low{color:var(--warning);background:var(--warning-bg)}
 .stats{flex-shrink:0;gap:20px}
 .stat{display:flex;align-items:baseline;gap:6px;color:var(--muted);font-size:12px}
-.stat strong{font:600 16px/1.3 "Segoe UI",sans-serif;color:var(--light)}
+.stat strong{font:600 16px/1.3 var(--font);color:var(--light)}
 .stat:first-child strong{color:var(--mint)}
 .traits{gap:12px;flex-wrap:wrap;margin:5px 0 11px;font-size:12px;color:var(--text)}
 .traits span{display:inline-flex;align-items:center;gap:4px}
@@ -105,7 +105,7 @@ main{display:grid;min-height:0}
 .hero{display:flex;align-items:center;flex-direction:column;gap:4px;min-width:0;position:relative}
 .face{position:relative;width:100%;max-width:51px;aspect-ratio:1;display:flex;align-items:center;justify-content:center;color:#c6d2e3;background:#263141;border-radius:9px;border:2px solid var(--price);font-weight:600}
 .face img{border-radius:6px;display:block;width:100%;height:100%;object-fit:cover}
-.face .badge{position:absolute;left:-2px;top:-3px;background:#ffcf68;color:#39220a;padding:0 4px;font:bold 11px/16px "Segoe UI",sans-serif;border-radius:6px 0 6px 0}
+.face .badge{position:absolute;left:-2px;top:-3px;background:#ffcf68;color:#39220a;padding:0 4px;font:bold 11px/16px var(--font);border-radius:6px 0 6px 0}
 .face .tick{position:absolute;display:flex;align-items:center;justify-content:center;right:-4px;bottom:-3px;width:18px;height:18px;background:#60e5b7;color:#0d2725;border-radius:50%;border:1px solid var(--s);font-weight:900;font-size:12px}
 .face .tick.buy{background:#9cc7ff;color:#182d49}
 .hero .name{color:var(--text);width:110%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;font-size:12px}
@@ -129,7 +129,7 @@ main{display:grid;min-height:0}
 footer{min-width:0;padding:0 21px;gap:14px;font-size:12px;color:var(--muted);border-top:1px solid var(--cell);background:var(--s2)}
 #aboutShortcut{flex:none;gap:5px;height:24px;color:var(--muted)}
 #aboutShortcut:has(#appVersion:empty){display:none}
-#appVersion{font:600 12px/16px "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;color:var(--gold)}
+#appVersion{font:600 12px/16px var(--font);font-variant-numeric:tabular-nums;color:var(--gold)}
 #aboutShortcut svg{width:13px;height:13px}
 #aboutShortcut:hover #appVersion{text-decoration:underline;text-underline-offset:3px}
 #updateBadge{color:var(--buy);background:var(--tint);font-size:11px;padding:1px 5px;border-radius:5px}
@@ -239,7 +239,7 @@ header:has(.windowButtons[hidden]){padding-right:16px}
 .routeLabel{margin-right:7px}
 .reason{font-size:12px;line-height:1.8;color:var(--muted);margin-top:8px}
 .reason summary{cursor:pointer;display:inline-flex;align-items:center;gap:6px}
-.reason summary::before{content:"›";font:18px/14px "Segoe UI";color:var(--gold);width:8px;text-align:center}
+.reason summary::before{content:"›";font:18px/14px var(--font);color:var(--gold);width:8px;text-align:center}
 .reason[open] summary::before{transform:rotate(90deg)}
 .reason p{padding:8px 12px;border-left:2px solid var(--accent-line);color:var(--text);margin-top:6px}
 .reason summary:hover{color:var(--gold)}

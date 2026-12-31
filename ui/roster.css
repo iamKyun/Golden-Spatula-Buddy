@@ -96,7 +96,7 @@ nav .rosterNew::before {content:"";position:absolute;right:5px;top:6px;backgroun
 #rosterBoardEditor button:is(:hover,:focus-visible,.dropTarget) svg {color:var(--light)}
 #rosterBoardEditor button.dropTarget .hexTile::before {background:#366c63}
 #rosterBoardEditor button.dropTarget {transform:scale(1.06);z-index:2;filter:drop-shadow(0 0 8px #82eed199)}
-.carryMark,.rosterUnit.carry:after {position:absolute;pointer-events:none;z-index:1;top:14%;left:3%;display:grid;place-items:center;width:clamp(14px,calc(var(--size) * .245),20px);height:auto;aspect-ratio:1;border:1px solid #fff3bb;box-shadow:0 1px 4px #0008;border-radius:5px;background:linear-gradient(#fff0bd,#ffcb68);color:#322212;font:800 12px/1 Arial}
+.carryMark,.rosterUnit.carry:after {position:absolute;pointer-events:none;z-index:1;top:14%;left:3%;display:grid;place-items:center;width:clamp(14px,calc(var(--size) * .245),20px);height:auto;aspect-ratio:1;border:1px solid #fff3bb;box-shadow:0 1px 4px #0008;border-radius:5px;background:linear-gradient(#fff0bd,#ffcb68);color:#322212;font:800 12px/1 var(--font)}
 .carryMark:after,.rosterUnit.carry:after {content:"C"}
 .unitGear,.unitStars {display:flex;justify-content:center;gap:1px;position:absolute;left:0;right:0;bottom:6%;pointer-events:none}
 .unitGear img {width:25%;aspect-ratio:1;object-fit:cover;border:1px solid #1c1c1e;border-radius:4px;box-shadow:0 1px 3px #0006}
@@ -138,7 +138,7 @@ nav .rosterNew::before {content:"";position:absolute;right:5px;top:6px;backgroun
 #rosterForm #rosterHolder {width:auto;flex:0 1 152px;padding:7px 8px}
 #rosterForm #rosterCarry[aria-pressed=true],#rosterForm #rosterStar:not([data-stars=""]) {color:var(--tier-s);background:var(--tier-s-bg);border-color:#ffdc8855}
 #rosterStar {position:relative}
-#rosterStar:after {content:attr(data-stars);font:bold 12px Arial;position:absolute;bottom:0;right:2px;text-shadow:0 0 3px #000}
+#rosterStar:after {content:attr(data-stars);font:bold 12px var(--font);position:absolute;bottom:0;right:2px;text-shadow:0 0 3px #000}
 #rosterGear {gap:6px;margin-left:auto}
 #rosterGear button {width:34px;height:34px;border-radius:8px;overflow:hidden}
 #rosterForm #rosterGear [data-glyph] {border:1px dashed var(--frame)}

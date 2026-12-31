@@ -622,8 +622,9 @@
 
     await snap('glassList');
     await pause(75);
-    const usesYahei=selector=>faceOf(selector).includes('Microsoft YaHei UI')&&
-      faceOf(selector).includes('Segoe UI')&&!faceOf(selector).includes('Buddy');
+    const usesYahei=selector=>/^"?Microsoft YaHei UI"?,/.test(faceOf(selector));
+    check.unifiedFonts=['#typePreview','#appVersion','#version','#source','.dataCredits a','header nav button',
+      '#railRound','#deskSummary b','#railTitle','#railState','article .tier','article .stat strong'].every(usesYahei);
     check.minimized=document.body.dataset.minimized;
     check.pinIdle=!!q('.coachGlass').clientHeight&&q('.coachBot img').naturalWidth>0&&
       q('#emptyHint').textContent.includes('已置顶')&&q('.coachGlass').scrollWidth<=q('.coachGlass').clientWidth+1;
