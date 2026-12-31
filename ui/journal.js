@@ -121,36 +121,52 @@ const Journal=(()=>{
     if(!picked){focus=null;turn='';}
     const game=picked||all[0],rounds=game?.turns.slice().reverse()||[],point=rounds.find(r=>r.round===turn)||rounds[0];
     const stats=[...personal.values()].sort((a,b)=>b.games-a.games).slice(0,5);
-    const header='<div class="reviewHead"><div><small>本机记录 · '+saved.length+' / 40</small><h1>对局复盘</h1></div>'+
+    const header='<div class="reviewHead"><div><h1>对局复盘</h1><small>本机记录 · '+saved.length+' / 40</small></div>'+
       (game?action('clearReview','trash','清除复盘和本机偏好','','outline',null,'清空复盘'):'')+'</div>';
     const versions=changes.length?'<div class="versionMoves"><b>'+esc(db.version)+' 版本变化</b>'+changes.map(t=>'<span>'+esc(t)+'</span>').join('')+'</div>':'';
-    const statsView=stats.length?'<section class="recordStats">'+stats.map(s=>'<div><b>'+esc(s.name)+' × '+s.games+'</b><small>'+pct(s)+'</small></div>').join('')+'</section>':'';
+    const statsView=stats.length?'<section class="recordStats" aria-label="常用阵容战绩">'+stats.map(s=>'<div><b>'+esc(s.name)+' <span>× '+s.games+'</span></b><small>'+pct(s)+'</small></div>').join('')+'</section>':'';
     if(!game){
-      pane.innerHTML=header+versions+'<div class="blank"><h2>暂无对局</h2>'+($('#recordGames').checked?'实时读盘后自动记录每轮局势':'已关闭本机复盘')+'</div>';return;
+      pane.innerHTML=header+versions+'<div class="blank reviewEmpty">'+icon('chart')+'<h2>暂无对局</h2>'+($('#recordGames').checked?'实时读盘后自动记录每轮局势':'已关闭本机复盘')+'</div>';return;
     }
     const recent=all.map((g,i)=>'<option value="'+i+'" '+(g===game?'selected':'')+'>'+esc((g===session?'进行中 · ':new Date(g.date).toLocaleString('zh-CN')+' · ')+g.turns.at(-1).team+' · '+(g.place?'第 '+g.place+' 名':'名次未知'))+'</option>').join('');
     const notes=E.unique(rounds.flatMap(r=>r.tips)).filter(tip=>!point.tips.includes(tip)).slice(0,4);
     const economy=r=>esc(r.level??'–')+' 级 · '+esc(r.gold??'–')+' 金 · '+esc(r.hp??'–')+' 血';
     const list=rounds.map((r,n)=>'<div class="reviewRow '+(r===point?'current':'')+'"><b>'+esc(r.round)+'</b><span>'+esc(r.team)+'</span><small>'+economy(r)+'</small>'+
-      action('reviewTurn','route','查看 '+r.round+' 回合',String(n),'text',null,'查看')+'</div>').join('');
+      action('reviewTurn',r===point?'check':'route',(r===point?'当前':'查看')+' '+r.round+' 回合',String(n),'text',null,r===point?'当前':'查看')+'</div>').join('');
     const line=(label,text)=>text?'<div><dt>'+label+'</dt><dd>'+esc(text)+'</dd></div>':'';
     const index=rounds.indexOf(point);
     const step=(n,dir,caption)=>Actions.button('class="outline" data-do="reviewTurn" data-step="'+dir+'" data-id="'+n+'"'+
       (rounds[n]?'':' disabled'),'arrow',caption+(rounds[n]?' · '+rounds[n].round+' 回合':''),null,caption);
+    const place=game===session?'<span>进行中</span>':game.place?'<span'+(game.place<=4?' class="placed"':'')+'>'+
+      icon(game.place<=4?'medal':'flag')+'第 '+esc(game.place)+' 名</span>':'';
+    const metrics=[['level',point.level,'级'],['coins',point.gold,'金'],['heart',point.hp,'血']].map(([glyph,value,unit])=>
+      '<span>'+icon(glyph)+esc(value??'–')+' '+unit+'</span>').join(' ');
     const detail='<section class="reviewFocus" aria-labelledby="reviewTurnTitle">'+
-      '<div class="reviewTurnHead"><div><small>S'+esc(game.set)+' · '+esc(game.version)+'</small>'+
-      '<h2 id="reviewTurnTitle">'+esc(point.round+'　'+point.team)+'</h2><p class="reviewEconomy">'+economy(point)+'</p></div>'+
+      '<div class="reviewTurnHead"><div><small>S'+esc(game.set)+' · '+esc(game.version)+' '+place+'</small>'+
+      '<h2 id="reviewTurnTitle"><span>'+esc(point.round)+'</span> '+esc(point.team)+'</h2></div>'+
       (rounds.length>1?'<div class="reviewSteps">'+step(index+1,'prev','上一条')+step(index-1,'next','下一条')+'</div>':'')+'</div>'+
+      '<p class="reviewEconomy">'+metrics+'</p>'+
       '<dl>'+line('当时建议',point.move)+line('持有弈子',point.names.join(' · ')||'未确认持有')+
       line('已选强化',point.augments.join(' · '))+line('本轮变化',point.events.join(' · '))+
       line('本轮复查',point.tips.join(' · '))+'</dl></section>';
-    const at=pane.scrollTop;
+    const at=pane.scrollTop,statsLeft=$('.recordStats')?.scrollLeft;
+    // A live read replaces the list. Keep a keyboard user on the same round,
+    // even when a new entry has shifted all the numeric button indices.
+    const active=!force&&pane.contains(document.activeElement)?document.activeElement:null;
+    const focusedRound=active?.closest('.reviewRow')?.querySelector('b').textContent;
     pane.innerHTML=header+versions+'<div class="reviewPicker">'+statsView+'<select id="reviewSelect" aria-label="本机对局">'+recent+'</select></div>'+
       '<div class="reviewLayout"><section class="reviewTurns"><h3>回合记录 <small>'+rounds.length+' 回合</small></h3>'+list+'</section>'+
       '<div class="reviewDetail">'+detail+(notes.length?'<p class="reviewNotes"><b>其他回合</b>'+esc(notes.join(' · '))+'</p>':'')+'</div></div>';
     $('.reviewRow.current button').setAttribute('aria-current','true');
     $('#reviewSelect').onchange=e=>{focus=all[+e.target.value].date;turn='';paint(true);$('#reviewSelect').focus({preventScroll:true});};
     pane.scrollTop=at;
+    if(statsLeft&&stats.length)$('.recordStats').scrollLeft=statsLeft;
+    if(active){
+      const target=focusedRound?$$('.reviewRow button')[rounds.findIndex(r=>r.round===focusedRound)]:
+        active.dataset.step?$('.reviewSteps [data-step="'+active.dataset.step+'"]:enabled'):
+        active.id==='reviewSelect'?$('#reviewSelect'):null;
+      target?.focus({preventScroll:true});
+    }
   }
   function select(n,step){
     const game=[session,...saved].find(g=>g&&g.date===focus)||session||saved[0];
@@ -164,7 +180,7 @@ const Journal=(()=>{
     const panel=$('.reviewDetail');
     if(getComputedStyle(panel).position!=='sticky')panel.scrollIntoView({block:'nearest'});
     else if(step)current.scrollIntoView({block:'nearest'});
-    Motion.enter(panel,0,step<0?-6:6);
+    Motion.enter(panel,0,step==='prev'?-6:6);
   }
   return {observe,finish,discard,library,paint,preference,memories,clear,select,active:()=>!!session};
 })();
