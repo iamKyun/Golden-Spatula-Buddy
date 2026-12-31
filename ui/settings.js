@@ -67,8 +67,10 @@ const AIProfiles=(()=>{
     efforts.set($('#aiModel').value.trim(),preferred);
     reasoning();
   }
-  const button=(action,glyph,label,cls='outline')=>Actions.button(
-    'class="'+cls+'" data-coach="'+action+'"',glyph,label);
+  const captions={cancelProfile:'取消新增',newProfile:'添加接口',resetConfig:'删除接口',
+    fetchModels:'获取模型',testConfig:'测试连接',disable:'停用 AI'};
+  const button=(action,glyph,label,cls='outline',caption=captions[action])=>Actions.button(
+    'class="'+cls+'" data-coach="'+action+'"',glyph,label,null,caption);
   function paint(adding=false){
     const c=current,list=c.profiles||[],stored=list.length>0;
     const creating=adding||!stored;
@@ -109,7 +111,7 @@ const AIProfiles=(()=>{
       '<p class="assistNote">兼容 OpenAI Chat Completions · 远程接口需用 HTTPS，换地址需重填密钥。</p>'+
       '<div class="cRow aiActions"><span id="testStatus" role="status"></span>'+
       (!creating&&c.enabled?button('disable','power','立即停用实时 AI'):'')+button('testConfig','plug','发送一次请求测试连接，不验证思考强度')+
-      button('saveConfig','save',creating&&stored?'保存并切换到新接口':'保存设置','primary')+'</div></div>';
+      button('saveConfig','save',creating&&stored?'保存并切换到新接口':'保存设置','primary',creating&&stored?'保存并切换':'保存设置')+'</div></div>';
     reasoning();
   }
   function load(data){
@@ -313,7 +315,7 @@ const AIProfiles=(()=>{
 // The native updater owns release selection, verification and file paths.
 // Reading its state never starts a network request or needs a season library.
 const AppUpdates=(()=>{
-  let dispatch,state={phase:'idle'};
+  let dispatch,state={phase:'idle'},skipped='',renderedNotes='';
   const bytes=n=>n>=1048576?(n/1048576).toFixed(1)+'\u00a0MB':n>=1024?Math.round(n/1024)+'\u00a0KB':n+'\u00a0B';
   function confirm(show){
     $('#appUpdateConfirm').hidden=!show;
@@ -322,7 +324,23 @@ const AppUpdates=(()=>{
   function version(){
     const current=state.current||$('#appVersion').textContent.replace(/^v/,'');
     const edition=typeof state.installed==='boolean'?(state.installed?'安装版':'便携版'):'';
-    $('#appUpdateVersion').textContent=[current&&'当前 v'+current,state.version&&'最新 v'+state.version,edition].filter(Boolean).join(' · ');
+    const newer=state.version&&state.version!==current&&state.phase!=='latest';
+    $('#appUpdateVersion').textContent=[current&&'当前 v'+current,edition,newer&&'最新 v'+state.version].filter(Boolean).join(' · ');
+    const available=!!newer&&state.phase==='available',skip=$('#skipAppUpdate');
+    const muted=skipped===state.version;
+    const notify=(available||state.phase==='ready')&&!muted&&!state.playing;
+    skip.hidden=!available;
+    Actions.set(skip,muted?'reset':'close',muted?'恢复此版本的更新提醒':'跳过此版本的更新提醒',muted?'恢复提醒':'跳过此版');
+    $('#updateBadge').hidden=!notify;
+    $('#aboutShortcut').setAttribute('aria-label',notify?'查看新版本 v'+state.version:'查看版本与更新');
+    for(const el of [$('#settingsButton'),$('.settingsSide [data-pane=about]')]){
+      el.classList.toggle('hasUpdate',notify);
+      if(notify)el.setAttribute('aria-description','有新版本 v'+state.version);
+      else el.removeAttribute('aria-description');
+    }
+  }
+  function sync(){
+    dispatch('autoAppUpdate',{enabled:$('#autoAppUpdate').checked});
   }
   function receive(data){
     const {phase,name,installed,playing,message,notes}=data;
@@ -336,9 +354,11 @@ const AppUpdates=(()=>{
     $('#appUpdateRow').dataset.phase=phase;
     version();
     check.disabled=busy;
-    Actions.set(check,'refresh',phase==='error'?'重试检查应用更新':'检查应用更新');
+    check.setAttribute('aria-busy',String(phase==='checking'||!!data.automaticChecking));
+    Actions.set(check,'refresh',phase==='error'?'重试检查应用更新':'检查应用更新',phase==='error'?'重试检查':'检查更新');
     download.hidden=download.disabled=phase!=='available'||!file;
     Actions.set(download,'importCode',installed?'下载安装包':'下载便携包');
+    $('#appUpdateActions').hidden=!ready&&download.hidden&&$('#skipAppUpdate').hidden;
     $('#showAppUpdate').hidden=$('#showAppUpdate').disabled=!ready;
     install.hidden=!ready||!installed;
     install.disabled=install.hidden||!!playing;
@@ -347,7 +367,13 @@ const AppUpdates=(()=>{
 
     const bar=$('#appUpdateProgress'),size=Math.max(0,data.size||0),received=Math.max(0,data.received||0);
     bar.hidden=phase!=='downloading';
-    let status=message||'手动检查 GitHub 发布的新版本';
+    const last=$('#appUpdateCheckedAt');
+    last.hidden=!data.checkedAt;
+    last.textContent=data.checkedAt?'上次检查 '+new Date(data.checkedAt).toLocaleString('zh-CN',{
+      month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false
+    }):'';
+    let status=message||'从 GitHub 检查正式版';
+    if(phase==='idle'&&playing&&$('#autoAppUpdate').checked)status='对局结束后自动检查';
     if(phase==='checking')status='正在检查 GitHub 发布的新版本…';
     if(phase==='installing')status=message||'正在校验安装包，完成后将退出并启动安装程序…';
     if(phase==='latest')status='已是最新版';
@@ -363,11 +389,17 @@ const AppUpdates=(()=>{
       status=size&&received>=size?'下载完成，正在校验…':'正在下载 · '+bytes(received)+(size?' / '+bytes(size)+' · '+bar.value+'%':'');
     }
     if(phase==='error')status=(message||'应用更新失败')+' · 可重试';
+    if(data.automaticChecking&&phase==='idle')status='正在后台检查 GitHub 新版本…';
+    if(phase==='available'&&skipped===data.version)status+=' · 已跳过此版提醒';
     $('#appUpdateStatus').textContent=status;
-    const details=$('#appUpdateNotes'),body=$('#appUpdateNotes pre');
+    const details=$('#appUpdateNotes'),body=$('.releaseNotesBody');
     details.hidden=!notes;
     if(changed||!notes)details.open=false;
-    if(body.textContent!==(notes||''))body.textContent=notes||'';
+    if(renderedNotes!==(notes||'')){
+      renderedNotes=notes||'';
+      body.innerHTML=ReleaseNotes.render(renderedNotes);
+      body.scrollTop=0;
+    }
     // A match starting or a different release invalidates consent. Return
     // keyboard focus only when the update itself removed the active control.
     if((inConfirm&&$('#appUpdateConfirm').hidden)||(focus===install&&install.disabled)){
@@ -385,6 +417,21 @@ const AppUpdates=(()=>{
   }
   function init(post=send){
     dispatch=post;
+    const automatic=$('#autoAppUpdate');
+    automatic.checked=Settings.read('autoAppUpdate')!=='no';
+    skipped=Settings.read('skipAppVersion')||'';
+    automatic.onchange=()=>{
+      Settings.save('autoAppUpdate',automatic.checked?'yes':'no');
+      sync();
+      if(state.phase==='idle')receive(state);
+    };
+    $('#aboutShortcut').onclick=()=>Settings.open('about');
+    $('#skipAppUpdate').onclick=()=>{
+      if(state.phase!=='available'||!state.version)return;
+      skipped=skipped===state.version?'':state.version;
+      Settings.save('skipAppVersion',skipped);
+      receive(state);
+    };
     $('#openAppRelease').onclick=()=>dispatch('openAppRelease');
     $('#checkAppUpdate').onclick=()=>request('checkAppUpdate','checking');
     $('#downloadAppUpdate').onclick=()=>request('downloadAppUpdate','downloading');
@@ -395,7 +442,7 @@ const AppUpdates=(()=>{
       if(!$('#appUpdateConfirm').hidden&&!$('#installAppUpdate').disabled)request('installAppUpdate','installing');
     };
   }
-  return {init,receive,version,read:()=>dispatch('appUpdateState'),cancel:()=>confirm(false)};
+  return {init,receive,version,sync,read:()=>dispatch('appUpdateState'),cancel:()=>confirm(false)};
 })();
 
 const Settings=(()=>{
@@ -481,9 +528,9 @@ const Settings=(()=>{
     const button=$('#forgetSamples');
     button.disabled=!db;
     delete button.dataset.yes;
-    Actions.set(button,'erase','清除本季校准样本');
+    Actions.set(button,'erase','清除本季校准样本','清除样本');
     const reset=$('#aiForm [data-coach=resetConfig]');
-    if(reset){delete reset.dataset.yes;Actions.set(reset,'trash','删除当前接口和密钥');}
+    if(reset){delete reset.dataset.yes;Actions.set(reset,'trash','删除当前接口和密钥','删除接口');}
   }
   function select(section){
     for(const button of $$('.settingsSide [data-pane]')){
@@ -495,7 +542,8 @@ const Settings=(()=>{
     resetConfirmation();
     AppUpdates.cancel();
     if(section==='ai'&&!$('#aiBase'))AIProfiles.paint();
-    if(section==='data'){refreshData();AppUpdates.read();}
+    if(section==='data')refreshData();
+    if(section==='about')AppUpdates.read();
     if(section==='knowledge'){Notebook.paint();Coach.showKnowledge();}
     $('.settingsBody').scrollTop=0;
   }
@@ -512,7 +560,7 @@ const Settings=(()=>{
     features.hidden=!verified;
     features.textContent=verified?['棋子定位','商店卡名','中文补读',augments&&'已选强化图标',identity&&'部分弈子身份'].filter(Boolean).join(' · '):'';
     button.disabled=['checking','downloading','installing','deferred'].includes(phase);
-    Actions.set(button,'refresh',phase==='error'?'重试更新视觉增强包':'检查视觉增强包更新');
+    Actions.set(button,'refresh',phase==='error'?'重试更新视觉增强包':'检查视觉增强包更新',phase==='error'?'重试更新':'检查更新');
   }
   function refreshData(){
     if(!visible())return;
@@ -523,15 +571,16 @@ const Settings=(()=>{
       '　榜单 '+db.comps.filter(c=>c.sampleCount>=(db.rankMinSample??50)).length+' 套 · 全库 '+db.comps.length+' 套':'暂无本地数据';
     $('#sync').disabled=progress;
   }
-  function open(){
-    if(visible()||dialog.open)return;
+  function open(section='general'){
+    if(dialog.open)return;
+    if(visible()){select(section);return;}
     $('main').hidden=true;
     $('#settingsPage').hidden=false;
     const button=$('#settingsButton');
-    Actions.set(button,'back',tab==='library'?'返回阵容库':'返回对局');
+    Actions.set(button,'back',tab==='library'?'返回阵容库':tab==='review'?'返回复盘':'返回对局','返回');
     button.setAttribute('aria-expanded','true');
     $$('header nav button').forEach(el=>{el.classList.remove('on');el.removeAttribute('aria-current');});
-    select('general');
+    select(section);
   }
   function close(){
     if(!visible())return;
@@ -543,7 +592,7 @@ const Settings=(()=>{
     $('#settingsPage').hidden=true;
     $('main').hidden=false;
     const button=$('#settingsButton');
-    Actions.set(button,'cog','设置');
+    Actions.set(button,'cog','设置','');
     button.setAttribute('aria-expanded','false');
     const current=$('header nav [data-id="'+tab+'"]');
     current.classList.add('on');
@@ -551,7 +600,7 @@ const Settings=(()=>{
     if(document.activeElement===document.body&&document.body.matches(':focus-visible'))button.focus({preventScroll:true});
     Timeline.resized();
   }
-  return {init,syncOverlay,coachDetailed:detailed=>save('coachDetailed',detailed?'yes':'no'),
+  return {init,read,save,syncOverlay,coachDetailed:detailed=>save('coachDetailed',detailed?'yes':'no'),
     coachPosition:point=>save('coachPosition',JSON.stringify(point)),
     open,close,visible,refreshData,vision,resetConfirmation,get goal(){return goal;}};
 })();

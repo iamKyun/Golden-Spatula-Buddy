@@ -24,7 +24,8 @@
     const audit=()=>{
       for(const b of all('button')){
         const glyph=b.querySelector('svg,img,canvas');
-        const invalidText=b.matches('.settingsSide button[data-pane]')?b.textContent.trim()!==name(b):
+        const invalidText=b.id==='aboutShortcut'?!b.querySelector('#appVersion')?.textContent:
+          b.matches('.settingsSide button[data-pane]')?b.textContent.trim()!==name(b):
           b.hasAttribute('data-caption')?b.querySelector('.actionLabel')?.textContent!==(b.dataset.caption||name(b)):
           /[a-zA-Z\u4e00-\u9fff]/.test(b.textContent);
         if(!name(b)||!glyph||glyph.querySelector('path[d="undefined"]')||invalidText)
@@ -125,6 +126,8 @@
       !q('#mini,#autoMini,#dockPeek,.railFoot,[data-do=mini],[data-do=dock],[data-do=fold],[data-do=dockOpen]');
     const rosterKey='buddyGameRosters1:'+db.set;
     if(!sessionStorage.getItem('buddySettingsReload')){
+      if(!q('#autoAppUpdate').checked)throw Error('首次运行应开启自动检查');
+      q('#autoAppUpdate').click();
       // An existing file wins on reload, even over a damaged legacy key.
       await RosterFile.save(db.set-1,[],['mine-reload']);
       localStorage.setItem(rosterKey,'{');
@@ -141,6 +144,7 @@
       return;
     }
     sessionStorage.removeItem('buddySettingsReload');
+    check.updatePrefRestored=!q('#autoAppUpdate').checked&&localStorage.getItem('autoAppUpdate')==='no';
     check.rosterReload=!RosterFile.problem&&RosterFile.season(db.set-1).imported[0]==='mine-reload'&&
       localStorage.getItem(rosterKey)==='{'&&Roster.count===0;
     check.singleGlass=glassStyle()&&localStorage.getItem('yikeTheme')==='jade';
@@ -294,9 +298,9 @@
     check.visionClassifiers=verified&&older&&features.hidden;
     readyPack(2);
     audit();check.lookups=all('#lookupHits .sourceRow').length;await snap('knowledge');
-    // Keep this sequence synchronous. Only the local update fixture may receive
-    // commands while exercising download, release, folder and installation buttons.
-    const exerciseAppUpdate=narrow=>{
+    // Only this local fixture may receive commands. The native smoke build
+    // separately rejects all external update operations.
+    const exerciseAppUpdate=async narrow=>{
       const calls=[],row=q('#appUpdateRow'),bar=q('#appUpdateProgress'),notes=q('#appUpdateNotes');
       const status=()=>q('#appUpdateStatus').textContent;
       const visible=id=>q('#'+id).getClientRects().length>0;
@@ -314,15 +318,22 @@
         phase,current,installed:true,version:'',notes:'',name:'',size:0,received:0,message:'',playing:false,...extra
       }});
       const literal='<em data-update-test>修复 & 优化</em>';
-      const release={version:next,name:packageName(next)+'-Setup.exe',size:2048,notes:literal};
+      const markdown='## 阵容与复盘\n\n- **切换页面**时保留对局进度。\n- 自定义阵容单独保存到 `profile/rosters.json`。\n\n### 更新方式\n\n安装前请保存改动。';
+      const release={version:next,name:packageName(next)+'-Setup.exe',size:2048,notes:markdown,checkedAt:Date.now()};
       const body=q('.settingsBody');
       let rejectRequest;
       AppUpdates.init((type,data,onError)=>{calls.push({type,...data});rejectRequest=onError;});
       try{
         pane('data');
-        if(!sent('appUpdateState'))throw Error('应用更新未切换到本地测试');
+        if(calls.length||!visible('sync')||!visible('syncVision')||visible('appUpdateRow'))throw Error('数据和应用更新应独立');
+        if(!narrow)await snap('dataSettings');
+        click('aboutShortcut');
+        if(!sent('appUpdateState')||!visible('appUpdateRow')||visible('syncVision'))throw Error('版本号未直达关于');
+        const rendered=q('.releaseNotesBody'),auto=q('#autoAppUpdate');
+        const reminded=()=>!q('#updateBadge').hidden&&q('#settingsButton').classList.contains('hasUpdate')&&
+          q('.settingsSide [data-pane=about]').classList.contains('hasUpdate');
         if(narrow){
-          const fits=()=>[body,row,q('#appUpdateStatus'),q('#appUpdateNotes pre')].every(el=>el.scrollWidth<=el.clientWidth+1);
+          const fits=()=>[body,row,q('#appUpdateStatus'),rendered].every(el=>el.scrollWidth<=el.clientWidth+1);
           const reachable=id=>{
             const el=q('#'+id);
             el.scrollIntoView({block:'nearest',behavior:'instant'});
@@ -330,17 +341,35 @@
             return r.width>0&&r.left>=box.left&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1&&
               el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
           };
-          update('ready',{...release,notes:literal+'\n'+'LongReleaseNote'.repeat(100)});
+          update('ready',release);
+          notes.open=true;
+          await snap('aboutSmall');
+          update('ready',{...release,notes:markdown+'\n\n`'+'LongReleaseNote'.repeat(100)+'`'});
           notes.open=true;
           click('installAppUpdate');
           check.appUpdateFits=visible('appUpdateConfirm')&&fits()&&
             ['openAppRelease','checkAppUpdate','showAppUpdate','installAppUpdate','cancelAppUpdate','confirmAppUpdate'].every(reachable);
           body.scrollTop=body.scrollHeight;
           check.appUpdateScroll=Math.abs(body.scrollTop+body.clientHeight-body.scrollHeight)<=1&&
-            reachable('syncVision')&&reachable('checkAppUpdate')&&fits();
+            reachable('autoAppUpdate')&&reachable('checkAppUpdate')&&fits();
           return;
         }
+        const autoRequest=enabled=>{
+          const batch=calls.splice(0);
+          return batch.length===1&&batch[0].type==='autoAppUpdate'&&batch[0].enabled===enabled&&Object.keys(batch[0]).length===2;
+        };
         update('idle');
+        AppUpdates.sync();
+        check.autoCheck=autoRequest(false)&&!auto.checked;
+        auto.click();
+        check.autoCheck&&=autoRequest(true)&&localStorage.getItem('autoAppUpdate')==='yes';
+        update('idle',{automaticChecking:true});
+        check.autoCheck&&=active('checkAppUpdate')&&status().includes('后台')&&!calls.length;
+        auto.click();
+        check.autoCheck&&=autoRequest(false);
+        update('idle');
+        auto.click();
+        check.autoCheck&&=autoRequest(true);
         click('checkAppUpdate');
         check.appUpdateCheck=sent('checkAppUpdate')&&!active('checkAppUpdate');
         const lateError=rejectRequest;
@@ -354,15 +383,38 @@
         update('available',{...release,name:''});
         click('openAppRelease');
         check.appUpdateMissing=!visible('downloadAppUpdate')&&status().includes('发布页')&&sent('openAppRelease');
+        update('available',{...release,notes:literal});
+        notes.open=true;
+        check.appUpdateEscaped=visible('appUpdateNotes')&&rendered.textContent===literal&&!row.querySelector('[data-update-test]');
         update('available',release);
         const versions=q('#appUpdateVersion').textContent;
         check.appUpdateAvailable=active('downloadAppUpdate')&&versions.includes(current)&&versions.includes(next)&&versions.includes('安装版')&&
           status().includes('发现新版本')&&!visible('installAppUpdate')&&!visible('showAppUpdate');
         notes.open=true;
-        check.appUpdateEscaped=visible('appUpdateNotes')&&q('#appUpdateNotes pre').textContent===literal&&!row.querySelector('[data-update-test]');
+        check.markdown=rendered.querySelector('h2')?.textContent==='阵容与复盘'&&rendered.querySelector('li strong')?.textContent==='切换页面'&&
+          rendered.querySelector('li code')?.textContent==='profile/rosters.json'&&getComputedStyle(rendered.querySelector('li code')).display==='inline'&&!!rendered.querySelector('h3')&&
+          !rendered.textContent.includes('##')&&!rendered.textContent.includes('`')&&!rendered.textContent.includes('**');
+        check.notifyUpdate=reminded()&&visible('appUpdateCheckedAt')&&q('#appUpdateCheckedAt').textContent.includes('上次检查')&&
+          active('skipAppUpdate')&&versionFits()&&!calls.length;
+        await snap('about');
+        click('skipAppUpdate');
+        check.skipUpdate=!reminded()&&active('downloadAppUpdate')&&q('#skipAppUpdate').textContent==='恢复提醒'&&
+          localStorage.getItem('skipAppVersion')===next&&!calls.length;
+        update('available',{...release,version:later});
+        check.skipUpdate&&=reminded();
+        update('available',release);
+        check.skipUpdate&&=!reminded();
+        click('skipAppUpdate');
+        check.skipUpdate&&=reminded()&&!calls.length;
+        update('available',{...release,playing:true});
+        check.notifyUpdate&&=!reminded()&&!calls.length;
+        update('available',release);
+        notes.open=true;
+        const heading=rendered.querySelector('h2');
         click('downloadAppUpdate');
         check.appUpdateDownload=sent('downloadAppUpdate')&&!active('downloadAppUpdate');
         update('downloading',{...release,received:512});
+        check.markdown&&=notes.open&&heading.isConnected&&heading===rendered.querySelector('h2');
         check.appUpdateDownload&&=visible('appUpdateProgress')&&bar.value===25&&bar.max===100&&
           !active('checkAppUpdate')&&!active('downloadAppUpdate')&&!visible('installAppUpdate');
         update('downloading',{...release,size:0,received:512});
@@ -383,7 +435,7 @@
         click('cancelAppUpdate');
         check.appUpdateInstall&&=!visible('appUpdateConfirm')&&!calls.length;
         click('installAppUpdate');
-        pane('help');pane('data');
+        pane('help');pane('about');
         check.appUpdateLocal=sent('appUpdateState')&&!visible('appUpdateConfirm');
         click('installAppUpdate');
         update('ready',{...release,version:later,name:packageName(later)+'-Setup.exe'});
@@ -415,9 +467,10 @@
         notes.open=false;
         body.scrollTop=0;
         AppUpdates.init();
+        pane('data');
       }
     };
-    exerciseAppUpdate(false);
+    await exerciseAppUpdate(false);
     receive({type:'progress',data:'更新中'});
     check.syncPending=q('#sync').disabled&&!q('#dataPane').hidden;
     receive({type:'progress',data:''});
@@ -1071,14 +1124,15 @@
     await snap('narrow');
     check.actionFits=q('.isCurrent .ai').getBoundingClientRect().bottom<=q('#railLog').getBoundingClientRect().bottom;
     toggleSettings();
-    check.settingsFit=['general','ai','knowledge','data','help'].map(name=>{
+    check.settingsFit=['general','ai','knowledge','data','help','about'].map(name=>{
       pane(name);
       const current=q('.settingsSide [aria-current="page"]');
       return current?.dataset.pane===name&&!q('#'+current.getAttribute('aria-controls')).hidden&&
         ['.settingsSide','.settingsBody','.settingsSide [aria-current="page"]'].every(s=>q(s).scrollWidth<=q(s).clientWidth+1)&&
         current.querySelector('svg').getBoundingClientRect().width>0&&versionFits();
     });
-    exerciseAppUpdate(true);
+    await pause(100);
+    await exerciseAppUpdate(true);
     pane('general');await snap('preferencesSmall');
     check.smallTooltip=await hover(q('#forgetSamples'));leave(q('#forgetSamples'));
     toggleSettings();

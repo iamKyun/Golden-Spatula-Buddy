@@ -581,7 +581,6 @@ function receive(msg){
     case 'lineupRead':Lineup.receive(data);break;
     case 'appVersion':
       $('#appVersion').textContent='v'+data;
-      $('#appVersion').title='金铲铲搭子 v'+data;
       AppUpdates.version();
       break;
     case 'appUpdate':AppUpdates.receive(data);break;
@@ -653,7 +652,7 @@ function receive(msg){
     case 'toast':toast(data);break;
   }
 }
-$('#list').innerHTML='<div class="blank"><h2>正在加载阵容</h2>可在「设置 → 数据与更新」点击刷新图标重试。</div>';
+$('#list').innerHTML='<div class="blank"><h2>正在加载阵容</h2>可在「设置 → 数据」点击「同步数据」重试。</div>';
 setStatus();
 if(native){
   native.event.listen('buddy-message',ev=>receive(ev.payload)).then(async()=>{
@@ -661,7 +660,7 @@ if(native){
       if(db){Roster.load();Notebook.invalidate();render(true);}
       toast(message);
     });
-    Roster.sync();send('ready');AppUpdates.read();Settings.syncOverlay();send('config');
+    Roster.sync();send('ready');AppUpdates.read();AppUpdates.sync();Settings.syncOverlay();send('config');
     if(interval!==2)send('interval',{value:interval*1000});
   }).catch(e=>toast('连接失败 · '+String(e)));
 }else{

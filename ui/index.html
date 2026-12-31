@@ -34,6 +34,7 @@
 <script src="notebook.js" defer></script>
 <script src="studio.js" defer></script>
 <script src="coach.js" defer></script>
+<script src="release-notes.js" defer></script>
 <script src="settings.js" defer></script>
 <script src="match.js" defer></script>
 <script src="guide.js" defer></script>
@@ -244,8 +245,9 @@
       <button data-pane="general" aria-controls="generalPane" aria-current="page" data-glyph="settings" aria-label="通用"></button>
       <button data-pane="ai" aria-controls="aiPane" data-glyph="spark" aria-label="AI 教练"></button>
       <button data-pane="knowledge" aria-controls="knowledgePane" data-glyph="book" aria-label="知识库"></button>
-      <button data-pane="data" aria-controls="dataPane" data-glyph="refresh" aria-label="数据与更新"></button>
+      <button data-pane="data" aria-controls="dataPane" data-glyph="layers" aria-label="数据"></button>
       <button data-pane="help" aria-controls="helpPane" data-glyph="help" aria-label="使用说明"></button>
+      <button data-pane="about" aria-controls="aboutPane" data-glyph="info" aria-label="关于"></button>
     </div>
   </div>
   <div class="settingsBody">
@@ -309,12 +311,12 @@
         </label>
         <div class="prefRow" id="loggingRow">
           <span>实战诊断日志<small id="matchLogHint" role="status">仅本机保存最近 10 局，不含截图和密钥</small></span>
-          <button class="outline" id="openLogs" data-glyph="folder" aria-label="打开实战日志文件夹"></button>
+          <button class="outline" id="openLogs" data-glyph="folder" data-caption="打开日志目录" aria-label="打开实战日志文件夹"></button>
           <input id="matchLog" class="prefSwitch" type="checkbox" role="switch" aria-label="实战诊断日志" aria-describedby="matchLogHint" disabled>
         </div>
         <div class="prefRow">
           <span>弈子外观校准<small>本赛季的本机样本</small></span>
-          <button class="outline" data-coach="forget" id="forgetSamples" data-glyph="erase" aria-label="清除本季校准样本"></button>
+          <button class="outline" data-coach="forget" id="forgetSamples" data-glyph="erase" data-caption="清除样本" aria-label="清除本季校准样本"></button>
         </div>
       </div>
     </section>
@@ -323,50 +325,24 @@
       <div id="aiForm" class="prefForm"></div>
     </section>
     <section id="dataPane" aria-labelledby="dataTitle" hidden>
-      <h2 id="dataTitle">数据与更新</h2>
-      <div class="prefBlock" id="appUpdateRow" data-phase="idle">
-        <div class="prefRow">
-          <span>应用更新<small id="appUpdateVersion"></small>
-            <small id="appUpdateStatus" role="status" tabindex="-1">手动检查 GitHub 发布的新版本</small>
-            <progress id="appUpdateProgress" max="100" aria-label="应用更新下载进度" hidden></progress>
-          </span>
-          <div class="updateActions">
-            <button id="downloadAppUpdate" class="primary" data-glyph="importCode" aria-label="下载应用更新" hidden disabled></button>
-            <button id="openAppRelease" class="outline" data-glyph="link" aria-label="打开 GitHub 发布页"></button>
-            <button id="checkAppUpdate" class="outline" data-glyph="refresh" aria-label="检查应用更新"></button>
-            <button id="showAppUpdate" class="outline" data-glyph="folder" aria-label="打开更新文件所在目录" hidden disabled></button>
-            <button id="installAppUpdate" class="primary" data-glyph="power" aria-label="退出并更新应用" aria-controls="appUpdateConfirm" aria-expanded="false" hidden disabled></button>
-          </div>
-        </div>
-        <div class="prefRow" id="appUpdateConfirm" hidden>
-          <span id="appUpdateWarning">确认退出金铲铲搭子并启动安装程序？<small>请先保存正在编辑的内容。</small></span>
-          <div class="updateActions">
-            <button id="cancelAppUpdate" class="outline" data-glyph="close" aria-label="取消安装"></button>
-            <button id="confirmAppUpdate" class="primary" data-glyph="check" aria-label="确认退出并更新" aria-describedby="appUpdateWarning" disabled></button>
-          </div>
-        </div>
-        <details id="appUpdateNotes" hidden>
-          <summary>更新说明</summary>
-          <pre tabindex="0" aria-label="更新说明正文"></pre>
-        </details>
-      </div>
+      <h2 id="dataTitle">数据</h2>
       <div class="prefBlock">
         <div class="prefRow">
           <span>阵容数据<small id="dataStatus"></small></span>
-          <button id="sync" class="outline" data-do="sync" data-glyph="refresh" aria-label="更新阵容数据和知识库"></button>
+          <button id="sync" class="outline" data-do="sync" data-glyph="refresh" data-caption="同步数据" aria-label="更新阵容数据和知识库"></button>
         </div>
         <div class="prefRow" id="visionRow">
           <span>视觉增强包<small id="visionStatus" role="status">等待赛季数据</small>
             <small id="visionFeatures" hidden></small>
             <progress id="visionProgress" max="100" aria-label="视觉增强包下载进度" hidden></progress>
           </span>
-          <button id="syncVision" class="outline" data-do="syncVision" data-glyph="refresh" aria-label="检查视觉增强包更新" disabled></button>
+          <button id="syncVision" class="outline" data-do="syncVision" data-glyph="refresh" data-caption="检查更新" aria-label="检查视觉增强包更新" disabled></button>
         </div>
       </div>
     </section>
     <section id="knowledgePane" aria-labelledby="knowledgeTitle" hidden>
       <div class="bookHead"><h2 id="knowledgeTitle">知识库</h2><small id="memoryCount"></small>
-        <button type="button" id="addMemory" class="primary" data-glyph="plus" aria-label="新建教练记忆"></button>
+        <button type="button" id="addMemory" class="primary" data-glyph="plus" data-caption="新建策略" aria-label="新建教练策略"></button>
       </div>
       <div class="bookTabs" role="group" aria-label="知识分类">
         <label><input name="bookView" type="radio" value="mine" checked><i data-icon="book"></i>我的策略</label>
@@ -381,12 +357,12 @@
       <div id="matchBook" hidden>
         <div class="prefRow"><span>参考本赛季的对局<small>仅使用已记录的实际对局，手动固定优先。清除记忆会保留复盘。</small></span>
           <input id="useMemory" aria-label="使用对局记忆" class="prefSwitch" type="checkbox" role="switch" checked>
-          <button id="clearMemory" type="button" data-glyph="trash" aria-label="清除本赛季对局记忆"></button></div>
+          <button id="clearMemory" type="button" data-glyph="trash" data-caption="清除记忆" aria-label="清除本赛季对局记忆"></button></div>
         <div id="learnedCards"></div>
       </div>
       <div id="sourceBook" class="prefForm" hidden>
         <div class="prefHeading"><h3>赛季资料</h3><small id="bookCount"></small></div>
-        <p class="prefNote">阵容样本与攻略随数据更新。点编辑图标，另存到「我的策略」。</p>
+        <p class="prefNote">阵容样本与攻略随数据更新。点「另存策略」保存到「我的策略」。</p>
         <div class="lookupBox"><i data-icon="search"></i><input type="search" id="lookup" aria-label="搜索知识库" placeholder="搜索阵容、弈子、装备、强化或运营节奏" maxlength="42" autocomplete="off"></div>
         <div id="lookupHits" aria-live="polite"></div>
       </div>
@@ -399,16 +375,16 @@
           <label>教练怎么用<select id="memoryEffect"><option value="">仅提醒</option><option value="prefer">优先考虑这套阵容</option><option value="avoid">降低这套阵容优先级</option><option value="safe">偏向保分</option><option value="win">偏向争第一</option></select></label>
         </div>
         <label>内容<textarea id="memoryBody" rows="5" maxlength="1400" required placeholder="写下你的运营偏好、换人条件或想记住的经验"></textarea></label>
-        <div class="rosterBar"><span id="memoryStatus" role="status">仅保存在本机</span><button type="submit" data-glyph="save" class="primary" aria-label="保存策略"></button></div>
+        <div class="rosterBar"><span id="memoryStatus" role="status">仅保存在本机</span><button type="submit" data-glyph="save" class="primary" data-caption aria-label="保存策略"></button></div>
       </form>
     </section>
     <section id="helpPane" aria-labelledby="helpTitle" hidden>
       <h2 id="helpTitle">使用说明</h2>
       <div class="prefBlock how" id="helpContent">
         <h3>主玩阵容</h3>
-        <p>在推荐阵容库点加号，或保存自定义阵容时勾选加入主玩。教练按局势比较主玩阵容，已选专属强化单独考虑。没有可用主玩时才看热门备选。首页点锁可以跨局固定一套，双剑只对本局生效。</p>
+        <p>在推荐阵容库点「加入主玩」，或保存自定义阵容时勾选加入主玩。教练按局势比较主玩阵容，已选专属强化单独考虑。没有可用主玩时才看热门备选。在「对局」点「固定主玩」可以跨局保留，点「本局使用」只对本局生效。</p>
         <h3>AI 构筑与知识库</h3>
-        <p>点首页星光图标，输入打法生成三阶段站位、主 C、装备和运营。选「只优化运营」可保留现有棋盘。放大镜搜索公开攻略，星光生成草稿，采纳后仍可编辑。设置里的知识库可手写策略、指定条件、查看对局记忆和保存版本资料。</p>
+        <p>点「AI 构筑」，输入打法生成三阶段站位、主 C、装备和运营。选「只优化运营」可保留现有棋盘。可以搜索公开攻略，再生成草稿，采纳后仍可编辑。设置里的知识库可手写策略、指定条件、查看对局记忆和保存版本资料。</p>
         <h3>识别棋盘</h3>
         <p>游戏启动后自动识别，切回己方备战棋盘即可。点教练顶部的 <i data-icon="pause"></i> 暂停，<i data-icon="play"></i> 恢复。点 <i data-icon="board"></i> 展开本局棋盘，核对弈子、羁绊和商店。</p>
         <h3>局内提示</h3>
@@ -416,7 +392,7 @@
         <p>点英雄资料中的 <i data-icon="star"></i> 可额外关注。金翼标主力和关注牌，青色菱形标其他目标。商店标记带勾时，AI 已复核这次购买。D 牌时见到目标或到停手金额就停。</p>
         <p>站位标记按已知棋子推算。备战席满时查看可卖提示，先核对装备。选秀与强化会自动切换。需要语音时在通用设置开启。</p>
         <h3>查看建议</h3>
-        <p><i data-icon="chart"></i> 查看本机复盘与版本变化。名次未知的对局不计入前四率。</p>
+        <p>在「复盘」查看本机对局记录与版本变化。名次未知的对局不计入前四率。</p>
         <p>S19 备战时展开游戏的解锁任务，露出弈子名和进度。展开本局棋盘可查看读数，教练会提醒下一步。满进度需等游戏结算。识别有误可在英雄资料中撤销。</p>
         <p><i data-icon="pin"></i> 点亮教练栏的图钉，回到己方棋盘。缩略时用两行提示这回合做什么、何时停手。轻点机器人展开，看当前血量、金币和连胜连败怎样影响选择，换个打法要付出什么代价，什么情况该改主意。再点一次收起，完整记录在主窗口教练区。</p>
         <p>文字下方始终是深色不透明底。边缘和机器人栏略透，鼠标移入或拖动时加深。按住左侧机器人栏或六个点拖动，松手保存位置，右键复位。只有机器人栏接收点击，点文字区域仍能操作游戏。独占全屏遮挡时可用无边框全屏。</p>
@@ -426,14 +402,57 @@
         <h3>设置与隐私</h3>
         <p><i data-icon="settings"></i> 调整识别间隔和局内提示。<i data-icon="spark"></i> 配置教练，<i data-icon="refresh"></i> 获取模型，<i data-icon="plug"></i> 测试连接，<i data-icon="save"></i> 保存。测试和实时分析可能产生接口费用，截图保留在本机。</p>
         <p><i data-icon="book"></i> 查阅知识库，<i data-icon="refresh"></i> 更新资料。阵容与过渡样本来自 DataJ。点击资料来源可核对原文。</p>
-        <p>在「数据与更新」里，点应用更新旁的 <i data-icon="refresh"></i> 检查 GitHub 新版本。可先展开更新说明，再点 <i data-icon="importCode"></i> 下载。安装版需在对局结束后确认退出，便携版可点 <i data-icon="folder"></i> 找到压缩包。</p>
+        <p>在「数据」里同步阵容和视觉增强包。点左下角版本号或打开「关于」，可检查 GitHub 新版本、查看更新说明或关闭自动检查。安装版在对局结束后确认退出并更新，便携版点「打开目录」找到压缩包。</p>
         <p class="prefNote">悬停或用 Tab 聚焦图标即可查看名称。</p>
+      </div>
+    </section>
+    <section id="aboutPane" aria-labelledby="aboutTitle" hidden>
+      <h2 id="aboutTitle">关于</h2>
+      <div class="prefBlock" id="appUpdateRow" data-phase="idle">
+        <div class="prefRow appIdentity">
+          <img src="mark.svg" width="46" height="46" draggable="false" alt="">
+          <span><strong>金铲铲搭子</strong><small id="appUpdateVersion"></small></span>
+          <button id="openAppRelease" class="outline" data-glyph="link" data-caption="GitHub 发布页" aria-label="打开 GitHub 发布页"></button>
+        </div>
+        <div class="prefRow updateCheck">
+          <span>应用更新
+            <small id="appUpdateStatus" role="status" tabindex="-1">从 GitHub 检查正式版</small>
+            <small id="appUpdateCheckedAt" hidden></small>
+            <progress id="appUpdateProgress" max="100" aria-label="应用更新下载进度" hidden></progress>
+          </span>
+          <button id="checkAppUpdate" class="outline" data-glyph="refresh" data-caption="检查更新" aria-label="检查应用更新"></button>
+          <div class="updateActions" id="appUpdateActions" hidden>
+            <button id="skipAppUpdate" class="text" data-glyph="close" data-caption="跳过此版" aria-label="跳过此版本的更新提醒" hidden></button>
+            <button id="downloadAppUpdate" class="primary" data-glyph="importCode" data-caption aria-label="下载应用更新" hidden disabled></button>
+            <button id="showAppUpdate" class="outline" data-glyph="folder" data-caption="打开目录" aria-label="打开更新文件所在目录" hidden disabled></button>
+            <button id="installAppUpdate" class="primary" data-glyph="power" data-caption="退出并更新" aria-label="退出并更新应用" aria-controls="appUpdateConfirm" aria-expanded="false" hidden disabled></button>
+          </div>
+        </div>
+        <div class="prefRow" id="appUpdateConfirm" hidden>
+          <span id="appUpdateWarning">确认退出金铲铲搭子并启动安装程序？<small>请先保存正在编辑的内容。</small></span>
+          <div class="updateActions">
+            <button id="cancelAppUpdate" class="outline" data-glyph="close" data-caption="取消" aria-label="取消安装"></button>
+            <button id="confirmAppUpdate" class="primary" data-glyph="check" data-caption aria-label="确认退出并更新" aria-describedby="appUpdateWarning" disabled></button>
+          </div>
+        </div>
+        <details id="appUpdateNotes" hidden>
+          <summary>更新说明</summary>
+          <div class="releaseNotesBody" role="region" tabindex="0" aria-label="更新说明正文"></div>
+        </details>
+      </div>
+      <div class="prefBlock">
+        <label class="prefRow" for="autoAppUpdate">
+          <span>自动检查更新<small>启动时和每隔 6 小时检查一次。对局中推迟检查，下载和安装都由你确认。</small></span>
+          <input id="autoAppUpdate" class="prefSwitch" type="checkbox" role="switch" checked>
+        </label>
       </div>
     </section>
   </div>
 </section>
 <footer>
-  <span id="appVersion"></span>
+  <button id="aboutShortcut" aria-controls="aboutPane" aria-label="查看版本与更新">
+    <span id="appVersion"></span><span id="updateBadge" hidden>有新版</span><i data-icon="arrow"></i>
+  </button>
   <span id="source"></span>
   <span id="progress" role="status"></span>
   <div class="dataCredits" role="group" aria-label="数据来源">
