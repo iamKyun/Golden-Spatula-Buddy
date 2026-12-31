@@ -37,6 +37,21 @@ main:has(> #coachRail[hidden]) {grid-template-columns:minmax(0,1fr)}
 .deskTools {gap:4px;position:relative;padding-left:10px;margin-left:auto}
 .deskTools:before {position:absolute;left:0;content:'';height:20px;width:1px;background:var(--frame)}
 .deskTools #scanTarget {background:var(--tint);border-color:var(--accent-line);border-radius:9px}
+#coachRail .railHead button[data-caption],#coachRail .deskTools button[data-caption] {width:auto;min-width:max-content;padding-inline:9px;gap:5px;font-size:13px}
+#coachRail .railHead button[data-caption] svg,#coachRail .deskTools button[data-caption] svg {width:16px;height:16px}
+#boardDrawer .board-head button[data-caption] {width:auto;min-width:max-content;padding-inline:7px;gap:4px;font-size:12px}
+#boardDrawer .board-head {flex-wrap:wrap}
+#boardDrawer .board-head .editBoard {margin-right:0}
+#boardDrawer .board-head #resolution:empty {display:none}
+@container coach (max-width:560px){
+  #deskFaces {display:none}
+  #coachRail .deskTools button[data-caption] {padding-inline:6px;font-size:12px}
+}
+@container coach (max-width:462px){
+  #coachRail .deskTools button[data-caption] svg,#coachRail .railHead .railPin .actionLabel {display:none}
+  #coachRail .railHead button[data-caption] {padding-inline:7px;gap:4px;font-size:12px}
+  #coachRail .railHead .railPin[data-caption] {width:34px}
+}
 #boardDrawer {border-top:1px solid var(--frame);padding:9px 13px 5px;max-height:min(30vh,268px);overflow:auto;overscroll-behavior:contain}
 #boardDrawer .board-head {gap:9px;margin-bottom:10px;padding-bottom:7px;color:var(--muted);font-size:12px;white-space:nowrap}
 #boardDrawer .board {margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(211px,100%),1fr));column-gap:16px;align-items:start}
@@ -52,7 +67,6 @@ main:has(> #coachRail[hidden]) {grid-template-columns:minmax(0,1fr)}
 #railEmpty strong {font:400 20px/1.45 'Buddy Action',var(--font);color:var(--light)}
 #railEmpty p {font-size:14px;color:var(--muted);line-height:1.65;margin-top:7px;text-wrap:pretty}
 @container coach (max-width:445px) {
-  #deskFaces {display:none}
   .railHead {gap:7px}
   .railHead h2 {font-size:18px;gap:6px}
   .railHead h2 svg {width:19px}
@@ -305,6 +319,9 @@ main:has(> #coachRail[hidden]) {grid-template-columns:minmax(0,1fr)}
   .shopTargets.trio .afterBuy {font-size:11.5px}
 }
 @container coach (max-width:374px) {
+  #coachRail .deskTools button[data-caption] {padding-inline:5px}
+  #deskSummary b {font-size:13px;gap:6px}
+  #coachRail .railHead #start[data-caption] svg {display:none}
   .stagePlan {padding:8px 9px 11px}
   .stageUnits {gap:6px}
   .stageUnit .planFace {border-radius:6px}
@@ -332,6 +349,11 @@ main:has(> #coachRail[hidden]) {grid-template-columns:minmax(0,1fr)}
   .shopTargets.trio .afterBuy {justify-content:center}
 }
 @container coach (max-width:325px) {
+  #coachRail #boardToggle {width:27px;min-width:27px}
+  #deskSummary b {font-size:12px}
+  #deskSummary b:after {display:none}
+  #coachRail .deskTools button[data-caption] {padding-inline:3px;font-size:11px}
+  #coachRail .deskTools {padding-left:5px}
   #railVitals span+span {border:0}
   #railVitals span {flex:auto}
   #railProgress {padding-top:10px}

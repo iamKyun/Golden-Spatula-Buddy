@@ -52,7 +52,7 @@ const Lineup=(()=>{
     if(mismatch)return {error:'赛季不符，当前目标未更改'};
     const result=E.resolveCode(code().value,db);
     if(!result.code)return result;
-    if(!names().value.trim())return {code:result.code,error:'首次使用请在游戏导入，打开详情后点扫描，或粘贴名单截图'};
+    if(!names().value.trim())return {code:result.code,error:'在游戏导入阵容码，打开详情后点「扫描游戏」，也可粘贴截图或输入名单'};
     return {code:result.code,...E.customTeam(result.code,names().value,db)};
   }
   function preview(note=''){

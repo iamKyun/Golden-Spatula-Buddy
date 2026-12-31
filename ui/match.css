@@ -145,7 +145,7 @@
 .seenRivals,.versionMoves {display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
 .seenRivals span,.versionMoves span {background:var(--tint);color:var(--gold);border-radius:6px;padding:5px 8px;font-size:12px}
 #review {flex:1;min-height:0;padding:18px clamp(10px,3cqw,32px);overflow:auto;scrollbar-gutter:stable}
-.reviewHead {justify-content:space-between}
+.reviewHead {justify-content:space-between;flex-wrap:wrap}
 .reviewHead h1 {font-size:22px;margin:2px 0}
 .reviewHead small,.reviewRow small,.recordStats small {font-size:12px;color:var(--muted)}
 .versionMoves b {flex-basis:100%;color:var(--light)}
@@ -159,7 +159,7 @@
 .reviewFocus small,.reviewFocus p {color:#bed5e3;margin:4px 0 0;font-size:12px}
 .reviewNotes {color:var(--gold);font-size:13px}
 .reviewRow {padding:8px 12px;margin-top:6px;border:1px solid var(--line);border-radius:8px;background:var(--s)}
-.reviewRow span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:auto}
+.reviewRow>span {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:auto}
 .reviewRow.current {border-color:var(--frame);background:var(--lead)}
 .reviewRow b,.reviewRow small {flex:none}
 @container (min-width:720px){

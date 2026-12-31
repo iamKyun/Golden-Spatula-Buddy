@@ -61,6 +61,7 @@ for(const field of ['appUpdateLocal','appUpdateCheck','appUpdateLatest','appUpda
   assert.equal(smoke[field],true,field);
 }
 assert.ok(smoke.buttonChecks>=12);
+for(const field of ['mainCaptions','settingCaptions','narrowCaptions','rosterCaptions'])assert.equal(smoke[field],true,field);
 for(const field of ['profileDraft','profileAdd','profileSwitch','profileProbe','profileLate','profileDelete'])assert.equal(smoke[field],true,field);
 assert.ok(smoke.profiles.width>=800);
 for(const field of ['llmFields','modelsDraft','modelFilter','modelKeyboard','modelPick','modelClear','modelsSaved','modelsLate','reviewInterrupt'])assert.equal(smoke[field],true,field);

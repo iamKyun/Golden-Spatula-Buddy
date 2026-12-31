@@ -88,7 +88,7 @@ const Mains=(()=>{
     const on=has(c);
     return (on?orderButtons(c):'')+
       Actions.button('class="mainToggle '+(on?'chosen':'')+'" data-do="mainToggle" data-id="'+esc(c.compId)+'" aria-pressed="'+on+'"',
-        on?'check':'plus',(on?'移出主玩阵容':'加入主玩阵容')+' · '+c.name);
+        on?'check':'plus',(on?'移出主玩阵容':'加入主玩阵容')+' · '+c.name,null,on?'移出主玩':'加入主玩');
   }
   function orderButtons(c){
     if(!has(c))return '';
@@ -113,7 +113,7 @@ const Mains=(()=>{
   function fixButton(c){
     if(!has(c)||special(c))return '';
     return Actions.button('class="mainFix" data-do="mainFix" data-id="'+esc(c.compId)+'" aria-pressed="'+pinned(c)+'"',
-      pinned(c)?'unlock':'lock',pinned(c)?'恢复自动选阵':'只玩这一套 · 跨局保留');
+      pinned(c)?'unlock':'lock',pinned(c)?'恢复自动选阵':'只玩这一套 · 跨局保留',null,pinned(c)?'取消固定':'固定主玩');
   }
   function rank(b){
     const selected=entries(),manual=b.lock&&Lineup.find(b.lock);

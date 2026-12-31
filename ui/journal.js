@@ -117,7 +117,7 @@ const Journal=(()=>{
     const game=all[focus]||all[0],rounds=game?.turns.slice().reverse()||[],point=rounds[turn]||rounds[0];
     const stats=[...personal.values()].sort((a,b)=>b.games-a.games).slice(0,5);
     const header='<div class="reviewHead"><div><small>本机记录 · '+saved.length+' / 40</small><h1>对局复盘</h1></div>'+
-      action('clearReview','trash','清除复盘和本机偏好','','outline')+'</div>';
+      action('clearReview','trash','清除复盘和本机偏好','','outline',null,'清空复盘')+'</div>';
     const versions=changes.length?'<div class="versionMoves"><b>'+esc(db.version)+' 版本变化</b>'+changes.map(t=>'<span>'+esc(t)+'</span>').join('')+'</div>':'';
     const statsView=stats.length?'<section class="recordStats">'+stats.map(s=>'<div><b>'+esc(s.name)+' × '+s.games+'</b><small>'+pct(s)+'</small></div>').join('')+'</section>':'';
     if(!game){
@@ -127,7 +127,7 @@ const Journal=(()=>{
     const notes=E.unique(rounds.flatMap(r=>r.tips)).slice(0,4);
     const row=point;
     const list=rounds.map((r,n)=>'<div class="reviewRow '+(r===row?'current':'')+'"><b>'+esc(r.round)+'</b><span>'+esc(r.team)+'</span><small>'+(r.level??'–')+' 级 · '+(r.gold??'–')+' 金 · '+(r.hp??'–')+' 血</small>'+
-      action('reviewTurn','route','查看 '+r.round+' 回合',String(n),'text')+'</div>').join('');
+      action('reviewTurn','route','查看 '+r.round+' 回合',String(n),'text',null,'查看')+'</div>').join('');
     const at=pane.scrollTop;
     pane.innerHTML=header+versions+statsView+'<select id="reviewSelect" aria-label="本机对局">'+recent+'</select>'+
       '<section class="reviewFocus"><small>S'+game.set+' · '+esc(game.version)+'</small><h2>'+esc(row.round+'　'+row.team)+'</h2>'+

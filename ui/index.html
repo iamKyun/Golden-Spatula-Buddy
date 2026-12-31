@@ -73,9 +73,9 @@
           <label><input type="radio" name="phase" data-stage-edit="2" checked>后期<small></small></label>
         </div>
         <div class="rosterBoardActions">
-          <button type="button" id="rosterBoardCopy" data-glyph="copy" aria-label="复制上一阶段到当前棋盘"></button>
-          <button type="button" id="rosterBoardUndo" data-glyph="reset" aria-label="撤销当前阶段的上一步"></button>
-          <button type="button" id="rosterBoardClear" data-glyph="trash" aria-label="清空当前阶段"></button>
+          <button type="button" id="rosterBoardCopy" data-glyph="copy" data-caption="复制上阶段" aria-label="复制上一阶段到当前棋盘"></button>
+          <button type="button" id="rosterBoardUndo" data-glyph="reset" data-caption="撤销" aria-label="撤销当前阶段的上一步"></button>
+          <button type="button" id="rosterBoardClear" data-glyph="trash" data-caption="清空" aria-label="清空当前阶段"></button>
         </div>
       </div>
       <div class="formationField">
@@ -91,11 +91,11 @@
         <div id="rosterBuild" hidden>
           <span id="rosterPortrait"></span>
           <select id="rosterHolder" aria-label="选择当前阶段的弈子"></select>
-          <button type="button" id="rosterCarry" data-glyph="sword" aria-label="设为本阶段主 C"></button>
+          <button type="button" id="rosterCarry" data-glyph="sword" data-caption="设为主 C" aria-label="设为本阶段主 C"></button>
           <button type="button" id="rosterStar" data-glyph="star" aria-label="调整目标星级"></button>
           <div id="rosterGear" aria-label="当前弈子的装备"></div>
-          <button type="button" id="rosterEquip" data-glyph="gear" aria-label="打开装备库" aria-controls="rosterPicker"></button>
-          <button type="button" id="rosterBoardRemove" data-glyph="erase" aria-label="从本阶段移除弈子"></button>
+          <button type="button" id="rosterEquip" data-glyph="gear" data-caption="装备" aria-label="打开装备库" aria-controls="rosterPicker"></button>
+          <button type="button" id="rosterBoardRemove" data-glyph="erase" data-caption="下场" aria-label="从本阶段移除弈子"></button>
         </div>
       </div>
     </section>
@@ -116,7 +116,7 @@
         <div id="rosterChosen">
           <div class="rosterBar">
             <span id="rosterChosenLabel"></span>
-            <button type="button" data-glyph="plus" id="rosterPick" aria-label="搜索并添加弈子" aria-controls="rosterPicker"></button>
+            <button type="button" data-glyph="plus" id="rosterPick" data-caption="加弈子" aria-label="搜索并添加弈子" aria-controls="rosterPicker"></button>
           </div>
           <div id="rosterFaces" aria-label="点击头像选择本阶段主 C"></div>
           <details id="rosterText"><summary>批量输入本阶段弈子名</summary>
@@ -135,11 +135,11 @@
           </div>
           <div class="studioTools" id="studioQueryBox">
             <input id="studioQuery" maxlength="48" aria-label="攻略搜索词" placeholder="搜索词 · 默认用主 C 和赛季">
-            <button type="button" data-glyph="search" id="studioSearch" aria-label="只查公开攻略，不调用模型"></button>
+            <button type="button" data-glyph="search" id="studioSearch" data-caption="查攻略" aria-label="只查公开攻略，不调用模型"></button>
           </div>
-          <div class="rosterBar"><small id="studioStatus" role="status"></small>
-            <button type="button" id="studioCancel" data-glyph="close" aria-label="取消构筑" hidden></button>
-            <button type="button" class="primary" data-glyph="spark" id="studioRun" aria-label="生成 AI 构筑草案"></button>
+          <div class="rosterBar studioCommands"><small id="studioStatus" role="status"></small>
+            <button type="button" id="studioCancel" data-glyph="close" data-caption="取消" aria-label="取消构筑" hidden></button>
+            <button type="button" class="primary" data-glyph="spark" id="studioRun" data-caption="生成草案" aria-label="生成 AI 构筑草案"></button>
           </div>
           <div id="studioResults"></div>
         </div>
@@ -150,8 +150,8 @@
     <span role="status" id="rosterInfo"></span>
     <label class="studioCheck" id="saveKnowledgeLabel" hidden><input type="checkbox" id="saveKnowledge">同步运营思路到知识库</label>
     <label class="studioCheck"><input type="checkbox" id="rosterMain">加入主玩阵容</label>
-    <button type="submit" class="primary" data-glyph="save" id="rosterSave" aria-label="保存阵容"></button>
-    <button type="submit" data-glyph="swords" id="rosterApply" aria-label="保存并用于本局" hidden></button>
+    <button type="submit" class="primary" data-glyph="save" id="rosterSave" data-caption="" aria-label="保存阵容"></button>
+    <button type="submit" data-glyph="swords" id="rosterApply" data-caption="" aria-label="保存并用于本局" hidden></button>
   </div>
   <div id="rosterGhost" aria-hidden="true" hidden></div>
 </form>
@@ -161,14 +161,14 @@
   <input id="lineupCode" aria-label="阵容码" maxlength="4096" spellcheck="false" placeholder="粘贴完整分享文字或阵容码" autofocus>
   <div id="lineupTools" hidden>
     <strong id="lineupTitle"></strong>
-    <button type="button" id="lineupCopy" data-glyph="copy" aria-label="复制这条码，去游戏导入"></button>
-    <button type="button" id="lineupScan" data-glyph="scan" aria-label="从游戏阵容详情读取弈子名"></button>
-    <button type="button" id="lineupPaste" data-glyph="paste" aria-label="粘贴带弈子名的阵容详情截图"></button>
+    <button type="button" id="lineupCopy" data-glyph="copy" data-caption="复制阵容码" aria-label="复制这条码，去游戏导入"></button>
+    <button type="button" id="lineupScan" data-glyph="scan" data-caption="扫描游戏" aria-label="从游戏阵容详情读取弈子名"></button>
+    <button type="button" id="lineupPaste" data-glyph="paste" data-caption="粘贴截图" aria-label="粘贴带弈子名的阵容详情截图"></button>
   </div>
   <input id="lineupNames" aria-label="本局弈子，主 C 在前" maxlength="200" placeholder="主 C 在前，用空格分开弈子名" spellcheck="false" hidden>
   <div id="lineupFaces"></div>
   <label id="lineupSave" hidden><input type="checkbox" id="lineupRemember">本机记住名单，下次导入直接锁定</label>
-  <div><span role="status" id="lineupInfo"></span><button type="submit" class="primary" id="lineupApply" data-glyph="lock" aria-label="设为本局目标" disabled></button></div>
+  <div><span role="status" id="lineupInfo"></span><button type="submit" class="primary" id="lineupApply" data-glyph="lock" data-caption="" aria-label="设为本局目标" disabled></button></div>
 </form>
 <main>
   <section id="coachRail" aria-labelledby="railTitle">
@@ -176,21 +176,21 @@
       <h2 id="railTitle"><i data-icon="spark"></i>AI 教练</h2>
       <span id="railState" role="status">待机</span>
       <small id="callCount" tabindex="0" aria-label="本局模型请求次数" hidden></small>
-      <button data-do="live" id="start" data-glyph="pause" aria-label="暂停识别"></button>
-      <button class="railPin" data-do="hud" data-glyph="pin" aria-label="局内置顶 AI 教练" aria-pressed="true"></button>
+      <button data-do="live" id="start" data-caption="暂停" data-glyph="pause" aria-label="暂停识别"></button>
+      <button class="railPin" data-do="hud" data-caption="置顶" data-glyph="pin" aria-label="局内置顶 AI 教练" aria-pressed="true"></button>
     </div>
     <div class="coachDesk">
       <div class="deskBar">
         <button id="boardToggle" data-glyph="board" aria-controls="boardDrawer" aria-expanded="false" aria-label="展开本局棋盘"></button>
         <div id="deskSummary"><b>本局棋盘</b><span id="deskFaces"></span></div>
         <div class="deskTools" role="group" aria-label="阵容与对局工具">
-        <button class="outline" id="scanTarget" data-do="scanTarget" data-glyph="scanTeam" aria-pressed="false" aria-label="识别游戏内阵容并设为本局目标"></button>
-        <button id="importCode" data-do="importCode" data-glyph="importCode" aria-label="从剪贴板导入阵容码，锁定本局目标" aria-controls="lineupForm" aria-expanded="false"></button>
-        <button class="assistantBtn" data-coach="overview" data-glyph="grid" aria-label="对局工具"></button>
+        <button class="outline" id="scanTarget" data-do="scanTarget" data-caption="识别阵容" data-glyph="scanTeam" aria-pressed="false" aria-label="识别游戏内阵容并设为本局目标"></button>
+        <button id="importCode" data-do="importCode" data-caption="导入码" data-glyph="importCode" aria-label="从剪贴板导入阵容码，锁定本局目标" aria-controls="lineupForm" aria-expanded="false"></button>
+        <button class="assistantBtn" data-coach="overview" data-caption data-glyph="grid" aria-label="对局工具"></button>
         </div>
       </div>
       <div id="boardDrawer" hidden>
-        <div class="board-head"><span id="mode"></span><small id="resolution"></small><button class="editBoard" data-coach="board" data-glyph="calibrate" aria-label="校准棋盘"></button><button data-do="clear" data-glyph="trash" aria-label="清空本局棋盘和记录"></button></div>
+        <div class="board-head"><span id="mode"></span><small id="resolution"></small><button class="editBoard" data-coach="board" data-glyph="calibrate" data-caption="校准" aria-label="校准棋盘"></button><button data-do="clear" data-glyph="trash" data-caption="清空本局" aria-label="清空本局棋盘和记录"></button></div>
         <div id="board" class="board"></div>
       </div>
     </div>
@@ -221,13 +221,13 @@
       <div><h1 id="title">版本推荐</h1><div id="sub"></div></div>
       <div id="filters">
         <div id="mainActions">
-          <button type="button" data-do="showLibrary" data-glyph="library" aria-label="从推荐阵容库添加"></button>
-          <button type="button" data-do="showMine" data-glyph="book" aria-label="我的自定义阵容"></button>
-          <button class="primary" type="button" data-do="buildTeam" data-glyph="spark" aria-label="AI 构筑"></button>
+          <button type="button" data-do="showLibrary" data-glyph="library" data-caption="添加主玩" aria-label="从推荐阵容库添加"></button>
+          <button type="button" data-do="showMine" data-glyph="book" data-caption="自定义阵容" aria-label="我的自定义阵容"></button>
+          <button class="primary" type="button" data-do="buildTeam" data-glyph="spark" data-caption aria-label="AI 构筑"></button>
         </div>
         <div id="searchBox" hidden><i data-icon="search"></i><input id="search" maxlength="36" placeholder="搜阵容、英雄、羁绊"></div>
-        <button id="openStudio" type="button" data-do="buildTeam" data-glyph="spark" aria-label="AI 构筑" hidden></button>
-        <button id="newRoster" class="primary" type="button" data-do="newRoster" data-glyph="plus" aria-label="新建自定义阵容" hidden></button>
+        <button id="openStudio" type="button" data-do="buildTeam" data-glyph="spark" data-caption aria-label="AI 构筑" hidden></button>
+        <button id="newRoster" class="primary" type="button" data-do="newRoster" data-glyph="plus" data-caption="新建阵容" aria-label="新建自定义阵容" hidden></button>
         <select id="sort" aria-label="排序方式"><option value="fit">出场率</option><option value="pick">出场率</option><option value="avg">平均排名</option><option value="top4">前四率</option><option value="win">登顶率</option><option value="sample">样本数</option></select>
       </div>
     </div>

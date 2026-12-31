@@ -1,13 +1,20 @@
-/* Middle column only. The board and the coach stay interactive. */
+/* Match details share the window with the coach. Library details use its full width. */
 #guide {flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
 #guideBar,#guideScroll {padding-inline:clamp(14px,3cqw,30px)}
-#guideBar {display:flex;align-items:center;gap:8px;padding-block:15px 13px;min-width:0}
-#guideBar h1 {font-size:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:auto}
+#guideBar {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding-block:15px 13px;min-width:0}
+#guideBar h1 {font-size:20px;min-width:0;max-width:calc(100% - 145px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:auto}
 #guideBar .tier {width:26px;height:28px;line-height:28px}
 #guideBar small {color:var(--gold);white-space:nowrap}
 #guideBar [data-do=guideBack] {margin-left:-5px}
 #guideBar [aria-pressed=true] {color:var(--gold);background:var(--tint);border-color:var(--accent-line)}
-#guideBar .primary {width:40px}
+.guideActions {display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;margin-left:auto}
+#guideBar .guideActions button[data-caption] {width:auto;min-width:max-content;padding-inline:9px;gap:5px}
+#guideBar .guideActions .mainOrder button {min-width:25px;width:25px;height:26px}
+@container (max-width:780px){
+  #guideBar .guideActions {gap:4px}
+  #guideBar .guideActions button[data-caption] {font-size:12px;padding-inline:7px}
+  #guideBar .guideActions button[data-caption] svg {width:15px;height:15px}
+}
 #guideScroll {min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;padding-right:clamp(8px,calc(3cqw - 6px),24px);padding-bottom:25px;outline-offset:-2px}
 #guideScroll>* {max-width:1220px;margin-inline:auto}
 .guideSummary,.guidePlay,.guideBuild {background:var(--s);border-radius:14px;border:1px solid var(--line);padding:15px 17px;min-width:0}
@@ -75,6 +82,8 @@
   #guideBar h1 {font-size:17px}
   #guideBar small {display:none}
   #guideBar button {min-width:30px;width:30px;height:31px}
+  #guideBar .guideActions button[data-caption] svg {display:none}
+  #guideBar .guideActions button[data-caption] {padding-inline:6px}
   .guideSummary,.guidePlay,.guideBuild {padding:12px 13px}
   .guideSummary .stats {gap:12px}
   .guideSummary .stat {gap:4px}

@@ -247,8 +247,12 @@ const Coach=(()=>{
     saveRival:'save',scout:'timer',scoutPaste:'paste',cancelScout:'close',dropRival:'trash',
   };
   const categories={'基础装备':'grid','成型装备':'sword','光明武器':'sun','特殊装备':'star','神器装备':'gear','转职纹章':'shield','辅助装备':'cross'};
-  const act=(action,text,id='',cls='outline',glyph=glyphs[action],count)=>Actions.button(
-    'class="'+cls+'" data-coach="'+action+'" data-id="'+esc(id)+'"',glyph,text,count);
+  const groupNames={'基础装备':'基础','成型装备':'成装','光明武器':'光明','特殊装备':'特殊','神器装备':'神器','转职纹章':'纹章','辅助装备':'辅助'};
+  const captions={ref:'查看来源',restore:'恢复自动',applyNumbers:'应用',manual:'编辑持有',learn:'确认并记住',
+    autoGear:'恢复自动',clearGear:'清空装备',addHex:'补记已选',rate:'重新评估',autoHex:'恢复自动',clearHex:'清空候选',
+    pause:'暂停己方识别',saveRival:'记录阵容',scout:'3 秒后读对手',scoutPaste:'粘贴截图',cancelScout:'取消读取'};
+  const act=(action,text,id='',cls='outline',glyph=glyphs[action],count,caption=captions[action])=>Actions.button(
+    'class="'+cls+'" data-coach="'+action+'" data-id="'+esc(id)+'"',glyph,text,count,caption);
   const tip=t=>'<p class="assistNote">'+esc(t)+'</p>';
   const sourceRow=k=>'<section class="sourceRow"><div><strong>'+esc(k.title)+'</strong><small>'+esc(k.source)+'</small>'+Notebook.control('copy',k.source==='阵容运营'?k.id:'','edit','另存为我的策略')+(k.url?act('ref','查看来源 · '+k.source+(k.date?' · '+k.date:''),k.url,'text'):'')+'</div><p>'+esc(k.body)+'</p></section>';
   const advice=(title,content,page)=>'<div class="adviceRow"><b>'+title+'</b><span>'+esc(content)+'</span>'+act(page,'查看'+pageNames[page],'','text','arrow')+'</div>';
@@ -640,7 +644,8 @@ const Coach=(()=>{
     const {b,r,primary,operate,economy,item,step,competition,records,picks}=last;
     const n=b.pieces.filter(p=>!p[0]).length;
     if(!active())return tip('读盘后显示运营建议。');
-    return '<section class="decision"><div class="cRow"><span class="coachLabel" data-do="detail" tabindex="0" data-id="'+r.c.compId+'">'+(lock?'已锁定':'本地匹配')+'　'+esc(r.c.name)+icon('arrow')+'</span>'+act('lock',lock?'取消锁定':'锁定阵容',r.c.compId,'text',lock?'unlock':'lock')+'</div><h2>'+esc(primary)+'</h2><p>'+esc(operate)+'</p></section>'+
+    const lockLabel=lock?'取消锁定':'锁定阵容';
+    return '<section class="decision"><div class="cRow"><span class="coachLabel" data-do="detail" tabindex="0" data-id="'+r.c.compId+'">'+(lock?'已锁定':'本地匹配')+'　'+esc(r.c.name)+icon('arrow')+'</span>'+act('lock',lockLabel,r.c.compId,'text',lock?'unlock':'lock',null,lockLabel)+'</div><h2>'+esc(primary)+'</h2><p>'+esc(operate)+'</p></section>'+
       (picks.length?advice('强化',picks[0].name+' · '+picks[0].why,'hex'):'')+
       '<div class="advice">'+[['经济',economy,'board'],['过渡',step,'board'],['出装',item,'gear'],['同行',competition,'rivals'],['核对',n?n+' 个弈子外观待确认':'','board']].filter(x=>x[1]).map(([k,t,page])=>advice(k,t,page)).join('')+'</div>'+
       (records.length?'<details class="sources"><summary>本轮策略与资料 · '+records.length+' 条</summary>'+records.map(sourceRow).join('')+'</details>':'');
@@ -688,12 +693,12 @@ const Coach=(()=>{
     const craftable=db.items.filter(i=>i.synthesis1&&i.synthesis1!=='0'&&b.items.includes(i.synthesis1)&&
       b.items.filter(k=>k===i.synthesis2).length>Number(i.synthesis1===i.synthesis2));
     const matches=E.unique(r.gears.map(g=>g.equipId)).slice(0,6).map(i=>r.gears.find(g=>g.equipId===i));
-    return '<div class="cRow sectionTitle"><b>我的装备</b><small>'+(inventory?'手动':'画面识别')+' · '+b.items.length+' 件</small>'+act('autoGear','恢复自动','','text')+act('clearGear','清空','','text')+'</div>'+
+    return '<div class="cRow sectionTitle"><b>我的装备</b><small>'+(inventory?'手动':'画面识别')+' · '+b.items.length+' 件</small>'+act('autoGear','恢复自动','','text')+act('clearGear','清空装备','','text')+'</div>'+
       '<div class="chipwrap">'+(owned||tip('可重复添加散件。'))+'</div>'+
       '<div class="cRow sectionTitle"><b>'+(active()?esc(r.c.name)+' · ':'')+'出装建议</b></div>'+
       (matches.length?'<div class="gearResult">'+matches.map(g=>'<div>'+image('i',g.equipId)+'<div><b>'+esc(pickName(g.equipId))+'</b> → '+esc(label(g.heroId))+'<small>'+esc(g.type==='craft'?'可合 · '+g.recipe.map(pickName).join(' + '):g.type==='owned'?'已有成装':'还差 '+pickName(g.need))+'</small></div></div>').join('')+'</div>':tip('暂无匹配装备。'))+
       (craftable.length?'<div class="cRow sectionTitle"><b>当前能合</b></div><div class="chipwrap">'+craftable.map(i=>itemAction('combine',i.id,i.id,'合成 '+i.name+' · '+pickName(i.synthesis1)+' + '+pickName(i.synthesis2),'chip')).join('')+'</div>':'')+
-      '<div class="quick categories">'+groups.map(g=>act('category',g,g,'filter '+(g===category?'active':''),categories[g]||'layers')).join('')+'<small>'+esc(category)+'</small></div>'+
+      '<div class="quick categories">'+groups.map(g=>act('category',g,g,'filter '+(g===category?'active':''),categories[g]||'layers',null,groupNames[g]||g)).join('')+'</div>'+
       '<div class="itemGrid">'+db.items.filter(i=>(i.type||'装备')===category).map(i=>{
         const recipe=i.synthesis1!=='0'&&i.synthesis1?[pickName(i.synthesis1),pickName(i.synthesis2)].join(' + '):'';
         const description=['添加 '+i.name,recipe,i.basicDesc,i.descText].filter(Boolean).join('\n');
@@ -707,9 +712,9 @@ const Coach=(()=>{
     return '<div class="decision"><span class="coachLabel">'+(active()?esc(r.c.name)+' · ':'')+'本地评估</span><h2>'+esc(title)+'</h2>'+
       '<p>'+esc(picks.length>1?'如有刷新次数，可先看第 '+(picks.at(-1).i+1)+' 格。依据阵容、血量、经济与装备估算。':'在完整游戏画面中自动读取，也可以手动填写。')+'</p></div>'+
       '<div class="hexOptions">'+[0,1,2].map(i=>{
-        const a=picks.find(h=>h.i===i),isTop=lead&&a===lead&&lead.score;
+        const a=picks.find(h=>h.i===i),isTop=lead&&a===lead&&lead.score,chosen=a&&augments.includes(a.id);
         return '<section class="'+(isTop?'favorite':'')+'"><div class="cRow"><b>第 '+(i+1)+' 项</b><small>'+(isTop?'优先':'')+'</small></div>'+
-          '<input list="hexNames" id="hex'+i+'" placeholder="搜索强化" value="'+esc(a?.name||'')+'">'+(a?'<em>'+esc(a.why)+'</em><p>'+esc(a.desc)+'</p>'+act('take',augments.includes(a.id)?'已选':'记为已选 · '+a.name,a.id,augments.includes(a.id)?'primary':'outline'):'')+'</section>';
+          '<input list="hexNames" id="hex'+i+'" placeholder="搜索强化" value="'+esc(a?.name||'')+'">'+(a?'<em>'+esc(a.why)+'</em><p>'+esc(a.desc)+'</p>'+act('take',chosen?'已选':'记为已选 · '+a.name,a.id,chosen?'primary':'outline','check',null,chosen?'已选':'记为已选'):'')+'</section>';
       }).join('')+'</div><datalist id="hexNames">'+Object.entries(db.hex).map(([id,n])=>'<option value="'+esc(n)+'"></option>').join('')+'</datalist>'+
       '<div class="cRow">'+act('rate','重新评估','','primary')+act('autoHex','恢复自动')+act('clearHex','清空候选','','text')+'</div>'+
       '<div class="cRow sectionTitle"><b>本局已选</b><input id="chosenHex" list="hexNames" placeholder="补记已选强化" aria-label="补记已选强化">'+act('addHex','添加本局已选','','primary')+'</div>'+
@@ -760,7 +765,7 @@ const Coach=(()=>{
     const views={overview:home,board,gear,hex,rivals:rivalsPage};
     ui=key;
     const root='<div class="popupTitle"><h2>'+icon('grid')+' '+pageNames[key]+'</h2>'+closeBtn+'</div>'+
-      '<div class="coachTabs">'+Object.entries(pageNames).map(([k,n])=>act(k,n,'',k===key?'current':'')).join('')+'</div>';
+      '<div class="coachTabs">'+Object.entries(pageNames).map(([k,n])=>act(k,n,'',k===key?'current':'',glyphs[k],null,n)).join('')+'</div>';
     showModal(root+'<div class="coachPane" data-page="'+key+'">'+views[key]()+'</div>');
     paint();
   }
@@ -879,7 +884,7 @@ const Coach=(()=>{
     const confirm=label=>{
       if(el.dataset.yes)return true;
       el.dataset.yes='1';
-      Actions.set(el,'check','再次点击'+label);
+      Actions.set(el,'check','再次点击'+label,k==='forget'?'确认清除':'确认删除');
       Actions.hint(el,true);
       setTimeout(()=>{if(el.isConnected&&el.dataset.yes)Settings.resetConfirmation();},4000);
       return false;

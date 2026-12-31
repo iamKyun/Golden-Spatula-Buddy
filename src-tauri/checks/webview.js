@@ -51,6 +51,10 @@
       return false;
     };
     const leave=b=>b.dispatchEvent(new PointerEvent('pointerout',{bubbles:true}));
+    const hasCaption=(selector,caption)=>{
+      const b=q(selector),label=b?.querySelector('.actionLabel');
+      return !!label?.clientWidth&&label.textContent===caption&&b.scrollWidth<=b.clientWidth+1;
+    };
     const tabFits=id=>{
       const main=q('main'),rail=q('#coachRail'),content=q('#content');
       return q('nav [aria-current=page]')?.dataset.id===id&&
@@ -72,10 +76,14 @@
     check.loaded=all('article').length;
     check.boardOrder=all('#list .card').map(el=>el.dataset.id);
     check.datajList=q('#title').textContent==='主玩阵容'&&q('#sort').hidden&&q('#searchBox').hidden&&!!q('.mainIntro');
+    check.mainCaptions=hasCaption('#scanTarget','识别阵容')&&hasCaption('#importCode','导入码')&&
+      hasCaption('.assistantBtn','对局工具')&&hasCaption('#mainActions [data-do=buildTeam]','AI 构筑')&&
+      hasCaption('#list .card [data-do=mainToggle]','加入主玩')&&hasCaption('#settingsButton','设置');
     {
       const c=Lineup.find(check.boardOrder[0]);
       q('.card [data-do=mainToggle]').click();
       const added=Mains.has(c)&&all('#list .card').length===1&&result[0].c===c;
+      check.mainCaptions&&=hasCaption('.card [data-do=mainFix]','固定主玩')&&hasCaption('.card [data-do=mainToggle]','移出主玩');
       q('.card [data-do=mainFix]').click();
       const pinnedMain=added&&Mains.pinned(c)&&!boardNow().lock&&q('#sub').textContent.includes('固定主玩');
       await snap('mainPool');
@@ -223,6 +231,7 @@
     q('#start').blur();document.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
     toggleSettings();q('#forgetSamples').click();
     check.confirmReset=name(q('#forgetSamples')).includes('再次点击')&&!q('#buttonTip').hidden;
+    check.settingCaptions=hasCaption('#forgetSamples','确认清除')&&hasCaption('#openLogs','打开日志目录');
     pane('help');check.confirmReset=check.confirmReset&&!q('#forgetSamples').dataset.yes;
     await snap('help');toggleSettings();
     const coach=k=>q('[data-coach="'+k+'"]').click();
@@ -326,9 +335,11 @@
       try{
         pane('data');
         if(calls.length||!visible('sync')||!visible('syncVision')||visible('appUpdateRow'))throw Error('数据和应用更新应独立');
+        check.settingCaptions&&=hasCaption('#sync','同步数据')&&hasCaption('#syncVision','检查更新');
         if(!narrow)await snap('dataSettings');
         click('aboutShortcut');
         if(!sent('appUpdateState')||!visible('appUpdateRow')||visible('syncVision'))throw Error('版本号未直达关于');
+        check.settingCaptions&&=hasCaption('#checkAppUpdate','检查更新')&&hasCaption('#openAppRelease','GitHub 发布页');
         const rendered=q('.releaseNotesBody'),auto=q('#autoAppUpdate');
         const reminded=()=>!q('#updateBadge').hidden&&q('#settingsButton').classList.contains('hasUpdate')&&
           q('.settingsSide [data-pane=about]').classList.contains('hasUpdate');
@@ -342,6 +353,7 @@
               el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
           };
           update('ready',release);
+          check.settingCaptions&&=hasCaption('#installAppUpdate','退出并更新')&&hasCaption('#showAppUpdate','打开目录');
           notes.open=true;
           await snap('aboutSmall');
           update('ready',{...release,notes:markdown+'\n\n`'+'LongReleaseNote'.repeat(100)+'`'});
@@ -390,6 +402,7 @@
         const versions=q('#appUpdateVersion').textContent;
         check.appUpdateAvailable=active('downloadAppUpdate')&&versions.includes(current)&&versions.includes(next)&&versions.includes('安装版')&&
           status().includes('发现新版本')&&!visible('installAppUpdate')&&!visible('showAppUpdate');
+        check.settingCaptions&&=hasCaption('#downloadAppUpdate','下载安装包')&&hasCaption('#skipAppUpdate','跳过此版');
         notes.open=true;
         check.markdown=rendered.querySelector('h2')?.textContent==='阵容与复盘'&&rendered.querySelector('li strong')?.textContent==='切换页面'&&
           rendered.querySelector('li code')?.textContent==='profile/rosters.json'&&getComputedStyle(rendered.querySelector('li code')).display==='inline'&&!!rendered.querySelector('h3')&&
@@ -475,6 +488,8 @@
     check.syncPending=q('#sync').disabled&&!q('#dataPane').hidden;
     receive({type:'progress',data:''});
     pane('ai');audit();await snap('settings');check.configVisible=!!q('#aiKey')&&!q('#aiEnabled').checked;
+    check.settingCaptions&&=hasCaption('[data-coach=fetchModels]','获取模型')&&hasCaption('[data-coach=testConfig]','测试连接')&&
+      hasCaption('[data-coach=saveConfig]','保存设置');
     q('#aiModel').value='unsaved';q('#aiKey').value='placeholder';
     pane('data');pane('ai');check.draft=q('#aiModel').value==='unsaved';
     toggleSettings();check.discarded=!q('#aiKey')&&!q('#lookup').value&&!q('main').hidden;
@@ -578,6 +593,7 @@
     q('[data-do=clear]').click();
     q('[data-do=tab][data-id=library]').click();
     check.libraryFull=tabFits('library');
+    check.mainCaptions&&=hasCaption('[data-do=filter][data-id=mine]','自定义阵容')&&hasCaption('#list .card [data-do=mainToggle]','加入主玩');
     await snap('libraryView');
     audit();check.library=all('article').length;
     q('#search').value='烈娜塔'; q('#search').dispatchEvent(new Event('input'));
@@ -1121,6 +1137,8 @@
     guideBack();
     check.fits=[q('#coachRail'),q('#content'),q('#list'),q('.card'),q('header')].map(n=>n.scrollWidth<=n.clientWidth+2);
     check.coachNarrow=coachLayout();
+    check.narrowCaptions=hasCaption('#scanTarget','识别阵容')&&hasCaption('#start','暂停')&&hasCaption('.assistantBtn','对局工具')&&
+      ['header nav','.railHead','.deskBar','#mainActions','#list .card .cta'].every(s=>q(s).scrollWidth<=q(s).clientWidth+1);
     await snap('narrow');
     check.actionFits=q('.isCurrent .ai').getBoundingClientRect().bottom<=q('#railLog').getBoundingClientRect().bottom;
     toggleSettings();
@@ -1314,6 +1332,8 @@
     check.rosterSave=beforeRepeat===rosterText()&&Roster.count===1&&boardNow().lock===priorTarget&&
       Roster.search('升八级').length===1&&Roster.search('星光')[0]?.heroes.length===9&&Roster.search('薇恩')[0]?.equips.length===2;
     showTab('library');q('.filter[data-id=mine]').click();
+    check.rosterCaptions=hasCaption('#newRoster','新建阵容')&&hasCaption('.rosterRow [data-do=useRoster]','本局使用')&&
+      hasCaption('.rosterRow [data-do=deleteRoster]','删除')&&hasCaption('.rosterRow [data-do=editRoster]','编辑');
     audit();await snap('myRosters');
     check.rosterList=q('#title').textContent==='自定义阵容'&&all('.rosterRow').length===1&&all('.rosterRow .hero').length===9&&
       q('.rosterRow').scrollWidth<=q('.rosterRow').clientWidth;

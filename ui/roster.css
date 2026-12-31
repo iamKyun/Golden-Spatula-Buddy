@@ -3,8 +3,8 @@ nav .rosterNew::before {content:"";position:absolute;right:5px;top:6px;backgroun
 #list .filter[data-id=mine] {width:auto;min-width:40px;padding:0 9px}
 .rosterEmblem {display:grid;place-items:center;width:26px;height:27px;color:var(--gold);background:var(--tint);border:1px solid var(--accent-line);border-radius:7px}
 .rosterEmblem svg {width:16px}
-.rosterTable {display:grid;gap:13px;max-width:1024px}
-.rosterRow {border:1px solid var(--line);border-radius:13px;background:linear-gradient(115deg,var(--s2),var(--s) 57%);padding:15px 17px;box-shadow:var(--shadow);cursor:pointer;min-width:0}
+.rosterTable {display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,560px),1fr));align-items:start}
+.rosterRow {container:roster / inline-size;border:1px solid var(--line);border-radius:13px;background:linear-gradient(115deg,var(--s2),var(--s) 57%);padding:15px 17px;box-shadow:var(--shadow);cursor:pointer;min-width:0}
 .rosterRow:hover,.rosterRow:focus-visible {border-color:var(--accent-line)}
 .rosterBar {display:flex;align-items:center;gap:7px}
 .rosterBar>:first-child {min-width:0;flex:1}
@@ -12,7 +12,16 @@ nav .rosterNew::before {content:"";position:absolute;right:5px;top:6px;backgroun
 .rosterBar small,.rosterRow p,#rosterInfo {font-size:12px;color:var(--muted)}
 .rosterBar button {flex:none;width:34px;height:33px;padding:0;border-radius:7px}
 .rosterBar button[data-yes] {background:var(--warning-bg);color:var(--warning)}
-.rosterRow .lineup {gap:clamp(4px,1cqw,10px);margin-top:15px;grid-template-columns:repeat(10,minmax(0,1fr))}
+.rosterRow .rosterBar {flex-wrap:wrap}
+.rosterRow .rosterBar h3 {white-space:normal;overflow-wrap:anywhere}
+.rosterRow .rosterBar>div {flex:1 1 235px}
+.rosterRow .rosterBar button[data-caption] {width:auto;padding-inline:8px}
+.rosterRow .rosterBar .rosterFlag[data-caption] {min-width:81px}
+.rosterRow .rosterBar [data-do=deleteRoster] {min-width:94px}
+.rosterRow .rosterBar [data-do=useRoster] {margin-left:auto}
+.rosterRow .lineup {gap:clamp(5px,1cqw,12px);margin-top:15px;max-width:850px;grid-template-columns:repeat(10,minmax(0,1fr))}
+.rosterRow .face {max-width:62px}
+.rosterRow .hero .name {width:100%;white-space:normal;overflow-wrap:anywhere}
 .rosterRow p {margin:12px 0 0;line-height:1.7;border-top:1px solid var(--line);padding-top:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rosterNote {font-size:13px;line-height:1.72;user-select:text;padding-bottom:12px}
 .rosterNote b {font-size:12px;color:var(--gold);background:var(--tint);border-radius:5px;padding:2px 7px}
@@ -32,7 +41,9 @@ nav .rosterNew::before {content:"";position:absolute;right:5px;top:6px;backgroun
 #rosterForm input:not([type=radio],[type=checkbox]),#rosterForm textarea,#rosterHolder {width:100%;min-width:0;padding:8px 11px;font:inherit;font-size:14px;line-height:1.55;border:1px solid var(--frame);border-radius:9px;color:var(--light);background:var(--ink);user-select:text}
 #rosterForm textarea {resize:vertical;min-height:60px}
 #rosterForm :is(input:not([type=radio]),textarea,select):focus-visible {outline:1px solid var(--swatch);outline-offset:0}
-#rosterForm button[data-glyph] {min-width:0;width:34px;height:34px;padding:0;flex:none;border-radius:9px}
+#rosterForm button[data-glyph] {height:34px;flex:none;border-radius:9px}
+#rosterForm button[data-glyph]:where(:not([data-caption])) {min-width:0;width:34px;padding:0}
+#rosterForm button[data-caption] {width:auto;min-width:max-content;padding-inline:10px}
 #rosterForm button:not(.primary)[data-glyph] {color:var(--muted);background:var(--lead);border:1px solid var(--line)}
 #rosterForm button:not(.primary)[data-glyph]:is(:hover,:focus-visible):not(:disabled) {background:var(--tint);border-color:var(--frame);color:var(--light)}
 #rosterForm button:disabled {opacity:.33}
@@ -43,11 +54,13 @@ nav .rosterNew::before {content:"";position:absolute;right:5px;top:6px;backgroun
 .rosterHeader strong {font-size:17px}
 .rosterHeader small,.formationLegend,#rosterText,#rosterChosenLabel,.originalFormation {font-size:12px;color:var(--muted)}
 #rosterForm #rosterTitle {width:min(380px,46%);margin:0 auto 0 15px;font-size:16px;font-weight:600;background:#0002}
-.rosterFoot {padding:12px var(--pad);border-top:1px solid var(--line);gap:15px}
-#rosterForm .rosterFoot button {width:43px;height:36px}
+.rosterFoot {padding:12px var(--pad);border-top:1px solid var(--line);gap:15px;flex-wrap:wrap;justify-content:flex-end}
+.rosterFoot #rosterInfo {flex:1 1 145px;overflow-wrap:anywhere;line-height:1.5}
+#rosterForm .rosterFoot button {height:36px}
 .rosterWorkspace {display:grid;min-height:0;grid-template-columns:minmax(0,1.56fr) minmax(0,1fr);gap:var(--pad);padding:var(--pad)}
 .rosterBoardSection,.rosterSidebar {display:grid;min-width:0;min-height:0;gap:var(--gap);grid-template-rows:var(--bar) minmax(0,1fr) auto}
 .rosterSidebar {grid-template-rows:var(--bar) minmax(0,1fr);padding-left:var(--pad);border-left:1px solid var(--line)}
+.rosterBoardSection {container:formation / inline-size}
 .formationTop {justify-content:space-between;gap:10px}
 .rosterBoardActions {gap:7px}
 .rosterTabs {height:var(--bar);padding:3px;gap:3px;border:1px solid var(--line);background:#10111366;border-radius:13px}
@@ -106,11 +119,15 @@ nav .rosterNew::before {content:"";position:absolute;right:5px;top:6px;backgroun
 #newRoster {width:32px;height:32px;padding:0;flex:none}
 .rosterSources {display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:3px 0 12px;color:var(--muted);font-size:12px}
 .rosterSources button {width:26px;height:26px;padding:0}
-@container (max-width:450px){
-  .rosterRow {padding:12px}
-  .rosterRow .rosterBar {gap:4px;flex-wrap:wrap}
-  .rosterRow .rosterBar button {width:29px;height:29px}
-  .rosterRow .rosterBar>:first-child {flex-basis:100%}
+@container roster (max-width:870px){
+  .rosterRow .rosterBar>div {flex-basis:100%;margin-bottom:4px}
+}
+@container roster (max-width:640px){
+  .rosterRow .rosterBar {gap:5px}
+  .rosterRow .rosterBar button[data-caption] {padding-inline:6px;gap:4px}
+  .rosterRow .rosterBar [data-do=deleteRoster] {min-width:88px}
+  .rosterRow .rosterFlag[data-caption] .actionLabel {display:none}
+  .rosterRow .rosterBar .rosterFlag[data-caption] {width:33px;min-width:33px}
 }
 .formationTools {border:1px solid var(--line);border-radius:14px;background:var(--lead);padding:11px 12px;min-width:0}
 #rosterEmpty,#rosterBuild {gap:9px;height:40px}
@@ -134,6 +151,7 @@ nav .rosterNew::before {content:"";position:absolute;right:5px;top:6px;backgroun
 #rosterForm .rosterSearch button {position:absolute;right:4px;width:28px;height:28px;background:none;border:0}
 #rosterQuery::-webkit-search-cancel-button {display:none}
 #rosterCosts {gap:6px;min-height:29px;font-size:12px}
+#rosterCosts:has(:nth-child(9)) {gap:3px}
 #rosterCosts label {font-size:13px;gap:5px;border-color:var(--line)}
 #rosterCosts label:not(:first-child):before {content:"";width:7px;height:7px;transform:rotate(45deg);border-radius:1px;background:var(--price)}
 #rosterCosts label:has(:checked) {background:var(--tint);border-color:color-mix(in srgb,var(--price),transparent 40%);color:var(--light)}
@@ -147,7 +165,8 @@ nav .rosterNew::before {content:"";position:absolute;right:5px;top:6px;backgroun
 .rosterChoice button:disabled img {opacity:.35}
 .rosterChoice button svg {position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:var(--mint);width:45%;height:45%;filter:drop-shadow(0 1px 3px #000)}
 #rosterChosen {border-top:1px solid var(--line);padding-top:7px;display:grid;gap:8px;min-width:0}
-#rosterForm #rosterPick {width:25px;height:25px}
+#rosterForm #rosterPick {height:28px;padding-inline:7px;font-size:12px;gap:4px}
+#rosterPick svg {width:15px;height:15px}
 #rosterFaces {display:flex;flex-wrap:wrap;gap:6px;min-width:0;container-type:inline-size;max-height:94px;overflow:auto;padding:5px 4px;overscroll-behavior:contain}
 #rosterFaces:has(>:nth-child(13)) .rosterUnit {width:clamp(23px,calc((100cqw - 54px) / 10),36px)}
 #rosterFaces:empty {display:none}
@@ -184,16 +203,54 @@ nav .rosterNew::before {content:"";position:absolute;right:5px;top:6px;backgroun
   .formationTools {padding:8px}
   #rosterBuild,#rosterEmpty {gap:5px;height:34px}
   #rosterGear {gap:4px}
-  #rosterForm #rosterBuild button {width:30px;height:30px}
+  #rosterForm #rosterBuild button {height:30px}
+  #rosterForm #rosterBuild button:not([data-caption]) {width:30px}
   #rosterForm #rosterHolder {font-size:13px;padding:6px 2px}
   .rosterFoot {gap:10px}
 }
 @media (max-width:870px){
   #rosterPortrait,#rosterTools svg {display:none}
   .rosterBoardActions {gap:4px}
-  #rosterForm .rosterBoardActions button {width:30px;height:30px}
+  #rosterForm .rosterBoardActions button {height:30px}
   #rosterForm .studioCheck {font-size:12px}
   .rosterHeader>svg {display:none}
   #rosterFaces {gap:4px}
   .rosterUnit {width:calc((100cqw - 44px) / 12)}
+}
+@container formation (max-width:560px){
+  #rosterForm :is(.rosterBoardActions,#rosterBuild) button[data-caption] {padding-inline:6px;gap:4px;font-size:12px}
+  #rosterForm :is(.rosterBoardActions,#rosterBuild) button[data-caption] svg {width:15px;height:15px}
+  #rosterPortrait {display:none}
+  #rosterBuild {gap:5px}
+  #rosterForm #rosterHolder {flex:1;min-width:0}
+}
+@container formation (max-width:475px){
+  #rosterForm #rosterBuild :is(#rosterEquip,#rosterBoardRemove) svg {display:none}
+}
+@container formation (max-width:420px){
+  #rosterForm :is(.rosterBoardActions,#rosterBuild) button[data-caption] svg {display:none}
+  .formationTop {gap:6px}
+  .rosterBoardActions {gap:4px}
+  #rosterStageTabs label {gap:3px}
+  #rosterStageTabs small {padding-inline:3px}
+}
+@container formation (max-width:370px){
+  #rosterStageTabs small,#rosterBoardHint {display:none}
+  #rosterBuild,#rosterGear {gap:3px}
+  #rosterForm #rosterBuild button:not(#rosterCarry) {width:25px;height:28px;min-width:25px;padding:0}
+  #rosterForm #rosterBuild :is(#rosterEquip,#rosterBoardRemove) svg {display:block}
+  #rosterBuild :is(#rosterEquip,#rosterBoardRemove) .actionLabel {display:none}
+}
+@media (max-width:740px){
+  .rosterFoot {gap:5px 9px}
+  .rosterFoot:has(#saveKnowledgeLabel:not([hidden])) #rosterInfo {flex-basis:100%}
+  .rosterHeader,.rosterFoot {padding-block:6px}
+  #rosterCosts {gap:3px}
+  #rosterCosts label {gap:2px;font-size:12px}
+  #rosterCosts label:not(:first-child):before {width:5px;height:5px}
+  #rosterCosts:has(:nth-child(9)) label:before {display:none}
+  #rosterStageTabs label {font-size:12px}
+  #rosterChosenLabel {line-height:1.5;text-wrap:balance}
+  .formationField {grid-template-rows:23px minmax(0,1fr) 35px}
+  #rosterForm .rosterFoot button {padding-inline:7px;gap:4px}
 }

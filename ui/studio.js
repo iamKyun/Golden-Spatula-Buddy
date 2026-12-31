@@ -54,7 +54,8 @@ const Studio=(()=>{
     const tabs=boards.length?'<div class="rosterTabs" role="radiogroup" aria-label="预览 AI 棋盘">'+
       Formation.names.map((name,i)=>'<label><input type="radio" name="proposalStage" value="'+i+'" '+(i?'':'checked')+'>'+name+'</label>').join('')+'</div>':'';
     return '<section class="studioPlan"><div class="rosterBar"><strong>'+esc(plan.keep?'运营优化':plan.title||'构筑草案')+'</strong>'+
-      Actions.button('type="button" class="primary" id="acceptBuild"','check',plan.keep?'只采纳运营':'采纳三阶段棋盘和运营，保存后生效')+'</div>'+
+      Actions.button('type="button" class="primary" id="acceptBuild"','check',plan.keep?'只采纳运营':'采纳三阶段棋盘和运营，保存后生效',
+        null,plan.keep?'采纳运营':'采纳草案')+'</div>'+
       '<small>'+(plan.sources.length?'参考 '+plan.sources.length+' 篇 · 细节由模型推演':'模型推演 · 未引用搜索资料')+'</small>'+Notebook.sources(plan.sources)+
       tabs+boards.map(b=>previewBoard(b,plan.notes)).join('')+
       Object.entries(plan.notes).filter(([key])=>plan.keep||!Formation.topics.includes(key)).map(([key,text])=>
@@ -81,7 +82,7 @@ const Studio=(()=>{
     if(plan.keep!==current.keep||!Array.isArray(plan.units)||!plan.units.every(k=>heroes[k])||
       !Object.values(plan.gear).flat().every(k=>items[k])||!plan.keep&&!Formation.proposal(plan,heroes,items)){status('赛季资料已变，已忽略旧草稿');return true;}
     preview={plan,key:current.key};
-    status(plan.keep?'只更新运营，保留全部站位。':'预览三阶段，点对勾填入棋盘。保存前可以继续调整。');
+    status(plan.keep?'点「采纳运营」只更新运营，保留全部站位。':'预览三阶段，点「采纳草案」填入棋盘。保存前可以继续调整。');
     $('#studioResults').innerHTML=result(plan)+html;
     $('#studioResults').scrollIntoView({block:'start'});
     return true;
@@ -90,7 +91,7 @@ const Studio=(()=>{
     if(pending)return;
     const input=Roster.snapshot(),profile=Coach.profile();
     if(!input)return;
-    if(!only&&!profile.model){status('请在设置 → AI 教练保存模型接口，或点放大镜只查攻略');return;}
+    if(!only&&!profile.model){status('请在设置 → AI 教练保存模型接口，或点「查攻略」只搜索公开资料');return;}
     const keep=$('#studioMode').value==='keep',online=only||$('#studioWeb').checked;
     if(!only&&keep&&!input.units.length){status('请先摆好后期，或改用「三阶段自动摆阵」');return;}
     const idea=$('#studioIdea').value.trim();

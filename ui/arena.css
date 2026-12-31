@@ -1,21 +1,25 @@
 #lineupForm {
-  inset:66px 18px auto auto;margin:0;width:min(384px,92vw);padding:14px 16px;
+  inset:66px 18px auto auto;margin:0;width:min(418px,92vw);padding:14px 16px;
   border:1px solid var(--frame);border-radius:12px;background:var(--surface);color:var(--light);
   box-shadow:0 12px 32px #07172b38;
 }
 #lineupForm:popover-open {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;max-height:calc(100vh - 80px);overflow:auto}
 #lineupForm>div:not(#buttonTip) {display:flex;align-items:center;gap:8px;justify-content:space-between}
 #lineupForm input:not([type=checkbox]),#lineupForm select {width:100%;min-width:0;height:36px;border-radius:7px;padding:0 10px;background:var(--s);color:var(--light);border:1px solid var(--edge)}
-#lineupForm button {flex:none;width:34px;height:32px;padding:0}
-#lineupTitle {min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+#lineupForm button {flex:none;height:32px}
+#lineupForm button:not([data-caption]) {width:34px;padding:0}
+#lineupForm>div#lineupTools {flex-wrap:wrap;justify-content:flex-start;gap:7px}
+#lineupTools button[data-caption] {flex:1;padding-inline:8px;gap:4px}
+#lineupTitle {min-width:0;flex-basis:100%;overflow-wrap:anywhere;font-size:13px}
 #lineupSave {display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer}
 #lineupRemember {accent-color:var(--primary);margin:0}
-#lineupForm>div#lineupFaces {justify-content:flex-start;gap:3px}
+#lineupForm>div#lineupFaces {justify-content:flex-start;gap:4px}
+#lineupForm>div#lineupFaces:has(>:nth-child(13)) {flex-wrap:wrap}
 #lineupForm #lineupFaces:empty {display:none}
-#lineupForm #lineupFaces button {flex:0 1 32px;min-width:0;height:auto;aspect-ratio:1;border-radius:6px;overflow:hidden}
+#lineupForm #lineupFaces>:is(button,img) {flex:0 1 32px;min-width:0;height:auto;aspect-ratio:1;border-radius:6px;overflow:hidden}
 #lineupFaces img {width:100%;display:block;aspect-ratio:1;border-radius:4px}
 #lineupFaces button:first-child {outline:2px solid var(--brass);outline-offset:0}
-#lineupInfo {font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+#lineupInfo {min-width:0;font-size:12px;color:var(--muted);overflow-wrap:anywhere;line-height:1.6}
 /* Shared with the native HUD. Upright numbers stay readable at small sizes. */
 @font-face {
   font-family:"Buddy Text";src:url("fonts/ResourceHanRoundedCN-Medium.ttf") format("truetype");
@@ -82,6 +86,32 @@ header .tools button[data-glyph]:hover,header #settingsButton:hover,header #sett
 header .windowButtons button {color:var(--muted)}
 header #closeWindow:hover {background:#c64642;color:white}
 #heading h1,#guideBar h1,.railHead h2 {letter-spacing:.3px}
+#heading :is(#mainActions,#filters) button[data-caption] {width:auto;padding-inline:10px;height:35px}
+#list .quick button[data-caption],#list .card .cta button[data-caption] {width:auto;padding-inline:9px;gap:5px;font-size:12px}
+#list .quick button[data-caption] {font-size:13px;height:34px}
+#list .card .cta {flex-wrap:wrap;justify-content:flex-end}
+#list .card .cta button[data-caption] svg {width:16px;height:16px}
+#list .card .cta .mainOrder {height:32px}
+#list .card .cta .mainOrder button {width:25px;min-width:25px;height:26px}
+@container (max-width:710px){
+  #heading #mainActions {gap:6px}
+  #heading #mainActions button[data-caption] {gap:5px;padding-inline:8px}
+  #list .card .cta button[data-caption] {gap:4px;padding-inline:7px}
+  #list .card .cta:has(.mainOrder) .hint {flex-basis:100%}
+}
+@container (max-width:600px){
+  #heading #mainActions button[data-caption] {font-size:12px;padding-inline:7px}
+  #heading #mainActions button[data-caption] svg {width:15px;height:15px}
+  #content #list .card .cta .hint {flex-basis:100%}
+}
+@container (max-width:490px){
+  #heading #mainActions button[data-caption] svg,#list .card .cta button[data-caption] svg {display:none}
+  #list .card .cta {gap:5px}
+  #list .card .cta:has(.mainOrder) button[data-caption] {padding-inline:5px}
+  #list .card .cta .mainOrder {padding-inline:0;gap:0}
+  #list .card .cta .mainOrder button {min-width:23px;width:23px}
+  #heading #mainActions button[data-caption] {padding-inline:9px}
+}
 #coachRail,.settingsSide {background:var(--veil);border-color:var(--frame)}
 .board-head {border-color:var(--frame)}
 .board .chip,.filter,select,#guideBar button[data-glyph] {border-radius:10px}

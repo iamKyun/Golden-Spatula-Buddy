@@ -62,7 +62,9 @@ const Notebook=(()=>{
   function describe(select,val){
     return [...$(select).options].find(o=>o.value===val)?.textContent||'';
   }
-  const control=(type,id,glyph,label)=>Actions.button('type="button" class="text" data-memory="'+type+'" data-id="'+esc(id)+'"',glyph,label);
+  const captions={copy:'另存策略',learn:'写策略',edit:'编辑',delete:'删除'};
+  const control=(type,id,glyph,label,caption=captions[type])=>Actions.button(
+    'type="button" class="text" data-memory="'+type+'" data-id="'+esc(id)+'"',glyph,label,null,caption);
   function sources(rows){
     return (rows||[]).filter(r=>typeof r?.url==='string'&&r.url.startsWith('https://')).slice(0,5)
       .map(r=>control('link',r.url,'link','查看来源 · '+r.title)).join('');
@@ -78,7 +80,7 @@ const Notebook=(()=>{
       const name=!n.team?'通用':valid?c.name:'阵容有变 · 待核对';
       if(![name,n.title,n.text].join(' ').toLowerCase().includes(q))return '';
       return '<section class="noteCard'+(n.active&&valid?'':' muted')+'"><div class="rosterBar"><strong>'+esc(n.title)+'</strong>'+
-        control('toggle',n.id,n.active?'pause':'play',n.active?'停用策略':'启用策略')+
+        control('toggle',n.id,n.active?'pause':'play',n.active?'停用策略':'启用策略',n.active?'停用':'启用')+
         control('edit',n.id,'edit','编辑策略')+control('delete',n.id,'trash','删除策略')+'</div><small>'+
         esc([name,describe('#memoryWhen',n.when),describe('#memoryEffect',n.effect),n.origin,n.version].filter(Boolean).join(' · '))+
         '</small><p>'+esc(n.text)+'</p>'+sources(n.sources)+'</section>';
@@ -135,8 +137,8 @@ const Notebook=(()=>{
     $('#clearMemory').onclick=e=>{
       const btn=e.currentTarget;
       if(!btn.dataset.yes){
-        btn.dataset.yes=1;Actions.set(btn,'check','再次点击清除对局记忆，保留复盘');
-        setTimeout(()=>{delete btn.dataset.yes;Actions.set(btn,'trash','清除本赛季对局记忆');},3500);return;
+        btn.dataset.yes=1;Actions.set(btn,'check','再次点击清除对局记忆，保留复盘','确认清除');
+        setTimeout(()=>{delete btn.dataset.yes;Actions.set(btn,'trash','清除本赛季对局记忆','清除记忆');},3500);return;
       }
       if(write(notes,Date.now())){paint();render();}
     };
@@ -153,8 +155,8 @@ const Notebook=(()=>{
       const row=notes.find(n=>n.id===id);if(!row)return;
       if(kind==='edit')return open(row);
       if(kind==='delete'&&!btn.dataset.yes){
-        btn.dataset.yes=1;Actions.set(btn,'check','再次点击删除这条策略');
-        setTimeout(()=>{if(btn.isConnected){delete btn.dataset.yes;Actions.set(btn,'trash','删除策略');}},3500);return;
+        btn.dataset.yes=1;Actions.set(btn,'check','再次点击删除这条策略','确认删除');
+        setTimeout(()=>{if(btn.isConnected){delete btn.dataset.yes;Actions.set(btn,'trash','删除策略','删除');}},3500);return;
       }
       if(kind==='toggle')write(notes.map(n=>n===row?{...n,active:!n.active}:n));
       if(kind==='delete')write(notes.filter(n=>n!==row));

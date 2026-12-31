@@ -304,11 +304,11 @@ const Roster=(()=>{
     return !text?teams:teams.filter(c=>[c.name,Season.blueprint95(db,c)?'史密斯95 史密奇95 卡奇丽95'+(Season.isRemix(c)?' 卡奇丽2.0 海之歌 芸阿娜 艾希 史密奇 十五 九五':''):'',...Object.values(c.archive.notes),...c.traits.map(t=>t.name),
       ...c.heroes.flatMap(h=>[h.heroName,short(h.heroName),...(heroes[h.heroId].aliases||[])])].join(' ').toLowerCase().includes(text));
   }
-  function flags(c){
+  function flags(c,showText=false){
     const a=c.archive;
     return [['starRoster','star','收藏',a.favorite],['pinRoster','pin','置顶',a.pinned]].map(([type,glyph,label,on])=>
       Actions.button('class="text rosterFlag" data-do="'+type+'" data-id="'+esc(c.compId)+'" aria-pressed="'+!!on+'"',
-        glyph,(on?'取消':'')+label+' · '+c.name)).join('');
+        glyph,(on?'取消':'')+label+' · '+c.name,null,showText?(on?'已':'')+label:undefined)).join('');
   }
   function html(rows,query){
     if(!rows.length){
@@ -322,8 +322,9 @@ const Roster=(()=>{
       const meta=[a.version,c.heroes.length+' 人',stages||(a.local?'手动创建':'游戏识别'),n?n+' 条思路':'',a.edited?'已编辑':'',!a.carry?'主 C 待核对':''];
       return '<article class="rosterRow'+(a.pinned?' pinned':'')+'" data-do="detail" tabindex="0" data-comp="'+c.compId+'" data-id="'+c.compId+'">'+
         '<div class="rosterBar"><div><h3>'+esc(c.name)+'</h3><small>'+esc(meta.filter(Boolean).join(' · '))+'</small></div>'+
-        Mains.button(c)+flags(c)+action('editRoster','edit','编辑阵容和思路',c.compId,'text')+action('deleteRoster','trash','删除本机阵容',c.compId,'text')+
-        action('useRoster','swords','本局使用 · '+c.name,c.compId,'copy')+'</div>'+
+        Mains.button(c)+flags(c,true)+action('editRoster','edit','编辑阵容和思路',c.compId,'text',null,'编辑')+
+        action('deleteRoster','trash','删除本机阵容',c.compId,'text',null,'删除')+
+        action('useRoster','swords','本局使用 · '+c.name,c.compId,'copy',null,'本局使用')+'</div>'+
         '<div class="lineup">'+c.heroes.map(h=>face(h,false,false,h.isCarry)).join('')+'</div>'+
         (n?'<p>'+esc(a.notes['运营思路']||a.notes['我的备注']||Object.values(a.notes)[0])+'</p>':'')+'</article>';
     }).join('')+'</div>';
@@ -363,7 +364,7 @@ const Roster=(()=>{
       list.map(s=>{
         const personal=!!a.boards?.[s.index];
         const tabs=list.map(t=>action('rosterStage','people',phase[t.index]+' · '+(t.temporary?.length?'任务组与成型组':t.population+' 人口'),
-          t.index,'filter '+(t.index===s.index?'active':''),t.population-(t.temporary?.length||0))).join('');
+          t.index,'filter '+(t.index===s.index?'active':''),t.population-(t.temporary?.length||0),phase[t.index])).join('');
         return '<div data-phase="'+s.index+'" '+(s===stage?'':'hidden')+'><div class="quick">'+tabs+'<span class="smallnote">'+
           phase[s.index]+' · '+(personal?Formation.threshold(s)+' 级起':'游戏收录')+(s.carry?' · 主 C '+esc(heroes[s.carry].name):'')+'</span></div>'+diagram(s,personal)+'</div>';
       }).join('')+'</div>'+original;
@@ -471,8 +472,10 @@ const Roster=(()=>{
     $('#rosterPortrait').innerHTML=image('h',p.id);
     $('#rosterHolder').innerHTML=slots.map(s=>'<option value="'+s.id+'">'+esc(s.name)+'</option>').join('');
     $('#rosterHolder').value=p.id;
+    $('#rosterHolder').title=p.name;
     $('#rosterCarry').setAttribute('aria-pressed',String(carry===p.id));
-    Actions.set($('#rosterCarry'),'sword',carry===p.id?'取消本阶段主 C':'设为本阶段主 C · '+p.name);
+    Actions.set($('#rosterCarry'),'sword',carry===p.id?'取消本阶段主 C':'设为本阶段主 C · '+p.name,
+      carry===p.id?'取消主 C':'设为主 C');
     Actions.set($('#rosterStar'),'star','目标星级 · '+(p.stars||'不限')+'，点击切换');
     $('#rosterStar').dataset.stars=p.stars||'';
     $('#rosterGear').innerHTML=[0,1,2].map(n=>p.items[n]?
@@ -487,7 +490,7 @@ const Roster=(()=>{
     $('#rosterSave').disabled=invalid||draft.use&&!last.carry;
     $('#rosterApply').disabled=invalid||!last.carry||mismatch;
     $('#rosterInfo').textContent=unreadable||draft.error||(overlap?'请让前期、中期、后期的启用等级依次升高':missing?'请先在后期棋盘放置弈子':!title?'请填写阵容名':
-      last.carry?'后期主 C · '+heroes[last.carry].name+'　·　'+last.population+' 人':'可在后期选中弈子，点击剑形按钮设为主 C');
+      last.carry?'后期主 C · '+heroes[last.carry].name+'　·　'+last.population+' 人':'在后期选中弈子，点「设为主 C」');
   }
   function renderBoard(typing=false){
     const b=board(),{slots,carry}=b;
@@ -508,7 +511,7 @@ const Roster=(()=>{
     $('#rosterBoardEditor').innerHTML=[1,2,3,4].map(row=>'<div class="formationRow">'+
       [1,2,3,4,5,6,7].map(col=>cell(row,col)).join('')+'</div>').join('');
     $('#rosterTraits').innerHTML=traitPreview(slots)||'<span>上场后显示羁绊</span>';
-    $('#rosterChosenLabel').textContent=phase[draft.index]+'阵容'+(slots.length?' · 点头像选主 C':'');
+    $('#rosterChosenLabel').textContent=phase[draft.index]+(slots.length?' · 点头像选主 C':'阵容');
     $('#rosterFaces').innerHTML=slots.map(p=>'<span class="rosterUnit'+(p.id===carry?' carry':'')+'"><button type="button" data-unit="'+p.id+
       '" aria-pressed="'+(p.id===carry)+'" aria-label="'+esc(p.name)+' · 选为主 C">'+image('h',p.id)+'</button>'+
       Actions.button('type="button" data-drop="'+p.id+'"','close','下场 · '+p.name)+'</span>').join('');
@@ -547,7 +550,8 @@ const Roster=(()=>{
     const fields=topics.filter(t=>draft.notes[t]||['运营思路','前期过渡','中期运营','后期运营','我的备注'].includes(t));
     $('#rosterFields').innerHTML=fields.map(t=>'<label>'+t+'<textarea rows="3" maxlength="800" data-note="'+t+'"></textarea></label>').join('');
     for(const el of $$('#rosterFields textarea'))el.value=draft.notes[el.dataset.note]||'';
-    Actions.set($('#rosterSave'),use?'swords':'save',use?'保存并设为本局目标':locked?'仅保存到阵容库':'保存阵容');
+    Actions.set($('#rosterSave'),use?'swords':'save',use?'保存并设为本局目标':locked?'仅保存到阵容库':'保存阵容',
+      use?'保存并用于本局':locked?'仅保存':'保存阵容');
     $('#rosterApply').hidden=use||!locked;
     $('#rosterMain').checked=!!saved&&Mains.has(saved);
     $('#rosterCosts').innerHTML=[0,...new Set(db.heroes.map(h=>h.price).sort((a,b)=>a-b))].map(n=>
@@ -571,8 +575,8 @@ const Roster=(()=>{
     }
     if(action==='deleteRoster'){
       if(!el.dataset.yes){
-        el.dataset.yes='1';Actions.set(el,'check','再次点击删除 · '+c.name);Actions.hint(el,true);
-        setTimeout(()=>{if(el.isConnected){delete el.dataset.yes;Actions.set(el,'trash','删除本机阵容');}},3500);
+        el.dataset.yes='1';Actions.set(el,'check','再次点击删除 · '+c.name,'确认删除');Actions.hint(el,true);
+        setTimeout(()=>{if(el.isConnected){delete el.dataset.yes;Actions.set(el,'trash','删除本机阵容','删除');}},3500);
         return;
       }
       const write=store(c.archive,true);
@@ -770,7 +774,8 @@ const TargetScan=(()=>{
   function buttons(){
     for(const el of $$('[data-do=scanTarget]')){
       el.setAttribute('aria-pressed',String(!!request));
-      Actions.set(el,request?'close':'scanTeam',request?'取消识别本局阵容':'识别游戏内阵容并设为本局目标');
+      Actions.set(el,request?'close':'scanTeam',request?'取消识别本局阵容':'识别游戏内阵容并设为本局目标',
+        request?'取消识别':'识别阵容');
     }
   }
   function cancel(){

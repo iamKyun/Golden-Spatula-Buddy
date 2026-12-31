@@ -207,6 +207,10 @@ const Guide=(()=>{
     const expanded=new Set(fresh?[]:$$('#guide details[open]').map(keyOf));
     shopKey=nextShop;lastView=key;lastData=db;
     const locked=b.lock===c.compId,mine=c.archive&&c.compId!=='imported';
+    const lockCaption=locked?'取消锁定':Coach.inGame()?'本局使用':'锁定阵容';
+    const lockAction=mine?action('useRoster','swords','本局使用 · '+c.name,c.compId,'primary',null,'本局使用'):
+      tab==='library'&&!locked?'':Actions.button('class="outline" data-coach="lock" data-id="'+esc(c.compId)+'" aria-pressed="'+locked+'"',
+        locked?'unlock':'lock',lockCaption+(!locked&&Coach.inGame()?' · '+c.name:''),null,lockCaption);
     const shownStage=fresh?undefined:$('#rosterStages [data-phase]:not([hidden])')?.dataset.phase;
     const units=E.playable(c),chase=units.filter(h=>h.heroStarNum===3);
     const unlocks=db.set===19?'':units.filter(h=>heroes[h.heroId]?.unlock).map(h=>'<p><b>'+esc(short(h.heroName))+'</b>　'+esc(heroes[h.heroId].unlock)+'</p>').join('');
@@ -218,13 +222,12 @@ const Guide=(()=>{
     $('#guide').dataset.comp=c.compId;
     header.innerHTML=action('guideBack','back',tab==='library'?'返回阵容库':'返回主玩阵容')+
       (c.archive?'<span class="rosterEmblem">'+icon('book')+'</span>':'<span class="tier '+esc(c.tier)+'">'+esc(c.tier||'–')+'</span>')+'<h1 id="guideName" title="'+esc(c.name)+'">'+esc(c.name)+'</h1>'+
-      (locked?'<small>已锁定</small>':playing&&!b.lock?'<small>推荐</small>':'')+
+      (locked?'<small>已锁定</small>':playing&&!b.lock?'<small>推荐</small>':'')+'<div class="guideActions">'+
       (c.archive&&(Object.keys(c.archive.stages).length||c.archive.boards)?action('guideJump','board','定位到阶段站位与出装','','text'):'')+
-      action('editRoster','edit',saved?'编辑自定义阵容':'另存为自定义阵容',c.compId,'text')+
+      action('editRoster','edit',saved?'编辑自定义阵容':'另存为自定义阵容',c.compId,'text',null,saved?'编辑':'另存')+
       (mine?Roster.flags(c):c.imported?(Lineup.remembered?action('forgetCode','trash','忘记此分享码的本机名单，保留本局目标','','text'):''):action('guideJump','board','定位到成型站位与出装','','text')+
       action('source','link','在 DataJ 查看原页',c.compId,'text'))+
-      Mains.button(c)+(mine?action('useRoster','swords','本局使用 · '+c.name,c.compId,'primary'):
-      tab==='library'&&!locked?'':Actions.button('class="outline" data-coach="lock" data-id="'+esc(c.compId)+'" aria-pressed="'+locked+'"',locked?'unlock':'lock',locked?'取消锁定':Coach.inGame()?'本局使用 · '+c.name:'锁定阵容'))+(c.archive?'':copyButton(c,true));
+      Mains.button(c)+lockAction+(c.archive?'':copyButton(c,true))+'</div>';
     wrap.innerHTML=(playing?'<section id="matchPanel" aria-label="本局决策"></section>':'')+
       '<div class="guideSummary"><div class="row">'+stats(c)+
       (c.imported?'':'<span class="smallnote">'+num(c.sampleCount)+' 局'+(c.sampleCount<50?' · 小样本':'')+'</span>')+'</div>'+

@@ -110,7 +110,7 @@ function setStatus(){
   $('#explain').textContent=note;
   $('#explain').hidden=!note||TargetScan.pending||signal.startsWith('阵容详情 · ');
   $('#start').classList.toggle('stop',live);
-  Actions.set($('#start'),live?'pause':'play',live?'暂停识别':'恢复识别');
+  Actions.set($('#start'),live?'pause':'play',live?'暂停识别':'恢复识别',live?'暂停':'恢复');
   $('#start').disabled=!db;
 }
 function block(title,kind,content,placeholder){
@@ -241,8 +241,8 @@ function why(r,b){
   return lines.join('　');
 }
 function copyButton(c,primary=false){
-  return c.gameCode?action('copy','copy','复制阵容码 · '+c.name,c.compId,primary?'primary':'copy'):
-    Actions.button('class="copy" disabled','noCopy','暂无阵容码');
+  return c.gameCode?action('copy','copy','复制阵容码 · '+c.name,c.compId,primary?'primary':'copy',null,'复制阵容码'):
+    Actions.button('class="copy" disabled','noCopy','暂无阵容码',null,'暂无阵容码');
 }
 function card(r,index,b){
   const c=r.c,lead=tab==='live'&&index===0;
@@ -251,8 +251,8 @@ function card(r,index,b){
     traitsHTML(c,b)+'<div class="lineup">'+E.playable(c).map(h=>face(h,b.units.includes(h.heroId),b.shop.includes(h.heroId),h.isCarry)).join('')+'</div>'+
     '<div class="cta"><div class="hint">'+(Mains.pinned(c)?'<b>固定主玩</b> ':r.exclusive?'<b>已选专属强化</b> ': '')+
     (c.archive&&tab==='live'&&!r.hasBoard?'自定义 · '+c.heroes.length+' 人':why(r,b))+'</div>'+
-    (tab==='live'?(Mains.pinned(c)&&!b.lock?'':Mains.fixButton(c))+(Coach.inGame()&&!r.required.length?action('playComp',b.lock===c.compId?'check':'swords','本局使用 · '+c.name,c.compId,'outline'):''):'')+
-    action('detail','route','运营与站位',c.compId,'text')+(c.archive?'':copyButton(c,lead))+Mains.button(c)+'</div></article>';
+    (tab==='live'?(Mains.pinned(c)&&!b.lock?'':Mains.fixButton(c))+(Coach.inGame()&&!r.required.length?action('playComp',b.lock===c.compId?'check':'swords','本局使用 · '+c.name,c.compId,'outline',null,b.lock===c.compId?'本局已选':'本局使用'):''):'')+
+    action('detail','route','运营与站位',c.compId,'text',null,'运营')+(c.archive?'':copyButton(c,lead))+Mains.button(c)+'</div></article>';
 }
 function renderList(b,reset=false){
   const list=$('#list'),top=reset?0:list.scrollTop;
@@ -288,13 +288,13 @@ function renderList(b,reset=false){
         [c.name,...c.traits.map(t=>t.name),...c.heroes.flatMap(h=>[h.heroName,short(h.heroName),...(heroes[h.heroId]?.aliases||[])])].join(' ').toLowerCase().includes(query);
     });
     if(mine){rows=Roster.search(query);local=Roster.html(rows,query);}
-    filters='<div class="quick">'+[['all','grid','全部'],['code','copy','有阵容码'],['large','chart','样本 ≥ 50'],['other','noCopy','暂无阵容码'],['mine','book','自定义阵容']].map(([id,g,n])=>action('filter',g,n,id,'filter '+(mode===id?'active':''),id==='mine'&&Roster.count?Roster.count:null)).join('')+'<span class="smallnote">'+rows.length+' 套</span></div>';
+    filters='<div class="quick">'+[['all','grid','全部'],['code','copy','有阵容码'],['large','chart','样本 ≥ 50'],['other','noCopy','暂无阵容码'],['mine','book','自定义阵容']].map(([id,g,n])=>action('filter',g,n,id,'filter '+(mode===id?'active':''),id==='mine'&&Roster.count?Roster.count:null,n)).join('')+'<span class="smallnote">'+rows.length+' 套</span></div>';
   } else if(pool&&tab==='live'){
     const hot=pool.fallback&&!b.lock;
     filters='<div class="mainIntro">'+icon(b.lock||pool.only?'lock':hot?'library':'spark')+'<div><b>'+
       (b.lock?'本局使用 · '+esc(result[0]?.c.name):pool.only?'只玩 · '+esc(pool.only.name):hot?pool.selected.length?'等待专属强化':'从这里选出你常玩的阵容':'按局势自动选阵')+
-      '</b><small>'+(b.lock?'本局结束后恢复主玩设置':pool.only?'跨局保留，点解锁恢复自动选阵':hot?'暂用热门阵容，点 + 加入主玩':'综合来牌、装备、血量、经济与同行，已选专属强化单独考虑')+'</small></div>'+
-      (pool.only&&!b.lock?Mains.fixButton(pool.only):action('showLibrary','plus','从推荐阵容库添加','','text'))+'</div>'+
+      '</b><small>'+(b.lock?'本局结束后恢复主玩设置':pool.only?'跨局保留，点「取消固定」恢复自动选阵':hot?'暂用热门阵容，点「加入主玩」添加':'综合来牌、装备、血量、经济与同行，已选专属强化单独考虑')+'</small></div>'+
+      (pool.only&&!b.lock?Mains.fixButton(pool.only):action('showLibrary','plus','从推荐阵容库添加','','text',null,'选阵容'))+'</div>'+
       (hot?'<div class="poolSection">热门备选</div>':'');
   }
   if(!isLib&&state?.held)filters+='<div class="noticebar">当前画面不完整，暂时保留最近一次识别。</div>';
@@ -451,7 +451,7 @@ document.addEventListener('click',e=>{
     case 'live':TargetScan.cancel();if(live)send('stop');else start();break;
     case 'reviewTurn':Journal.select(+id);break;
     case 'clearReview':
-      if(!el.dataset.yes){el.dataset.yes='1';Actions.set(el,'check','再次点击清除所有本机复盘');Actions.hint(el,true);break;}
+      if(!el.dataset.yes){el.dataset.yes='1';Actions.set(el,'check','再次点击清除所有本机复盘和偏好','确认清空');Actions.hint(el,true);break;}
       Journal.clear();Journal.paint(true);break;
     case 'clear':Journal.finish();clearBoard();if(live)send('clearSession');render(true);break;
     case 'pick':pick(id);break;
@@ -644,9 +644,9 @@ function receive(msg){
       for(const el of $$('[data-do="copy"]')){
         if(el.dataset.id!==data)continue;
         if(el.dataset.glyph==='check')continue;
-        const original=el.getAttribute('aria-label');
-        Actions.set(el,'check','已复制');
-        setTimeout(()=>{if(el.isConnected&&el.dataset.glyph==='check')Actions.set(el,'copy',original);},1400);
+        const original=el.getAttribute('aria-label'),caption=el.dataset.caption;
+        Actions.set(el,'check','已复制',caption==null?undefined:'已复制');
+        setTimeout(()=>{if(el.isConnected&&el.dataset.glyph==='check')Actions.set(el,'copy',original,caption);},1400);
       }
       break;
     case 'toast':toast(data);break;
