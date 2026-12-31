@@ -396,7 +396,7 @@
               el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
           };
           update('ready',release);
-          check.settingCaptions&&=hasCaption('#installAppUpdate','退出并更新')&&hasCaption('#showAppUpdate','打开目录');
+          check.settingCaptions&&=hasCaption('#installAppUpdate','重启并更新')&&hasCaption('#showAppUpdate','打开目录');
           notes.open=true;
           await snap('aboutSmall');
           update('ready',{...release,notes:markdown+'\n\n`'+'LongReleaseNote'.repeat(100)+'`'});
@@ -488,6 +488,8 @@
         click('installAppUpdate');
         const confirming=()=>visible('appUpdateConfirm')&&q('#installAppUpdate').getAttribute('aria-expanded')==='true';
         check.appUpdateInstall=active('showAppUpdate')&&confirming()&&q('#appUpdateWarning').textContent.includes('退出')&&!calls.length;
+        check.restartUpdate=hasCaption('#confirmAppUpdate','确认更新')&&status().includes('无需操作安装向导')&&
+          ['原目录','自动重新打开','保留阵容和设置'].every(t=>q('#appUpdateWarning').textContent.includes(t));
         click('cancelAppUpdate');
         check.appUpdateInstall&&=!visible('appUpdateConfirm')&&!calls.length;
         click('installAppUpdate');
@@ -506,6 +508,7 @@
         check.appUpdateInstall&&=active('installAppUpdate')&&!visible('appUpdateConfirm');
         click('installAppUpdate');click('confirmAppUpdate');click('confirmAppUpdate');
         check.appUpdateInstall&&=sent('installAppUpdate')&&row.dataset.phase==='installing'&&!active('checkAppUpdate');
+        check.restartUpdate&&=status().includes('自动重新打开');
         update('error',{message:literal});
         check.appUpdateEscaped&&=status().includes(literal)&&!row.querySelector('[data-update-test]');
         check.appUpdateRetry=active('checkAppUpdate')&&name(q('#checkAppUpdate')).includes('重试')&&!visible('appUpdateConfirm');

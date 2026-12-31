@@ -375,13 +375,13 @@ const AppUpdates=(()=>{
     let status=message||'从 GitHub 检查正式版';
     if(phase==='idle'&&playing&&$('#autoAppUpdate').checked)status='对局结束后自动检查';
     if(phase==='checking')status='正在检查 GitHub 发布的新版本…';
-    if(phase==='installing')status=message||'正在校验安装包，完成后将退出并启动安装程序…';
+    if(phase==='installing')status=message||'正在重新校验更新包，更新完成后搭子会自动重新打开…';
     if(phase==='latest')status='已是最新版';
     if(phase==='available'||phase==='ready'){
       if(!file)status=message||'没有可校验的更新包，请查看 GitHub 发布页';
       else if(!ready)status='发现新版本，可下载'+(installed?'安装包':'便携包')+(size?' · '+bytes(size):'');
       else if(!installed)status='便携包已校验。退出后解压合并到原目录，保留 profile、webview、data 和 models 中的个人资料及增强模型。';
-      else status=playing?'安装包已下载并校验，等对局结束后再安装。':message||'安装包已下载并校验，可退出并更新。';
+      else status=playing?'更新包已校验，对局结束后可重启搭子更新。':message||'更新包已校验。重启搭子即可更新，无需操作安装向导。';
     }
     if(phase==='downloading'){
       if(size)bar.value=Math.min(100,Math.floor(received/size*100));

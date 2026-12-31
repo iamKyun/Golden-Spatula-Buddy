@@ -11,7 +11,10 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::Read,
-    os::windows::fs::{MetadataExt, OpenOptionsExt},
+    os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    },
     path::{Path, PathBuf},
     process::Command,
     sync::{atomic::Ordering, Condvar, Mutex},
@@ -19,6 +22,13 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Manager};
+use windows::{
+    core::HSTRING,
+    Win32::{
+        Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
+        System::Threading::{CreateEventW, ResetEvent, WaitForMultipleObjects},
+    },
+};
 use winreg::{
     enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WOW64_64KEY},
     RegKey,
@@ -76,23 +86,90 @@ fn registration_marker(file: &Path) -> bool {
     found
 }
 
+fn registered_root(root: &Path) -> Option<PathBuf> {
+    let app = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey_with_flags(KEY, KEY_READ | KEY_WOW64_64KEY)
+        .ok()?;
+    let path: String = app.get_value("InstallLocation").ok()?;
+    let uninstaller: String = app.get_value("UninstallString").ok()?;
+    let title: String = app.get_value("DisplayName").ok()?;
+    (title == "金铲铲搭子"
+        && Path::new(&path).is_absolute()
+        && uninstaller == format!(r#""{}\{}""#, path, REMOVE)
+        && root.canonicalize().ok()? == Path::new(&path).canonicalize().ok()?
+        && root.join(REMOVE).is_file()
+        && registration_marker(&root.join(".GoldenSpatulaBuddy.ini")))
+    .then(|| PathBuf::from(path))
+}
+
 fn installed(root: &Path) -> bool {
-    fn registered(root: &Path) -> Option<bool> {
-        let app = RegKey::predef(HKEY_CURRENT_USER)
-            .open_subkey_with_flags(KEY, KEY_READ | KEY_WOW64_64KEY)
-            .ok()?;
-        let path: String = app.get_value("InstallLocation").ok()?;
-        let uninstaller: String = app.get_value("UninstallString").ok()?;
-        let title: String = app.get_value("DisplayName").ok()?;
-        Some(
-            title == "金铲铲搭子"
-                && uninstaller == format!(r#""{}\{}""#, path, REMOVE)
-                && root.canonicalize().ok()? == Path::new(&path).canonicalize().ok()?
-                && root.join(REMOVE).is_file()
-                && registration_marker(&root.join(".GoldenSpatulaBuddy.ini")),
-        )
+    registered_root(root).is_some()
+}
+
+fn installer_command(setup: &Path, root: &Path, pid: u32) -> Command {
+    let mut cmd = Command::new(setup);
+    // No shell, /D= override or WebView-supplied argument. NSIS independently
+    // checks this registration against the process it actually opens.
+    cmd.current_dir(root)
+        .args(["/S", "/BUDDYUPDATE"])
+        .env("BUDDY_UPDATE_ROOT", root)
+        .env("BUDDY_UPDATE_PID", pid.to_string());
+    cmd
+}
+
+fn acceptance_event(name: &str) -> Result<OwnedHandle> {
+    let name = HSTRING::from(name);
+    // The process-local owner keeps the event alive only while awaiting setup.
+    let (event, exists) = unsafe {
+        let handle = CreateEventW(None, true, false, &name).context("无法准备更新交接")?;
+        let exists = GetLastError() == ERROR_ALREADY_EXISTS;
+        (OwnedHandle::from_raw_handle(handle.0), exists)
+    };
+    ensure!(!exists, "更新交接正在进行，请稍后重试");
+    Ok(event)
+}
+
+fn handoff_error(code: Option<i32>) -> &'static str {
+    match code {
+        Some(1 | 2) => "请检查 Windows 版本及 WebView2 运行时，再重试更新。",
+        Some(3) => "更新文件被占用，请关闭相关程序后重试。",
+        Some(4 | 5) => "安装位置或登记信息不符，请打开下载目录手动检查。",
+        Some(7) => "无法准备更新文件，请检查剩余磁盘空间和安装目录权限。",
+        Some(9) => "已有较新版本或无法核对版本，请重新检查更新。",
+        _ => "安装程序未接管更新，请重试或打开下载目录手动检查。",
     }
-    registered(root) == Some(true)
+}
+
+fn handoff(setup: &Path, root: &Path, playing: impl FnOnce() -> bool) -> Result<()> {
+    let pid = std::process::id();
+    let accepted = acceptance_event(&format!(r"Local\GoldenSpatulaBuddy.Update.{pid}"))?;
+    let mut child = installer_command(setup, root, pid)
+        .spawn()
+        .context("未能启动更新，请重试或打开下载目录。")?;
+    // A successful CreateProcess alone is not an acknowledgement. Keep the
+    // app running on early failure, including an unexpected zero exit code.
+    let handles = [
+        HANDLE(child.as_raw_handle()),
+        HANDLE(accepted.as_raw_handle()),
+    ];
+    let result = unsafe { WaitForMultipleObjects(&handles, false, 90_000) };
+    if result == WAIT_OBJECT_0 {
+        anyhow::bail!(handoff_error(
+            child.try_wait().ok().flatten().and_then(|s| s.code())
+        ));
+    }
+    ensure!(result != WAIT_TIMEOUT, "等待安装程序超时，请稍后重试。");
+    ensure!(
+        result.0 == WAIT_OBJECT_0.0 + 1,
+        "无法确认更新交接，请重试。"
+    );
+    // Setup can take several seconds to unpack. A match may have started
+    // since the initial confirmation. Retract the signal before staying open.
+    if playing() {
+        unsafe { ResetEvent(handles[1]) }.context("无法取消交接，请保持应用运行")?;
+        anyhow::bail!("对局已开始，本次更新已取消。对局结束后可重试。");
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug)]
@@ -111,7 +188,7 @@ impl Ready {
                     && asset.digest.as_ref() == Some(&self.hash)
             })
     }
-    // Keep a handle denying writes and deletion until CreateProcess succeeds.
+    // Deny writes and deletion through verification and the setup handshake.
     fn verify(&self) -> Result<File> {
         let mut f = OpenOptions::new()
             .read(true)
@@ -345,16 +422,17 @@ fn run(app: &AppHandle, job: Job) -> Result<()> {
         Job::Install(ready) => {
             let state = app.state::<StateRef>();
             let root = state.dir.parent().context("安装目录不存在")?;
-            ensure!(installed(root), "安装位置已改变，请手动打开发布页检查");
             let _guard = ready.verify()?;
+            let registered =
+                registered_root(root).context("安装位置已改变，请手动打开发布页检查")?;
             if playing(app) {
                 change(app, |s| s.phase = Phase::Ready);
                 return Ok(());
             }
-            if Command::new(&ready.file).current_dir(root).spawn().is_err() {
+            if let Err(error) = handoff(&ready.file, &registered, || playing(app)) {
                 change(app, |s| {
                     s.phase = Phase::Ready;
-                    s.message = "未能启动安装向导，请重试或打开下载目录。".into();
+                    s.message = error.to_string();
                 });
                 return Ok(());
             }
@@ -424,6 +502,48 @@ pub fn dispatch(app: &AppHandle, kind: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installer_command_keeps_paths_out_of_switches() {
+        let directory = Path::new(r"D:\游戏 & 应用\搭子 (测试) %TEMP%");
+        let package = Path::new(r"D:\下载 文件夹\GoldenSpatulaBuddy-v1.4.0-Windows-x64-Setup.exe");
+        let command = installer_command(package, directory, 12345);
+        assert_eq!(command.get_program(), package.as_os_str());
+        assert_eq!(command.get_current_dir(), Some(directory));
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["/S", "/BUDDYUPDATE"]
+        );
+        let env = command
+            .get_envs()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(env.len(), 2);
+        assert_eq!(
+            env[std::ffi::OsStr::new("BUDDY_UPDATE_ROOT")],
+            Some(directory.as_os_str())
+        );
+        assert_eq!(
+            env[std::ffi::OsStr::new("BUDDY_UPDATE_PID")],
+            Some(std::ffi::OsStr::new("12345"))
+        );
+    }
+
+    #[test]
+    fn installer_command_needs_a_fresh_acknowledgement() -> Result<()> {
+        let name = format!(
+            r"Local\GoldenSpatulaBuddy.Test.Update.{}",
+            std::process::id()
+        );
+        let event = acceptance_event(&name)?;
+        assert!(acceptance_event(&name).is_err());
+        drop(event);
+        drop(acceptance_event(&name)?);
+        assert!(handoff_error(Some(9)).contains("版本"));
+        assert!(handoff_error(Some(5)).contains("登记"));
+        assert!(handoff_error(Some(0)).contains("未接管"));
+        Ok(())
+    }
+
     fn package(path: PathBuf) -> Ready {
         Ready {
             file: path,

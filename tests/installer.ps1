@@ -183,3 +183,5 @@ try {
   if ($done) { Remove-BuddyTestDirectory $work $case }
   else { Write-Warning "Inspect installer test files in $case" }
 }
+# Keep restart tests isolated from the release executable and production registration.
+& "$PSScriptRoot/installer-update.ps1"

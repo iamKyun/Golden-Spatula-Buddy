@@ -7,6 +7,7 @@ AllowSkipFiles off
 SetCompressor /SOLID zlib
 SetDatablockOptimize on
 !include "MUI2.nsh"
+!include "FileFunc.nsh"
 !include "LogicLib.nsh"
 !include "WordFunc.nsh"
 !include "x64.nsh"
@@ -21,6 +22,12 @@ SetDatablockOptimize on
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoldenSpatulaBuddy"
 !define WEBVIEW "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 Var ConfirmedPortable
+Var UpdateRoot
+Var UpdatePID
+Var UpdateAccepted
+Var UpdateFailure
+Var UpdateStage
+Var OutputRoot
 
 Name "${APP}"
 OutFile "${OUTPUT}"
@@ -56,8 +63,56 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "Golden Spatula Buddy contributors"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
+!macro StopSetup code reason
+  !ifndef __UNINSTALL__
+    ${If} $UpdateRoot != ""
+      StrCpy $UpdateFailure "${reason}"
+      Call ReportUpdateFailure
+    ${EndIf}
+  !endif
+  MessageBox MB_ICONSTOP|MB_OK "${reason}" /SD IDOK
+  SetErrorLevel ${code}
+  Abort
+!macroend
+
+; Only the explicit app handoff can request a restart. A bare /S, inherited
+; environment or a package launched by an older client keeps normal behavior.
+Function ReadUpdateRequest
+  ${GetParameters} $0
+  System::Call 'kernel32::GetCommandLineW() w.r1'
+  System::Call 'shlwapi::StrStrIW(w r1, w "/BUDDYUPDATE") p.r2'
+  ${If} $2 P= 0
+    Return
+  ${EndIf}
+  System::Call 'shlwapi::StrStrIW(w r1, w " /D=") p.r2'
+  ${If} $2 P<> 0
+    !insertmacro StopSetup 4 "应用内更新不能指定其他安装目录。"
+  ${EndIf}
+  IfSilent +2
+    Goto invalid
+  StrCmpS $0 "/S /BUDDYUPDATE" 0 invalid
+  ReadEnvStr $UpdateRoot "BUDDY_UPDATE_ROOT"
+  ReadEnvStr $UpdatePID "BUDDY_UPDATE_PID"
+  StrCmp $UpdateRoot "" invalid
+  StrCpy $0 $UpdatePID
+  System::Call 'shlwapi::StrSpnW(w r0, w "0123456789") i.r1'
+  StrLen $2 $UpdatePID
+  ${If} $1 != $2
+  ${OrIf} $1 < 1
+  ${OrIf} $1 > 10
+    Goto invalid
+  ${EndIf}
+  IntFmt $0 "%u" $UpdatePID
+  StrCmp $0 "0" invalid
+  StrCmp $0 $UpdatePID 0 invalid
+  Return
+  invalid:
+    !insertmacro StopSetup 10 "无法核对更新请求，请在应用中重新检查更新。"
+FunctionEnd
+
 Function .onInit
   SetShellVarContext current
+  Call ReadUpdateRequest
   ${IfNot} ${RunningX64}
   ${OrIfNot} ${AtLeastWin10}
     MessageBox MB_ICONSTOP|MB_OK "需要 64 位 Windows 10 或更高版本。" /SD IDOK
@@ -82,6 +137,13 @@ Function .onInit
   ${EndIf}
   SetRegView 64
   ReadRegStr $0 HKCU "${ARP}" "InstallLocation"
+  ${If} $UpdateRoot != ""
+    ${If} $0 == ""
+      !insertmacro StopSetup 5 "没有找到当前账户的安装记录。"
+    ${ElseIf} $0 != $UpdateRoot
+      !insertmacro StopSetup 4 "更新请求与安装目录不符。"
+    ${EndIf}
+  ${EndIf}
   ${If} $0 != ""
     ; NSIS consumes /D= before .onInit. Never redirect an explicit target.
     System::Call 'kernel32::GetCommandLineW() w.r1'
@@ -97,12 +159,6 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
-!macro StopSetup code reason
-  MessageBox MB_ICONSTOP|MB_OK "${reason}" /SD IDOK
-  SetErrorLevel ${code}
-  Abort
-!macroend
-
 ; Only these paths belong to the application. Do not follow junctions or file
 ; links into another tree, including during an upgrade or an uninstall.
 !macro CheckPath path
@@ -115,15 +171,19 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+!macro SupportFiles action prefix
+  !insertmacro ${action} "${prefix}使用说明.md"
+  !insertmacro ${action} "${prefix}LICENSE"
+  !insertmacro ${action} "${prefix}THIRD-PARTY-NOTICES.txt"
+  !insertmacro ${action} "${prefix}NSIS-LICENSE.txt"
+  !insertmacro ${action} "${prefix}models\mobilenet.onnx"
+  !insertmacro ${action} "${prefix}models\说明.txt"
+  !insertmacro ${action} "${prefix}models\LICENSE-Apache-2.0.txt"
+!macroend
+
 !macro CheckPayload action
   !insertmacro ${action} "$INSTDIR\${EXE}"
-  !insertmacro ${action} "$INSTDIR\使用说明.md"
-  !insertmacro ${action} "$INSTDIR\LICENSE"
-  !insertmacro ${action} "$INSTDIR\THIRD-PARTY-NOTICES.txt"
-  !insertmacro ${action} "$INSTDIR\NSIS-LICENSE.txt"
-  !insertmacro ${action} "$INSTDIR\models\mobilenet.onnx"
-  !insertmacro ${action} "$INSTDIR\models\说明.txt"
-  !insertmacro ${action} "$INSTDIR\models\LICENSE-Apache-2.0.txt"
+  !insertmacro SupportFiles ${action} "$INSTDIR\"
 !macroend
 
 !macro CheckTree
@@ -174,19 +234,19 @@ Function CheckVersion
     !insertmacro StopSetup 9 "无法核对已有程序的版本。请检查安装记录或使用最新版本的安装包。"
 FunctionEnd
 
-; Check the neutral Unicode version resource emitted by our Tauri build. Reading
-; the resource does not load executable code from the selected directory.
+; Check the neutral Unicode version resource emitted by our Tauri build.
+; $9 is the original or staged program directory. This does not load its code.
 Function ReadProduct
   StrCpy $5 ""
   StrCpy $6 ""
-  System::Call 'version::GetFileVersionInfoSizeW(w "$INSTDIR\${EXE}", p 0) i.r0'
+  System::Call 'version::GetFileVersionInfoSizeW(w "$9\${EXE}", p 0) i.r0'
   ${If} $0 <= 0
   ${OrIf} $0 > 1048576
     Return
   ${EndIf}
   System::Alloc $0
   Pop $1
-  System::Call 'version::GetFileVersionInfoW(w "$INSTDIR\${EXE}", i 0, i r0, p r1) i.r2'
+  System::Call 'version::GetFileVersionInfoW(w "$9\${EXE}", i 0, i r0, p r1) i.r2'
   ${If} $2 != 0
     System::Call 'version::VerQueryValueW(p r1, w "\StringFileInfo\000004b0\ProductName", *p .r3, *i .r4) i.r2'
     ${If} $2 != 0
@@ -219,6 +279,17 @@ Function ValidateInstall
   ReadRegStr $1 HKCU "${ARP}" "UninstallString"
   ReadINIStr $2 "$INSTDIR\${STAMP}" "${ID}" "State"
   ReadRegStr $3 HKCU "${ARP}" "DisplayName"
+  ${If} $UpdateRoot != ""
+    ${If} $0 == ""
+    ${OrIfNot} ${FileExists} "$INSTDIR\${EXE}"
+    ${OrIfNot} ${FileExists} "$INSTDIR\${REMOVE}"
+      !insertmacro StopSetup 5 "没有找到原安装记录或程序文件，请打开下载目录手动修复。"
+    ${EndIf}
+    ${If} $UpdateRoot != $INSTDIR
+    ${OrIf} $UpdateRoot != $0
+      !insertmacro StopSetup 4 "原安装位置已改变，请重新检查更新。"
+    ${EndIf}
+  ${EndIf}
   ${If} $0 != ""
   ${OrIf} $1 != ""
   ${OrIf} $3 != ""
@@ -238,6 +309,7 @@ Function ValidateInstall
     ReadRegStr $6 HKCU "${ARP}" "DisplayVersion"
     Call CheckVersion
     ${If} ${FileExists} "$INSTDIR\${EXE}"
+      StrCpy $9 $INSTDIR
       Call ReadProduct
       StrCmp $5 "${APP}" 0 occupied
       Call CheckVersion
@@ -260,6 +332,7 @@ Function ValidateInstall
   !insertmacro RequireVacant "$INSTDIR\NSIS-LICENSE.txt"
   IfFileExists "$INSTDIR\${EXE}" 0 occupied
   IfFileExists "$INSTDIR\models\mobilenet.onnx" 0 occupied
+  StrCpy $9 $INSTDIR
   Call ReadProduct
   StrCmp $5 "${APP}" 0 occupied
   ClearErrors
@@ -290,8 +363,27 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; A reader may allow writes while denying rename/delete. Probe both rights
+; before replacing any staged file. OPEN_EXISTING never creates missing files.
+!macro CheckReplace path
+  ${If} ${FileExists} "${path}"
+    System::Call 'kernel32::CreateFileW(w "${path}", i 0x40010000, i 7, p 0, i 3, i 0x200000, p 0) p.r0'
+    ${If} $0 P= -1
+      Goto locked
+    ${EndIf}
+    System::Call 'kernel32::CloseHandle(p r0)'
+  ${EndIf}
+!macroend
+
 !macro CheckClosed installing
   retry:
+    !if ${installing} = 1
+      ${If} $UpdateRoot != ""
+        !insertmacro CheckPayload CheckReplace
+        !insertmacro CheckReplace "$INSTDIR\${REMOVE}"
+        Goto free
+      ${EndIf}
+    !endif
     !insertmacro CheckPayload CheckWritable
     !insertmacro CheckWritable "$INSTDIR\${STAMP}"
     !if ${installing} = 1
@@ -299,6 +391,11 @@ FunctionEnd
     !endif
     Goto free
   locked:
+    !if ${installing} = 1
+      ${If} $UpdateRoot != ""
+        !insertmacro StopSetup 3 "文件正被占用或没有写入权限。请关闭相关程序后重新运行已下载的安装包。"
+      ${EndIf}
+    !endif
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "文件正被占用或没有写入权限。请退出${APP}，关闭相关文件后重试。" /SD IDCANCEL IDRETRY retry
     SetErrorLevel 3
     Abort
@@ -327,27 +424,193 @@ Function MakeDesktopLink
   !insertmacro MakeLink "$DESKTOP" "DesktopShortcut"
 FunctionEnd
 
+Function CheckInstallClosed
+  !insertmacro CheckClosed 1
+FunctionEnd
+
+; Keep an open handle to the verified process until it exits naturally. Never
+; terminate an application, reuse a PID after exit or infer identity by name.
+Function AcceptUpdate
+  StrCpy $0 $UpdatePID
+  System::Call 'kernel32::OpenProcess(i 0x101000, i 0, i r0) p.r1'
+  ${If} $1 P= 0
+    Goto invalid
+  ${EndIf}
+  System::Call 'kernel32::QueryFullProcessImageNameW(p r1, i 0, w .r2, *i ${NSIS_MAX_STRLEN}) i.r3'
+  ${If} $3 == 0
+  ${OrIf} $2 != "$INSTDIR\${EXE}"
+    Goto close
+  ${EndIf}
+  System::Call 'kernel32::OpenEventW(i 0x100002, i 0, w "Local\GoldenSpatulaBuddy.Update.$UpdatePID") p.r2'
+  ${If} $2 P= 0
+    Goto close
+  ${EndIf}
+  System::Call 'kernel32::SetEvent(p r2) i.r3'
+  StrCmp $3 0 cancel
+  ; A match that started during extraction can still cancel the handoff.
+  ; Recheck the manual-reset event even when the process just exited.
+  StrCpy $4 120
+  wait:
+    System::Call 'kernel32::WaitForSingleObject(p r1, i 250) i.r3'
+    System::Call 'kernel32::WaitForSingleObject(p r2, i 0) i.r5'
+    StrCmp $5 0 0 cancel
+    IntOp $4 $4 - 1
+    ${If} $3 == 258
+    ${AndIf} $4 > 0
+      Goto wait
+    ${EndIf}
+  System::Call 'kernel32::CloseHandle(p r2)'
+  System::Call 'kernel32::CloseHandle(p r1)'
+  StrCpy $UpdateAccepted 1
+  ${If} $3 != 0
+    !insertmacro StopSetup 3 "原程序未能及时退出，已取消更新。请退出应用后再打开已下载的安装包。"
+  ${EndIf}
+  Return
+  cancel:
+    System::Call 'kernel32::CloseHandle(p r2)'
+  close:
+    System::Call 'kernel32::CloseHandle(p r1)'
+  invalid:
+    !insertmacro StopSetup 10 "无法确认发起更新的程序，请在应用中重试。"
+FunctionEnd
+
+!macro RemoveFile path
+  Delete "${path}"
+!macroend
+
+; Only files created by this invocation may be cleaned up. Never recursively
+; delete a staging directory, even after a partially extracted package.
+Function CleanStage
+  StrCmp $UpdateStage "" done
+  SetOutPath "$TEMP"
+  System::Call 'kernel32::GetFileAttributesW(w "$UpdateStage") i.r8'
+  IntOp $8 $8 & 0x400
+  StrCmp $8 0 0 done
+  System::Call 'kernel32::GetFileAttributesW(w "$UpdateStage\models") i.r8'
+  ${If} $8 != -1
+    IntOp $8 $8 & 0x400
+    StrCmp $8 0 0 done
+  ${EndIf}
+  !insertmacro SupportFiles RemoveFile "$UpdateStage\"
+  Delete "$UpdateStage\${EXE}"
+  Delete "$UpdateStage\${REMOVE}"
+  RMDir "$UpdateStage\models"
+  RMDir "$UpdateStage"
+  StrCpy $UpdateStage ""
+  done:
+FunctionEnd
+
+Function ReportUpdateFailure
+  Call CleanStage
+  ; Before accepting, the app stays open and reports the setup exit code.
+  ; Afterwards it is no longer available, so show a single actionable error.
+  ${If} $UpdateAccepted == 1
+    StrCpy $UpdateAccepted 0
+    MessageBox MB_ICONSTOP|MB_OK "$UpdateFailure"
+  ${EndIf}
+FunctionEnd
+
+Function .onInstFailed
+  ${If} $UpdateRoot != ""
+    StrCpy $UpdateFailure "更新未完成。请确认磁盘空间及写入权限，重新运行已下载的安装包。"
+    Call ReportUpdateFailure
+  ${EndIf}
+FunctionEnd
+
+; Extract onto the installation volume. Each rename either replaces its
+; destination or leaves the existing file intact. Publish the executable last.
+!macro CheckStaged relative
+  System::Call 'kernel32::GetFileAttributesW(w "$UpdateStage\${relative}") i.r8'
+  IntOp $8 $8 & 0x410
+  ${If} $8 != 0
+    !insertmacro StopSetup 7 "更新临时文件不完整或位置已改变，请重新运行已下载的安装包。"
+  ${EndIf}
+!macroend
+
+Function CheckStage
+  !insertmacro CheckPath "$UpdateStage"
+  !insertmacro CheckPath "$UpdateStage\models"
+  !insertmacro SupportFiles CheckStaged ""
+  !insertmacro CheckStaged "${REMOVE}"
+  !insertmacro CheckStaged "${EXE}"
+  StrCpy $9 $UpdateStage
+  Call ReadProduct
+  StrCmp $5 "${APP}" 0 invalid
+  StrCmp $6 "${VERSION}" 0 invalid
+  ClearErrors
+  FileOpen $0 "$UpdateStage\models\mobilenet.onnx" r
+  IfErrors invalid
+  FileSeek $0 0 END $1
+  FileClose $0
+  IfErrors invalid
+  StrCmp $1 "${MODEL_BYTES}" 0 invalid
+  Return
+  invalid:
+    !insertmacro StopSetup 7 "更新临时文件与安装包不符。请重新下载更新。"
+FunctionEnd
+
+!macro PromoteFile relative
+  System::Call 'kernel32::MoveFileExW(w "$UpdateStage\${relative}", w "$INSTDIR\${relative}", i 9) i.r0'
+  ${If} $0 == 0
+    !insertmacro StopSetup 7 "无法替换 ${relative}。请关闭相关程序，重新运行已下载的安装包。"
+  ${EndIf}
+!macroend
+
 Section "安装${APP}"
   SetShellVarContext current
   Call ValidateInstall
-  !insertmacro CheckClosed 1
+  StrCpy $OutputRoot $INSTDIR
+  ${If} $UpdateRoot != ""
+    ClearErrors
+    GetTempFileName $0 "$INSTDIR"
+    ${IfNot} ${Errors}
+      Delete "$0"
+      System::Call 'kernel32::CreateDirectoryW(w r0, p 0) i.r1'
+      ${If} $1 != 0
+        StrCpy $UpdateStage $0
+      ${EndIf}
+    ${EndIf}
+    ${If} $UpdateStage == ""
+      !insertmacro StopSetup 7 "无法创建更新临时目录，请检查磁盘空间和安装目录权限。"
+    ${EndIf}
+    StrCpy $OutputRoot $UpdateStage
+  ${Else}
+    Call CheckInstallClosed
+  ${EndIf}
   ClearErrors
-  !insertmacro SetDestination "$INSTDIR"
+  !insertmacro SetDestination "$OutputRoot"
   File "${PAYLOAD}\${EXE}"
   File "${PAYLOAD}\使用说明.md"
   File "${PAYLOAD}\LICENSE"
   File "${PAYLOAD}\THIRD-PARTY-NOTICES.txt"
   File "/oname=NSIS-LICENSE.txt" "${NSISDIR}\COPYING"
-  !insertmacro SetDestination "$INSTDIR\models"
+  !insertmacro SetDestination "$OutputRoot\models"
   File "${PAYLOAD}\models\mobilenet.onnx"
   File "${PAYLOAD}\models\说明.txt"
   File "${PAYLOAD}\models\LICENSE-Apache-2.0.txt"
-  !insertmacro SetDestination "$INSTDIR"
-  WriteUninstaller "$INSTDIR\${REMOVE}"
-  WriteINIStr "$INSTDIR\${STAMP}" "${ID}" "State" "installed"
+  !insertmacro SetDestination "$OutputRoot"
+  WriteUninstaller "$OutputRoot\${REMOVE}"
+  ${If} $UpdateRoot == ""
+    WriteINIStr "$INSTDIR\${STAMP}" "${ID}" "State" "installed"
+  ${EndIf}
   ${If} ${Errors}
     !insertmacro StopSetup 7 "写入程序文件失败，请检查可用空间和目录写入权限。"
   ${EndIf}
+  ${If} $UpdateRoot != ""
+    Call CheckStage
+    Call AcceptUpdate
+    Call ValidateInstall
+    Call CheckStage
+    Call CheckInstallClosed
+    ClearErrors
+    !insertmacro SetDestination "$INSTDIR\models"
+    !insertmacro SetDestination "$INSTDIR"
+    !insertmacro SupportFiles PromoteFile ""
+    !insertmacro PromoteFile "${REMOVE}"
+    !insertmacro PromoteFile "${EXE}"
+    Call CleanStage
+  ${EndIf}
+  ClearErrors
   WriteRegStr HKCU "${ARP}" "DisplayName" "${APP}"
   WriteRegStr HKCU "${ARP}" "Publisher" "${PRODUCT}"
   WriteRegStr HKCU "${ARP}" "DisplayVersion" "${VERSION}"
@@ -361,7 +624,18 @@ Section "安装${APP}"
   ${If} ${Errors}
     !insertmacro StopSetup 7 "无法在当前 Windows 账户登记卸载信息，请检查权限后重试。"
   ${EndIf}
-  !insertmacro MakeLink "$SMPROGRAMS" "StartShortcut"
+  ${If} $UpdateRoot == ""
+    !insertmacro MakeLink "$SMPROGRAMS" "StartShortcut"
+  ${Else}
+    System::Call 'kernel32::SetEnvironmentVariableW(w "BUDDY_UPDATE_ROOT", p 0)'
+    System::Call 'kernel32::SetEnvironmentVariableW(w "BUDDY_UPDATE_PID", p 0)'
+    ClearErrors
+    SetOutPath "$INSTDIR"
+    Exec '"$INSTDIR\${EXE}"'
+    ${If} ${Errors}
+      !insertmacro StopSetup 11 "已安装 ${VERSION}，但无法自动启动。请从原目录手动打开${APP}。"
+    ${EndIf}
+  ${EndIf}
   SetErrorLevel 0
 SectionEnd
 
@@ -384,10 +658,6 @@ Function un.RemoveLink
     ${IUnknown::Release} $0 ""
   ${EndIf}
 FunctionEnd
-
-!macro RemoveFile path
-  Delete "${path}"
-!macroend
 
 Section "Uninstall"
   SetShellVarContext current

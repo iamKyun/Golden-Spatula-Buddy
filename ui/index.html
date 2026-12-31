@@ -430,7 +430,7 @@
         <h3>设置与隐私</h3>
         <p><i data-icon="settings"></i> 调整识别间隔和局内提示。<i data-icon="spark"></i> 配置教练，<i data-icon="refresh"></i> 获取模型，<i data-icon="plug"></i> 测试连接，<i data-icon="save"></i> 保存。测试和实时分析可能产生接口费用，截图保留在本机。</p>
         <p><i data-icon="book"></i> 查阅知识库，<i data-icon="refresh"></i> 更新资料。阵容与过渡样本来自 DataJ。点击资料来源可核对原文。</p>
-        <p>在「数据」里同步阵容和视觉增强包。点左下角版本号或打开「关于」，可检查 GitHub 新版本、查看更新说明或关闭自动检查。安装版在对局结束后确认退出并更新，便携版点「打开目录」找到压缩包。</p>
+        <p>在「数据」里同步阵容和视觉增强包。点左下角版本号或打开「关于」，可检查 GitHub 新版本、查看更新说明或关闭自动检查。安装版在对局结束后点「重启并更新」，确认后会自动更新并重新打开搭子。便携版点「打开目录」找到压缩包。</p>
         <p class="prefNote">悬停或用 Tab 聚焦图标即可查看名称。</p>
       </div>
     </section>
@@ -453,14 +453,14 @@
             <button id="skipAppUpdate" class="text" data-glyph="close" data-caption="跳过此版" aria-label="跳过此版本的更新提醒" hidden></button>
             <button id="downloadAppUpdate" class="primary" data-glyph="importCode" data-caption aria-label="下载应用更新" hidden disabled></button>
             <button id="showAppUpdate" class="outline" data-glyph="folder" data-caption="打开目录" aria-label="打开更新文件所在目录" hidden disabled></button>
-            <button id="installAppUpdate" class="primary" data-glyph="power" data-caption="退出并更新" aria-label="退出并更新应用" aria-controls="appUpdateConfirm" aria-expanded="false" hidden disabled></button>
+            <button id="installAppUpdate" class="primary" data-glyph="refresh" data-caption="重启并更新" aria-label="重启并更新金铲铲搭子" aria-controls="appUpdateConfirm" aria-expanded="false" hidden disabled></button>
           </div>
         </div>
         <div class="prefRow" id="appUpdateConfirm" hidden>
-          <span id="appUpdateWarning">确认退出金铲铲搭子并启动安装程序？<small>请先保存正在编辑的内容。</small></span>
+          <span id="appUpdateWarning">现在重启金铲铲搭子并更新？<small>请先保存编辑内容。搭子会退出，在原目录更新后自动重新打开，保留阵容和设置。</small></span>
           <div class="updateActions">
             <button id="cancelAppUpdate" class="outline" data-glyph="close" data-caption="取消" aria-label="取消安装"></button>
-            <button id="confirmAppUpdate" class="primary" data-glyph="check" data-caption aria-label="确认退出并更新" aria-describedby="appUpdateWarning" disabled></button>
+            <button id="confirmAppUpdate" class="primary" data-glyph="check" data-caption="确认更新" aria-label="确认重启搭子并更新" aria-describedby="appUpdateWarning" disabled></button>
           </div>
         </div>
         <details id="appUpdateNotes" hidden>
