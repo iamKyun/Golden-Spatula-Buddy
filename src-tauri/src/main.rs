@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod app_update;
 mod appearance;
 #[cfg(test)]
 mod bench;

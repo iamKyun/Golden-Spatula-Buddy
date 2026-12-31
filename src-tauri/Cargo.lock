@@ -1558,6 +1558,7 @@ dependencies = [
  "tiny-skia",
  "tokio",
  "windows 0.61.3",
+ "winreg",
  "zip",
 ]
 

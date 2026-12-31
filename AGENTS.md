@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 桌面与窗口 | `src-tauri/src/desktop.rs` | `ui/app.js` 的 dispatch 消息、窗口恢复与单实例行为 |
 | AI 置顶与浮层 | `overlay.rs`、`overlay/canvas.rs`、`overlay/glass.rs`、`overlay/wing.rs`、`overlay/briefing.rs`、`overlay/control.rs`、`overlay/tactics.rs`、`overlay/mission.rs`、`overlay/mission_checks.rs`、`board_mark.rs`、`overlay/paint.rs`、`shop.rs`、`shop/rail.rs`、`worker.rs`、`voice.rs` | `ui/coach.js` 的目标与时效、`settings.js`、`smoke.rs` 的 2K 定位与穿透验证 |
+| 应用升级 | `app_update.rs`、`app_update/release.rs`、`tools/installer.ps1`、`tools/installer.nsi` | `desktop.rs`、`worker.rs`、`ui/settings.js`、`tests/installer.ps1` 和发布附件文件名 |
 | 画面识别 | `capture.rs`、`worker.rs`、`clipboard_image.rs`、`reader.rs`、`lineup.rs`、`lineup_watch.rs`、`lineup_pc.rs`、`lineup_faces.rs` | `season_guard.rs`、`scenes.rs`、`missions.rs`、`readouts.rs`、`augment_icons.rs`、`pieces.rs`、`appearance.rs`、`identity.rs`、`tracking.rs`、`vision.rs`、`vision_update.rs`、`symbols.rs` |
 | 数据与知识库 | `data.rs`、`knowledge.rs`、`knowledge/strategy.rs`、`knowledge/routes.rs`、`knowledge/guides.rs`、`retrieval.rs` | `ui/season.js` 的任务判断、`ui/engine.js` 的数据结构和 `ui/guide.js` 的版本来源 |
 | 玩法与交互 | `ui/index.html`、`app.js`、`lineup.js`、`roster.js`、`formation.js`、`guide.js`、`match.js`、`playbook.js`、`journal.js` | `arena.css` 与对应模块 CSS、`actions.js`、`settings.js`、`theme.css` |
@@ -60,6 +61,7 @@
 
 - 仓库公开。提交前运行 `git diff --cached --check`、`git diff --cached --name-only`。不提交密钥、用户配置、WebView 数据、原始截图、校准样本、游戏缓存、日志或第三方工作副本。
 - 多个接口分别保存名称、URL、Key 和模型 ID，共用实时 AI 开关。只在用户主动获取模型时按当前表单查询模型列表，保留手动输入。思考强度按接口保存。档位声明只接受白名单，未声明时给出通用选项，跟随接口时不传思考参数。思考兼容重试与工具共用单次请求上限。接口或密钥变化时清除列表和能力声明，忽略过期结果。密钥由 Windows DPAPI 分别加密，新增或更换地址不能沿用旧密钥。只向选定接口请求，切换时取消旧分析和棋盘标记，删除当前接口时停用实时 AI。模型只接收必要的局势文字与资料。测试默认用合成输入和回环服务。真实接口联调会计费，仅在维护者明确要求时单独运行。
+- 「数据与更新」将应用、赛季资料和视觉模型分开。读取应用更新状态只查本地，手动检查才访问本仓库 GitHub Releases 最新正式版本。前端只传操作名，版本、路径、地址和摘要由 Rust 确定。安装版只用对应 Setup，便携版只提供 ZIP 和打开目录。两种包均核对同名 SHA-256，安装前重验并要求用户确认，识别到对局时禁止启动安装程序。发布须同时上传两个包和两个校验文件。
 - 使用 `tools/package.ps1` 的文件清单生成便携包。`tools/installer.ps1` 调用 `tools/installer.nsi` 打包同一清单，只在当前账户安装。保留用户资料和增强模型。不要直接压缩运行目录。模型及第三方依赖保留原许可，见[第三方说明](docs/THIRD_PARTY.md)。
 - 发布增强包时按[模型发布流程](docs/VISION.md#发布增强包)运行 `./tools/vision/train.ps1 -Python $python -VerifyOnly -PackageVision`，核对模型与赛季、原始来源、可编辑权重、许可和校验文件。只上传审核过的 ZIP 和同名 `.sha256`，训练目录、原始检查点和玩家画面不得上传。发布后用 `tools/vision/register.py` 核对回下载文件并登记 `tools/vision/index.json`，同名单的更新递增修订号。
 - `README.md` 介绍项目、安装和使用方式，保留更新记录链接。逐版变更只写入 `CHANGELOG.md` 和 GitHub Releases，避免在首页重复维护。

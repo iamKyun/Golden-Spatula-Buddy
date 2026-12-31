@@ -47,6 +47,12 @@ rustc --version
 
 [腾讯官方图鉴核对](OFFICIAL_CATALOG.md)和[强化识别训练](VISION.md)均为可选步骤。桌面测试按 [fixtures.ps1](../tools/fixtures.ps1) 的文件清单准备 `.work/models/` 下的 `vision`、`identity`、`augments` 和 `.work/ml/qq19/official.json`。不完整的模型组不会沿用上次的文件。常规编译只复制基础模型和许可，保留玩家已有的增强模型。
 
+### 应用更新测试
+
+`cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml app_update::` 使用合成版本和本地文件，覆盖版本顺序、下载中断、错误摘要、注册标记、重复点击与实战拦截。桌面回归仅注入更新状态，禁止联网查询、打开链接或启动安装器。
+
+单独执行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml app_update::release::tests::github_latest -- --ignored --nocapture` 可读取本项目实际的 GitHub 最新正式版和校验文件，不启动安装。历史发布早于安装器时只核验便携包。
+
 ### 视觉增强包更新测试
 
 普通 `-CheckOnly` 覆盖名单变化、修订号比较、损坏下载、解压失败和对局暂缓。以下两项单独运行，使用 `.work/sync-test/library.json` 与临时安装目录。第一项还需将已发布的 S19 ZIP 放入 `.work/download-v110/`，验证安装、升级、故障恢复、复用和换季。第二项直接访问 GitHub，验证当前名单对应的正式附件及二次检查，无需运行桌面程序。桌面冒烟测试仅模拟更新消息。
@@ -75,7 +81,7 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 `node tests/coach.cjs` 使用合成棋盘验证 S19 的场上弈子去重、星级、备战席、互斥任务、强化来源、任务读数过期、纠错及下一步建议。Rust 测试另行验证同版本旧库替换、工具上下文和刷新限制。联网测试核对任务与数据完整性。
 
-**常规检查**使用本机已有模型、合成输入和本地回环模拟服务。不会使用个人接口。CI 在 Windows 上运行 `-Test -Package`。本地可快速单独执行 `node tests/coach.cjs`。
+**常规检查**使用本机已有模型、合成输入和本地回环模拟服务。不会使用个人接口。CI 在 Windows 上运行 `-Test -Installer`，构建两个分发包。本地可快速单独执行 `node tests/coach.cjs`。
 
 **联网测试**会访问最新赛季。数据源只在有样本时返回过渡和出装。断言失败时，先核对网站当前版本、结构与样本量，再判断是否需要调整解析器。知识库集成断言有 S19 数据假设。
 
@@ -141,7 +147,7 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 1. 同步修改 [Cargo.toml](../src-tauri/Cargo.toml)、[tauri.conf.json](../src-tauri/tauri.conf.json)、[使用说明](../使用说明.md) 和 [更新记录](../CHANGELOG.md)。执行 `cargo check --manifest-path src-tauri/Cargo.toml`，检查并提交 Cargo.lock。
 2. 从干净工作树执行 `./build-rust.ps1 -Test -Installer`。发布脚本检查程序版本、模型哈希和 ZIP 每项内容。运行 `./tests/installer.ps1` 对比安装器和便携包中的文件，检查两份 `.sha256`。额外核对 Git 状态与更新记录。
 3. 解压到一个空目录，确认首次联网能加载阵容与英雄，进入设置检查数据版本，再断网确认能使用缓存。不要使用含个人配置的目录生成发布包。
-4. 对已验证的 main 提交创建 `vX.Y.Z` 标签。创建 GitHub Release，上传 `dist/GoldenSpatulaBuddy-vX.Y.Z-Windows-x64.zip` 和同名 `.sha256` 文件。下载后用 `Get-FileHash -Algorithm SHA256` 复核。核对 `releases/latest` 和 README 下载链接。
+4. 对已验证的 main 提交创建 `vX.Y.Z` 标签。创建 GitHub Release 草稿，上传 `dist/` 中的 `GoldenSpatulaBuddy-vX.Y.Z-Windows-x64-Setup.exe`、`GoldenSpatulaBuddy-vX.Y.Z-Windows-x64.zip` 和两个同名的 `.sha256` 校验文件。四件齐全后再发布正式版。下载后用 `Get-FileHash -Algorithm SHA256` 复核。核对 `releases/latest` 和 README 下载链接。
 5. 可选模型按[增强包发布流程](VISION.md#发布增强包)单独打包，追加到匹配的 Release。保留已发布的程序包、校验文件和标签。
 
 [返回首页](../README.md) · [维护指南](MAINTENANCE.md)

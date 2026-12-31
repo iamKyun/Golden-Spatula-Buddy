@@ -319,6 +319,32 @@
     </section>
     <section id="dataPane" aria-labelledby="dataTitle" hidden>
       <h2 id="dataTitle">数据与更新</h2>
+      <div class="prefBlock" id="appUpdateRow" data-phase="idle">
+        <div class="prefRow">
+          <span>应用更新<small id="appUpdateVersion"></small>
+            <small id="appUpdateStatus" role="status" tabindex="-1">手动检查 GitHub 发布的新版本</small>
+            <progress id="appUpdateProgress" max="100" aria-label="应用更新下载进度" hidden></progress>
+          </span>
+          <div class="updateActions">
+            <button id="downloadAppUpdate" class="primary" data-glyph="importCode" aria-label="下载应用更新" hidden disabled></button>
+            <button id="openAppRelease" class="outline" data-glyph="link" aria-label="打开 GitHub 发布页"></button>
+            <button id="checkAppUpdate" class="outline" data-glyph="refresh" aria-label="检查应用更新"></button>
+            <button id="showAppUpdate" class="outline" data-glyph="folder" aria-label="打开更新文件所在目录" hidden disabled></button>
+            <button id="installAppUpdate" class="primary" data-glyph="power" aria-label="退出并更新应用" aria-controls="appUpdateConfirm" aria-expanded="false" hidden disabled></button>
+          </div>
+        </div>
+        <div class="prefRow" id="appUpdateConfirm" hidden>
+          <span id="appUpdateWarning">确认退出金铲铲搭子并启动安装程序？<small>请先保存正在编辑的内容。</small></span>
+          <div class="updateActions">
+            <button id="cancelAppUpdate" class="outline" data-glyph="close" aria-label="取消安装"></button>
+            <button id="confirmAppUpdate" class="primary" data-glyph="check" aria-label="确认退出并更新" aria-describedby="appUpdateWarning" disabled></button>
+          </div>
+        </div>
+        <details id="appUpdateNotes" hidden>
+          <summary>更新说明</summary>
+          <pre tabindex="0" aria-label="更新说明正文"></pre>
+        </details>
+      </div>
       <div class="prefBlock">
         <div class="prefRow">
           <span>阵容数据<small id="dataStatus"></small></span>
@@ -394,6 +420,7 @@
         <h3>设置与隐私</h3>
         <p><i data-icon="settings"></i> 调整识别间隔和局内提示。<i data-icon="spark"></i> 配置教练，<i data-icon="refresh"></i> 获取模型，<i data-icon="plug"></i> 测试连接，<i data-icon="save"></i> 保存。测试和实时分析可能产生接口费用，截图保留在本机。</p>
         <p><i data-icon="book"></i> 查阅知识库，<i data-icon="refresh"></i> 更新资料。阵容与过渡样本来自 DataJ。点击资料来源可核对原文。</p>
+        <p>在「数据与更新」里，点应用更新旁的 <i data-icon="refresh"></i> 检查 GitHub 新版本。可先展开更新说明，再点 <i data-icon="importCode"></i> 下载。安装版需在对局结束后确认退出，便携版可点 <i data-icon="folder"></i> 找到压缩包。</p>
         <p class="prefNote">悬停或用 Tab 聚焦图标即可查看名称。</p>
       </div>
     </section>

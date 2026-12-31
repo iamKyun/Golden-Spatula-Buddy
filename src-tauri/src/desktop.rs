@@ -125,6 +125,8 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
     let id = msg["id"].as_str();
     let kind = msg["type"].as_str().unwrap_or("");
     match kind {
+        "appUpdateState" | "checkAppUpdate" | "downloadAppUpdate" | "showAppUpdate"
+        | "installAppUpdate" | "openAppRelease" => crate::app_update::dispatch(&app, kind)?,
         "ready" => {
             post(&app, "appVersion", env!("CARGO_PKG_VERSION"));
             post(&app, "diagnostics", state.log.enabled());
@@ -445,6 +447,7 @@ pub fn run(base: PathBuf) {
             });
         }))
         .manage(state.clone())
+        .manage(crate::app_update::Updates::new(&base))
         .invoke_handler(tauri::generate_handler![dispatch, clipboard_code])
         .register_uri_scheme_protocol("portrait", move |_, req| {
             let key = req.uri().path().trim_start_matches('/');

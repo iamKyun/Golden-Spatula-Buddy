@@ -32,6 +32,6 @@ jobs:
           rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --no-self-update
           rustup default stable-x86_64-pc-windows-msvc
           rustc --version
-      - name: Test and verify a clean portable package
+      - name: Test and verify the Windows installer and portable package
         shell: pwsh
-        run: ./build-rust.ps1 -Test -Package
+        run: ./build-rust.ps1 -Test -Installer

@@ -34,14 +34,34 @@ label.prefRow {cursor:pointer}
 .prefRow select {min-width:106px;font-weight:400}
 .settingsBody .prefRow button[data-glyph] {width:37px;min-width:37px}
 .prefRow>span small {display:block;margin-top:3px}
-#visionRow>span {flex:1;min-width:0}
-#visionProgress {display:block;margin-top:7px;height:4px;width:min(100%,240px);border:0;border-radius:4px;overflow:hidden;accent-color:var(--primary)}
-#visionProgress[hidden] {display:none}
-#visionProgress::-webkit-progress-bar {background:var(--line)}
-#visionProgress::-webkit-progress-value {background:var(--primary)}
+#visionRow>span,#appUpdateRow .prefRow>span {flex:1;min-width:0;overflow-wrap:anywhere}
+#appUpdateRow {margin-bottom:16px}
+#appUpdateRow .prefRow {flex-wrap:wrap;gap:10px 16px}
+#appUpdateRow .prefRow>span {flex-basis:min(240px,100%)}
+.updateActions {display:flex;flex-wrap:wrap;gap:8px}
+/* Keep the release and check buttons stationary, even if a status wraps.
+   No second click on a download may hit a folder or install action. */
+#appUpdateRow>.prefRow:first-child {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start}
+#appUpdateRow>.prefRow:first-child .updateActions {display:grid;grid-template-columns:auto repeat(2,37px);padding-top:4px}
+#downloadAppUpdate {grid-area:1/1}
+#openAppRelease {grid-area:1/2}
+#checkAppUpdate {grid-area:1/3}
+#showAppUpdate {grid-area:2/2}
+#installAppUpdate {grid-area:2/3}
+#appUpdateRow[data-phase=error] #appUpdateStatus,#appUpdateWarning {color:var(--warning)}
+#appUpdateRow:is([data-phase=available],[data-phase=ready]) #appUpdateStatus {color:var(--buy)}
+#appUpdateVersion,#appUpdateStatus {font-variant-numeric:tabular-nums}
+#appUpdateNotes {padding:11px 0;border-top:1px solid var(--line);font-size:13px}
+#appUpdateNotes summary {cursor:pointer;width:fit-content;color:var(--gold)}
+#appUpdateNotes pre {margin:10px 0 3px;padding:12px;border-radius:9px;background:var(--s2);font:inherit;line-height:1.7;
+  max-height:min(260px,30vh);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+#dataPane progress {display:block;margin-top:7px;height:4px;width:min(100%,240px);border:0;border-radius:4px;overflow:hidden;accent-color:var(--swatch)}
+#dataPane progress::-webkit-progress-bar {background:var(--line)}
+#dataPane progress::-webkit-progress-value {background:var(--primary)}
 #visionRow[data-phase=ready] small {color:var(--gold)}
 @media(prefers-reduced-motion:no-preference){
-  #visionRow:is([data-phase=checking],[data-phase=downloading],[data-phase=installing]) svg {animation:refresh 1.5s linear infinite}
+  #visionRow:is([data-phase=checking],[data-phase=downloading],[data-phase=installing]) svg,
+  #appUpdateRow[data-phase=checking] #checkAppUpdate svg {animation:refresh 1.5s linear infinite}
 }
 .prefSwitch {appearance:none;position:relative;width:37px;height:21px;border:none;border-radius:20px;background:var(--edge);margin:0;flex-shrink:0;cursor:pointer}
 .prefSwitch:before {content:"";position:absolute;top:3px;left:3px;width:15px;height:15px;border-radius:50%;background:white;box-shadow:0 1px 3px #162e4928}

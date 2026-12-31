@@ -310,6 +310,94 @@ const AIProfiles=(()=>{
   return {init,paint,load,reply,models,handle};
 })();
 
+// The native updater owns release selection, verification and file paths.
+// Reading its state never starts a network request or needs a season library.
+const AppUpdates=(()=>{
+  let dispatch,state={phase:'idle'};
+  const bytes=n=>n>=1048576?(n/1048576).toFixed(1)+'\u00a0MB':n>=1024?Math.round(n/1024)+'\u00a0KB':n+'\u00a0B';
+  function confirm(show){
+    $('#appUpdateConfirm').hidden=!show;
+    $('#installAppUpdate').setAttribute('aria-expanded',String(show));
+  }
+  function version(){
+    const current=state.current||$('#appVersion').textContent.replace(/^v/,'');
+    const edition=typeof state.installed==='boolean'?(state.installed?'安装版':'便携版'):'';
+    $('#appUpdateVersion').textContent=[current&&'当前 v'+current,state.version&&'最新 v'+state.version,edition].filter(Boolean).join(' · ');
+  }
+  function receive(data){
+    const {phase,name,installed,playing,message,notes}=data;
+    const changed=state.version!==data.version||state.name!==name;
+    const focus=document.activeElement;
+    const inConfirm=$('#appUpdateConfirm').contains(focus);
+    state=data;
+    const busy=['checking','downloading','installing'].includes(phase);
+    const file=!!(name&&data.version),ready=phase==='ready'&&file;
+    const check=$('#checkAppUpdate'),install=$('#installAppUpdate'),download=$('#downloadAppUpdate');
+    $('#appUpdateRow').dataset.phase=phase;
+    version();
+    check.disabled=busy;
+    Actions.set(check,'refresh',phase==='error'?'重试检查应用更新':'检查应用更新');
+    download.hidden=download.disabled=phase!=='available'||!file;
+    Actions.set(download,'importCode',installed?'下载安装包':'下载便携包');
+    $('#showAppUpdate').hidden=$('#showAppUpdate').disabled=!ready;
+    install.hidden=!ready||!installed;
+    install.disabled=install.hidden||!!playing;
+    if(changed||install.disabled)confirm(false);
+    $('#confirmAppUpdate').disabled=install.disabled;
+
+    const bar=$('#appUpdateProgress'),size=Math.max(0,data.size||0),received=Math.max(0,data.received||0);
+    bar.hidden=phase!=='downloading';
+    let status=message||'手动检查 GitHub 发布的新版本';
+    if(phase==='checking')status='正在检查 GitHub 发布的新版本…';
+    if(phase==='installing')status=message||'正在校验安装包，完成后将退出并启动安装程序…';
+    if(phase==='latest')status='已是最新版';
+    if(phase==='available'||phase==='ready'){
+      if(!file)status=message||'没有可校验的更新包，请查看 GitHub 发布页';
+      else if(!ready)status='发现新版本，可下载'+(installed?'安装包':'便携包')+(size?' · '+bytes(size):'');
+      else if(!installed)status='便携包已下载并校验。退出后解压到原目录，保留 profile、webview 和 data。';
+      else status=playing?'安装包已下载并校验，等对局结束后再安装。':message||'安装包已下载并校验，可退出并更新。';
+    }
+    if(phase==='downloading'){
+      if(size)bar.value=Math.min(100,Math.floor(received/size*100));
+      else bar.removeAttribute('value');
+      status=size&&received>=size?'下载完成，正在校验…':'正在下载 · '+bytes(received)+(size?' / '+bytes(size)+' · '+bar.value+'%':'');
+    }
+    if(phase==='error')status=(message||'应用更新失败')+' · 可重试';
+    $('#appUpdateStatus').textContent=status;
+    const details=$('#appUpdateNotes'),body=$('#appUpdateNotes pre');
+    details.hidden=!notes;
+    if(changed||!notes)details.open=false;
+    if(body.textContent!==(notes||''))body.textContent=notes||'';
+    // A match starting or a different release invalidates consent. Return
+    // keyboard focus only when the update itself removed the active control.
+    if((inConfirm&&$('#appUpdateConfirm').hidden)||(focus===install&&install.disabled)){
+      const folder=$('#showAppUpdate');
+      const next=!folder.disabled?folder:!check.disabled?check:$('#appUpdateStatus');
+      next.focus({preventScroll:true});
+    }
+  }
+  function request(type,phase){
+    const pending={...state,phase,message:'',received:0};
+    receive(pending);
+    dispatch(type,{},error=>{
+      if(state===pending)receive({...pending,phase:'error',message:String(error)});
+    });
+  }
+  function init(post=send){
+    dispatch=post;
+    $('#openAppRelease').onclick=()=>dispatch('openAppRelease');
+    $('#checkAppUpdate').onclick=()=>request('checkAppUpdate','checking');
+    $('#downloadAppUpdate').onclick=()=>request('downloadAppUpdate','downloading');
+    $('#showAppUpdate').onclick=()=>dispatch('showAppUpdate');
+    $('#installAppUpdate').onclick=()=>{confirm(true);$('#cancelAppUpdate').focus();};
+    $('#cancelAppUpdate').onclick=()=>{confirm(false);$('#installAppUpdate').focus();};
+    $('#confirmAppUpdate').onclick=()=>{
+      if(!$('#appUpdateConfirm').hidden&&!$('#installAppUpdate').disabled)request('installAppUpdate','installing');
+    };
+  }
+  return {init,receive,version,read:()=>dispatch('appUpdateState'),cancel:()=>confirm(false)};
+})();
+
 const Settings=(()=>{
   let goal='balance';
   const visible=()=>!$('#settingsPage').hidden;
@@ -338,6 +426,7 @@ const Settings=(()=>{
   }
   function init(){
     AIProfiles.init();
+    AppUpdates.init();
     $('#openLogs').onclick=()=>send('openLogs');
     $('#matchLog').onchange=e=>send('diagnostics',{enabled:e.target.checked});
     const font=$('#coachText'),size=read('coachText');
@@ -404,8 +493,9 @@ const Settings=(()=>{
       $('#'+button.dataset.pane+'Pane').hidden=!current;
     }
     resetConfirmation();
+    AppUpdates.cancel();
     if(section==='ai'&&!$('#aiBase'))AIProfiles.paint();
-    if(section==='data')refreshData();
+    if(section==='data'){refreshData();AppUpdates.read();}
     if(section==='knowledge'){Notebook.paint();Coach.showKnowledge();}
     $('.settingsBody').scrollTop=0;
   }
@@ -441,6 +531,7 @@ const Settings=(()=>{
   }
   function close(){
     if(!visible())return;
+    AppUpdates.cancel();
     // Never keep an unsaved credential or a pending search after leaving settings.
     $('#aiForm').replaceChildren();
     if($('#memoryEditor').matches(':popover-open'))$('#memoryEditor').hidePopover();

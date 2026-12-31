@@ -54,6 +54,11 @@ assert.equal(smoke.singleGlass,true);
 for(const field of ['unified','prefRestored','draft','discarded','syncPending','visionDownload','visionDeferred','visionRetry','visionReady','restoreLibrary','tooltip','smallTooltip','staySettings','saveUI','focusTip','confirmReset','liveIcon']){
   assert.equal(smoke[field],true,field);
 }
+for(const field of ['appUpdateLocal','appUpdateCheck','appUpdateLatest','appUpdateMissing','appUpdateAvailable',
+  'appUpdateEscaped','appUpdateDownload','appUpdatePortable','appUpdateInstall','appUpdateBlocked','appUpdateRetry',
+  'appUpdateIdle','appUpdateFits','appUpdateScroll']){
+  assert.equal(smoke[field],true,field);
+}
 assert.ok(smoke.buttonChecks>=12);
 for(const field of ['profileDraft','profileAdd','profileSwitch','profileProbe','profileLate','profileDelete'])assert.equal(smoke[field],true,field);
 assert.ok(smoke.profiles.width>=800);

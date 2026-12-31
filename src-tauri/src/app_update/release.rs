@@ -1,0 +1,632 @@
+//! Public stable releases only. The caller chooses the distribution, never a URL.
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use reqwest::{
+    blocking::{Client, RequestBuilder, Response},
+    header::{ACCEPT, LOCATION},
+    redirect::Policy,
+    StatusCode, Url,
+};
+use serde::Deserialize;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    io::{Read, Write},
+    path::Path,
+    time::Duration,
+};
+
+const LATEST: &str = "https://api.github.com/repos/iamKyun/Golden-Spatula-Buddy/releases/latest";
+const RELEASES: &str = "https://github.com/iamKyun/Golden-Spatula-Buddy/releases";
+// GitHub's signed asset URLs include the numeric repository ID.
+const CDN_PATH: &str = "/github-production-release-asset/1512245356/";
+const MAX_METADATA: u64 = 512 * 1024;
+const MAX_PACKAGE: u64 = 128 * 1024 * 1024;
+const MAX_CHECKSUM: u64 = 1024;
+const SHORT_TIMEOUT: Duration = Duration::from_secs(20);
+
+#[derive(Clone, Debug)]
+pub(super) struct Release {
+    pub(super) version: String,
+    pub(super) notes: String,
+    pub(super) newer: bool,
+    pub(super) asset: Option<Asset>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Asset {
+    pub(super) name: String,
+    pub(super) size: u64,
+    pub(super) digest: Option<String>,
+    checksum_size: u64,
+    checksum_digest: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    draft: bool,
+    prerelease: bool,
+    tag_name: String,
+    html_url: String,
+    body: Option<String>,
+    assets: Option<Vec<Value>>,
+}
+
+fn version_number(s: &str) -> Result<[u32; 3]> {
+    let mut parts = s.split('.');
+    let mut numbers = [0; 3];
+    for number in &mut numbers {
+        let part = parts.next().context("版本号不完整")?;
+        ensure!(
+            (1..=6).contains(&part.len())
+                && part.bytes().all(|c| c.is_ascii_digit())
+                && (part.len() == 1 || !part.starts_with('0')),
+            "版本号格式不正确"
+        );
+        *number = part.parse()?;
+    }
+    ensure!(parts.next().is_none(), "版本号格式不正确");
+    Ok(numbers)
+}
+
+fn name(version: &str, installed: bool) -> String {
+    let suffix = if installed { "-Setup.exe" } else { ".zip" };
+    format!("GoldenSpatulaBuddy-v{version}-Windows-x64{suffix}")
+}
+
+fn url(version: &str, name: &str) -> String {
+    format!("{RELEASES}/download/v{version}/{name}")
+}
+
+fn hash(text: &str) -> Result<String> {
+    ensure!(
+        text.len() == 64 && text.bytes().all(|c| c.is_ascii_hexdigit()),
+        "SHA-256 格式不正确"
+    );
+    Ok(text.to_ascii_lowercase())
+}
+
+pub(super) fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut digest = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(&mut digest, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    digest
+}
+
+fn attachment(
+    rows: &[Value],
+    version: &str,
+    expected: &str,
+    limit: u64,
+) -> Result<(u64, Option<String>)> {
+    let mut matches = rows.iter().filter(|row| row["name"] == expected);
+    let row = matches
+        .next()
+        .with_context(|| format!("发布页缺少 {expected}"))?;
+    ensure!(
+        matches.next().is_none()
+            && row["state"] == "uploaded"
+            && row["browser_download_url"] == url(version, expected),
+        "发布附件的名称、状态或下载地址异常"
+    );
+    let size = row["size"]
+        .as_u64()
+        .filter(|n| (1..=limit).contains(n))
+        .context("发布附件大小异常")?;
+    let digest = match &row["digest"] {
+        Value::Null => None,
+        Value::String(value) => Some(hash(
+            value
+                .strip_prefix("sha256:")
+                .context("不支持的附件校验方式")?,
+        )?),
+        _ => bail!("发布附件校验信息异常"),
+    };
+    Ok((size, digest))
+}
+
+fn select(bytes: &[u8], current: &str, installed: bool) -> Result<Release> {
+    ensure!(bytes.len() as u64 <= MAX_METADATA, "版本信息过大");
+    let data: Metadata = serde_json::from_slice(bytes).context("无法读取 GitHub 版本信息")?;
+    let version = data.tag_name.strip_prefix('v').context("版本标签无效")?;
+    ensure!(
+        !data.draft && !data.prerelease && data.html_url == format!("{RELEASES}/tag/v{version}"),
+        "未找到本项目的正式版本"
+    );
+    // Older releases may predate Setup.exe. They must never trigger a downgrade.
+    let newer = version_number(version)? > version_number(current)?;
+    let rows = data.assets.unwrap_or_default();
+    let name = name(version, installed);
+    let sidecar = format!("{name}.sha256");
+    let asset = if newer
+        && rows.iter().any(|r| r["name"] == name)
+        && rows.iter().any(|r| r["name"] == sidecar)
+    {
+        let (size, digest) = attachment(&rows, version, &name, MAX_PACKAGE)?;
+        let (checksum_size, checksum_digest) =
+            attachment(&rows, version, &format!("{name}.sha256"), MAX_CHECKSUM)?;
+        Some(Asset {
+            name,
+            size,
+            digest,
+            checksum_size,
+            checksum_digest,
+        })
+    } else {
+        None
+    };
+    let notes = data
+        .body
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .filter(|c| {
+            *c == '\n'
+                || (!c.is_control()
+                    && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        })
+        .take(1200)
+        .collect();
+    Ok(Release {
+        version: version.to_owned(),
+        notes,
+        newer,
+        asset,
+    })
+}
+
+fn client() -> Result<Client> {
+    Client::builder()
+        .https_only(true)
+        .redirect(Policy::none())
+        .referer(false)
+        .no_gzip()
+        .user_agent("Golden-Spatula-Buddy")
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(SHORT_TIMEOUT)
+        .build()
+        .map_err(|_| anyhow!("无法初始化 GitHub 连接"))
+}
+
+// Do not return or log reqwest errors containing signed URLs, proxy details or paths.
+fn send(request: RequestBuilder) -> Result<Response> {
+    request.send().map_err(|error| {
+        if error.is_timeout() {
+            anyhow!("连接 GitHub 超时，请稍后重试")
+        } else {
+            anyhow!("无法连接 GitHub，请检查网络后重试")
+        }
+    })
+}
+
+fn ok(response: Response) -> Result<Response> {
+    match response.status() {
+        StatusCode::OK => Ok(response),
+        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => {
+            bail!("GitHub 暂时限制了请求，请稍后重试")
+        }
+        StatusCode::NOT_FOUND => bail!("GitHub 未找到正式版本或对应的更新包"),
+        status => bail!("GitHub 请求失败（HTTP {}）", status.as_u16()),
+    }
+}
+
+fn bounded(response: Response, limit: u64) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    response
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| anyhow!("读取 GitHub 响应失败"))?;
+    ensure!(bytes.len() as u64 <= limit, "GitHub 响应过大");
+    Ok(bytes)
+}
+
+pub(super) fn check(current: &str, installed: bool) -> Result<Release> {
+    let request = client()?
+        .get(LATEST)
+        .header(ACCEPT, "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2026-03-10");
+    select(
+        &bounded(ok(send(request)?)?, MAX_METADATA)?,
+        current,
+        installed,
+    )
+}
+
+fn signed_url(raw: &str) -> Result<Url> {
+    let target = Url::parse(raw).map_err(|_| anyhow!("GitHub 附件跳转无效"))?;
+    let id = target.path().strip_prefix(CDN_PATH).unwrap_or_default();
+    ensure!(
+        target.scheme() == "https"
+            && matches!(
+                target.host_str(),
+                Some("release-assets.githubusercontent.com" | "objects.githubusercontent.com")
+            )
+            && target.port().is_none()
+            && target.username().is_empty()
+            && target.password().is_none()
+            && target.fragment().is_none()
+            && target.query().is_some_and(|q| !q.is_empty())
+            && raw == target.as_str()
+            && id.len() == 36
+            && id.bytes().enumerate().all(|(i, b)| match i {
+                8 | 13 | 18 | 23 => b == b'-',
+                _ => b.is_ascii_hexdigit(),
+            }),
+        "拒绝非本项目的附件跳转"
+    );
+    Ok(target)
+}
+
+fn fetch(client: &Client, url: String, size: u64, timeout: Duration) -> Result<Response> {
+    // The first URL is reconstructed from the checked tag and distribution. GitHub
+    // normally returns one 302 to its CDN. Neither hop may follow further redirects.
+    // Both a direct 200 and a signed 302 are supported. The same per-request
+    // timeout must cover a full binary transfer in the direct case.
+    let mut response = send(client.get(url).timeout(timeout))?;
+    if response.status() == StatusCode::FOUND {
+        let location = response
+            .headers()
+            .get(LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .context("缺少 GitHub 附件跳转地址")?;
+        response = send(client.get(signed_url(location)?).timeout(timeout))?;
+    }
+    let response = ok(response)?;
+    ensure!(
+        response.content_length().is_none_or(|n| n == size),
+        "附件长度与发布记录不符"
+    );
+    Ok(response)
+}
+
+fn checksum(bytes: &[u8], asset: &Asset) -> Result<String> {
+    ensure!(
+        bytes.len() as u64 == asset.checksum_size
+            && asset
+                .checksum_digest
+                .as_ref()
+                .is_none_or(|d| *d == hex(&Sha256::digest(bytes))),
+        "校验文件与 GitHub 记录不符"
+    );
+    let text = std::str::from_utf8(bytes).context("校验文件不是有效文本")?;
+    let line = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(text);
+    let (digest, file) = line
+        .split_once("  ")
+        .or_else(|| line.split_once(" *"))
+        .context("校验文件格式不正确")?;
+    let digest = hash(digest)?;
+    ensure!(file == asset.name, "校验文件中的更新包名称不符");
+    ensure!(
+        asset.digest.as_ref().is_none_or(|d| *d == digest),
+        "校验文件与更新包摘要不符"
+    );
+    Ok(digest)
+}
+
+fn save(
+    mut input: impl Read,
+    destination: &Path,
+    size: u64,
+    expected: &str,
+    mut progress: impl FnMut(u64),
+) -> Result<()> {
+    // Only expose the requested filename after verification. Never replace a
+    // destination that appeared while the download was in flight.
+    let mut file = tempfile::NamedTempFile::new_in(destination.parent().context("更新目录无效")?)
+        .map_err(|_| anyhow!("无法创建更新文件，请检查目录写入权限"))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0; 128 * 1024];
+    let mut count = 0;
+    let mut emitted = 0;
+    loop {
+        let n = input
+            .read(&mut buffer)
+            .map_err(|_| anyhow!("下载中断，请重试"))?;
+        if n == 0 {
+            break;
+        }
+        count += n as u64;
+        ensure!(
+            count <= size && count <= MAX_PACKAGE,
+            "更新包超过发布记录中的大小"
+        );
+        file.write_all(&buffer[..n])
+            .map_err(|_| anyhow!("写入更新包失败，请检查可用空间"))?;
+        hasher.update(&buffer[..n]);
+        if count < size && count - emitted >= (size / 100).max(1) {
+            emitted = count;
+            progress(count);
+        }
+    }
+    ensure!(
+        count == size && hex(&hasher.finalize()) == expected,
+        "更新包大小或 SHA-256 校验失败"
+    );
+    file.as_file()
+        .sync_all()
+        .map_err(|_| anyhow!("保存更新包失败"))?;
+    file.persist_noclobber(destination)
+        .map_err(|_| anyhow!("更新文件已存在或无法保存"))?;
+    progress(count);
+    Ok(())
+}
+
+pub(super) fn download(
+    release: &Release,
+    destination: &Path,
+    progress: impl FnMut(u64),
+) -> Result<String> {
+    let asset = release.asset.as_ref().context("当前没有可下载的更新")?;
+    let version = &release.version;
+    version_number(version)?;
+    ensure!(
+        release.newer
+            && (asset.name == name(version, true) || asset.name == name(version, false))
+            && (1..=MAX_PACKAGE).contains(&asset.size)
+            && (1..=MAX_CHECKSUM).contains(&asset.checksum_size),
+        "更新包信息不正确"
+    );
+    let client = client()?;
+    let package = url(version, &asset.name);
+    let sidecar = fetch(
+        &client,
+        format!("{package}.sha256"),
+        asset.checksum_size,
+        SHORT_TIMEOUT,
+    )?;
+    let digest = checksum(&bounded(sidecar, asset.checksum_size)?, asset)?;
+    let response = fetch(&client, package, asset.size, Duration::from_secs(240))?;
+    save(response, destination, asset.size, &digest, progress)?;
+    Ok(digest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const VERSION: &str = "1.10.0";
+    const PAYLOAD: &[u8] = b"fixture package";
+    const CDN: &str = "https://release-assets.githubusercontent.com/github-production-release-asset/1512245356/00000000-0000-0000-0000-000000000001?signature=test";
+
+    fn metadata() -> Value {
+        let mut assets = Vec::new();
+        for installed in [true, false] {
+            let file = name(VERSION, installed);
+            let line = format!("{}  {file}\r\n", hex(&Sha256::digest(PAYLOAD)));
+            for (file, bytes) in [
+                (file.clone(), PAYLOAD),
+                (format!("{file}.sha256"), line.as_bytes()),
+            ] {
+                assets.push(json!({
+                    "name": file, "size": bytes.len(), "state": "uploaded",
+                    "browser_download_url": url(VERSION, &file),
+                    "digest": format!("sha256:{}", hex(&Sha256::digest(bytes))),
+                }));
+            }
+        }
+        json!({
+            "tag_name": format!("v{VERSION}"), "html_url": format!("{RELEASES}/tag/v{VERSION}"),
+            "draft": false, "prerelease": false, "assets": assets,
+            "body": "更新\r\n\u{202e}".to_owned() + &"金".repeat(1300)
+        })
+    }
+
+    fn parse(data: &Value, installed: bool) -> Result<Release> {
+        select(&serde_json::to_vec(data)?, "1.9.9", installed)
+    }
+
+    #[test]
+    fn stable_versions_and_exact_distribution() -> Result<()> {
+        let mut data = metadata();
+        for installed in [true, false] {
+            let release = parse(&data, installed)?;
+            assert!(release.newer);
+            assert_eq!(release.version, VERSION);
+            assert_eq!(release.notes.chars().count(), 1200);
+            assert!(release.notes.starts_with("更新\n金"));
+            let asset = release.asset.unwrap();
+            assert_eq!(asset.size as usize, PAYLOAD.len());
+            assert_eq!(
+                asset.name,
+                if installed {
+                    "GoldenSpatulaBuddy-v1.10.0-Windows-x64-Setup.exe"
+                } else {
+                    "GoldenSpatulaBuddy-v1.10.0-Windows-x64.zip"
+                }
+            );
+        }
+        data["assets"].as_array_mut().unwrap().drain(..2);
+        let setup = parse(&data, true)?;
+        assert!(setup.newer && setup.asset.is_none());
+        assert!(parse(&data, false)?.newer);
+        for current in [VERSION, "1.10.1", "2.0.0"] {
+            let release = select(&serde_json::to_vec(&data)?, current, true)?;
+            assert!(!release.newer && release.asset.is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_or_misplaced_release() {
+        for invalid in [
+            "",
+            "+1.2.3",
+            "1.02.3",
+            "1.2",
+            "1.2.3.4",
+            "1.2.3-rc",
+            "1.2.3+build",
+            "1.2.3/../4",
+            "１.2.3",
+        ] {
+            assert!(version_number(invalid).is_err(), "{invalid}");
+        }
+        for (field, value) in [
+            ("draft", json!(true)),
+            ("prerelease", json!(true)),
+            ("tag_name", json!(VERSION)),
+            (
+                "html_url",
+                json!("https://github.com/other/project/releases/tag/v1.10.0"),
+            ),
+        ] {
+            let mut data = metadata();
+            data[field] = value;
+            assert!(parse(&data, true).is_err());
+        }
+        let mut data = metadata();
+        let dup = data["assets"][0].clone();
+        data["assets"].as_array_mut().unwrap().push(dup);
+        assert!(parse(&data, true).is_err());
+        for (index, field, value) in [
+            (0, "name", json!(format!("{}.exe", name(VERSION, true)))),
+            (0, "state", json!("open")),
+            (0, "size", json!(MAX_PACKAGE + 1)),
+            (
+                0,
+                "browser_download_url",
+                json!(format!("{}?query", url(VERSION, &name(VERSION, true)))),
+            ),
+            (1, "name", json!("other.sha256")),
+            (1, "size", json!(MAX_CHECKSUM + 1)),
+            (1, "digest", json!("sha1:1234")),
+            (
+                1,
+                "browser_download_url",
+                json!("https://github.com/other/repo/releases/latest"),
+            ),
+        ] {
+            let mut data = metadata();
+            data["assets"][index][field] = value;
+            if field == "name" {
+                assert!(parse(&data, true)
+                    .is_ok_and(|release| release.newer && release.asset.is_none()));
+            } else {
+                assert!(parse(&data, true).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn one_official_repository_cdn_redirect_only() {
+        assert!(signed_url(CDN).is_ok());
+        for other in [
+            CDN.replace("https:", "http:"),
+            CDN.replace(".com/", ".com.example.org/"),
+            CDN.replace(".com/", ".com:444/"),
+            CDN.replace("https://", "https://user@"),
+            CDN.replace("1512245356/", "1512245357/"),
+            CDN.replace("1512245356/", "1512245356/extra/../"),
+            CDN.replace("1512245356/", ""),
+            CDN.replace("signature=test", ""),
+            format!("{CDN}#fragment"),
+        ] {
+            assert!(signed_url(&other).is_err());
+        }
+    }
+
+    #[test]
+    fn exact_checksum_and_github_digest() -> Result<()> {
+        let mut asset = parse(&metadata(), true)?.asset.unwrap();
+        let digest = hex(&Sha256::digest(PAYLOAD));
+        let line = format!("{digest}  {}\r\n", asset.name);
+        assert_eq!(checksum(line.as_bytes(), &asset)?, digest);
+        let different = line.replace("  ", " *");
+        assert!(checksum(different.as_bytes(), &asset).is_err());
+        asset.checksum_digest = None;
+        assert_eq!(checksum(different.as_bytes(), &asset)?, digest);
+        for bad in [
+            line.replace("Setup.exe", "Wrong.exe"),
+            line.replace(&digest, &"0".repeat(64)),
+            line.replace(&digest, &"g".repeat(64)),
+            format!("{line}{line}"),
+        ] {
+            asset.checksum_size = bad.len() as u64;
+            assert!(checksum(bad.as_bytes(), &asset).is_err());
+        }
+        let mut data = metadata();
+        for item in data["assets"].as_array_mut().unwrap() {
+            item.as_object_mut().unwrap().remove("digest");
+        }
+        let optional = parse(&data, true)?.asset.unwrap();
+        assert_eq!(checksum(line.as_bytes(), &optional)?, digest);
+        Ok(())
+    }
+
+    #[test]
+    fn verifies_before_publish_and_never_replaces_files() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("下载测试.zip");
+        let digest = hex(&Sha256::digest(PAYLOAD));
+        let size = PAYLOAD.len() as u64;
+        for (size, want) in [
+            (size - 1, &digest),
+            (size + 1, &digest),
+            (size, &"0".repeat(64)),
+        ] {
+            assert!(save(PAYLOAD, &path, size, want, |n| assert!(n < size)).is_err());
+            assert_eq!(std::fs::read_dir(dir.path())?.count(), 0);
+        }
+        let mut progress = Vec::new();
+        save(PAYLOAD, &path, size, &digest, |n| progress.push(n))?;
+        assert_eq!(progress, [size]);
+        assert_eq!(std::fs::read(&path)?, PAYLOAD);
+        std::fs::write(&path, "unrelated")?;
+        assert!(save(PAYLOAD, &path, size, &digest, |_| {}).is_err());
+        assert_eq!(std::fs::read_to_string(&path)?, "unrelated");
+        assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_transfer_leaves_no_partial_or_success_progress() -> Result<()> {
+        struct Interrupted;
+        impl Read for Interrupted {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::ConnectionReset.into())
+            }
+        }
+        let dir = tempfile::tempdir()?;
+        let target = dir.path().join("package.exe");
+        let mut bytes = vec![0x42; 256 * 1024];
+        let size = bytes.len() as u64;
+        let digest = hex(&Sha256::digest(&bytes));
+        bytes.truncate(bytes.len() / 2);
+        let mut seen = Vec::new();
+        let transfer = bytes.as_slice().chain(Interrupted);
+        assert!(save(transfer, &target, size, &digest, |n| seen.push(n)).is_err());
+        assert_eq!(seen, [size / 2]);
+        assert_eq!(std::fs::read_dir(dir.path())?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "read-only check of the public GitHub release and package checksums"]
+    fn github_latest() -> Result<()> {
+        for installed in [false, true] {
+            let release = check("0.0.0", installed)?;
+            if installed && version_number(&release.version)? < [1, 2, 2] {
+                println!("v{} 早于安装版，跳过安装包校验", release.version);
+                continue;
+            }
+            let asset = release.asset.context("缺少安装版或便携版及其校验文件")?;
+            let sidecar = fetch(
+                &client()?,
+                format!("{}.sha256", url(&release.version, &asset.name)),
+                asset.checksum_size,
+                SHORT_TIMEOUT,
+            )?;
+            checksum(&bounded(sidecar, asset.checksum_size)?, &asset)?;
+            println!(
+                "GitHub v{} · {} · {} bytes",
+                release.version, asset.name, asset.size
+            );
+        }
+        Ok(())
+    }
+}

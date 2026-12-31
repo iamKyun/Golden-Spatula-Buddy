@@ -59,8 +59,8 @@ if(native){
   });
   updateCaption().catch(failed);
 }
-const send=(type,data={})=>{
-  if(native)return native.core.invoke('dispatch',{msg:{type,...data}}).catch(e=>toast(String(e)));
+const send=(type,data={},onError=e=>toast(String(e)))=>{
+  if(native)return native.core.invoke('dispatch',{msg:{type,...data}}).catch(onError);
   window.chrome.webview.postMessage({type,...data});
 };
 // Keep the app loaded even if the first library sync has not finished.
@@ -573,7 +573,9 @@ function receive(msg){
     case 'appVersion':
       $('#appVersion').textContent='v'+data;
       $('#appVersion').title='金铲铲搭子 v'+data;
+      AppUpdates.version();
       break;
+    case 'appUpdate':AppUpdates.receive(data);break;
     case 'rosterImport':Roster.prepare(data);break;
     case 'library':
       TargetScan.cancel();
@@ -645,8 +647,11 @@ function receive(msg){
 $('#list').innerHTML='<div class="blank"><h2>正在加载阵容</h2>可在「设置 → 数据与更新」点击刷新图标重试。</div>';
 setStatus();
 if(native){
-  native.event.listen('buddy-message',ev=>receive(ev.payload)).then(()=>{Roster.sync();send('ready');Settings.syncOverlay();send('config');if(interval!==2)send('interval',{value:interval*1000});}).catch(e=>toast('连接失败 · '+String(e)));
+  native.event.listen('buddy-message',ev=>receive(ev.payload)).then(()=>{
+    Roster.sync();send('ready');AppUpdates.read();Settings.syncOverlay();send('config');
+    if(interval!==2)send('interval',{value:interval*1000});
+  }).catch(e=>toast('连接失败 · '+String(e)));
 }else{
   window.chrome.webview.addEventListener('message',ev=>receive(ev.data));
-  Roster.sync();send('ready');
+  Roster.sync();send('ready');AppUpdates.read();
 }

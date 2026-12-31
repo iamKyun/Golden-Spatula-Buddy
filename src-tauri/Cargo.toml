@@ -24,6 +24,7 @@ custom-protocol = ["tauri/custom-protocol"]
 sha2 = "0.11"
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 tempfile = "3.27"
+winreg = "0.56"
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }
 base64 = "0.22"

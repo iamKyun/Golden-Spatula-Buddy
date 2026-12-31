@@ -140,6 +140,11 @@ pub fn launch(app: AppHandle, state: Arc<Shared>, rx: Receiver<Task>) {
         })
         .expect("无法启动识别线程");
 }
+fn set_playing(app: &AppHandle, state: &Shared, playing: bool) {
+    if state.playing.swap(playing, Ordering::SeqCst) != playing {
+        crate::app_update::notify(app);
+    }
+}
 fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
     let mut capture = None;
     let mut reader: Option<Reader> = None;
@@ -214,7 +219,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             Task::Stop => {
                 target = None;
                 last_match = None;
-                state.playing.store(false, Ordering::Relaxed);
+                set_playing(app, state, false);
                 pace = Schedule::default();
                 state.hud.reset();
                 capture = None;
@@ -309,7 +314,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                         state.live.store(false, Ordering::SeqCst);
                         state.log.gap("preview");
                         last_match = None;
-                        state.playing.store(false, Ordering::Relaxed);
+                        set_playing(app, state, false);
                         capture = None;
                         reader = None;
                         next = None;
@@ -580,7 +585,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 }
                 _ => {}
             }
-            state.playing.store(last_match.is_some(), Ordering::Relaxed);
+            set_playing(app, state, last_match.is_some());
             if model_pending && last_match.is_none() {
                 reader = None;
                 model_pending = false;
