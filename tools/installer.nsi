@@ -1,0 +1,370 @@
+; Compile using tools/installer.ps1. PAYLOAD contains only the verified portable files.
+Unicode true
+RequestExecutionLevel user
+ManifestDPIAware true
+ManifestSupportedOS all
+AllowSkipFiles off
+SetCompressor /SOLID zlib
+SetDatablockOptimize on
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+!include "x64.nsh"
+!include "WinVer.nsh"
+!include "Win\COM.nsh"
+!define APP "金铲铲搭子"
+!define PRODUCT "Golden Spatula Buddy"
+!define EXE "GoldenSpatulaBuddy.exe"
+!define REMOVE "Uninstall-GoldenSpatulaBuddy.exe"
+!define STAMP ".GoldenSpatulaBuddy.ini"
+!define ID "cc.yike.jcchelper"
+!define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoldenSpatulaBuddy"
+!define WEBVIEW "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+Var ConfirmedPortable
+
+Name "${APP}"
+OutFile "${OUTPUT}"
+InstallDir "$LOCALAPPDATA\Programs\GoldenSpatulaBuddy"
+BrandingText "${PRODUCT}  ${VERSION}"
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey /LANG=2052 "ProductName" "${APP}"
+VIAddVersionKey /LANG=2052 "FileDescription" "${APP} 安装程序"
+VIAddVersionKey /LANG=2052 "FileVersion" "${VERSION}"
+VIAddVersionKey /LANG=2052 "ProductVersion" "${VERSION}"
+VIAddVersionKey /LANG=2052 "LegalCopyright" "Golden Spatula Buddy contributors"
+!define MUI_ICON "${APPICON}"
+!define MUI_UNICON "${APPICON}"
+!define MUI_ABORTWARNING
+!define MUI_WELCOMEPAGE_TITLE "安装${APP}  ${VERSION}"
+!define MUI_WELCOMEPAGE_TEXT "只为当前 Windows 账户安装。安装后可在开始菜单打开 AI 教练。$\r$\n$\r$\n请先退出正在运行的搭子。同目录更新会保留个人阵容、接口配置、对局数据和增强模型。$\r$\n$\r$\n首次启动需要联网同步赛季资料。"
+!insertmacro MUI_PAGE_WELCOME
+!define MUI_DIRECTORYPAGE_TEXT_TOP "首次安装请选择可写的空文件夹。更新请保留原路径。要沿用便携版的本机资料，请选择原程序所在文件夹并确认转换。"
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE ValidateInstall
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
+!define MUI_FINISHPAGE_RUN_TEXT "启动${APP}"
+!define MUI_FINISHPAGE_TEXT "已为当前账户安装${APP}，可从开始菜单打开。$\r$\n$\r$\n以后可在 Windows 的“已安装的应用”中卸载，个人资料将保留在原目录。"
+!define MUI_FINISHPAGE_SHOWREADME
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "在桌面创建快捷方式"
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION MakeDesktopLink
+!define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+!insertmacro MUI_PAGE_FINISH
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "请先退出${APP}。卸载将移除程序和安装器创建的快捷方式，个人阵容、接口配置、对局数据和增强模型会保留在原目录。"
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+Function .onInit
+  SetShellVarContext current
+  ${IfNot} ${RunningX64}
+  ${OrIfNot} ${AtLeastWin10}
+    MessageBox MB_ICONSTOP|MB_OK "需要 64 位 Windows 10 或更高版本。" /SD IDOK
+    SetErrorLevel 1
+    Abort
+  ${EndIf}
+  ; The machine-wide WebView2 entry is in the 32-bit registry view.
+  SetRegView 32
+  ReadRegStr $0 HKLM "${WEBVIEW}" "pv"
+  ReadRegStr $1 HKCU "${WEBVIEW}" "pv"
+  StrCmp $0 "0.0.0.0" 0 +2
+    StrCpy $0 ""
+  StrCmp $1 "0.0.0.0" 0 +2
+    StrCpy $1 ""
+  ${If} $0 == ""
+  ${AndIf} $1 == ""
+    MessageBox MB_ICONQUESTION|MB_YESNO "未检测到 Microsoft Edge WebView2 运行时。是否打开微软下载页？装好运行时后请重新运行本安装程序。" /SD IDNO IDNO stop
+    ExecShell "open" "https://developer.microsoft.com/microsoft-edge/webview2/"
+    stop:
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
+  SetRegView 64
+  ReadRegStr $0 HKCU "${ARP}" "InstallLocation"
+  ${If} $0 != ""
+    ; NSIS consumes /D= before .onInit. Never redirect an explicit target.
+    System::Call 'kernel32::GetCommandLineW() w.r1'
+    System::Call 'shlwapi::StrStrIW(w r1, w " /D=") p.r2'
+    ${If} $2 P= 0
+      StrCpy $INSTDIR "$0"
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+!macro StopSetup code reason
+  MessageBox MB_ICONSTOP|MB_OK "${reason}" /SD IDOK
+  SetErrorLevel ${code}
+  Abort
+!macroend
+
+; Only these paths belong to the application. Do not follow junctions or file
+; links into another tree, including during an upgrade or an uninstall.
+!macro CheckPath path
+  System::Call 'kernel32::GetFileAttributesW(w "${path}") i.r8'
+  ${If} $8 != -1
+    IntOp $8 $8 & 0x400
+    ${If} $8 != 0
+      !insertmacro StopSetup 5 "安装目录或程序文件使用了链接。请改用独立的本地文件夹。"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro CheckPayload action
+  !insertmacro ${action} "$INSTDIR\${EXE}"
+  !insertmacro ${action} "$INSTDIR\使用说明.md"
+  !insertmacro ${action} "$INSTDIR\LICENSE"
+  !insertmacro ${action} "$INSTDIR\THIRD-PARTY-NOTICES.txt"
+  !insertmacro ${action} "$INSTDIR\NSIS-LICENSE.txt"
+  !insertmacro ${action} "$INSTDIR\models\mobilenet.onnx"
+  !insertmacro ${action} "$INSTDIR\models\说明.txt"
+  !insertmacro ${action} "$INSTDIR\models\LICENSE-Apache-2.0.txt"
+!macroend
+
+!macro CheckTree
+  !insertmacro CheckPath "$INSTDIR"
+  !insertmacro CheckPath "$INSTDIR\models"
+  !insertmacro CheckPath "$INSTDIR\${STAMP}"
+  !insertmacro CheckPath "$INSTDIR\${REMOVE}"
+  !insertmacro CheckPayload CheckPath
+!macroend
+
+!macro RequireVacant path
+  IfFileExists "${path}" occupied
+!macroend
+
+; Check the neutral Unicode version resource emitted by our Tauri build. Reading
+; the resource does not load executable code from the selected directory.
+Function CheckPortable
+  StrCpy $5 ""
+  System::Call 'version::GetFileVersionInfoSizeW(w "$INSTDIR\${EXE}", p 0) i.r0'
+  ${If} $0 <= 0
+  ${OrIf} $0 > 1048576
+    Return
+  ${EndIf}
+  System::Alloc $0
+  Pop $1
+  System::Call 'version::GetFileVersionInfoW(w "$INSTDIR\${EXE}", i 0, i r0, p r1) i.r2'
+  ${If} $2 != 0
+    System::Call 'version::VerQueryValueW(p r1, w "\StringFileInfo\000004b0\ProductName", *p .r3, *i .r4) i.r2'
+    ${If} $2 != 0
+      System::Call '*$3(&w${NSIS_MAX_STRLEN} .r5)'
+    ${EndIf}
+  ${EndIf}
+  System::Free $1
+FunctionEnd
+
+Function ValidateInstall
+  SetRegView 64
+  StrLen $0 $INSTDIR
+  ${If} $0 > 215
+    !insertmacro StopSetup 5 "目录太长，请选择更短的路径。"
+  ${EndIf}
+  System::Call 'shlwapi::PathIsRootW(w "$INSTDIR") i.r0'
+  ${If} $0 != 0
+    !insertmacro StopSetup 5 "请选择独立的程序目录，不能直接安装到磁盘根目录。"
+  ${EndIf}
+  !insertmacro CheckTree
+  ReadRegStr $0 HKCU "${ARP}" "InstallLocation"
+  ReadRegStr $1 HKCU "${ARP}" "UninstallString"
+  ReadINIStr $2 "$INSTDIR\${STAMP}" "${ID}" "State"
+  ReadRegStr $3 HKCU "${ARP}" "DisplayName"
+  ${If} $0 != ""
+  ${OrIf} $1 != ""
+  ${OrIf} $3 != ""
+    ${If} $0 == ""
+    ${OrIf} $3 != "${APP}"
+      !insertmacro StopSetup 5 "发现同名应用的安装记录，无法确认原安装位置。请先核对 Windows 中已安装的应用。"
+    ${EndIf}
+    ${If} $0 != $INSTDIR
+      !insertmacro StopSetup 4 "已安装在 $0。请使用原路径更新。如需更换目录，请先从系统设置卸载。"
+    ${EndIf}
+    ${If} $1 != '"$INSTDIR\${REMOVE}"'
+    ${OrIf} $2 != "installed"
+      !insertmacro StopSetup 5 "安装记录与所选目录不符。请检查原目录，避免覆盖其他文件。"
+    ${EndIf}
+    Return
+  ${EndIf}
+  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR") i.r0'
+  StrCmp $0 -1 vacant
+  System::Call 'shlwapi::PathIsDirectoryEmptyW(w "$INSTDIR") i.r0'
+  ${If} $0 != 0
+    Return
+  ${EndIf}
+  !insertmacro RequireVacant "$INSTDIR\${REMOVE}"
+  ${If} $2 == "preserved"
+    ; A previous uninstall kept personal data. No payload may have appeared since.
+    !insertmacro CheckPayload RequireVacant
+    Return
+  ${EndIf}
+  !insertmacro RequireVacant "$INSTDIR\${STAMP}"
+  !insertmacro RequireVacant "$INSTDIR\NSIS-LICENSE.txt"
+  IfFileExists "$INSTDIR\${EXE}" 0 occupied
+  IfFileExists "$INSTDIR\models\mobilenet.onnx" 0 occupied
+  Call CheckPortable
+  StrCmp $5 "${APP}" 0 occupied
+  ClearErrors
+  FileOpen $0 "$INSTDIR\models\mobilenet.onnx" r
+  IfErrors occupied
+  FileSeek $0 0 END $1
+  FileClose $0
+  StrCmp $1 "${MODEL_BYTES}" 0 occupied
+  StrCmp $ConfirmedPortable $INSTDIR vacant
+  MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "检测到${APP}便携版。要转换为安装版吗？$\r$\n$\r$\n$INSTDIR$\r$\n$\r$\n将更新程序、基础模型和随附说明，保留个人阵容、接口配置、对局数据和增强模型。以后卸载会移除程序文件。$\r$\n$\r$\n选择“否”可返回并改选空文件夹。" /SD IDNO IDYES approved
+    SetErrorLevel 8
+    Abort
+  approved:
+    StrCpy $ConfirmedPortable $INSTDIR
+  vacant:
+    Return
+  occupied:
+    !insertmacro StopSetup 5 "此目录包含其他文件或无法核对便携版。为避免覆盖，请选择空文件夹。"
+FunctionEnd
+
+!macro CheckWritable path
+  ${If} ${FileExists} "${path}"
+    ClearErrors
+    FileOpen $0 "${path}" a
+    IfErrors locked
+    FileClose $0
+  ${EndIf}
+!macroend
+
+!macro CheckClosed installing
+  retry:
+    !insertmacro CheckPayload CheckWritable
+    !insertmacro CheckWritable "$INSTDIR\${STAMP}"
+    !if ${installing} = 1
+      !insertmacro CheckWritable "$INSTDIR\${REMOVE}"
+    !endif
+    Goto free
+  locked:
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "文件正被占用或没有写入权限。请退出${APP}，关闭相关文件后重试。" /SD IDCANCEL IDRETRY retry
+    SetErrorLevel 3
+    Abort
+  free:
+!macroend
+
+!macro MakeLink dir key
+  ${IfNot} ${FileExists} "${dir}\${APP}.lnk"
+    ClearErrors
+    CreateShortcut "${dir}\${APP}.lnk" "$INSTDIR\${EXE}"
+    ${IfNot} ${Errors}
+      WriteRegDWORD HKCU "${ARP}" "${key}" 1
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro SetDestination dir
+  SetOutPath "${dir}"
+  ${If} ${Errors}
+    !insertmacro StopSetup 7 "无法写入程序目录，请检查可用空间和目录写入权限。"
+  ${EndIf}
+!macroend
+
+Function MakeDesktopLink
+  SetOutPath "$INSTDIR"
+  !insertmacro MakeLink "$DESKTOP" "DesktopShortcut"
+FunctionEnd
+
+Section "安装${APP}"
+  SetShellVarContext current
+  Call ValidateInstall
+  !insertmacro CheckClosed 1
+  ClearErrors
+  !insertmacro SetDestination "$INSTDIR"
+  File "${PAYLOAD}\${EXE}"
+  File "${PAYLOAD}\使用说明.md"
+  File "${PAYLOAD}\LICENSE"
+  File "${PAYLOAD}\THIRD-PARTY-NOTICES.txt"
+  File "/oname=NSIS-LICENSE.txt" "${NSISDIR}\COPYING"
+  !insertmacro SetDestination "$INSTDIR\models"
+  File "${PAYLOAD}\models\mobilenet.onnx"
+  File "${PAYLOAD}\models\说明.txt"
+  File "${PAYLOAD}\models\LICENSE-Apache-2.0.txt"
+  !insertmacro SetDestination "$INSTDIR"
+  WriteUninstaller "$INSTDIR\${REMOVE}"
+  WriteINIStr "$INSTDIR\${STAMP}" "${ID}" "State" "installed"
+  ${If} ${Errors}
+    !insertmacro StopSetup 7 "写入程序文件失败，请检查可用空间和目录写入权限。"
+  ${EndIf}
+  WriteRegStr HKCU "${ARP}" "DisplayName" "${APP}"
+  WriteRegStr HKCU "${ARP}" "Publisher" "${PRODUCT}"
+  WriteRegStr HKCU "${ARP}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${ARP}" "DisplayIcon" '"$INSTDIR\${EXE}",0'
+  WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${ARP}" "UninstallString" '"$INSTDIR\${REMOVE}"'
+  WriteRegStr HKCU "${ARP}" "QuietUninstallString" '"$INSTDIR\${REMOVE}" /S'
+  WriteRegDWORD HKCU "${ARP}" "EstimatedSize" ${SIZE_KB}
+  WriteRegDWORD HKCU "${ARP}" "NoModify" 1
+  WriteRegDWORD HKCU "${ARP}" "NoRepair" 1
+  ${If} ${Errors}
+    !insertmacro StopSetup 7 "无法在当前 Windows 账户登记卸载信息，请检查权限后重试。"
+  ${EndIf}
+  !insertmacro MakeLink "$SMPROGRAMS" "StartShortcut"
+  SetErrorLevel 0
+SectionEnd
+
+; A user may repoint a shortcut after setup. Never remove the replacement.
+Function un.RemoveLink
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+  ${If} $0 P<> 0
+    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+    ${If} $1 P<> 0
+      ${IPersistFile::Load} $1 '(r9,0).r2'
+      ${If} $2 == 0
+        ${IShellLink::GetPath} $0 '(.r3,${NSIS_MAX_STRLEN},0,4).r2'
+        ${If} $2 == 0
+        ${AndIf} $3 == "$INSTDIR\${EXE}"
+          Delete "$9"
+        ${EndIf}
+      ${EndIf}
+      ${IUnknown::Release} $1 ""
+    ${EndIf}
+    ${IUnknown::Release} $0 ""
+  ${EndIf}
+FunctionEnd
+
+!macro RemoveFile path
+  Delete "${path}"
+!macroend
+
+Section "Uninstall"
+  SetShellVarContext current
+  SetRegView 64
+  !insertmacro CheckTree
+  ReadRegStr $0 HKCU "${ARP}" "InstallLocation"
+  ReadRegStr $1 HKCU "${ARP}" "UninstallString"
+  ReadINIStr $2 "$INSTDIR\${STAMP}" "${ID}" "State"
+  ReadRegStr $3 HKCU "${ARP}" "DisplayName"
+  ${If} $0 != $INSTDIR
+  ${OrIf} $1 != '"$INSTDIR\${REMOVE}"'
+  ${OrIf} $2 != "installed"
+  ${OrIf} $3 != "${APP}"
+    !insertmacro StopSetup 6 "安装位置已改变或记录不匹配。请核对原目录并使用系统设置里的卸载入口。"
+  ${EndIf}
+  !insertmacro CheckClosed 0
+  ReadRegDWORD $0 HKCU "${ARP}" "StartShortcut"
+  ${If} $0 == 1
+    StrCpy $9 "$SMPROGRAMS\${APP}.lnk"
+    Call un.RemoveLink
+  ${EndIf}
+  ReadRegDWORD $0 HKCU "${ARP}" "DesktopShortcut"
+  ${If} $0 == 1
+    StrCpy $9 "$DESKTOP\${APP}.lnk"
+    Call un.RemoveLink
+  ${EndIf}
+  ClearErrors
+  !insertmacro CheckPayload RemoveFile
+  ${If} ${Errors}
+    !insertmacro StopSetup 7 "部分文件未能移除。请关闭相关程序后重新卸载。"
+  ${EndIf}
+  SetOutPath "$TEMP"
+  Delete "$INSTDIR\${REMOVE}"
+  Delete "$INSTDIR\${STAMP}"
+  DeleteRegKey HKCU "${ARP}"
+  ; Never recursively remove user data, profiles, WebView storage or model packs.
+  RMDir "$INSTDIR\models"
+  RMDir "$INSTDIR"
+  ${If} ${FileExists} "$INSTDIR\*.*"
+    WriteINIStr "$INSTDIR\${STAMP}" "${ID}" "State" "preserved"
+  ${EndIf}
+SectionEnd

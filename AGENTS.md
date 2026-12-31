@@ -40,7 +40,7 @@
 | 常规代码 | `./build-rust.ps1 -CheckOnly`。评分逻辑可先运行 `node tests/coach.cjs` |
 | 数据接口 | 常规检查后按需运行 `./build-rust.ps1 -SyncData -CheckOnly`，验证版本隔离及无缓存首次同步 |
 | UI 或识别 | 有配套样本和交互桌面时运行 `./build-rust.ps1 -Test -Smoke`。同步更新 `src-tauri/checks/webview.js` 和 `tests/verify.cjs`，新截图名称还需登记到 `src-tauri/src/smoke.rs` |
-| 发布 | 在干净工作树运行 `./build-rust.ps1 -Test -Package`。核对 `dist/` 中的 ZIP 和 SHA-256，解压至空目录验证首次启动 |
+| 发布 | 在干净工作树运行 `./build-rust.ps1 -Test -Installer`。核对 `dist/` 中的 Setup、ZIP 和各自的 SHA-256。另在没有既有安装与快捷方式的 Windows 账户运行 `./tests/installer.ps1`，解压便携包到空目录验证首次启动 |
 
 原生 PC 商店校准另跑 `bench::pc_sample`。`board_ingame` 只用于旧布局回归，模拟图与裁剪图不能代替原生 PC 全屏图。游戏内回放和实战画面切换用 `bench::pc_replay` 和 `bench::pc_replay_playing` 检查。非活动桌面上的隔离测试可显式设置 `BUDDY_SMOKE_FIXTURE=1`，仅验证窗口尺寸和模拟图，不算实机抓窗通过。完整桌面测试依赖仓库外的图片与固定赛季资料，详见[样本准备](docs/DEVELOPMENT.md#测试范围)。报告里区分单元测试、模拟棋盘、公开画面和真实对局。缺少实战帧率数据时不要推断帧率变化。
 
@@ -48,7 +48,7 @@
 
 - 仓库公开。提交前运行 `git diff --cached --check`、`git diff --cached --name-only`。不提交密钥、用户配置、WebView 数据、原始截图、校准样本、游戏缓存、日志或第三方工作副本。
 - 密钥由 Windows DPAPI 管理。模型只接收必要的局势文字与资料。测试默认用合成输入和回环服务。真实接口联调会计费，仅在维护者明确要求时单独运行。
-- 使用 `tools/package.ps1` 的文件清单生成便携包。不要直接压缩运行目录。模型及第三方依赖保留原许可，见[第三方说明](docs/THIRD_PARTY.md)。
+- 使用 `tools/package.ps1` 的文件清单生成便携包。`tools/installer.ps1` 调用 `tools/installer.nsi` 打包同一清单，只在当前账户安装。保留用户资料和增强模型。不要直接压缩运行目录。模型及第三方依赖保留原许可，见[第三方说明](docs/THIRD_PARTY.md)。
 - 发布增强包时按[模型发布流程](docs/VISION.md#发布增强包)运行 `./tools/vision/train.ps1 -Python $python -VerifyOnly -PackageVision`，核对模型与赛季、原始来源、可编辑权重、许可和校验文件。只上传审核过的 ZIP 和同名 `.sha256`，训练目录、原始检查点和玩家画面不得上传。发布后用 `tools/vision/register.py` 核对回下载文件并登记 `tools/vision/index.json`，同名单的更新递增修订号。
 - `README.md` 介绍项目、安装和使用方式，保留更新记录链接。逐版变更只写入 `CHANGELOG.md` 和 GitHub Releases，避免在首页重复维护。
 - 仓库名为 Golden-Spatula-Buddy，对外统一使用「金铲铲搭子」和 Golden Spatula Buddy，主程序为 `GoldenSpatulaBuddy.exe`。保持应用标识及本地偏好键稳定。版本号同步更新 `Cargo.toml`、`Cargo.lock`、`tauri.conf.json`、使用说明与更新记录。仅发布任务创建标签和 GitHub Release。已发布标签保持不变。

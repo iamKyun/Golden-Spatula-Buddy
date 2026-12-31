@@ -9,6 +9,7 @@
 | 得意黑 Smiley Sans 2.0.1 | [atelierAnchor 发布包](https://github.com/atelier-anchor/smiley-sans/releases/tag/v2.0.1)中的原版 `SmileySans-Oblique.otf`，用于浮层和教练的行动提示。[SIL OFL 1.1 与版权声明](../ui/fonts/Smiley-LICENSE.txt) |
 | 思源黑体 Source Han Sans CN Medium 2.005 | [Adobe 简体中文字体](https://github.com/adobe-fonts/source-han-sans/tree/release/SubsetOTF/CN)中的原版 `SourceHanSansCN-Medium.otf`，用于状态、费用和小字号正文。[SIL OFL 1.1 与版权声明](../ui/fonts/SourceHanSans-LICENSE.txt) |
 | MobileNetV3-Small 特征模型 | [timm 原始权重](https://huggingface.co/timm/mobilenetv3_small_100.lamb_in1k) · [t9749 ONNX 导出](https://huggingface.co/t9749/mobilenetv3-small-features-onnx)。仅重命名，见 [模型说明](../models/说明.txt) 与 [Apache-2.0](../models/LICENSE-Apache-2.0.txt) |
+| Windows 安装程序 | 使用 [NSIS 3.13](https://nsis.sourceforge.io/) 和 zlib 压缩模块，编译器取自 [Tauri 的二进制发布包](https://github.com/tauri-apps/binary-releases/releases/tag/nsis-3.13)。安装器核心和 zlib 模块采用 zlib/libpng 许可，原始版权和许可说明随安装版写入 `NSIS-LICENSE.txt`。便携版不包含 NSIS |
 | Rust 依赖 | [Cargo.lock](../src-tauri/Cargo.lock) 固定版本。[打包工具](../tools/notices.cjs)从 Cargo 依赖元数据及源码包整理许可文本和对应源码链接，写入便携版的 THIRD-PARTY-NOTICES.txt |
 | WebView2 | [webview2-rs](https://github.com/wravery/webview2-rs) 绑定及 Microsoft WebView2 SDK 1.0.3800.47 加载器。[绑定许可](../tools/licenses/webview2-rs-MIT.txt) · [SDK 许可](../tools/licenses/WebView2-LICENSE.txt) · [SDK 声明](../tools/licenses/WebView2-NOTICE.txt) |
 

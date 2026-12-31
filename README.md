@@ -4,7 +4,7 @@
 <h1 align="center">金铲铲搭子 - Golden Spatula Buddy</h1>
 <p align="center">陪你看棋盘、挑阵容、追解锁进度。适用于金铲铲之战 PC 版。</p>
 <p align="center">
-  <a href="https://github.com/iamKyun/Golden-Spatula-Buddy/releases/latest">下载 Windows x64 便携版</a> ·
+  <a href="https://github.com/iamKyun/Golden-Spatula-Buddy/releases/latest">下载 Windows x64 版</a> ·
   <a href="使用说明.md">使用说明</a> ·
   <a href="docs/DEVELOPMENT.md">开发与测试</a> ·
   <a href="CHANGELOG.md">更新记录</a>
@@ -12,7 +12,7 @@
 
 ## 安装与使用
 
-1. 在 [GitHub Releases](https://github.com/iamKyun/Golden-Spatula-Buddy/releases/latest) 下载名称以 `Windows-x64.zip` 结尾的便携包，完整解压到可写目录。双击 `GoldenSpatulaBuddy.exe`，等待首次联网同步完成。
+1. 在 [GitHub Releases](https://github.com/iamKyun/Golden-Spatula-Buddy/releases/latest) 选择 `-Setup.exe` 安装到当前账户，或将 `Windows-x64.zip` 完整解压到可写目录。通过开始菜单或 `GoldenSpatulaBuddy.exe` 启动，等待首次联网同步完成。
 2. 助手默认等待游戏。回到金铲铲之战 PC 版，在备战阶段展开左侧羁绊栏。也可以复制完整棋盘截图，点击剪贴板图标做一次本地分析。
 3. 读到棋盘后中栏进入对局页。点推荐卡选定本局阵容，教练会跟着来牌、血量和解锁进度推荐选牌与运营。强化三选一按游戏原位标出优先项。有合适的转阵方案时会说明理由，由你决定是否更换。
 

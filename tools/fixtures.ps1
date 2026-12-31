@@ -1,0 +1,75 @@
+#requires -Version 7.0
+# Keep the release, desktop test inputs and local profiles separate.
+function Copy-BuddyLibrary {
+  param([string]$Source,[string]$Destination)
+  $library = Join-Path $Source 'library.json'
+  $set = (Get-Content -LiteralPath $library -Raw | ConvertFrom-Json -AsHashtable).set
+  if ("$set" -notmatch '^[1-9][0-9]{0,2}$') {throw 'Invalid season in library.json'}
+  $images = New-Item -ItemType Directory -Force -Path "$Destination/img"
+  Copy-Item -LiteralPath $library -Destination $Destination -Force
+  if (Test-Path -LiteralPath "$Source/knowledge.sqlite3" -PathType Leaf) {
+    Copy-Item -LiteralPath "$Source/knowledge.sqlite3" -Destination $Destination -Force
+  }
+  if (Test-Path -LiteralPath "$Source/img" -PathType Container) {
+    Get-ChildItem -LiteralPath "$Source/img" -File -Filter '*.png' |
+      Where-Object { !$_.LinkType -and $_.Name -cmatch "^$set-[hti][0-9]{1,12}\.png$" } |
+      Copy-Item -Destination $images.FullName -Force
+  }
+}
+
+function Copy-BuddyBaseModels {
+  param([string]$Source,[string]$Destination)
+  New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+  Copy-Item -LiteralPath "$Source/mobilenet.onnx","$Source/说明.txt","$Source/LICENSE-Apache-2.0.txt" -Destination $Destination -Force
+}
+
+function New-BuddyTestDirectory {
+  param([string]$Work)
+  $path = Join-Path $Work ('temp/buddy-test-' + [guid]::NewGuid().ToString('N'))
+  (New-Item -ItemType Directory -Path $path -ErrorAction Stop).FullName
+}
+
+function Remove-BuddyTestDirectory {
+  param([string]$Work,[string]$Directory)
+  $parent = (Resolve-Path -LiteralPath "$Work/temp" -ErrorAction Stop).ProviderPath
+  $item = Get-Item -LiteralPath (Resolve-Path -LiteralPath $Directory -ErrorAction Stop).ProviderPath -Force
+  if (!$item.PSIsContainer -or $item.Parent.FullName -ne $parent -or $item.Name -cnotmatch '^buddy-test-[a-f0-9]{32}$' -or
+      ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'Refusing to remove a directory outside the temporary desktop test area.'
+  }
+  Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop
+}
+
+function Initialize-BuddySmoke {
+  param([string]$Work,[string]$Directory)
+  if (Get-ChildItem -LiteralPath $Directory -Force | Select-Object -First 1) {
+    throw 'Desktop tests require an empty directory.'
+  }
+  Copy-BuddyLibrary "$Work/sync-test" "$Directory/data"
+  Copy-Item -LiteralPath "$Work/full-sim.png" -Destination "$Directory/data/fixture.png"
+  Copy-Item -LiteralPath "$Work/test-2560-1.png" -Destination "$Directory/data/clipboard.png"
+  if (Test-Path -LiteralPath "$Work/lineup-2k.png" -PathType Leaf) {
+    Copy-Item -LiteralPath "$Work/lineup-2k.png" -Destination "$Directory/data"
+  }
+  Copy-BuddyBaseModels "$PSScriptRoot/../models" "$Directory/models"
+  $packs = [ordered]@{
+    vision = @('manifest.json','names.json','names.onnx','board.onnx','rec.onnx','onnxruntime.dll')
+    identity = @('identity.json','identity.onnx')
+    augments = @('augments.json','augments.onnx')
+  }
+  foreach ($name in $packs.Keys) {
+    $source = Join-Path $Work "models/$name"
+    $files = $packs[$name] | ForEach-Object { Join-Path $source $_ }
+    if ($files.Where({!(Test-Path -LiteralPath $_ -PathType Leaf)},'First').Count) {continue}
+    $dest = New-Item -ItemType Directory -Path "$Directory/models/$name"
+    Copy-Item -LiteralPath $files -Destination $dest.FullName
+  }
+  if ((Test-Path -LiteralPath "$Directory/models/augments") -and
+      !(Test-Path -LiteralPath "$Directory/models/vision") -and
+      (Test-Path -LiteralPath "$Work/models/augments/onnxruntime.dll" -PathType Leaf)) {
+    Copy-Item -LiteralPath "$Work/models/augments/onnxruntime.dll" -Destination "$Directory/models/augments"
+  }
+  if (Test-Path -LiteralPath "$Work/ml/qq19/official.json" -PathType Leaf) {
+    Copy-Item -LiteralPath "$Work/ml/qq19/official.json" -Destination "$Directory/data"
+  }
+}

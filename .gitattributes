@@ -2,10 +2,12 @@
 *.ico binary
 *.png binary
 *.otf binary
+*.ttf binary
 *.bin binary
 *.onnx binary
 *.svg text eol=lf
 *.ps1 text eol=lf
+*.nsi text eol=lf
 *.rs text eol=lf
 *.md text eol=lf
 *.js text eol=lf

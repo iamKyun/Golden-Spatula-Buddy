@@ -1,8 +1,10 @@
 #requires -Version 7.0
-param([switch]$Test,[switch]$Smoke,[switch]$Package,[switch]$SyncData,[switch]$CheckOnly)
+param([switch]$Test,[switch]$Smoke,[switch]$Package,[switch]$Installer,[switch]$SyncData,[switch]$CheckOnly)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $work=Join-Path $PSScriptRoot '.work'
+. "$PSScriptRoot/tools/fixtures.ps1"
+if ($Installer) {$Package=$true}
 if ($CheckOnly -and ($Package -or $Smoke)) {throw 'CheckOnly cannot package or launch a desktop build.'}
 if (Test-Path -LiteralPath "$work\cargo\bin\cargo.exe") {
   $env:RUSTUP_HOME=Join-Path $work 'rustup'
@@ -39,6 +41,7 @@ if ($Test -or $CheckOnly) {
     node --check $file.FullName
     if ($LASTEXITCODE -ne 0) {throw "JavaScript syntax check failed: $($file.Name)"}
   }
+  & "$PSScriptRoot/tests/fixtures.ps1"
   node tests/coach.cjs
   if($LASTEXITCODE -ne 0){throw 'Coach test failed'}
   Invoke-BuddyCargo test @common
@@ -87,6 +90,6 @@ if ($SyncData -and !(Test-Path "$dest\data\library.json")) {
   Copy-Item -Path .work/sync-test/* -Destination "$dest\data" -Recurse -Force
 }
 Copy-Item -LiteralPath '使用说明.md' -Destination $dest -Force
-Copy-Item -LiteralPath models -Destination $dest -Recurse -Force
-if ($Package) {& "$PSScriptRoot\tools\package.ps1" -Binary "$env:CARGO_TARGET_DIR\release\GoldenSpatulaBuddy.exe"}
+Copy-BuddyBaseModels "$PSScriptRoot/models" "$dest/models"
+if ($Package) {& "$PSScriptRoot\tools\package.ps1" -Binary "$env:CARGO_TARGET_DIR\release\GoldenSpatulaBuddy.exe" -Installer:$Installer}
 Write-Output "$dest\GoldenSpatulaBuddy.exe"

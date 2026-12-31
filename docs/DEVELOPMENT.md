@@ -34,6 +34,8 @@ rustc --version
 | `./build-rust.ps1 -CheckOnly` | JavaScript 语法检查、合成棋盘推荐测试和 Rust 常规测试，不覆盖运行目录 |
 | `./build-rust.ps1` | 构建正式版到 `GoldenSpatulaBuddy/`。启动时按需获取数据 |
 | `./build-rust.ps1 -Test -Package` | 运行测试、构建正式版、生成干净便携包和 SHA-256 |
+| `./build-rust.ps1 -Test -Installer` | 同时生成安装版、便携包和各自的 SHA-256。首次构建从 Tauri 二进制发布页下载 NSIS 3.13，校验后缓存在 `.work/installer-tools/` |
+| `./tests/installer.ps1` | 在没有既有安装或同名快捷方式、已安装 WebView2 的测试账户运行。实际写入用户卸载项和快捷方式，校验中文路径安装、占用拦截、升级、保留资料卸载和重装后清理 |
 | `./build-rust.ps1 -SyncData -CheckOnly` | 主动联网验证数据与知识库，并将测试数据写入 .work/sync-test |
 | `./build-rust.ps1 -Test -Smoke` | 使用额外画面和交互桌面跑完整回归，详见下节 |
 
@@ -106,7 +108,7 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 将版本变化写入 [更新记录](../CHANGELOG.md) 和 GitHub Release。README 只在通用功能、安装或使用方式变化时更新，保留指向更新记录的链接。
 
 1. 同步修改 [Cargo.toml](../src-tauri/Cargo.toml)、[tauri.conf.json](../src-tauri/tauri.conf.json)、[使用说明](../使用说明.md) 和 [更新记录](../CHANGELOG.md)。执行 `cargo check --manifest-path src-tauri/Cargo.toml`，检查并提交 Cargo.lock。
-2. 从干净工作树执行 `./build-rust.ps1 -Test -Package`。发布脚本检查程序版本、模型哈希和 ZIP 每项内容。额外核对 Git 状态与更新记录。
+2. 从干净工作树执行 `./build-rust.ps1 -Test -Installer`。发布脚本检查程序版本、模型哈希和 ZIP 每项内容。运行 `./tests/installer.ps1` 对比安装器和便携包中的文件，检查两份 `.sha256`。额外核对 Git 状态与更新记录。
 3. 解压到一个空目录，确认首次联网能加载阵容与英雄，进入设置检查数据版本，再断网确认能使用缓存。不要使用含个人配置的目录生成发布包。
 4. 对已验证的 main 提交创建 `vX.Y.Z` 标签。创建 GitHub Release，上传 `dist/GoldenSpatulaBuddy-vX.Y.Z-Windows-x64.zip` 和同名 `.sha256` 文件。下载后用 `Get-FileHash -Algorithm SHA256` 复核。核对 `releases/latest` 和 README 下载链接。
 5. 可选模型按[增强包发布流程](VISION.md#发布增强包)单独打包，追加到匹配的 Release。保留已发布的程序包、校验文件和标签。

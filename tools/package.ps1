@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$Binary)
+param([Parameter(Mandatory)][string]$Binary,[switch]$Installer)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $version=(Get-Content -LiteralPath "$root/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
@@ -49,3 +49,6 @@ try {
 $digest=(Get-FileHash -LiteralPath $target).Hash.ToLowerInvariant()
 "$digest  $name" | Set-Content -Encoding ascii -LiteralPath "$target.sha256"
 Write-Output "Verified $($files.Count) files in $target"
+if ($Installer) {
+  & "$PSScriptRoot/installer.ps1" -Version $version -Files $files -Release $release
+}
