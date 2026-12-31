@@ -16,9 +16,19 @@ param(
   [switch]$NamesOnly,
   [switch]$VerifyOnly,
   [switch]$PackageVision,
+  [switch]$CheckVision,
+  [string]$IdentityModel,
+  [string]$AugmentModel,
   [switch]$Deploy
 )
 $ErrorActionPreference = 'Stop'
+if ($CheckVision -and ($PackageVision -or $Deploy -or $InstallDependencies -or $AugmentsOnly -or
+    $IdentityRecords -or $NamesOnly -or $ReuseSplit)) {
+  throw 'Use -CheckVision separately. It validates the cached release inputs offline and writes no package.'
+}
+if (($IdentityModel -or $AugmentModel) -and !($PackageVision -or $CheckVision)) {
+  throw 'Classifier model directories apply to -PackageVision or -CheckVision only.'
+}
 if ($AugmentsOffline -and (!$AugmentsOnly -or $InstallDependencies)) {
   throw 'Offline augment training requires -AugmentsOnly and preinstalled dependencies.'
 }
@@ -56,6 +66,13 @@ try {
   }
   if ($InstallDependencies) {
     Invoke-VisionPython -m pip install --target "$workDir\packages" --only-binary=:all: --no-deps -r "$PSScriptRoot/requirements.txt"
+  }
+  $releaseArgs=@('--work',$workDir)
+  if ($IdentityModel) { $releaseArgs+=@('--identity',[IO.Path]::GetFullPath($IdentityModel,$root)) }
+  if ($AugmentModel) { $releaseArgs+=@('--augments',[IO.Path]::GetFullPath($AugmentModel,$root)) }
+  if ($CheckVision) {
+    Invoke-VisionPython "$PSScriptRoot/package.py" @releaseArgs --check-only
+    return
   }
   if ($AugmentsOnly) {
     if ($IdentityRecords -or $VerifyOnly -or $PackageVision -or $NamesOnly -or $ReuseSplit) {
@@ -100,7 +117,7 @@ try {
   Invoke-VisionPython "$PSScriptRoot/eval_board.py" --work $workDir
   Invoke-VisionPython "$PSScriptRoot/install_local.py" --work $workDir --target "$root/.work/models/vision"
   if ($PackageVision) {
-    Invoke-VisionPython "$PSScriptRoot/package.py" --work $workDir
+    Invoke-VisionPython "$PSScriptRoot/package.py" @releaseArgs
   }
   if ($Deploy) {
     Invoke-VisionPython "$PSScriptRoot/install_local.py" --work $workDir --target "$root/GoldenSpatulaBuddy/models/vision"

@@ -106,10 +106,10 @@ def main():
     ap.add_argument("--records", type=Path, required=True)
     ap.add_argument("--library", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--epochs", type=int, default=48)
+    ap.add_argument("--epochs", type=int, default=54)
     ap.add_argument("--pause", type=float, default=.012)
     ap.add_argument("--seed", type=int, default=1923)
-    ap.add_argument("--device", choices=["cpu", "cuda", "auto"], default="auto")
+    ap.add_argument("--device", choices=["cpu", "cuda", "auto"], default="cpu")
     args = ap.parse_args()
     if args.epochs < 1 or args.pause < 0:
         ap.error("epochs must be positive and pause must be nonnegative")

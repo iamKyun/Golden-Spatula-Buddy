@@ -1,41 +1,34 @@
 """Build the optional S19 release asset from reviewed inputs, never the running app."""
 import argparse
-import hashlib
+import io
 import json
-import re
 import shutil
 import urllib.request
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-import onnx
-
-from install_local import ORT_SHA, REC_SHA
+from classifiers import sha, verified_model
+from register import MAX_ZIP, PINNED, ROOT as ZIP_ROOT, SOURCE_V2, UPSTREAM, V2, validate_archive
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 VERSION = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text(encoding="utf8"))["version"]
-SOURCE = "ultralytics-8.4.260.tar.gz"
 URL = ("https://files.pythonhosted.org/packages/b1/ca/806615b34a8a190306c627d82e56"
-       "75c859bd42296735dd31d1e885c53d9e/" + SOURCE)
+       "75c859bd42296735dd31d1e885c53d9e/" + UPSTREAM)
 # Update explicitly after validating a new season, upstream release or training run.
 REVIEWED = {
     "board.onnx": "e32bf493e6f23a27ddb14f064ee1cff8f24f0e50173373b6f5e675395639f4bb",
-    "names.onnx": "f0983febad1131b450694b5bce5cb3b4230e13450f4aeb3c467e753ea893180f",
-    "names.json": "41c0612b899da284dd4d5a27888eeed9a95537658abc7374cedd09f4381a5dd0",
     "best.pt": "b1c93681c021f3053a6f1e2d352e80e6d1150fd8d376c794156d5e1caee84a88",
-    "onnxruntime.dll": ORT_SHA,
-    "ch_PP-OCRv4_rec_infer.onnx": REC_SHA,
-    "ThirdPartyNotices.txt": "e00f828e0a33de591a355ae6606d2625f5758da7d2c844db7821c9dd3e3647b6",
-    "LICENSE": "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674",
-    "Privacy.md": "bfb7712b075f3f07e3ebee5dc2a296d1de32dbf71ad28663f73d1538cb6c3b08",
-    "ultralytics/LICENSE": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
-    SOURCE: "22cbcfc8f85eb2da92710e51b51ee98c470e16f2fe41c83b8ce404b55cdd6225",
+    "names.onnx": PINNED["names.onnx"],
+    "names.json": PINNED["names.json"],
+    "onnxruntime.dll": PINNED["onnxruntime.dll"],
+    "ch_PP-OCRv4_rec_infer.onnx": PINNED["rec.onnx"],
+    "ThirdPartyNotices.txt": PINNED["ORT-ThirdPartyNotices.txt"],
+    "LICENSE": PINNED["ORT-LICENSE.txt"],
+    "Privacy.md": PINNED["ORT-Privacy.md"],
+    "ultralytics/LICENSE": PINNED["Ultralytics-AGPL-3.0.txt"],
+    UPSTREAM: PINNED["source/" + UPSTREAM],
 }
-
-
-def sha(data):
-    return hashlib.sha256(data).hexdigest()
 
 
 def reviewed(path, key=None):
@@ -46,6 +39,8 @@ def reviewed(path, key=None):
 
 
 def clean_board(path):
+    import onnx
+
     board = onnx.load_model_from_string(reviewed(path))
     graph = board.graph.SerializeToString()
     for item in board.metadata_props:
@@ -58,7 +53,7 @@ def clean_board(path):
     return result
 
 
-def training_source(work):
+def training_source(work, offline):
     import torch
     from safetensors.torch import save
     from ultralytics import YOLO
@@ -73,18 +68,27 @@ def training_source(work):
     restored = restore_board(editable).state_dict()
     if tensors.keys() != restored.keys() or any(not torch.equal(t, restored[k]) for k, t in tensors.items()):
         raise ValueError("Editable detector weights changed")
-    upstream = work / SOURCE
+    upstream = work / UPSTREAM
     if not upstream.is_file():
-        with urllib.request.urlopen(URL, timeout=60) as src, upstream.open("wb") as dst:
+        if offline:
+            raise ValueError(f"Missing reviewed offline source: {UPSTREAM}")
+        temporary = upstream.with_suffix(".gz.new")
+        with urllib.request.urlopen(URL, timeout=60) as src, temporary.open("wb") as dst:
             shutil.copyfileobj(src, dst)
-    files = {"source/board.safetensors": editable, "source/" + SOURCE: reviewed(upstream)}
-    for name in ("train_board.py", "train_names.py", "eval_board.py", "install_local.py",
-                 "package.py", "restore_board.py", "train.ps1", "requirements.txt", "PACK.md"):
+        reviewed(temporary, UPSTREAM)
+        temporary.replace(upstream)
+    files = {"source/board.safetensors": editable, "source/" + UPSTREAM: reviewed(upstream)}
+    for name in SOURCE_V2:
         files["source/tools/vision/" + name] = (HERE / name).read_bytes().replace(b"\r\n", b"\n")
     return files
 
 
-def build(work, output):
+def build(work, output, identity=None, augments=None, check_only=False):
+    identity = identity or work / "identity"
+    augments = augments or work / "augments"
+    for path in (work, identity, augments):
+        if not path.resolve().is_relative_to((ROOT / ".work").resolve()):
+            raise ValueError("Vision packaging inputs must be inside .work")
     pkgs = work / "packages"
     ort = pkgs / "onnxruntime"
     files = {
@@ -99,42 +103,56 @@ def build(work, output):
         "Ultralytics-AGPL-3.0.txt": reviewed(
             pkgs / "ultralytics-8.4.260.dist-info/licenses/LICENSE", "ultralytics/LICENSE"
         ),
-        "Apache-2.0.txt": (ROOT / "models/LICENSE-Apache-2.0.txt").read_bytes(),
-        "MIT.txt": (ROOT / "LICENSE").read_bytes(),
+        "Apache-2.0.txt": (ROOT / "models/LICENSE-Apache-2.0.txt").read_bytes().replace(b"\r\n", b"\n"),
+        "MIT.txt": (ROOT / "LICENSE").read_bytes().replace(b"\r\n", b"\n"),
         "README.md": (HERE / "PACK.md").read_bytes().replace(b"\r\n", b"\n"),
-        **training_source(work),
+        **verified_model("identity", identity),
+        **verified_model("augments", augments),
+        **training_source(work, check_only),
     }
-    season = json.loads(files["names.json"])["set"]
-    readme = files["README.md"].decode()
-    if not isinstance(season, int) or f" {VERSION} Windows x64" not in readme or f" · S{season}\n" not in readme:
-        raise ValueError("Update PACK.md for the target version and season")
-    for name, data in files.items():
-        if not data or re.search(rb"(?i)[a-z]:[\\/](users|workspace|documents and settings)[\\/]|"
-                                 rb"[\\/]\.work[\\/]ml[\\/]|sk-[a-zA-Z0-9]{24,}|github_pat_[a-zA-Z0-9_]{20,}", data):
-            raise ValueError(f"Empty or private content in {name}")
-    hashes = {key: sha(data) for key, data in files.items()}
-    files["manifest.json"] = json.dumps(hashes, sort_keys=True, indent=2).encode()
-    output.mkdir(parents=True, exist_ok=True)
+    raw, fields = archive_bytes(files, VERSION)
+    season = fields["set"]
     target = output / f"GoldenSpatulaBuddy-Vision-v{VERSION}-S{season}.zip"
+    digest = sha(raw)
+    line = f"{digest}  {target.name}\n"
+    print("Validated Vision", fields, len(files) + 1, "files", len(raw), "bytes")
+    if check_only:
+        print("Check only:", line.strip())
+        return
+    output.mkdir(parents=True, exist_ok=True)
     temp = target.with_suffix(".zip.new")
-    with ZipFile(temp, "w") as z:
-        for name, data in sorted(files.items()):
-            item = ZipInfo("models/vision/" + name)
+    temp.write_bytes(raw)
+    if sha(temp.read_bytes()) != digest:
+        raise ValueError("Release archive mismatch")
+    temp.replace(target)
+    target.with_suffix(".zip.sha256").write_bytes(line.encode("ascii"))
+    print(line.strip(), len(files) + 1, "files")
+
+
+def archive_bytes(files, version):
+    """Build and re-read the archive before any payload reaches dist."""
+    if set(files) != V2:
+        raise ValueError("Missing or unexpected Vision v2 component")
+    season = json.loads(files["names.json"])["set"]
+    hashes = {key: sha(data) for key, data in files.items()}
+    entries = {**files, "manifest.json": json.dumps(hashes, sort_keys=True, indent=2).encode()}
+    buf = io.BytesIO()
+    with ZipFile(buf, "w") as z:
+        for name, data in sorted(entries.items()):
+            item = ZipInfo(ZIP_ROOT + name)
             item.create_system = 0
             z.writestr(item, data, compress_type=ZIP_DEFLATED, compresslevel=6)
-    with ZipFile(temp) as z:
-        if len(z.namelist()) != len(files) or any(
-            z.read("models/vision/" + name) != data for name, data in files.items()
-        ):
-            raise ValueError("Release archive mismatch")
-    temp.replace(target)
-    line = f"{sha(target.read_bytes())}  {target.name}\n"
-    target.with_suffix(".zip.sha256").write_bytes(line.encode("ascii"))
-    print(line.strip(), len(files), "files")
+    raw = buf.getvalue()
+    if len(raw) > MAX_ZIP:
+        raise ValueError("Vision archive exceeds the download limit")
+    return raw, validate_archive(buf, season, version)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--work", type=Path, default=ROOT / ".work/ml")
+    parser.add_argument("--identity", type=Path, help="Reviewed identity .pt, .json and .onnx directory")
+    parser.add_argument("--augments", type=Path, help="Reviewed augments .pt, .json and .onnx directory")
+    parser.add_argument("--check-only", action="store_true", help="Verify cached inputs and archive in memory")
     args = parser.parse_args()
-    build(args.work.resolve(), ROOT / "dist")
+    build(args.work.resolve(), ROOT / "dist", args.identity, args.augments, args.check_only)
