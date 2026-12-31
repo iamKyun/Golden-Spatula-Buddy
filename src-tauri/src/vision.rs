@@ -18,6 +18,10 @@ use std::{
 };
 
 pub(crate) const RUNTIME: &str = "c7151fd9844ad7c7d18525f1177e9ef62d91e4a6ac3583d0be700554a2b2b1d6";
+pub(crate) const AUGMENT_SPEC_BYTES: u64 = 256 * 1024;
+pub(crate) const AUGMENT_MODEL_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const IDENTITY_SPEC_BYTES: u64 = 64 * 1024;
+pub(crate) const IDENTITY_MODEL_BYTES: u64 = 2 * 1024 * 1024;
 static RUNTIME_OK: OnceLock<bool> = OnceLock::new();
 
 pub(crate) fn digest(bytes: &[u8]) -> String {
@@ -59,6 +63,42 @@ struct Pack {
     manifest: Value,
 }
 impl Pack {
+    fn open(dir: PathBuf) -> Option<Self> {
+        let file = dir.join("manifest.json");
+        if !fs::metadata(&file).is_ok_and(|f| f.len() <= 128 * 1024) {
+            return None;
+        }
+        let manifest = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+        Some(Self { dir, manifest })
+    }
+
+    // Both legacy sidecars and bundled classifiers bind the same JSON
+    // specification to the exact ONNX bytes. Bundled pairs must also agree
+    // with the enclosing pack's manifest.
+    fn classifier<T: serde::de::DeserializeOwned>(
+        dir: &Path,
+        manifest: Option<&Value>,
+        spec: &str,
+        model: &str,
+        limits: (u64, u64),
+        sha256: impl FnOnce(&T) -> &str,
+    ) -> Result<(Self, T)> {
+        let json = dir.join(spec);
+        ensure!((1..=limits.0).contains(&fs::metadata(&json)?.len()));
+        ensure!((1..=limits.1).contains(&fs::metadata(dir.join(model))?.len()));
+        let bytes = fs::read(json)?;
+        let metadata = serde_json::from_slice(&bytes)?;
+        let checksum = sha256(&metadata);
+        if let Some(m) = manifest {
+            ensure!(m[spec] == digest(&bytes) && m[model] == checksum);
+        }
+        let pack = Self {
+            dir: dir.to_owned(),
+            manifest: serde_json::json!({(model):checksum}),
+        };
+        Ok((pack, metadata))
+    }
+
     fn bytes(&self, name: &str) -> Result<Vec<u8>> {
         let path = self.dir.join(name);
         ensure!(fs::metadata(&path)?.len() < 32 * 1024 * 1024);
@@ -104,6 +144,17 @@ fn roster(pack: &Pack, db: &Value) -> Result<Roster> {
     check_labels(&pack.bytes("names.json")?, db)
 }
 
+pub(crate) fn check_classifiers(
+    dir: &Path,
+    manifest: &Value,
+    roster: &Roster,
+    db: &Value,
+) -> Result<()> {
+    identity::Classifier::bundled(dir, manifest, roster).context("弈子模型名单不匹配")?;
+    augment_icons::Classifier::bundled(dir, manifest, db).context("强化图标名单不匹配")?;
+    Ok(())
+}
+
 pub(crate) fn check_models(dir: &Path, db: &Value) -> Result<()> {
     let manifest = serde_json::from_slice(&fs::read(dir.join("manifest.json"))?)?;
     ensure!(runtime(dir), "运行库不可用");
@@ -132,6 +183,15 @@ pub(crate) fn check_models(dir: &Path, db: &Value) -> Result<()> {
     ensure!(
         result[0].try_extract_tensor::<f32>()?.0.last().copied() == Some(ocr.chars.len() as i64)
     );
+    if pack.manifest.get("identity.onnx").is_some() || pack.manifest.get("augments.onnx").is_some()
+    {
+        identity::Classifier::bundled(dir, &pack.manifest, &labels)
+            .context("弈子模型清单")?
+            .verify()?;
+        augment_icons::Classifier::bundled(dir, &pack.manifest, db)
+            .context("强化模型清单")?
+            .verify()?;
+    }
     Ok(())
 }
 struct Ocr {
@@ -359,23 +419,32 @@ impl Local {
             .and_then(Path::parent)
             .unwrap_or(icons)
             .join("models");
-        for dir in crate::vision_update::candidates(&models, db) {
-            let Ok(raw) = fs::read(dir.join("manifest.json")) else {
+        let manual = models.join("vision");
+        for dir in crate::vision_update::model_dirs(&models, db) {
+            let Some(pack) = Pack::open(dir) else {
                 continue;
             };
-            let Ok(manifest) = serde_json::from_slice(&raw) else {
-                continue;
-            };
-            let pack = Pack { dir, manifest };
             let roster = roster(&pack, db).ok();
             if (roster.is_none() && !pack.dir.ends_with("vision")) || !runtime(&pack.dir) {
                 continue;
             }
+            // A legacy active pack may coexist with new files extracted by
+            // hand. Use its checked runtime and keep each manual pair together.
+            let bundled = if pack.dir != manual && pack.manifest.get("identity.json").is_none() {
+                Pack::open(manual.clone())
+            } else {
+                None
+            };
+            let source = bundled.as_ref().unwrap_or(&pack);
+            let augments = augment_icons::Classifier::bundled(&source.dir, &source.manifest, db)
+                .or_else(|| augment_icons::Classifier::open(&models, db));
+            let identity = roster.as_ref().and_then(|r| {
+                identity::Classifier::bundled(&source.dir, &source.manifest, r)
+                    .or_else(|| identity::Classifier::open(&models, r))
+            });
             return Self {
-                augments: augment_icons::Classifier::open(&models, db),
-                identity: roster
-                    .as_ref()
-                    .and_then(|r| identity::Classifier::open(&models, r)),
+                augments,
+                identity,
                 pack: Some(pack),
                 roster,
                 ..Self::default()
@@ -608,6 +677,42 @@ fn detect(net: &mut Session, b: &Pixels) -> Result<Vec<Detection>> {
         }
     }
     Ok(boxes)
+}
+
+#[cfg(test)]
+pub(crate) fn check_installed_classifiers(icons: &Path, db: &Value, fixtures: &Path) -> Result<()> {
+    let mut local = Local::open(icons, db);
+    let pixels = |file: &str| image::open(fixtures.join(file)).map(|im| im.to_rgba8());
+    let shop = pixels("pc-reference-1.png")?;
+    let board = pixels("pc_replay/s27.png")?;
+    let frame = |im: &image::RgbaImage| {
+        assert_eq!(im.dimensions(), (2560, 1440));
+    };
+    frame(&shop);
+    frame(&board);
+    let pc = Pixels {
+        width: 2560,
+        height: 1440,
+        data: shop.as_raw(),
+        stride: 2560 * 4,
+        bgra: false,
+    };
+    assert_eq!(
+        local.augment_icons(&pc),
+        [vec!["1002"], vec!["10810", "20810"], vec!["20857"]]
+    );
+    let bars = Pixels {
+        data: board.as_raw(),
+        ..pc
+    };
+    let mut pieces = pieces::detect(&bars, pieces::BarStyle::Desktop);
+    assert_eq!(pieces.len(), 10);
+    local.identify(&mut pieces, true, |_| true);
+    assert!(pieces.iter().any(|p| p.confidence == 86));
+    let mut status = String::new();
+    local.status(&mut status);
+    assert!(status.contains("弈子 CNN") && status.contains("强化 CNN"));
+    Ok(())
 }
 
 #[cfg(test)]

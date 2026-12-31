@@ -6,7 +6,7 @@ use image::{imageops, Rgb, RgbImage};
 use ort::{session::Session, value::Tensor};
 use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::BTreeSet, fs, path::Path, sync::OnceLock};
+use std::{collections::BTreeSet, path::Path, sync::OnceLock};
 
 const MODEL: &str = "augments.onnx";
 const SIDE: usize = 24;
@@ -155,21 +155,26 @@ pub(super) struct Classifier {
 }
 impl Classifier {
     pub(super) fn open(root: &Path, db: &Value) -> Option<Self> {
-        let dir = root.join("augments");
-        let file = dir.join("augments.json");
-        if !(1..=256 * 1024).contains(&fs::metadata(&file).ok()?.len())
-            || !(1..=4 * 1024 * 1024).contains(&fs::metadata(dir.join(MODEL)).ok()?.len())
-        {
-            return None;
-        }
-        let spec: Spec = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+        Self::read(&root.join("augments"), None, db)
+    }
+
+    pub(super) fn bundled(dir: &Path, manifest: &Value, db: &Value) -> Option<Self> {
+        Self::read(dir, Some(manifest), db)
+    }
+
+    fn read(dir: &Path, manifest: Option<&Value>, db: &Value) -> Option<Self> {
+        let (pack, spec) = Pack::classifier(
+            dir,
+            manifest,
+            "augments.json",
+            MODEL,
+            (super::AUGMENT_SPEC_BYTES, super::AUGMENT_MODEL_BYTES),
+            |s: &Spec| &s.sha256,
+        )
+        .ok()?;
         if !spec.valid(db) {
             return None;
         }
-        let pack = Pack {
-            dir,
-            manifest: serde_json::json!({(MODEL):spec.sha256}),
-        };
         Some(Self {
             spec,
             pack,
@@ -179,6 +184,10 @@ impl Classifier {
     }
     pub(super) fn ready(&self) -> bool {
         self.net.get().is_some_and(Option::is_some)
+    }
+    pub(super) fn verify(&mut self) -> Result<()> {
+        self.predict(&[0; 3 * TILE_BYTES], 3)?;
+        Ok(())
     }
     fn predict(&mut self, bytes: &[u8], count: usize) -> Result<Groups> {
         self.net.get_or_init(|| self.pack.load(MODEL).ok());
@@ -192,7 +201,7 @@ impl Classifier {
         ))?])?;
         let (shape, scores) = out[0].try_extract_tensor::<f32>()?;
         let classes = self.spec.groups.len() + 1;
-        ensure!(**shape == [count as i64, classes as i64]);
+        ensure!(**shape == [count as i64, classes as i64] && scores.iter().all(|v| v.is_finite()));
         Ok(scores
             .chunks_exact(classes)
             .map(|s| self.spec.read(s))
@@ -222,6 +231,7 @@ impl Classifier {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::fs;
 
     #[test]
     fn rounded_pc_widths_keep_the_selected_strip_in_bounds() {

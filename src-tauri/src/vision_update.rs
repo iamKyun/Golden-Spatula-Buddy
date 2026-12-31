@@ -39,12 +39,20 @@ const FILES: &[&str] = &[
     "ORT-ThirdPartyNotices.txt",
     "README.md",
 ];
+const CLASSIFIERS: &[&str] = &[
+    "identity.json",
+    "identity.onnx",
+    "augments.json",
+    "augments.onnx",
+];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct Release {
     format: u32,
     set: u64,
     roster: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    augments: Option<String>,
     revision: u32,
     tag: String,
     size: u64,
@@ -60,13 +68,23 @@ fn hash_ok(value: &str) -> bool {
 }
 
 impl Release {
-    fn compatible(&self, set: u64, roster: &str) -> bool {
+    fn files(&self) -> impl Iterator<Item = &'static str> {
+        let extra = if self.format == 2 { CLASSIFIERS } else { &[] };
+        FILES.iter().chain(extra).copied()
+    }
+
+    fn compatible(&self, key: &Key) -> bool {
         let Some(ver) = self.tag.strip_prefix('v') else {
             return false;
         };
-        self.format == 1
-            && self.set == set
-            && self.roster == roster
+        let supported = match self.format {
+            1 => self.augments.is_none(),
+            2 => self.augments.is_some() && self.augments == key.augments,
+            _ => false,
+        };
+        supported
+            && self.set == key.set
+            && self.roster == key.roster
             && self.revision > 0
             && (1..=MAX_ZIP).contains(&self.size)
             && hash_ok(&self.sha256)
@@ -81,15 +99,36 @@ impl Release {
     }
 }
 
-fn key(db: &Value) -> Result<(u64, String)> {
-    let names = vision::labels(db)?;
-    Ok((
-        db["set"].as_u64().context("赛季")?,
-        vision::digest(&serde_json::to_vec(&names)?),
-    ))
+struct Key {
+    set: u64,
+    roster: String,
+    augments: Option<String>,
 }
 
-fn select(bytes: &[u8], set: u64, roster: &str) -> Result<Option<Release>> {
+fn key(db: &Value) -> Result<Key> {
+    let names = vision::labels(db)?;
+    // Missing or damaged augment data can still use the legacy base pack.
+    let augments = db["hex"].as_object().and_then(|hex| {
+        let mut rows = Vec::with_capacity(hex.len());
+        for (id, value) in hex {
+            let name = value.as_str()?;
+            if !data::valid_id(id) || name.trim().is_empty() {
+                return None;
+            }
+            rows.push((id, name));
+        }
+        rows.sort_unstable();
+        (rows.len() >= 2).then_some(())?;
+        Some(vision::digest(&serde_json::to_vec(&rows).ok()?))
+    });
+    Ok(Key {
+        set: db["set"].as_u64().filter(|s| *s > 0).context("赛季")?,
+        roster: vision::digest(&serde_json::to_vec(&names)?),
+        augments,
+    })
+}
+
+fn select(bytes: &[u8], key: &Key) -> Result<Option<Release>> {
     ensure!(bytes.len() as u64 <= MAX_INDEX);
     let index: Value = serde_json::from_slice(bytes)?;
     let mut best: Option<Release> = None;
@@ -97,7 +136,7 @@ fn select(bytes: &[u8], set: u64, roster: &str) -> Result<Option<Release>> {
         let Ok(item) = serde_json::from_value::<Release>(row.clone()) else {
             continue;
         };
-        if item.compatible(set, roster) {
+        if item.compatible(key) {
             if let Some(current) = &best {
                 ensure!(
                     item.revision != current.revision || item == *current,
@@ -120,7 +159,11 @@ struct Installed {
 }
 
 fn installed(root: &Path) -> Vec<Installed> {
-    let Ok(raw) = fs::read(root.join("active.json")) else {
+    let path = root.join("active.json");
+    if !fs::metadata(&path).is_ok_and(|f| f.len() <= MAX_INDEX) {
+        return vec![];
+    }
+    let Ok(raw) = fs::read(path) else {
         return vec![];
     };
     let mut rows = serde_json::from_slice::<Vec<Installed>>(&raw).unwrap_or_default();
@@ -136,30 +179,97 @@ fn manifest_at(path: &Path, release: &Release) -> Result<Value> {
     ensure!(vision::digest(&bytes) == release.manifest);
     let m: Value = serde_json::from_slice(&bytes)?;
     ensure!(m["onnxruntime.dll"] == vision::RUNTIME);
+    if release.format == 2 {
+        check_manifest(&m, release)?;
+    }
     Ok(m)
 }
 
-// Reader setup only. The fast shop and capture loops never touch the catalog.
-pub(crate) fn candidates(models: &Path, db: &Value) -> Vec<PathBuf> {
-    let root = models.join("vision-auto");
-    let mut paths = Vec::new();
-    if let Ok((set, roster)) = key(db) {
-        for item in installed(&root) {
-            let dir = root.join(item.dir);
-            if item.release.compatible(set, &roster)
-                && manifest_at(&dir, &item.release).is_ok()
-                && FILES[1..6].iter().all(|name| dir.join(name).is_file())
-            {
-                paths.push(dir);
-            }
-        }
+// Training sources are part of the reviewed archive, never runtime inputs.
+// Check the source inventory against the same manifest without extracting it.
+fn check_manifest(m: &Value, pack: &Release) -> Result<()> {
+    let rows = m.as_object().context("模型文件清单")?;
+    for name in pack.files().skip(1).chain([
+        "source/board.safetensors",
+        "source/identity.safetensors",
+        "source/augments.safetensors",
+        "source/tools/vision/train_identity.py",
+        "source/tools/vision/train_augments.py",
+    ]) {
+        ensure!(rows.contains_key(name), "增强包缺少必需文件");
     }
-    paths.push(models.join("vision"));
-    paths
+    for (name, value) in rows {
+        ensure!(value.as_str().is_some_and(hash_ok));
+        let source = name.starts_with("source/")
+            && name.len() <= 160
+            && name.split('/').all(|part| {
+                !matches!(part, "" | "." | "..")
+                    && part
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            });
+        ensure!(source || pack.files().skip(1).any(|n| n == name));
+    }
+    Ok(())
+}
+
+fn verify_sources<R: Read + Seek>(
+    zip: &mut ZipArchive<R>,
+    manifest: &Value,
+    idle: &impl Fn() -> bool,
+) -> Result<()> {
+    let rows = manifest.as_object().context("模型文件清单")?;
+    ensure!(zip.len() == rows.len() + 1);
+    let mut buffer = vec![0u8; 128 * 1024];
+    let mut total = 0;
+    for (name, hash) in rows.iter().filter(|(name, _)| name.starts_with("source/")) {
+        let mut file = zip.by_name(&format!("models/vision/{name}"))?;
+        let size = file.size();
+        ensure!(file.is_file() && (1..=32 * 1024 * 1024).contains(&size));
+        total += size;
+        ensure!(total <= MAX_ZIP);
+        let mut hasher = Sha256::new();
+        let mut count = 0;
+        loop {
+            ensure!(idle(), "推迟安装");
+            let n = file.read(&mut buffer)?;
+            if n == 0 {
+                break;
+            }
+            count += n as u64;
+            ensure!(count <= size);
+            hasher.update(&buffer[..n]);
+        }
+        ensure!(count == size && *hash == vision::hex_digest(&hasher.finalize()));
+    }
+    Ok(())
+}
+
+// Evaluate the backup only if the reader actually needs it. No file checks
+// run from the fast shop, strip classification or capture loops.
+pub(crate) fn model_dirs<'a>(models: &Path, db: &'a Value) -> impl Iterator<Item = PathBuf> + 'a {
+    let root = models.join("vision-auto");
+    let key = key(db).ok();
+    installed(&root)
+        .into_iter()
+        .filter_map(move |item| {
+            let dir = root.join(item.dir);
+            (item.release.compatible(key.as_ref()?) && validate(&dir, &item.release, db).is_ok())
+                .then_some(dir)
+        })
+        .chain([models.join("vision")])
 }
 
 fn limit(name: &str) -> u64 {
-    if name == "manifest.json" || name == "names.json" {
+    if name == "augments.json" {
+        vision::AUGMENT_SPEC_BYTES
+    } else if name == "identity.json" {
+        vision::IDENTITY_SPEC_BYTES
+    } else if name == "augments.onnx" {
+        vision::AUGMENT_MODEL_BYTES
+    } else if name == "identity.onnx" {
+        vision::IDENTITY_MODEL_BYTES
+    } else if name == "manifest.json" || name == "names.json" {
         MAX_INDEX
     } else if name.ends_with(".dll") || name.ends_with(".onnx") {
         32 * 1024 * 1024 - 1
@@ -170,12 +280,15 @@ fn limit(name: &str) -> u64 {
 
 fn validate(dir: &Path, pack: &Release, db: &Value) -> Result<()> {
     let manifest = manifest_at(dir, pack)?;
-    for name in &FILES[1..] {
+    for name in pack.files().skip(1) {
         let path = dir.join(name);
         ensure!((1..=limit(name)).contains(&fs::metadata(&path)?.len()));
-        ensure!(manifest[*name] == vision::digest(&fs::read(path)?));
+        ensure!(manifest[name] == vision::digest(&fs::read(path)?));
     }
-    vision::check_labels(&fs::read(dir.join("names.json"))?, db)?;
+    let labels = vision::check_labels(&fs::read(dir.join("names.json"))?, db)?;
+    if pack.format == 2 {
+        vision::check_classifiers(dir, &manifest, &labels, db)?;
+    }
     Ok(())
 }
 
@@ -189,7 +302,7 @@ fn unpack<R: Read + Seek>(
 ) -> Result<()> {
     let mut zip = ZipArchive::new(archive)?;
     ensure!(zip.len() <= 96);
-    for &name in FILES {
+    for name in pack.files() {
         ensure!(idle(), "推迟安装");
         let mut item = zip.by_name(&format!("models/vision/{name}"))?;
         let size = item.size();
@@ -198,6 +311,9 @@ fn unpack<R: Read + Seek>(
         let n = std::io::copy(&mut (&mut item).take(size + 1), &mut out)?;
         ensure!(n == size);
         out.sync_all()?;
+    }
+    if pack.format == 2 {
+        verify_sources(&mut zip, &manifest_at(dir, pack)?, idle)?;
     }
     validate(dir, pack, db)
 }
@@ -316,15 +432,17 @@ fn prune(root: &Path) {
             continue;
         }
         let path = child.path();
-        if fs::read(path.join(".buddy")).as_deref().ok() != Some(b"vision-1".as_slice()) {
-            continue;
-        }
+        let files = match fs::read(path.join(".buddy")).as_deref() {
+            Ok(b"vision-1") => &[][..],
+            Ok(b"vision-2") => CLASSIFIERS,
+            _ => continue,
+        };
         // A previous DLL can still be mapped on Windows. Retry after the next launch.
         let dll = path.join("onnxruntime.dll");
         if dll.exists() && fs::remove_file(dll).is_err() {
             continue;
         }
-        for &file in FILES {
+        for &file in FILES.iter().chain(files) {
             let _ = fs::remove_file(path.join(file));
         }
         let _ = fs::remove_file(path.join(".buddy"));
@@ -358,9 +476,19 @@ fn update(
     state: &StateRef,
     db: &Arc<Value>,
     get: impl Fn(&str) -> Result<Box<dyn Read>>,
-    show: impl Fn(&str, &str, Option<u8>),
+    show: impl Fn(&str, &str, Option<u8>, Option<&Release>),
 ) -> Result<Duration> {
-    let (set, roster) = key(db)?;
+    update_with_seed(state, db, SEED.as_bytes(), get, show)
+}
+
+fn update_with_seed(
+    state: &StateRef,
+    db: &Arc<Value>,
+    seed: &[u8],
+    get: impl Fn(&str) -> Result<Box<dyn Read>>,
+    show: impl Fn(&str, &str, Option<u8>, Option<&Release>),
+) -> Result<Duration> {
+    let key = key(db)?;
     let models = state.dir.parent().context("安装路径")?.join("models");
     let root = models.join("vision-auto");
     let idle =
@@ -368,19 +496,18 @@ fn update(
     if !idle() {
         return Ok(DEFER);
     }
-    show("checking", "检查模型", None);
+    show("checking", "检查模型", None, None);
     let rows = installed(&root);
     let existing = rows
         .iter()
         .find(|i| {
-            i.release.compatible(set, &roster)
-                && validate(&root.join(&i.dir), &i.release, db).is_ok()
+            i.release.compatible(&key) && validate(&root.join(&i.dir), &i.release, db).is_ok()
         })
         .cloned();
     // If a previously selected directory was damaged between launches, put the
     // verified backup first before trying the network. Keep the old files until repair succeeds.
     if let (Some(active), Some(good)) = (rows.first(), existing.as_ref()) {
-        if active.dir != good.dir && active.release.compatible(set, &roster) {
+        if active.dir != good.dir && active.release.compatible(&key) {
             let now = state.lib.read().unwrap();
             ensure!(Arc::ptr_eq(&*now, db) && !state.playing.load(Ordering::Relaxed));
             data::atomic(
@@ -394,10 +521,10 @@ fn update(
     let result = get(INDEX_URL).and_then(|response| {
         let mut bytes = Vec::new();
         response.take(MAX_INDEX + 1).read_to_end(&mut bytes)?;
-        select(&bytes, set, &roster)
+        select(&bytes, &key)
     });
     let online = result.is_ok();
-    let seed = select(SEED.as_bytes(), set, &roster)?;
+    let seed = select(seed, &key)?;
     let target = newest(
         seed,
         result.unwrap_or_default(),
@@ -407,7 +534,7 @@ fn update(
         if !online {
             anyhow::bail!("暂时无法检查更新")
         }
-        show("waiting", "暂无匹配模型 · 使用本地识别", None);
+        show("waiting", "暂无匹配模型 · 使用本地识别", None, None);
         return Ok(NORMAL);
     };
     let ready = || {
@@ -416,7 +543,12 @@ fn update(
         } else {
             "已安装 · 稍后检查更新"
         };
-        show("ready", &format!("第 {} 版 · {label}", pack.revision), None);
+        show(
+            "ready",
+            &format!("第 {} 版 · {label}", pack.revision),
+            None,
+            Some(&pack),
+        );
         if online {
             NORMAL
         } else {
@@ -429,29 +561,32 @@ fn update(
         return Ok(ready());
     }
     // A matching hand-installed archive is already usable. Leave it untouched.
-    if existing.is_none() && validate(&models.join("vision"), &pack, db).is_ok() {
+    if (existing.is_none()
+        || (pack.format == 2 && existing.as_ref().is_some_and(|i| i.release.format == 1)))
+        && validate(&models.join("vision"), &pack, db).is_ok()
+    {
         return Ok(ready());
     }
-    show("downloading", "下载增强包", Some(0));
+    show("downloading", "下载增强包", Some(0), None);
     fs::create_dir_all(&root).context("无法创建模型目录")?;
     let mut zip = tempfile::tempfile_in(&root).context("无法写入模型目录")?;
     let response = get(&pack.url())?;
     download(response, &mut zip, &pack, &idle, |p| {
-        show("downloading", "下载增强包", Some(p))
+        show("downloading", "下载增强包", Some(p), None)
     })?;
-    show("installing", "校验并安装", None);
+    show("installing", "校验并安装", None, None);
     let stage = tempfile::Builder::new()
         .prefix("pack-")
         .rand_bytes(16)
         .tempdir_in(&root)?;
-    fs::write(stage.path().join(".buddy"), b"vision-1")?;
+    fs::write(
+        stage.path().join(".buddy"),
+        format!("vision-{}", pack.format),
+    )?;
     unpack(zip, stage.path(), &pack, db, &idle)?;
     ensure!(idle());
     vision::check_models(stage.path(), db)?;
-    let previous = existing.or_else(|| {
-        rows.into_iter()
-            .find(|i| i.release.set != set || i.release.roster != roster)
-    });
+    let previous = existing.or_else(|| rows.into_iter().find(|i| !i.release.compatible(&key)));
     {
         let now = state.lib.read().unwrap();
         ensure!(Arc::ptr_eq(&*now, db) && !state.playing.load(Ordering::Relaxed));
@@ -460,6 +595,25 @@ fn update(
     let _ = state.tx.send(Task::Vision);
     prune(&root);
     Ok(ready())
+}
+
+fn progress(
+    set: u64,
+    phase: &str,
+    detail: &str,
+    percent: Option<u8>,
+    verified: Option<&Release>,
+) -> Value {
+    let mut event = json!({"set":set,"phase":phase,"detail":detail,"percent":percent});
+    // These are the capabilities of the checked package only. A sidecar may
+    // work independently and is reported by the reader after successful use.
+    if let Some(pack) = verified.filter(|p| phase == "ready" && p.set == set) {
+        event["format"] = json!(pack.format);
+        event["revision"] = json!(pack.revision);
+        event["identity"] = json!(pack.format == 2);
+        event["augments"] = json!(pack.format == 2);
+    }
+    event
 }
 
 pub(crate) fn launch(app: AppHandle, state: StateRef, rx: Receiver<()>) {
@@ -482,9 +636,20 @@ pub(crate) fn launch(app: AppHandle, state: StateRef, rx: Receiver<()>) {
                 let result = if state.playing.load(Ordering::Relaxed) {
                     Ok(DEFER)
                 } else {
-                    client().and_then(|http|update(&state,&db, |url| fetch(&http,url),|phase,detail,percent|{
-                        post(&app,"visionUpdate",json!({"set":set,"phase":phase,"detail":detail,"percent":percent}))
-                    }))
+                    client().and_then(|http| {
+                        update(
+                            &state,
+                            &db,
+                            |url| fetch(&http, url),
+                            |phase, detail, percent, pack| {
+                                post(
+                                    &app,
+                                    "visionUpdate",
+                                    progress(set, phase, detail, percent, pack),
+                                )
+                            },
+                        )
+                    })
                 };
                 if !Arc::ptr_eq(&*state.lib.read().unwrap(), &db) {
                     continue;
@@ -527,12 +692,23 @@ pub(crate) fn launch(app: AppHandle, state: StateRef, rx: Receiver<()>) {
 mod tests {
     use super::*;
     use std::{cell::RefCell, io::Cursor, sync::mpsc};
+    fn candidates(models: &Path, db: &Value) -> Vec<PathBuf> {
+        model_dirs(models, db).collect()
+    }
     fn fixture() -> Value {
         json!({"set":20,"heroes":(0..40).map(|i|json!({"id":i.to_string(),"name":format!("测试{i}")})).collect::<Vec<_>>()})
     }
     fn sample() -> Release {
         let index: Value = serde_json::from_str(SEED).unwrap();
-        serde_json::from_value(index["packs"][0].clone()).unwrap()
+        let legacy = index["packs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| {
+                r["format"] == 1 && r["revision"] == 1 && r["set"] == 19 && r["tag"] == "v1.1.0"
+            })
+            .expect("retain the S19 legacy release for v1 clients");
+        serde_json::from_value(legacy.clone()).unwrap()
     }
     fn test_state(dir: &Path, db: Arc<Value>) -> (StateRef, Receiver<Task>) {
         let (tx, rx) = mpsc::channel();
@@ -555,12 +731,12 @@ mod tests {
     #[test]
     fn roster_and_revision_must_match() -> Result<()> {
         let mut db = fixture();
-        let (set, roster) = key(&db)?;
+        let current = key(&db)?;
         db["heroes"].as_array_mut().unwrap().reverse();
-        assert_eq!(key(&db)?.1, roster);
+        assert_eq!(key(&db)?.roster, current.roster);
         let first = Release {
-            set,
-            roster: roster.clone(),
+            set: current.set,
+            roster: current.roster.clone(),
             ..sample()
         };
         let second = Release {
@@ -574,26 +750,28 @@ mod tests {
             ..first.clone()
         };
         let list = serde_json::to_vec(&json!({"packs":[second,other,first]}))?;
-        assert_eq!(select(&list, set, &roster)?, Some(second.clone()));
-        assert!(select(&list, set + 1, &roster)?.is_none());
+        assert_eq!(select(&list, &current)?, Some(second.clone()));
+        let mut future = key(&db)?;
+        future.set += 1;
+        assert!(select(&list, &future)?.is_none());
         assert_eq!(
             newest(None, Some(first.clone()), Some(second.clone())),
             Some(second)
         );
         db["heroes"][0]["name"] = json!("新名字");
-        assert!(select(&list, set, &key(&db)?.1)?.is_none());
+        assert!(select(&list, &key(&db)?)?.is_none());
         db["heroes"][0]["id"] = db["heroes"][1]["id"].clone();
         assert!(key(&db).is_err());
         assert!(!Release {
             tag: "../../other".into(),
             ..first.clone()
         }
-        .compatible(set, &roster));
+        .compatible(&current));
         assert!(!Release {
             size: MAX_ZIP + 1,
             ..first
         }
-        .compatible(set, &roster));
+        .compatible(&current));
         Ok(())
     }
 
@@ -646,7 +824,12 @@ mod tests {
         let (state, _) = test_state(dir.path(), db.clone());
         state.playing.store(true, Ordering::SeqCst);
         assert_eq!(
-            update(&state, &db, |_| panic!("network during play"), |_, _, _| {})?,
+            update(
+                &state,
+                &db,
+                |_| panic!("network during play"),
+                |_, _, _, _| {}
+            )?,
             DEFER
         );
         state.playing.store(false, Ordering::SeqCst);
@@ -657,7 +840,7 @@ mod tests {
                 assert_eq!(url, INDEX_URL);
                 Ok(Box::new(Cursor::new(br#"{"packs":[]}"#)))
             },
-            |_, _, _| {},
+            |_, _, _, _| {},
         )?;
         assert_eq!(end, NORMAL);
         assert_eq!(candidates(dir.path(), &db), [dir.path().join("vision")]);
@@ -669,7 +852,7 @@ mod tests {
     fn invalid_archive_never_replaces_previous_or_extracts_paths() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let db = Arc::new(fixture());
-        let (set, roster) = key(&db)?;
+        let Key { set, roster, .. } = key(&db)?;
         let (state, rx) = test_state(dir.path(), db.clone());
         let root = dir.path().join("models/vision-auto");
         fs::create_dir_all(&root)?;
@@ -694,7 +877,7 @@ mod tests {
             } else {
                 raw.clone()
             }))),
-            |_, _, _| {}
+            |_, _, _, _| {}
         )
         .is_err());
         assert_eq!(fs::read(root.join("active.json"))?, b"[]");
@@ -720,7 +903,7 @@ mod tests {
             calls.borrow_mut().push(url.to_owned());
             fetch(&http, url)
         };
-        let trace = |phase: &str, detail: &str, pct: Option<u8>| {
+        let trace = |phase: &str, detail: &str, pct: Option<u8>, _: Option<&Release>| {
             if pct.is_none_or(|n| n % 20 == 0) {
                 println!("{phase} {detail} {pct:?}");
             }
@@ -740,6 +923,188 @@ mod tests {
     }
 
     #[test]
+    fn v2_requires_both_exact_rosters_and_only_reports_verified_capabilities() -> Result<()> {
+        let mut db = fixture();
+        db["hex"] = json!({"30009":"投资++","20009":"投资+"});
+        let k = key(&db)?;
+        let old = Release {
+            set: k.set,
+            roster: k.roster.clone(),
+            ..sample()
+        };
+        let new = Release {
+            format: 2,
+            revision: 2,
+            tag: "v1.3.1".into(),
+            augments: k.augments.clone(),
+            ..old.clone()
+        };
+        let list = serde_json::to_vec(&json!({"packs":[new,old]}))?;
+        assert_eq!(select(&list, &k)?, Some(new.clone()));
+        let ready = progress(k.set, "ready", "", None, Some(&new));
+        assert_eq!(ready["revision"], 2);
+        assert_eq!(ready["format"], 2);
+        assert!(ready["identity"] == true && ready["augments"] == true);
+        assert_eq!(
+            progress(k.set, "ready", "", None, Some(&old))["identity"],
+            false
+        );
+        for phase in ["checking", "downloading", "error", "deferred"] {
+            assert!(progress(k.set, phase, "", None, Some(&new))
+                .get("augments")
+                .is_none());
+        }
+        db["hex"]["30009"] = json!("投资+");
+        assert_eq!(select(&list, &key(&db)?)?, Some(old.clone()));
+        db["hex"] = json!({"30008":"投资++","20009":"投资+"});
+        assert_eq!(select(&list, &key(&db)?)?, Some(old.clone()));
+        db["hex"] = Value::Null;
+        assert_eq!(select(&list, &key(&db)?)?, Some(old));
+        db["heroes"][0]["name"] = json!("另一种形态");
+        assert!(select(&list, &key(&db)?)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn sources_are_verified_without_writing_them_to_disk() -> Result<()> {
+        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        w.start_file(
+            "models/vision/manifest.json",
+            zip::write::SimpleFileOptions::default(),
+        )?;
+        w.write_all(b"{}")?;
+        w.start_file(
+            "models/vision/source/identity.safetensors",
+            zip::write::SimpleFileOptions::default(),
+        )?;
+        w.write_all(b"weights")?;
+        let mut archive = ZipArchive::new(w.finish()?)?;
+        let mut manifest = json!({"source/identity.safetensors": vision::digest(b"weights")});
+        verify_sources(&mut archive, &manifest, &|| true)?;
+        assert!(verify_sources(&mut archive, &manifest, &|| false).is_err());
+        manifest["source/identity.safetensors"] = json!(vision::digest(b"other"));
+        assert!(verify_sources(&mut archive, &manifest, &|| true).is_err());
+        assert!(verify_sources(&mut archive, &json!({}), &|| true).is_err());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "offline v2 package, matching library and PC inference fixtures"]
+    fn install_v2_archive() -> Result<()> {
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let work = project.join(".work");
+        let packages = std::env::var_os("BUDDY_VISION_TEST_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| project.join("dist"));
+        let library = std::env::var_os("BUDDY_VISION_TEST_LIBRARY")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| work.join("sync-test"));
+        let db = Arc::new(data::load(&library).context("library")?);
+        let index = packages.join("index.json");
+        let catalog = if index.is_file() {
+            fs::read(index)?
+        } else {
+            SEED.as_bytes().to_vec()
+        };
+        let key = key(&db)?;
+        let new = select(&catalog, &key)?.context("matching v2 release")?;
+        ensure!(new.format == 2 && new.revision > 1);
+        let old = sample();
+        let legacy = serde_json::to_vec(&json!({"packs":[old]}))?;
+        let dir = tempfile::tempdir_in(&work)?;
+        let (state, rx) = test_state(dir.path(), db.clone());
+        let models = dir.path().join("models");
+        let icons = dir.path().join("data/img");
+        let root = models.join("vision-auto");
+        let last = RefCell::new(Value::Null);
+        let run = |release: &Release, allow_file: bool| {
+            update_with_seed(
+                &state,
+                &db,
+                &legacy,
+                |url| {
+                    if url == INDEX_URL {
+                        let rows = if release.format == 1 {
+                            &legacy
+                        } else {
+                            &catalog
+                        };
+                        return Ok(Box::new(Cursor::new(rows.clone())));
+                    }
+                    ensure!(
+                        allow_file && url == release.url(),
+                        "unexpected package download"
+                    );
+                    let folder = if release.format == 1 {
+                        work.join("download-v110")
+                    } else {
+                        packages.clone()
+                    };
+                    Ok(Box::new(fs::File::open(
+                        folder.join(url.rsplit('/').next().unwrap()),
+                    )?))
+                },
+                |phase, detail, pct, pack| {
+                    *last.borrow_mut() = progress(key.set, phase, detail, pct, pack)
+                },
+            )
+        };
+        assert_eq!(run(&old, true)?, NORMAL);
+        assert!(matches!(rx.try_recv(), Ok(Task::Vision)));
+        let original = candidates(&models, &db);
+        assert_eq!(last.borrow()["format"], 1);
+        assert_eq!(run(&new, true)?, NORMAL);
+        assert!(matches!(rx.try_recv(), Ok(Task::Vision)));
+        let upgraded = candidates(&models, &db);
+        assert_eq!(&upgraded[1..], &original);
+        assert!(!upgraded[0].join("source").exists());
+        assert_eq!(last.borrow()["format"], 2);
+        assert_eq!(last.borrow()["identity"], true);
+        assert_eq!(last.borrow()["augments"], true);
+        vision::check_installed_classifiers(&icons, &db, &work)?;
+        assert_eq!(run(&new, false)?, NORMAL);
+        assert!(rx.try_recv().is_err());
+        let mut wrong = (*db).clone();
+        wrong["hex"]["30009"] = json!("档位已变化");
+        assert_eq!(candidates(&models, &wrong), original);
+        fs::write(upgraded[0].join("identity.onnx"), b"broken")?;
+        assert_eq!(candidates(&models, &db), original);
+        assert!(run(&new, false).is_err());
+        assert_eq!(installed(&root)[0].release, old);
+        assert!(matches!(rx.try_recv(), Ok(Task::Vision)));
+        state.playing.store(true, Ordering::SeqCst);
+        assert_eq!(run(&new, false)?, DEFER);
+        state.playing.store(false, Ordering::SeqCst);
+        assert_eq!(run(&new, true)?, NORMAL);
+        assert!(matches!(rx.try_recv(), Ok(Task::Vision)));
+        assert_eq!(installed(&root)[0].release, new);
+        vision::check_installed_classifiers(&icons, &db, &work)?;
+        let manual = models.join("vision");
+        fs::create_dir(&manual)?;
+        let installed_dir = candidates(&models, &db).remove(0);
+        for name in new.files() {
+            fs::copy(installed_dir.join(name), manual.join(name))?;
+        }
+        // A hand-extracted v2 should not require another download, even when
+        // upgrading from the v1 auto-installer.
+        let legacy_active = installed(&root).remove(1);
+        data::atomic(
+            &root.join("active.json"),
+            &serde_json::to_vec(&[legacy_active])?,
+        )?;
+        assert_eq!(run(&new, false)?, NORMAL);
+        assert!(rx.try_recv().is_err());
+        assert_eq!(last.borrow()["format"], 2);
+        vision::check_installed_classifiers(&icons, &db, &work)?;
+        validate(&manual, &new, &db)?;
+        println!(
+            "S{} {} v2: upgrade, inference, reuse, isolation, fallback, deferred repair",
+            key.set, db["version"]
+        );
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "uses the official S19 release archive and a local season library"]
     fn install_real_archive() -> Result<()> {
         let work = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -747,8 +1112,10 @@ mod tests {
             .unwrap()
             .join(".work");
         let db = Arc::new(data::load(&work.join("sync-test")).context("library")?);
-        let (set, roster) = key(&db)?;
-        let first = select(SEED.as_bytes(), set, &roster)?.context("matching published archive")?;
+        let first = sample();
+        let set = first.set;
+        ensure!(first.compatible(&key(&db)?));
+        let legacy_seed = serde_json::to_vec(&json!({"packs":[first]}))?;
         let zip = work
             .join("download-v110")
             .join(first.url().rsplit('/').next().unwrap());
@@ -762,9 +1129,10 @@ mod tests {
         fs::write(models.join("vision/onnxruntime.dll"), b"broken legacy file")?;
         assert!(vision::check_models(&models.join("vision"), &db).is_err());
         let run = |release: &Release, allow_file: bool| {
-            update(
+            update_with_seed(
                 &state,
                 &db,
+                &legacy_seed,
                 |url| {
                     if url == INDEX_URL {
                         return Ok(Box::new(Cursor::new(serde_json::to_vec(
@@ -774,7 +1142,7 @@ mod tests {
                     ensure!(allow_file && url == release.url());
                     Ok(Box::new(fs::File::open(&zip)?))
                 },
-                |_, _, _| {},
+                |_, _, _, _| {},
             )
         };
         assert_eq!(run(&first, true)?, NORMAL);

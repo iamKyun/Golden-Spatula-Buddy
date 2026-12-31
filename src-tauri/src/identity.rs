@@ -4,7 +4,7 @@ use anyhow::{ensure, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ort::{session::Session, value::Tensor};
 use serde::Deserialize;
-use std::{collections::VecDeque, fs, path::Path, sync::OnceLock};
+use std::{collections::VecDeque, path::Path, sync::OnceLock};
 
 const PIXELS: usize = 40 * 48;
 const MODEL: &str = "identity.onnx";
@@ -52,21 +52,30 @@ pub(super) struct Classifier {
 
 impl Classifier {
     pub(super) fn open(root: &Path, roster: &Roster) -> Option<Self> {
-        let dir = root.join("identity");
-        let json = dir.join("identity.json");
-        if fs::metadata(&json).ok()?.len() > 65536
-            || fs::metadata(dir.join(MODEL)).ok()?.len() > 2 * 1024 * 1024
-        {
-            return None;
-        }
-        let spec: Spec = serde_json::from_slice(&fs::read(json).ok()?).ok()?;
+        Self::read(&root.join("identity"), None, roster)
+    }
+
+    pub(super) fn bundled(
+        dir: &Path,
+        manifest: &serde_json::Value,
+        roster: &Roster,
+    ) -> Option<Self> {
+        Self::read(dir, Some(manifest), roster)
+    }
+
+    fn read(dir: &Path, manifest: Option<&serde_json::Value>, roster: &Roster) -> Option<Self> {
+        let (pack, spec) = Pack::classifier(
+            dir,
+            manifest,
+            "identity.json",
+            MODEL,
+            (super::IDENTITY_SPEC_BYTES, super::IDENTITY_MODEL_BYTES),
+            |s: &Spec| &s.sha256,
+        )
+        .ok()?;
         if !spec.valid(roster) {
             return None;
         }
-        let pack = Pack {
-            dir,
-            manifest: serde_json::json!({(MODEL):spec.sha256}),
-        };
         Some(Self {
             pack,
             spec,
@@ -79,6 +88,11 @@ impl Classifier {
         self.net.get().is_some_and(Option::is_some)
     }
 
+    pub(super) fn verify(&mut self) -> Result<()> {
+        self.predict(vec![0.; 2 * 3 * PIXELS], 2)?;
+        Ok(())
+    }
+
     fn predict(&mut self, input: Vec<f32>, n: usize) -> Result<Vec<Option<String>>> {
         self.net.get_or_init(|| self.pack.load(MODEL).ok());
         let Some(Some(net)) = self.net.get_mut() else {
@@ -87,7 +101,7 @@ impl Classifier {
         let out = net.run(ort::inputs![Tensor::from_array(([n, 3, 48, 40], input))?])?;
         let (shape, values) = out[0].try_extract_tensor::<f32>()?;
         let cols = self.spec.ids.len() + 1;
-        ensure!(**shape == [n as i64, cols as i64]);
+        ensure!(**shape == [n as i64, cols as i64] && values.iter().all(|v| v.is_finite()));
         Ok(values
             .chunks_exact(cols)
             .map(|row| self.spec.decode(row))
