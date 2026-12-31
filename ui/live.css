@@ -1,9 +1,4 @@
 /* A single coach workspace. Only the decision pane shares the game tab. */
-main:has(> #coachRail:not([hidden])) {
-  grid-template-columns:minmax(0,1.52fr) minmax(345px,1fr)
-}
-#coachRail {--inset:clamp(17px,2.1vw,36px);background:var(--veil)}
-#content {min-width:0}
 #gameBar,.liveTitle,.targetText,.targetActions,.gameSwitch,#gameGoals,#appearanceModes,
 #gameGoals label,#appearanceModes label {display:flex;align-items:center}
 #gameBar {
@@ -76,7 +71,7 @@ main:has(> #coachRail:not([hidden])) {
 }
 #gameBar:not([hidden])~#guide #guideBar {padding-top:2px;gap:9px}
 .liveTitle {min-width:0;flex:1 1 152px;gap:8px}
-#guideBar .liveTitle h1 {font-size:17px;max-width:none;flex:0 1 auto;margin:0;min-width:0}
+#guideBar .liveTitle h1 {font-size:17px;max-width:none;flex:0 1 auto;margin:0;min-width:0;white-space:normal;overflow-wrap:anywhere}
 #guideBar .liveTitle small {display:inline-flex;font-size:11px;background:var(--tint);border-radius:8px;padding:2px 6px;color:var(--buy)}
 #gameBar:not([hidden])~#guide .guideActions button[data-caption] {font-size:12px;height:32px;gap:4px;padding:0 8px}
 #guide .gameGroup {margin-bottom:13px;padding:13px 15px}
@@ -121,7 +116,7 @@ main:has(> #coachRail:not([hidden])) {
 }
 #teamShelf:not([popover]) {flex:1}
 #teamShelf:popover-open {
-  width:min(820px,94vw);height:min(790px,calc(100vh - var(--bar) - 46px));padding:0;
+  width:min(820px,94vw);height:fit-content;max-height:min(790px,calc(100vh - var(--bar) - 46px));padding:0;
   position:fixed;inset:var(--bar) 0 12px;margin:auto;overflow:hidden;
   color:var(--text);background:var(--s2);border:1px solid var(--edge);
   border-radius:24px;box-shadow:var(--lip),0 23px 65px var(--shade)
@@ -132,7 +127,7 @@ main:has(> #coachRail:not([hidden])) {
 #teamShelf:popover-open #sub {font-size:12px}
 #teamShelf:popover-open #mainActions {flex-wrap:wrap;gap:8px}
 #teamShelf #mainActions [data-do=closeMains] {border:none;background:none;width:32px;margin-left:4px}
-#teamShelf:popover-open #list {padding-inline:20px 14px;overflow-anchor:none}
+#teamShelf:popover-open #list {flex:0 1 auto;padding-inline:20px 14px;overflow-anchor:none}
 #teamShelf:popover-open #toast {position:fixed;bottom:calc(50vh - min(395px, 50vh - 56px) + 35px)}
 #teamShelf:popover-open .mainIntro {padding:11px 15px;margin-bottom:14px;gap:12px}
 #teamShelf .mainIntro>svg {color:var(--honey)}

@@ -302,9 +302,8 @@ const Guide=(()=>{
     const snapshot=selected?{id:selected,following,stepIndex,buildIndex,manualStage,listTop,
       lock:boardNow().lock,custom:Lineup.custom,top:$('#guideScroll').scrollTop,
       phase:shownPhase(),expanded:expandedSections()}:null;
-    if(tab==='live'){
-      liveView=snapshot;
-    }else if(tab==='library')libraryView=snapshot;
+    if(tab==='live')liveView=snapshot;
+    else if(tab==='library')libraryView=snapshot;
     leave();
     return listTop;
   }
@@ -360,13 +359,14 @@ const Guide=(()=>{
     if(tab==='library'&&libraryView){
       const view=libraryView;
       libraryView=null;
-      if(!selected&&Lineup.find(view.id))return open(view.id,b,false,view);
+      const currentCopy=view.id!=='imported'||view.custom===Lineup.custom;
+      if(!selected&&currentCopy&&Lineup.find(view.id))return open(view.id,b,false,view);
     }
     if(tab==='live'&&liveView){
       const view=liveView;
       liveView=null;
       const sameTarget=view.lock===b.lock&&view.custom===Lineup.custom;
-      const followNew=view.following&&!view.manualStage&&top&&top.c.compId!==view.id;
+      const followNew=top&&top.c.compId!==view.id&&(Coach.inGame()||view.following&&!view.manualStage);
       if(sameTarget&&!followNew&&!selected&&!mismatch&&Lineup.find(view.id)&&
          (entered||!Coach.inGame()))return open(view.id,b,view.following,view);
       if(!sameTarget&&!mismatch&&!TargetScan.pending&&b.lock&&Lineup.find(b.lock)){
@@ -376,7 +376,9 @@ const Guide=(()=>{
       if(followNew&&entered&&Coach.inGame()&&!state.held&&!TargetScan.pending)return open(top.c.compId,b,true);
     }
     if(!TargetScan.pending&&top&&tab==='live'&&Coach.inGame()&&!dialog.open&&!Settings.visible()&&!state.held){
-      if(!entered||(selected&&following&&!manualStage&&selected!==top.c.compId)){
+      // The game pane always belongs to the current plan. A manual stage
+      // pins a population for that team only, never the team itself.
+      if(!entered||selected!==top.c.compId){
         entered=true;suggested=true;open(top.c.compId,b,true);return;
       }
     }

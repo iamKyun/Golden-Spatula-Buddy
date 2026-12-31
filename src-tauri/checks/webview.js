@@ -81,7 +81,9 @@
       q('#coachRail').clientWidth>q('#content').clientWidth&&q('#matchStandby').clientHeight>0&&
       q('#gameGoals input:checked').value===Settings.goal;
     mainList();
-    check.gameFirst&&=shelfOpen()&&q('#openMains').getAttribute('aria-expanded')==='true';
+    check.gameFirst&&=shelfOpen()&&q('#openMains').getAttribute('aria-expanded')==='true'&&
+      q('#openMains').popoverTargetElement===q('#teamShelf');
+    const fullShelfHeight=q('#teamShelf').clientHeight;
     check.loaded=all('article').length;
     check.boardOrder=all('#list .card').map(el=>el.dataset.id);
     check.datajList=q('#title').textContent==='主玩阵容'&&q('#sort').hidden&&q('#searchBox').hidden&&!!q('.mainIntro');
@@ -96,6 +98,8 @@
       q('.card [data-do=mainFix]').click();
       const pinnedMain=added&&Mains.pinned(c)&&!boardNow().lock&&q('#sub').textContent.includes('固定主玩');
       await snap('mainPool');
+      check.gameFirst&&=q('#teamShelf').clientHeight<=fullShelfHeight&&q('#openMains').dataset.count==='1'&&
+        (innerHeight<680||q('#teamShelf').clientHeight<fullShelfHeight);
       q('.mainIntro [data-do=mainFix]').click();
       q('.card [data-do=mainToggle]').click();
       check.mainPool=pinnedMain&&!Mains.has(c)&&!Mains.fixed&&all('#list .card').length===check.loaded;
@@ -1373,6 +1377,14 @@
     check.matchBrowse=!!q('#matchPanel')&&boardNow().lock===target&&shelfOpen();
     q('#list [data-do=playComp]').click();
     check.matchReturn=!!q('#matchPanel')&&Coach.current().r.c.compId===boardNow().lock;
+    // Unlocking from a library detail must not leave the live toolbox blank
+    // or freeze the previously selected team when there is no lock anymore.
+    q('#guideBar [data-do=detail]').click();
+    q('#guideBar [data-coach=lock]').click();
+    check.deskUnlock=tabFits('library')&&!boardNow().lock&&guideOpen();
+    q('nav [data-id=live]').click();
+    check.deskUnlock&&=tabFits('live')&&!boardNow().lock&&q('#matchPanel')?.clientWidth>0&&
+      q('#guide').dataset.comp===Coach.current().r.c.compId;
     const byCode=db.comps.find(c=>c.gameCode&&c.compId!==boardNow().lock);
     await Lineup.open('试试 '+byCode.gameCode);
     check.codeLock=guideName()===byCode.name&&boardNow().lock===byCode.compId&&

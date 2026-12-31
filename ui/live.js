@@ -115,9 +115,12 @@ const LiveDesk=(()=>{
     if(tab==='live')show();
   }
   function init(){
-    trigger.addEventListener('click',toggle);
+    // Give native light-dismiss a real invoker. Otherwise a second click
+    // closes the popover on pointerdown, then immediately reopens it.
+    trigger.addEventListener('click',event=>{event.preventDefault();toggle();});
     shelf.addEventListener('beforetoggle',event=>{
       if(event.newState!=='closed')return;
+      Actions.hide();
       if(shelf.contains(byId('toast')))document.body.append(byId('toast'));
       trigger.setAttribute('aria-expanded','false');
       shelfTop=byId('list').scrollTop;

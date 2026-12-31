@@ -1,9 +1,9 @@
 /* The coach owns the left column. Board controls stay in reach while reading history. */
-main {grid-template-columns:clamp(344px,46vw,740px) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+main {grid-template-columns:minmax(0,1.52fr) minmax(345px,1fr);grid-template-rows:minmax(0,1fr)}
 main:has(> #coachRail[hidden]) {grid-template-columns:minmax(0,1fr)}
 #content {container-type:inline-size}
 #coachRail {
-  --inset:clamp(16px,1.8vw,28px);
+  --inset:clamp(17px,2.1vw,36px);background:var(--veil);
   display:flex;flex-direction:column;position:relative;min-height:0;min-width:0;isolation:isolate;
   border-right:1px solid var(--frame);overflow:hidden;container:coach / inline-size
 }
@@ -417,7 +417,7 @@ main:has(> #coachRail[hidden]) {grid-template-columns:minmax(0,1fr)}
   #coachRail {--inset:13px}
 }
 @media(max-width:760px){
-  main {grid-template-columns:minmax(290px,45vw) minmax(0,1fr)}
+  main {grid-template-columns:minmax(0,1.36fr) minmax(288px,1fr)}
   #coachRail {--inset:10px}
   .railHead h2 svg,#resolution {display:none}
   .railHead {padding-block:12px}

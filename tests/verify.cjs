@@ -53,7 +53,7 @@ for(const name of ['versionGear','pickHero','jumpBuild','wideGuideFits'])assert.
 assert.ok(live.heroes.every(h=>live.heroStats[h.id]?.recommendedEquips.some(e=>live.items.some(i=>i.id===e.equipId))));
 assert.equal(smoke.singleGlass,true);
 assert.equal(smoke.appearance,true);
-for(const key of ['gameFirst','deskControls','shelfIsolated','detailInLibrary','favoriteUI'])assert.equal(smoke[key],true,key);
+for(const key of ['gameFirst','deskControls','deskUnlock','shelfIsolated','detailInLibrary','favoriteUI'])assert.equal(smoke[key],true,key);
 for(const field of ['unified','prefRestored','draft','discarded','syncPending','visionDownload','visionDeferred','visionRetry','visionReady','visionClassifiers','restoreLibrary','tooltip','smallTooltip','staySettings','saveUI','focusTip','confirmReset','liveIcon']){
   assert.equal(smoke[field],true,field);
 }
