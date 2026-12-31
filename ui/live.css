@@ -149,8 +149,8 @@ img.targetIcon {border-radius:0;background:none;filter:drop-shadow(0 3px 4px #16
   display:block;isolation:isolate;position:relative;pointer-events:none;user-select:none;
   width:clamp(118px,21cqw,158px);aspect-ratio:1;filter:drop-shadow(0 5px 5px #0e233f21)
 }
-.coachMascot img,.coachMascot .coachPaw,#coachRail .coachMascot .coachEyes {
-  display:block;position:absolute;inset:0;width:100%;height:100%
+.coachMascot :is(img,canvas) {
+  display:block;position:absolute;left:-12%;bottom:-5%;width:124%;height:124%
 }
 #railTitle .coachMascot {width:34px;flex:none;filter:drop-shadow(0 1px 2px #0e233f25)}
 #coachRail:has(#railEmpty:not([hidden])) #railTitle .coachMascot,
@@ -163,7 +163,7 @@ img.targetIcon {border-radius:0;background:none;filter:drop-shadow(0 3px 4px #16
 }
 #railEmpty .coachMascot::before {
   background:radial-gradient(closest-side,var(--swatch),transparent);opacity:.24;
-  inset:auto 3% -3%;height:13%
+  inset:auto 3% -5%;height:13%
 }
 #railEmpty .coachMascot::after {
   inset:2% -34% 10%;

@@ -25,6 +25,15 @@ const html=read('ui/index.html');
 const files=list('ui');
 const refs=captures(html,/<(?:script|link|img)\b[^>]*?\b(?:href|src)=["']([^"']+)["']/gi);
 for(const ref of refs)assert.ok(fs.statSync(path.join(root,'ui',ref)).isFile(),'Missing UI file '+ref);
+// The coach loads these transparent sheets on demand, outside the HTML.
+for(const name of ['march','study','hop','study-small','hop-small']){
+  const file=fs.readFileSync(path.join(root,'ui','corgi',name+'.webp'));
+  const edge=name.endsWith('-small')?96:336;
+  assert.equal(file.toString('ascii',8,16),'WEBPVP8X',name);
+  assert.equal(file.readUInt32LE(4)+8,file.length,name+' truncated');
+  assert.equal(file[20]&0x12,0x10,name+' must be a static transparent sheet');
+  assert.deepEqual([file.readUIntLE(24,3)+1,file.readUIntLE(27,3)+1],[10*edge,6*edge],name+' must have 60 cells');
+}
 const modules=refs.filter(f=>/\.(js|css)$/.test(f));
 assert.deepEqual(modules.slice().sort(),files.filter(f=>/\.(js|css)$/.test(f)).sort(),'Load each UI module once');
 assert.equal(modules.filter(f=>f.endsWith('.js')).at(-1),'app.js','Initialize after the UI modules');

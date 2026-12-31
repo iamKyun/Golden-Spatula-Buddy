@@ -80,35 +80,107 @@ const Motion=(()=>{
     play(button,'ring',[{boxShadow:'0 0 0 0 var(--accent-line)'},{boxShadow:'0 0 0 8px transparent'}],465);
     sparkle(point(icon)||point(button)||origin,color);
   }
-  // A single pose is shared by the large waiting illustration and the small
-  // live portrait. Keep the helmet and neck stationary during every gesture.
-  const rail=document.getElementById('coachRail');
-  function coach(pose){
-    if(rail.dataset.pose===pose)return;
-    rail.dataset.pose=pose;
-    for(const a of running)if(a.id==='salute'||a.id==='glint')a.cancel();
+  // The two portraits share one player. A sheet is decoded on demand and
+  // released after its one-second action. Nothing ticks between gestures.
+  const rail=document.getElementById('coachRail'),empty=document.getElementById('railEmpty');
+  const main=rail.closest('main');
+  let portrait=null,pose='',job=null,idleTimer=0,nextIdle='march';
+  function cancelGesture(){
+    clearTimeout(idleTimer);
+    if(job){
+      cancelAnimationFrame(job.frame);
+      job.tiles?.close();
+      delete job.target.dataset.action;
+      job=null;
+    }
+  }
+  function scheduleIdle(delay){
+    clearTimeout(idleTimer);
+    idleTimer=setTimeout(()=>{
+      const action=nextIdle;
+      nextIdle=action==='march'?'hop':'march';
+      gesture(action);
+    },delay);
+  }
+  function gesture(action){
+    if(!portrait||job||!enabled()||pose==='paused')return;
+    const target=portrait,canvas=target.querySelector('canvas'),sheet=new Image();
+    const clip=job={target,frame:0};
+    function finish(){
+      if(job!==clip)return;
+      cancelGesture();
+      if(pose==='idle')scheduleIdle(5700);
+    }
+    const small=empty.hidden,size=small?96:336;
+    const file=action+(small?'-small':'')+'.webp';
+    sheet.src=new URL('corgi/'+file,target.querySelector('.coachBody').src).href;
+    sheet.decode().then(async()=>{
+      if(job!==clip)return;
+      const ctx=canvas.getContext('2d');
+      if(!ctx||sheet.naturalWidth!==size*10||sheet.naturalHeight!==size*6){finish();return;}
+      const edge=Math.min(size,Math.ceil(canvas.clientWidth*devicePixelRatio));
+      if(!edge){finish();return;}
+      const tiles=await createImageBitmap(sheet,{
+        resizeWidth:edge*10,resizeHeight:edge*6,resizeQuality:'high'
+      });
+      if(job!==clip){tiles.close();return;}
+      clip.tiles=tiles;
+      if(canvas.width!==edge)canvas.width=canvas.height=edge;
+      function draw(index){
+        ctx.clearRect(0,0,edge,edge);
+        ctx.drawImage(tiles,index%10*edge,Math.floor(index/10)*edge,edge,edge,0,0,edge,edge);
+      }
+      // Prepare the first frame off-screen. Advance at most one drawing per
+      // refresh, without speeding up on a high-refresh-rate monitor.
+      draw(0);
+      let start,last=0;
+      function tick(){
+        if(job!==clip)return;
+        const now=performance.now();
+        if(start===undefined){
+          target.dataset.action=action;
+          start=now;
+        }
+        const index=Math.min(last+1,Math.round((now-start)*60/1000));
+        if(index>=60||!enabled()){finish();return;}
+        if(last!==index){draw(index);last=index;}
+        clip.frame=requestAnimationFrame(tick);
+      }
+      clip.frame=requestAnimationFrame(tick);
+    }).catch(finish);
+  }
+  function syncCoach(){
+    const visible=enabled()&&!main.hidden&&!rail.hidden;
+    const current=visible?rail.querySelector((empty.hidden?'#railTitle':'#railEmpty')+' .coachMascot'):null;
+    if(current===portrait&&pose===rail.dataset.pose)return;
+    cancelGesture();
+    portrait=current;pose=rail.dataset.pose;
+    if(!portrait)return;
+    if(pose==='idle')scheduleIdle(850);
+    if(pose==='scan')gesture('study');
+  }
+  function coach(value){
+    if(rail.dataset.pose===value)return;
+    rail.dataset.pose=value;
+    syncCoach();
   }
   function advise(){
-    if(!enabled()||rail.dataset.pose==='paused')return;
-    const paw=rail.querySelector('#railTitle .coachPaw');
-    play(paw,'salute',[
-      {transform:'none'},{transform:'translateY(1.5%) rotate(3deg)',offset:.15},
-      {transform:'translateY(-6%) rotate(-11deg)',offset:.47},
-      {transform:'translateY(-4%) rotate(-7deg)',offset:.72},{transform:'none'}
-    ],730);
-    play(paw,'glint',[{opacity:0,scale:'.3'},{opacity:1,scale:'1.2',offset:.42},
-      {opacity:0,scale:'.65',rotate:'40deg'}],540,{pseudoElement:'::after',delay:180});
+    syncCoach();
+    if(pose==='match'&&empty.hidden)gesture('hop');
   }
   function init(read,save){
     document.getElementById('railTitle').prepend(rail.querySelector('.coachMascot').cloneNode(true));
+    const visibility=new MutationObserver(syncCoach);
+    for(const el of [main,rail,empty])visibility.observe(el,{attributeFilter:['hidden']});
     const toggle=document.getElementById('motion');
     toggle.checked=read('motion')!=='off';
     function sync(){
       root.dataset.motion=toggle.checked&&!reduced.matches?'on':'off';
       root.toggleAttribute('data-background',document.hidden);
       if(!enabled())for(const a of running)a.cancel();
+      syncCoach();
       document.getElementById('motionHint').textContent=reduced.matches?
-        '系统已开启减少动态效果，当前使用静态界面':'柯基教练的表情、切页和操作反馈';
+        '系统已开启减少动态效果，当前使用静态界面':'柯基教练的动作、切页和操作反馈';
     }
     toggle.onchange=()=>{save('motion',toggle.checked?'on':'off');sync();};
     reduced.addEventListener('change',sync);

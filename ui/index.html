@@ -216,20 +216,9 @@
     <div id="railEmpty">
       <div class="coachGlass">
         <span class="coachMascot" aria-hidden="true">
-          <img class="coachEars" src="corgi-ears.png" alt="" draggable="false">
           <img class="coachBody" src="corgi.png" alt="" draggable="false">
-          <svg class="coachEyes" viewBox="0 0 512 512" fill="#3b1e11">
-            <g class="coachGaze">
-              <ellipse cx="208" cy="257" rx="25.3" ry="25"/>
-              <ellipse cx="341" cy="257" rx="23.7" ry="24.2"/>
-              <g fill="white">
-                <circle cx="211" cy="247" r="7"/><circle cx="200" cy="260" r="5"/>
-                <circle cx="338" cy="247" r="6.7"/><circle cx="332" cy="260" r="4.5"/>
-              </g>
-            </g>
-            <path class="coachLids" d="M188 254Q207 272 227 254M322 254Q341 272 360 254" fill="none" stroke="#3b1e11" stroke-width="10" stroke-linecap="round"/>
-          </svg>
-          <span class="coachPaw"><img src="corgi-paw.png" alt="" draggable="false"></span>
+          <img class="coachRest" src="corgi/pause.png" alt="" draggable="false">
+          <canvas width="336" height="336"></canvas>
         </span>
         <div role="status"><strong id="emptyTitle">等待对局</strong><p id="emptyHint">读盘后自动分析</p></div>
       </div>
@@ -319,7 +308,7 @@
           </select>
         </label>
         <label class="prefRow" for="motion">
-          <span>界面动效<small id="motionHint">柯基教练的表情、切页和操作反馈</small></span>
+          <span>界面动效<small id="motionHint">柯基教练的动作、切页和操作反馈</small></span>
           <input id="motion" class="prefSwitch" type="checkbox" role="switch" checked>
         </label>
       </div>

@@ -6,32 +6,18 @@ header nav button.on[data-glyph]::before {
 }
 header nav button.on[data-glyph]::after {pointer-events:none;box-shadow:0 0 9px #79baff66}
 
-/* The eyes and paw have separate pivots. Nothing moves the neck or the
-   surrounding layout, and no part of the drawing is an input target. */
-.coachPaw {transform-origin:69% 76%}
-.coachPaw::after {
-  content:'';position:absolute;opacity:0;left:91%;top:19%;width:20%;height:20%;
-  background:#ffda56;clip-path:polygon(50% 0,65% 35%,100% 50%,65% 65%,50% 100%,35% 65%,0 50%,35% 35%)
-}
-.coachLids {opacity:0}
-#coachRail[data-pose=paused] .coachGaze {opacity:0}
-#coachRail[data-pose=paused] .coachLids {opacity:1}
-.coachGaze {transform-origin:53% 50%}
-.coachEars {transform-origin:50% 42%}
-:root[data-motion=on] #coachRail:is([data-pose=idle],[data-pose=match]) .coachGaze {animation:blink 6.8s ease-in-out infinite}
-:root[data-motion=on] #coachRail:is([data-pose=idle],[data-pose=match]) .coachLids {animation:eyelids 6.8s ease-in-out infinite}
-:root[data-motion=on] #coachRail[data-pose=idle] .coachEars {animation:prick 6.8s ease-in-out infinite}
-:root[data-motion=on] #coachRail[data-pose=scan] .coachGaze {animation:glance 2.6s ease-in-out infinite}
-@keyframes blink {
-  0%,38%,41%,100% {clip-path:inset(0)}
-  39.2%,40% {clip-path:inset(52% 0 48%)}
-}
-@keyframes eyelids {0%,38.7%,40.65%,100% {opacity:0} 39%,40.2% {opacity:1}}
-@keyframes prick {0%,69%,77%,100% {rotate:0deg} 71% {rotate:2.5deg} 74% {rotate:-1.2deg}}
-@keyframes glance {
-  0%,100% {translate:0 0}
-  20%,40% {translate:-1.8% 1.2%}
-  58%,78% {translate:1.8% 1.2%}
+/* The still is also the first and last frame of each one-shot action. */
+.coachMascot :is(canvas,.coachRest) {visibility:hidden}
+.coachMascot[data-action] canvas,#coachRail[data-pose=paused] .coachRest {visibility:visible}
+.coachMascot[data-action] img,#coachRail[data-pose=paused] .coachBody {visibility:hidden}
+:root[data-motion=on] #coachRail:is([data-pose=idle],[data-pose=match]) .coachMascot:not([data-action]) .coachRest {animation:blink 4.6s steps(1) infinite}
+:root[data-motion=on] #coachRail:is([data-pose=idle],[data-pose=match]) .coachMascot:not([data-action]) .coachBody {animation:openEyes 4.6s steps(1) infinite}
+@keyframes blink {0%,62%,100% {visibility:hidden} 59% {visibility:visible}}
+@keyframes openEyes {0%,62%,100% {visibility:visible} 59% {visibility:hidden}}
+#railEmpty .coachMascot[data-action=hop]::before {animation:jumpShadow 1s ease-in-out}
+@keyframes jumpShadow {
+  0%,24%,66%,100% {scale:1;opacity:.24}
+  44% {scale:.64;opacity:.1}
 }
 :root[data-motion=on] .prefSwitch {transition:background-color .2s}
 :root[data-motion=on] .prefSwitch::before {transition:left .22s cubic-bezier(.2,.9,.25,1.25)}

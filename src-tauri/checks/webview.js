@@ -687,8 +687,17 @@
     const keeper=q('#railEmpty .coachMascot');
     const pose=()=>q('#coachRail').dataset.pose;
     const portrait=q('#railTitle .coachMascot');
-    const gazeAnimation=el=>getComputedStyle(el.querySelector('.coachGaze')).animationName;
-    check.mascotMotion=pose()==='idle'&&gazeAnimation(keeper)===(moving?'blink':'none');
+    const blinking=el=>getComputedStyle(el.querySelector('.coachRest')).animationName==='blink';
+    const activeAction=async(el,action)=>{
+      if(!moving||document.hidden)return !el.dataset.action;
+      for(let i=0;i<80&&!el.dataset.action;i++)await pause(25);
+      const canvas=el.querySelector('canvas');
+      return el.dataset.action===action&&getComputedStyle(canvas).visibility==='visible'&&
+        getComputedStyle(el.querySelector('.coachBody')).visibility==='hidden'&&
+        canvas.width===canvas.height&&canvas.width>0;
+    };
+    check.mascotMotion=pose()==='idle'&&(!moving||document.hidden?!keeper.dataset.action:
+      blinking(keeper)||['march','hop'].includes(keeper.dataset.action));
     check.corgi=check.logo>=256&&q('.brand img').src===q('.appIdentity img').src&&q('.brand img').src.endsWith('/mark.png')&&
       keeper.querySelector('.coachBody').src.endsWith('/corgi.png')&&all('#railEmpty .coachMascot img').every(img=>img.naturalWidth>=img.clientWidth*2)&&
       !!q('#matchTarget img.targetIcon')?.naturalWidth&&!q('#railEmpty :is(button,[tabindex],[role=button])')&&
@@ -886,13 +895,12 @@
       await submit({tempo:compact});
       Timeline.begin();
       check.mascotMotion&&=pose()==='scan'&&!!portrait.clientWidth&&!keeper.clientWidth&&
-        gazeAnimation(portrait)===(moving?'glance':'none');
+        await activeAction(portrait,'study');
       Timeline.finish('先留钱，不刷新\n留意当前人口的过渡牌',120,1);
-      const paw=portrait.querySelector('.coachPaw');
-      check.mascotMotion&&=pose()==='match'&&animating(paw,'salute')===(moving&&!document.hidden)&&
-        getComputedStyle(portrait.querySelector('.coachBody')).transform==='none';
+      check.mascotMotion&&=pose()==='match'&&await activeAction(portrait,'hop');
       q('#motion').click();
-      check.mascotMotion&&=!animating(paw,'salute')&&gazeAnimation(portrait)==='none';
+      check.mascotMotion&&=!portrait.dataset.action&&!blinking(portrait)&&
+        getComputedStyle(portrait.querySelector('canvas')).visibility==='hidden';
       q('#motion').click();
       check.earlySaving=check.earlySaving&&q('.isCurrent .savings')?.textContent.includes('0 → 10')&&
         !!q('.isCurrent .ai')&&!q('.isCurrent .upgradeBudget')?.textContent.includes('70');
