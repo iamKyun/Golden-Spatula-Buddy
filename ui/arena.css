@@ -18,11 +18,11 @@
 #lineupInfo {font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 /* Shared with the native HUD. Upright numbers stay readable at small sizes. */
 @font-face {
-  font-family:"Buddy Text";src:url("fonts/SourceHanSansCN-Medium.otf") format("opentype");
+  font-family:"Buddy Text";src:url("fonts/ResourceHanRoundedCN-Medium.ttf") format("truetype");
   font-style:normal;font-weight:500;font-display:swap
 }
 @font-face {
-  font-family:"Buddy Action";src:url("fonts/SmileySans-Oblique.otf") format("opentype");
+  font-family:"Buddy Action";src:url("fonts/SourceHanSansCN-Heavy.otf") format("opentype");
   font-style:normal;font-weight:400;font-display:swap
 }
 /* Static artwork and theme roles. No animation loop in the game or dock. */

@@ -49,8 +49,8 @@ for (const p of deps) {
 }
 index.push('Microsoft WebView2 SDK | '+['WebView2-LICENSE.txt','WebView2-NOTICE.txt'].map(n=>add(notice(n))).join(', '));
 for (const [name,text,url] of [
-  ['Smiley Sans 2.0.1','Smiley-LICENSE.txt','https://github.com/atelier-anchor/smiley-sans/releases/tag/v2.0.1'],
-  ['Source Han Sans CN Medium 2.005','SourceHanSans-LICENSE.txt','https://github.com/adobe-fonts/source-han-sans']
+  ['Resource Han Rounded CN Medium 0.990','ResourceHanRounded-LICENSE.txt','https://github.com/CyanoHao/Resource-Han-Rounded/releases/tag/v0.990'],
+  ['Source Han Sans CN Heavy 2.005','SourceHanSans-LICENSE.txt','https://github.com/adobe-fonts/source-han-sans']
 ]) index.push(name+' | OFL-1.1 | '+add(path.join(root,'ui','fonts',text))+'\n  '+url);
 const header = [
   'Golden Spatula Buddy — third-party notices',

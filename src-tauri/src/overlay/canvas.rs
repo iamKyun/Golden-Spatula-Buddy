@@ -216,8 +216,8 @@ pub(super) enum Face {
     Action,
 }
 pub(super) const FONTS: [&str; 2] = [
-    "fonts/SourceHanSansCN-Medium.otf",
-    "fonts/SmileySans-Oblique.otf",
+    "fonts/ResourceHanRoundedCN-Medium.ttf",
+    "fonts/SourceHanSansCN-Heavy.otf",
 ];
 static REGISTERED: std::sync::OnceLock<[bool; 2]> = std::sync::OnceLock::new();
 pub(super) fn register_fonts(read: impl Fn(&str) -> Option<Vec<u8>>) -> [bool; 2] {
@@ -226,7 +226,7 @@ pub(super) fn register_fonts(read: impl Fn(&str) -> Option<Vec<u8>>) -> [bool; 2
             let Some(data) = read(name) else {
                 return false;
             };
-            if !data.starts_with(b"OTTO") {
+            if !data.starts_with(b"OTTO") && !data.starts_with(&[0, 1, 0, 0]) {
                 return false;
             }
             let mut count = 0u32;
@@ -278,10 +278,10 @@ fn select_font(dc: HDC, units: &[u16], px: i32, face: Face) -> Option<(HFONT, HG
     for (enabled, family, fallback) in [
         (
             face == Face::Action && action,
-            w!("Smiley Sans Oblique"),
+            w!("Source Han Sans CN Heavy"),
             false,
         ),
-        (body, w!("Source Han Sans CN Medium"), false),
+        (body, w!("Resource Han Rounded CN Medium"), false),
         (true, w!("Microsoft YaHei UI"), true),
     ] {
         if !enabled {
@@ -453,15 +453,15 @@ mod tests {
         assert_eq!(available(), [true, true]);
         let headline = selected("下吉格斯，上梅尔 · 3 金", Face::Action);
         let small = selected("史密奇 · 估计 8/9 羁绊", Face::Body);
+        assert!(headline.contains("Heavy"), "{headline}");
         assert!(
-            headline.contains("Smiley") || headline.contains("得意黑"),
-            "{headline}"
-        );
-        assert!(
-            small.contains("Source Han") || small.contains("思源黑体"),
+            small.contains("Resource Han Rounded") || small.contains("资源圆体"),
             "{small}"
         );
-        assert_eq!(selected("羈絆", Face::Action), small);
+        // An unassigned code point must force the entire line to the system face.
+        let fallback = selected("羁绊\u{0378}", Face::Action);
+        assert_ne!(fallback, headline);
+        assert_ne!(fallback, small);
         let run = label("上奎桑提，补心之钢", 25., Face::Action, 300.);
         assert!(run.h > 18 && run.h <= 30 && run.w <= 300);
         assert!(run.alpha.iter().any(|a| (10..245).contains(a)));

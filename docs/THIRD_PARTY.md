@@ -6,12 +6,12 @@
 
 | 组件 | 来源与说明 |
 | --- | --- |
-| 得意黑 Smiley Sans 2.0.1 | [atelierAnchor 发布包](https://github.com/atelier-anchor/smiley-sans/releases/tag/v2.0.1)中的原版 `SmileySans-Oblique.otf`，用于浮层和教练的行动提示。[SIL OFL 1.1 与版权声明](../ui/fonts/Smiley-LICENSE.txt) |
-| 思源黑体 Source Han Sans CN Medium 2.005 | [Adobe 简体中文字体](https://github.com/adobe-fonts/source-han-sans/tree/release/SubsetOTF/CN)中的原版 `SourceHanSansCN-Medium.otf`，用于状态、费用和小字号正文。[SIL OFL 1.1 与版权声明](../ui/fonts/SourceHanSans-LICENSE.txt) |
+| 思源黑体 Source Han Sans CN Heavy 2.005 | [Adobe 简体中文字体](https://github.com/adobe-fonts/source-han-sans/tree/release/SubsetOTF/CN)中的原版 `SourceHanSansCN-Heavy.otf`，用于行动提示、标题与重点数字。[SIL OFL 1.1 与版权声明](../ui/fonts/SourceHanSans-LICENSE.txt) |
+| 资源圆体 Resource Han Rounded CN Medium 0.990 | [CyanoHao 简体中文发布包](https://github.com/CyanoHao/Resource-Han-Rounded/releases/tag/v0.990)中的原版 `ResourceHanRoundedCN-Medium.ttf`，用于主窗口教练栏和局内教练正文。[SIL OFL 1.1 与版权声明](../ui/fonts/ResourceHanRounded-LICENSE.txt) |
 | MobileNetV3-Small 特征模型 | [timm 原始权重](https://huggingface.co/timm/mobilenetv3_small_100.lamb_in1k) · [t9749 ONNX 导出](https://huggingface.co/t9749/mobilenetv3-small-features-onnx)。仅重命名，见 [模型说明](../models/说明.txt) 与 [Apache-2.0](../models/LICENSE-Apache-2.0.txt) |
-| Windows 安装程序 | 使用 [NSIS 3.13](https://nsis.sourceforge.io/) 和 zlib 压缩模块，编译器取自 [Tauri 的二进制发布包](https://github.com/tauri-apps/binary-releases/releases/tag/nsis-3.13)。安装器核心和 zlib 模块采用 zlib/libpng 许可，原始版权和许可说明随安装版写入 `NSIS-LICENSE.txt`。便携版不包含 NSIS |
 | Rust 依赖 | [Cargo.lock](../src-tauri/Cargo.lock) 固定版本。[打包工具](../tools/notices.cjs)从 Cargo 依赖元数据及源码包整理许可文本和对应源码链接，写入便携版的 THIRD-PARTY-NOTICES.txt |
 | WebView2 | [webview2-rs](https://github.com/wravery/webview2-rs) 绑定及 Microsoft WebView2 SDK 1.0.3800.47 加载器。[绑定许可](../tools/licenses/webview2-rs-MIT.txt) · [SDK 许可](../tools/licenses/WebView2-LICENSE.txt) · [SDK 声明](../tools/licenses/WebView2-NOTICE.txt) |
+| Windows 安装程序 | 使用 [NSIS 3.13](https://nsis.sourceforge.io/) 和 zlib 压缩模块，编译器取自 [Tauri 的二进制发布包](https://github.com/tauri-apps/binary-releases/releases/tag/nsis-3.13)。安装器核心和 zlib 模块采用 zlib/libpng 许可，原始版权和许可说明随安装版写入 `NSIS-LICENSE.txt`。便携版不包含 NSIS |
 
 升级依赖后请检查未附许可文件的 crate、WebView2 Loader 的 SDK 版本与实际文件，以及生成的第三方声明。Windows 系统运行时由用户系统提供。
 
@@ -30,6 +30,7 @@
 
 ## 运行时访问
 
+- [腾讯官方图鉴](https://jcc.qq.com/ingame/#/view-buff-mode19s20-l3)用于本机核对强化、弈子解锁条件、装备和羁绊。图标、原始表和训练输出保留在维护者本机，不随常规便携包分发。处理方法见[图鉴维护](OFFICIAL_CATALOG.md)。
 - [金铲铲大数据](https://www.dataj.cc/comp) 提供阵容、阵容码、对局样本和图标。[英雄统计](https://www.dataj.cc/hero)用于英雄出装和版本表现。
 - 金铲铲搭子根据 DataJ 当前版本的过渡样本、成型名单、弈子任务和羁绊资料生成本地提示。推算由金铲铲搭子完成。
 - S19 的解锁与棱彩任务规则依据[赛季公告](https://weibo.com/ttarticle/p/show?id=2309405371782596264153)。[19.2d 更新公告](https://www.taptap.cn/moment/885107342218104714)和[开季运营参考](https://post.smzdm.com/p/az8zx6p5/)按版本与阵容筛选。[薇恩的解锁说明](https://shouyou.3dmgame.com/gl/645250.html)仅用于补充该补丁缺失的星级数。程序不抓取这些网站的全文。
