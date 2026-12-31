@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="src-tauri/icons/icon.png" width="84" alt="金铲铲搭子金铲图标">
+  <img src="src-tauri/icons/icon.png" width="84" alt="金铲铲搭子柯基骑士图标">
 </p>
 <h1 align="center">金铲铲搭子 · Golden Spatula Buddy</h1>
 <p align="center">金铲铲之战 PC 版的局内教练。看这一轮买谁、换谁，花到多少金该停。</p>
