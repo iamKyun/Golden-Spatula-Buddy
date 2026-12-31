@@ -2,6 +2,8 @@
 // One accessible name per control, shared with the visible hover / focus hint.
 const Actions=(()=>{
   const paths={
+    shop:'M5 8h14l2 13H3L5 8zM8 10V7a4 4 0 0 1 8 0v3',
+    swap:'M3 7h17l-4-4m5 14H4l4 4',
     importCode:'M12 3v12m-5-5 5 5 5-5M4 14v5q0 2 2 2h12q2 0 2-2v-5',
     swords:'M3 3l5 1 13 13-4 4L4 8 3 3M14 19l5-5M21 3l-5 1-2 2m-4 8-7 7m7-3-5-5m16-10-1 5-2 2',
     library:'M4 4h4v16H4zM11 4v16m3-15 4-1 3 15-4 1z',
@@ -14,10 +16,8 @@ const Actions=(()=>{
     erase:'M3 13l10-10 8 8-9 9H8zM7 9l8 8m-3 3h9',
     trash:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7',
     arrowDown:'M12 4v15m-7-7 7 7 7-7',
-    openLog:'m5 9 7 7 7-7',
-    fold:'m5 15 7-7 7 7',
+    folder:'M3 19V5h7l2 2h9v4H7l-4 8h15l4-8',
     minus:'M4 12h16',
-    expand:'M8 4H4v4m12-4h4v4m0 8v4h-4m-8 0H4v-4M9 9 4 4m11 5 5-5m-5 11 5 5M9 15l-5 5',
     lock:'M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3m-4 4v3',
     unlock:'M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0m-4 7v3',
     noCopy:'M6 6v10q0 2 2 2h9M10 6h8v7M8 3h13v13M3 3l18 18',
@@ -78,7 +78,7 @@ const Actions=(()=>{
   function install(){
     tip=$('#buttonTip');
     for(const button of $$('button[data-glyph]'))button.innerHTML=icon(button.dataset.glyph);
-    const target=e=>e.target.closest('button[aria-label]:not([data-pane]),label[data-tip],#callCount[data-tip],.dataCredits a');
+    const target=e=>e.target.closest('button[aria-label]:not([data-pane]),label[data-tip],#callCount[data-tip],#railLog [data-tip],#matchPanel [data-tip],.dataCredits a');
     document.addEventListener('pointerover',e=>{
       const el=target(e);
       if(el)hint(el);

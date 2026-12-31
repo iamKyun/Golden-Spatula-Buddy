@@ -1,57 +1,64 @@
-/* The content column owns its breakpoints. Keep enough room for ten portraits
-   at the default window width, and hand the coach extra space on wide screens. */
-main {
-  grid-template-columns:clamp(236px,19.5vw,296px) minmax(0,1fr) clamp(334px,30.5vw,490px)
-}
+/* The coach owns the left column. Board controls stay in reach while reading history. */
+main {grid-template-columns:clamp(344px,46vw,740px) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 #content {container-type:inline-size}
 #coachRail {
-  --inset:clamp(15px,1.5vw,24px);
+  --inset:clamp(16px,1.8vw,28px);
   display:flex;flex-direction:column;position:relative;min-height:0;min-width:0;isolation:isolate;
-  border-left:1px solid var(--line);overflow:hidden;container:coach / inline-size;
-  background:linear-gradient(165deg,var(--s2),var(--s) 50%,var(--s2) 125%)
+  border-right:1px solid var(--frame);overflow:hidden;container:coach / inline-size
 }
-.railHead,.railHead h2,.railFoot,.messageMeta,.roundStamp,#railVitals span,.railBadge,#railState,.railCaption {display:flex;align-items:center}
-.railHead {gap:10px;padding:15px var(--inset);flex:none;min-height:62px}
-.railHead h2 {gap:9px;font-size:18px;white-space:nowrap}
-.railBadge {
-  width:32px;height:32px;justify-content:center;border:1px solid var(--brass);border-radius:11px 5px;
-  background:linear-gradient(145deg,var(--gem),var(--ink));color:var(--foil);
-  box-shadow:0 2px 4px #1123301a,inset 0 0 0 2px #112338a6
-}
-.railBadge svg {width:20px;height:20px}
+.railHead,.railHead h2,.messageMeta,.roundStamp,#railVitals span,#railState,.railCaption,.deskBar,.deskTools,#deskSummary,#deskFaces {display:flex;align-items:center}
+.railHead {gap:10px;padding:16px var(--inset) 14px;flex:none}
+.railHead h2 {gap:9px;font-size:21px;white-space:nowrap}
+.railHead h2 svg {height:23px;width:23px;color:var(--swatch);fill:var(--tint)}
 .railHead button svg {pointer-events:none}
-.railHead .railPin {
-  background:var(--s);border:1px solid var(--line);margin-left:auto;
-  width:32px;min-width:32px;height:32px;padding:0;box-shadow:var(--shadow)
-}
-.railHead .railPin:hover {border-color:var(--accent-line)}
+.railHead button[data-glyph],#start {width:34px;min-width:34px;flex:none;height:34px;padding:0;border:1px solid var(--frame);background:var(--glass);border-radius:11px;box-shadow:var(--lift)}
+.railHead .railPin[aria-pressed=true] {color:var(--swatch);background:var(--tint);border-color:var(--accent-line)}
+.railHead .railPin[aria-pressed=true] svg {fill:currentColor}
+.railHead .railPin[aria-pressed=false],#start.stop {color:var(--muted)}
+.railHead .railPin:hover,#start:hover {color:var(--light);border-color:var(--accent-line)}
 #railState {gap:6px;font-size:12px;font-weight:500;color:var(--muted);white-space:nowrap;margin-right:auto}
-#railState:before {content:"";width:6px;height:6px;border-radius:50%;background:var(--edge)}
-#railState[data-mode=on] {color:var(--gold)}
+#railState:before {content:'';width:6px;height:6px;border-radius:50%;background:var(--edge)}
+#railState[data-mode=on] {color:var(--swatch)}
 #railState[data-mode=on]:before {background:var(--swatch);box-shadow:0 0 0 3px var(--tint)}
 #railState[data-mode=done] {color:var(--mint)}
 #railState[data-mode=done]:before {background:var(--mint);box-shadow:0 0 0 3px var(--mint-bg)}
 #callCount {color:var(--muted);font-size:12px;white-space:nowrap;cursor:help}
-#callCount:not([hidden])+.railPin {margin-left:0}
-
-/* The idle view has no data or predictions. All ornamentation is static. */
-#railEmpty {
-  flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;
-  text-align:center;min-height:0;padding:0 var(--inset) min(14vh,28cqw);
-  background:radial-gradient(ellipse 75% 41% at 50% 39%,color-mix(in srgb,var(--tint) 74%,transparent),transparent)
+.coachDesk {flex:none;margin:0 var(--inset) 11px;background:var(--glass);border-radius:16px;border:1px solid #ffffff30;box-shadow:var(--lip)}
+.deskBar {gap:6px;padding:7px 9px}
+#deskSummary {flex:1;min-width:0;cursor:pointer;gap:12px;line-height:32px}
+#deskSummary b {font-size:14px;white-space:nowrap;display:flex;align-items:center;gap:9px}
+#deskSummary b:after {content:'';width:6px;height:6px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:translateY(-2px) rotate(45deg)}
+#boardToggle[aria-expanded=true]+#deskSummary b:after {transform:translateY(2px) rotate(225deg)}
+#boardToggle[aria-expanded=true],#boardToggle:hover,#deskSummary:hover,#scanTarget {color:var(--swatch)}
+#deskFaces {padding-left:4px;min-width:0;overflow:hidden}
+#deskFaces img {width:28px;height:28px;border-radius:50%;border:2px solid var(--bay);margin-left:-5px;object-fit:cover}
+#deskFaces small {line-height:20px;margin-left:5px;color:var(--muted)}
+.deskTools {gap:4px;position:relative;padding-left:10px;margin-left:auto}
+.deskTools:before {position:absolute;left:0;content:'';height:20px;width:1px;background:var(--frame)}
+.deskTools #scanTarget {background:var(--tint);border-color:var(--accent-line);border-radius:9px}
+#boardDrawer {border-top:1px solid var(--frame);padding:9px 13px 5px;max-height:min(30vh,268px);overflow:auto;overscroll-behavior:contain}
+#boardDrawer .board-head {gap:9px;margin-bottom:10px;padding-bottom:7px;color:var(--muted);font-size:12px;white-space:nowrap}
+#boardDrawer .board {margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(211px,100%),1fr));column-gap:16px;align-items:start}
+#boardDrawer .block {margin-bottom:4px;min-width:0}
+#boardDrawer .observedTasks,#boardDrawer .clipPositions {grid-column:1/-1}
+#explain {padding:2px var(--inset) 10px;color:var(--muted);font-size:13px;line-height:1.55;max-height:12vh;overflow:auto}
+#railEmpty {flex:1;display:grid;place-items:center;min-height:0;overflow:auto;padding:12px var(--inset) min(8vh,12cqw)}
+.coachGlass {display:grid;justify-items:center;gap:20px;min-width:0;overflow-wrap:anywhere;text-align:center;max-width:100%;padding:25px 0}
+.coachBot {display:grid;place-items:center;position:relative;width:80px;height:80px;border-radius:26px;border:1px solid #ffffff3d;background:var(--glass);box-shadow:var(--lip),0 0 54px #7ac6ff12}
+.coachBot img {width:57px;height:auto}
+.coachBot:after {content:'';position:absolute;bottom:7px;width:18px;height:3px;border-radius:2px;background:var(--edge)}
+#coachRail:has(.railPin[aria-pressed=true]) .coachBot:after {background:var(--swatch);box-shadow:0 0 10px #7ac6ff66}
+#railEmpty strong {font:400 20px/1.45 'Buddy Action',var(--font);color:var(--light)}
+#railEmpty p {font-size:14px;color:var(--muted);line-height:1.65;margin-top:7px;text-wrap:pretty}
+@container coach (max-width:445px) {
+  #deskFaces {display:none}
+  .railHead {gap:7px}
+  .railHead h2 {font-size:18px;gap:6px}
+  .railHead h2 svg {width:19px}
+  .deskBar {padding:5px 6px;gap:3px}
+  .deskTools {gap:2px;padding-left:8px}
+  #boardDrawer .board-head {gap:5px}
 }
-.railArt {position:relative;display:grid;place-items:center;width:min(84cqw,340px,51vh);aspect-ratio:1.46;margin-bottom:12px}
-.railArt:before,.railArt:after {content:"";position:absolute;pointer-events:none}
-.railArt:before {
-  height:89%;aspect-ratio:1;border:1px solid var(--frame);border-radius:50%;
-  background:radial-gradient(circle,var(--s) 5%,var(--lead) 54%,var(--tint) 77%);
-  box-shadow:0 0 0 5px var(--s2),0 0 0 6px var(--frame),0 0 0 16px color-mix(in srgb,var(--tint) 36%,transparent)
-}
-.railArt:after {inset:0;background:url(compass.svg) center/contain no-repeat;opacity:.74}
-.railArt img {position:relative;z-index:1;width:73%;height:auto;filter:drop-shadow(0 5px 4px #42290014)}
-#railEmpty strong {font-size:19px;color:var(--light);letter-spacing:.8px}
-#railEmpty p {font-size:13px;color:var(--muted);line-height:1.75;text-wrap:balance}
-
 /* Pinned numbers and progress remain outside the scrollable transcript. */
 #railVitals {
   margin:0 var(--inset);display:flex;align-items:center;justify-content:space-between;flex:none;
@@ -59,10 +66,11 @@ main {
   font-size:14px;color:var(--light);box-shadow:var(--shadow);font-variant-numeric:tabular-nums
 }
 #railVitals:hover {border-color:var(--accent-line)}
-#railVitals span {gap:5px;white-space:nowrap;justify-content:center;flex:1}
+#railVitals span {gap:6px;white-space:nowrap;justify-content:center;flex:1}
+#railVitals span b {font:700 16px/22px "Segoe UI",var(--font);font-variant-numeric:tabular-nums}
 #railVitals span+span {border-left:1px solid var(--line)}
 #railVitals svg {width:17px;height:17px;stroke-width:2;color:var(--buy)}
-#railVitals .stagePill {font:700 16px/22px "Segoe UI",var(--font);color:var(--gold);justify-content:flex-start;flex:.76}
+#railVitals .stagePill {color:var(--gold);justify-content:flex-start;flex:.86}
 #railVitals .stagePill svg {color:var(--gold);fill:var(--tint)}
 #railVitals span:nth-child(3) svg {color:#b47814;fill:#ffda76}
 #railVitals span:nth-child(4) svg {color:#db5767;fill:#ff8d96;width:15px}
@@ -92,11 +100,11 @@ main {
 .roundGroup {padding:0;position:relative}
 .roundGroup+.roundGroup {border-top:1px solid var(--line)}
 .roundGroup.isCurrent {padding-top:14px}
-.roundStamp {list-style:none;cursor:pointer;gap:10px;font-size:13px;min-height:44px;color:var(--text)}
+.roundStamp {list-style:none;cursor:pointer;gap:10px;font-size:13px;min-height:44px;color:var(--text);align-items:flex-start;padding-block:9px;line-height:1.45}
 .roundStamp::-webkit-details-marker {display:none}
 .roundStamp b {font:700 13px/22px "Segoe UI",var(--font);padding:0 7px;border-radius:6px;background:var(--tint);color:var(--gold);flex:none}
-.roundStamp span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.roundStamp i {flex:none;margin:0 4px 3px auto;height:6px;width:6px;border:solid var(--dim);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.roundStamp span {min-width:0;overflow:visible;white-space:normal;text-overflow:clip;overflow-wrap:anywhere}
+.roundStamp i {flex:none;margin:6px 4px 3px auto;height:6px;width:6px;border:solid var(--dim);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
 .roundGroup[open] .roundStamp i {transform:rotate(225deg);margin-bottom:-3px}
 .roundStamp:hover {color:var(--gold)}
 .isCurrent>.roundStamp,.isCurrent .pastFacts,.isCurrent .defaultCaption {display:none}
@@ -107,7 +115,7 @@ main {
 /* The final action closes each chronological group. */
 .railMessage {position:relative;overflow-wrap:anywhere}
 .messageMeta {min-height:22px;gap:6px;font-size:14px;font-weight:600;color:var(--light)}
-.messageMeta small {margin-left:auto;font-size:12px;font-weight:400;color:var(--muted)}
+.messageMeta small {margin-left:auto;font-size:12px;font-weight:400;color:var(--muted);white-space:normal;text-align:right;overflow-wrap:anywhere}
 .messageSymbol {display:grid;place-items:center;height:25px;width:25px;border-radius:8px;background:var(--s2);color:var(--text)}
 .messageSymbol svg {width:16px;height:16px}
 .local .messageSymbol {background:var(--mint-bg);color:var(--mint)}
@@ -115,22 +123,18 @@ main {
 .purchase .messageSymbol {background:var(--tint);color:var(--gold)}
 .railMessage strong,.railMessage p {display:block;font-size:15px;line-height:1.5;color:var(--light);margin-top:5px;white-space:pre-line}
 .railMessage p {color:var(--muted);font-weight:400;font-size:13px;line-height:1.65}
+.railMessage .boardCue {grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 3px;color:var(--mint);font-size:13px}
+.railMessage .boardCue .planFace {width:30px}
 .railMessage.ai {
   --card-pad:16px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
-  border-radius:14px;padding:14px var(--card-pad) 0;overflow:hidden;isolation:isolate;
+  border-radius:14px;padding:14px var(--card-pad) 0;overflow:visible;isolation:isolate;
   background:var(--s2);border:1px solid var(--line);margin-bottom:15px
 }
 .isCurrent>.ai {
   margin:6px 0 0;
-  --light:#fff9eb;--text:#e0ecf4;--gold:var(--foil);--warning:#ffc090;
-  color:var(--text);border-color:var(--brass);
-  background:linear-gradient(111deg,var(--ink),var(--bay) 72%,var(--gem) 112%);
+  --light:#f4fbff;--text:#e0ecf4;--gold:var(--foil);--warning:#ffc090;
+  color:var(--text);border-color:#ffffff30;background:var(--glass);
   box-shadow:0 3px 9px #051d3517,inset 0 1px #ffffff26
-}
-.isCurrent>.ai:before {
-  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;opacity:.47;
-  background:url(skyline.svg) right -26px top -12px/auto 125% no-repeat;
-  mask-image:linear-gradient(105deg,transparent 41%,#000 97%)
 }
 .ai .messageMeta {grid-column:1;grid-row:1;min-height:18px;color:var(--gold);font-size:12px;gap:6px}
 .ai .messageMeta small {color:inherit;font-weight:400;opacity:.9}
@@ -146,7 +150,8 @@ main {
 }
 .actionPortrait:hover,.actionPortrait:focus-visible {outline:2px solid var(--foil);outline-offset:2px}
 .actionPortrait img {display:block;width:48px;height:48px;object-fit:cover;border-radius:9px}
-.ai:has(.actionPortrait) .messageMeta small {display:none}
+.ai:has(.actionPortrait) .messageMeta {flex-wrap:wrap}
+.ai:has(.actionPortrait) .messageMeta small:not(.actionPrice) {order:2;flex-basis:100%;text-align:left;color:var(--muted)}
 .spendSummary {
   grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:6px;
   flex-wrap:wrap;border-top:1px solid var(--line);padding:9px 0;margin-top:11px;
@@ -155,7 +160,7 @@ main {
 .spendSummary span {display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .spendSummary svg {width:16px;height:16px;color:var(--gold)}
 .spendSummary .lostInterest,.lostInterest svg {color:var(--warning)}
-.isCurrent>.ai .spendSummary {border-color:#d6ecff35;background:#06152640;margin-inline:calc(-1 * var(--card-pad));padding-inline:var(--card-pad)}
+.isCurrent>.ai .spendSummary {border-color:#d6ecff35;background:#06152640;margin-inline:calc(-1 * var(--card-pad));padding-inline:var(--card-pad);border-bottom-left-radius:inherit;border-bottom-right-radius:inherit}
 .roundGroup:not(.isCurrent) .ai {padding-top:10px;margin-bottom:12px}
 .roundGroup:not(.isCurrent) .ai p {font-size:13px}
 .roundGroup:not(.isCurrent) .actionPortrait img {width:37px;height:37px}
@@ -166,84 +171,173 @@ main {
 .railEvidence .railMessage:not(:last-child):before {content:"";position:absolute;left:12px;top:31px;bottom:6px;width:1px;background:linear-gradient(var(--frame),var(--line))}
 .railEvidence .railMessage:last-child {padding-bottom:12px}
 .railMessage .trackNote {display:block;margin:6px 0;color:var(--gold);font-size:12px}
-.shopTargets {display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(28%,1fr));margin-top:8px}
+/* Compact decisions use trusted IDs for every portrait. A missing local
+   thumbnail falls back to a readable name, also available on hover/focus. */
+.railStat {display:inline-flex;align-items:center;gap:5px;white-space:nowrap;cursor:help;font-variant-numeric:tabular-nums}
+.railStat svg,.planNote svg,.turnPlan summary svg {width:16px;height:16px;flex:none}
+.railStat:focus-visible {outline:2px solid var(--gold);outline-offset:2px;border-radius:4px}
+.railEvidence .local {padding-left:0}
+.railEvidence .local:before {display:none}
+.local .messageMeta {padding-left:33px;min-height:24px}
+.compactRead>.messageMeta {position:absolute;top:0;left:0;padding:0}
+.compactRead>.messageMeta>span+span {display:none}
+.compactRead>strong {padding-left:33px;margin:0;min-height:24px;font-size:16px}
+.railEvidence .compare {padding-block:0 7px;display:flex;gap:2px 12px;align-items:center;flex-wrap:wrap}
+.compare .messageMeta {position:absolute;left:0;top:0}
+.compare .messageMeta>span+span,.compare .messageMeta small {display:none}
+.compare strong {font-size:14px;line-height:24px;margin:0}
+.compare p {margin:0;font-size:12px}
+.roundPlan {color:var(--text)}
+.roundPlan {display:grid;gap:12px;margin-top:12px;font-size:13px;line-height:1.5}
+.planNote {display:flex;align-items:flex-start;gap:7px}
+.planNote svg {margin-top:2px;color:var(--gold)}
+.upgradeBudget {display:flex;align-items:center;gap:6px;justify-content:space-between;font-size:14px;font-weight:650}
+.upgradeBudget small {font-size:12px;font-weight:500;color:var(--muted)}
+.upgradeBudget .railStat:nth-last-child(4) svg {color:var(--buy)}
+.upgradeBudget .railStat:nth-last-child(3) svg,.offerPrice svg,.actionPrice svg {color:#b47814;fill:#ffda76}
+.upgradeBudget .railStat:nth-last-child(2) svg {color:var(--mint)}
+.upgradeBudget .railStat:last-child {min-width:71px;justify-content:center;padding:3px 6px;border-radius:7px;font-size:13px}
+.shortfall {color:var(--gold);background:var(--tint)}
+.enough {color:var(--mint);background:var(--mint-bg)}
+.planLine,.seekUnits,.returnUnits {display:flex;align-items:center;flex-wrap:wrap}
+.planLine {gap:10px 14px;justify-content:space-between;padding:1px 1px 2px}
+.seekUnits,.returnUnits {gap:7px}
+.planLine .railStat {color:var(--gold);font-weight:600;font-size:12px;margin-right:2px}
+.planLine .returnUnits .railStat {color:var(--muted)}
+.railEvidence .planFace,#matchPanel .planFace {
+  position:relative;flex:none;display:grid;place-items:center;min-width:0;width:33px;height:auto;aspect-ratio:1;
+  background:var(--s2);padding:0;border:0;border-radius:8px;box-shadow:0 0 0 1.5px var(--costColor),0 2px 4px #081f3820
+}
+.railEvidence .planFace img,#matchPanel .planFace img {display:block;width:100%;height:100%;object-fit:cover;border-radius:inherit}
+.planFace:has(img[hidden]):before,.itemIcon:has(img[hidden]):before {
+  content:attr(data-fallback);display:block;width:100%;padding:2px 0;
+  color:var(--text);font:500 11px/1.15 var(--font);overflow-wrap:anywhere;white-space:normal
+}
+.planFace:hover,.planFace:focus-visible {outline:2px solid var(--gold);outline-offset:3px}
+.faceMark {
+  display:flex;position:absolute;align-items:center;justify-content:center;bottom:0;right:0;width:auto;min-width:15px;height:15px;border-radius:50%;
+  color:#fff;background:#0c8572;box-shadow:0 0 0 1.5px var(--s);pointer-events:none;font:700 11px/1 "Segoe UI",var(--font)
+}
+.faceMark svg {width:11px;height:11px;stroke-width:2.5}
+.faceMark.owned svg {stroke-width:3}
+.faceMark.offered,.faceMark.merge {background:#ffda7d;color:#533007}
+.faceMark.locked {background:#263e57;color:#ffe1a1}
+.faceMark.merge {padding:0 3px;border-radius:5px}
+.faceMark.merge svg {fill:currentColor;width:10px}
+.tactics {display:grid;min-width:0;gap:10px;font-size:13px;line-height:1.45}
+.tactics:empty {display:none}
+.changeStep,.gearStep,.rollStep {display:flex;align-items:center;flex-wrap:wrap;gap:7px;min-width:0}
+.tactics .railStat:first-child,.rollStep .railStat:first-child {
+  min-width:62px;color:var(--gold);font:400 13px/1.5 "Buddy Action",var(--font)
+}
+.tactics .planFace,.rollStep .planFace {width:32px}
+.tactics .planFace.outgoing {--costColor:#ce727b!important}
+.tactics .planFace.incoming {--costColor:var(--mint)!important}
+.tactics .minus {background:#bb4559}
+.tactics .plus,.tactics .minus {right:-3px;bottom:-3px}
+.tactics .faceMark svg {stroke-width:3}
+.benchSlot,.rollKeep {color:var(--mint);margin-left:5px;font-weight:600}
+.stepWhy {font-size:12px;line-height:1.45;color:var(--muted);overflow-wrap:anywhere}
+.rollStep {gap:10px;font-size:13px}
+.rollStep .railStat:first-child {color:var(--light);font-size:14px}
+.rollStep .railStat:first-child svg {color:var(--gold)}
+.rollStep .stopStar {font-size:12px;color:var(--muted);gap:3px}
+.rollStep .stopStar svg {width:13px;height:13px;color:var(--brass);fill:var(--foil)}
+.stepArrow {display:grid;place-items:center;flex:none;color:var(--muted)}
+.stepArrow svg {width:14px;height:14px;stroke-width:2.5}
+.itemIcon {display:grid;place-items:center;flex:none;cursor:help;min-width:27px;border-radius:6px;overflow:hidden;box-shadow:0 0 0 1px var(--frame)}
+.itemIcon img {display:block;width:27px;height:27px;object-fit:cover}
+.itemIcon:has(img[hidden]) {max-width:60px;text-align:center}
+.itemIcon:focus-visible {outline:2px solid var(--gold);outline-offset:2px}
+.gearStep .itemIcon.completed {box-shadow:0 0 0 1.5px var(--brass)}
+.roundPlan .tactics {border-bottom:1px solid var(--line);padding-bottom:12px}
+@container (max-width:345px) {
+  .tactics .railStat:first-child {min-width:50px}
+  .gearStep,.changeStep,.rollStep {gap:5px}
+  .tactics .itemIcon img {width:24px;height:24px}
+  .tactics .itemIcon {min-width:24px}
+  .tactics .stepArrow svg {width:12px;height:12px}
+}
+.stagePlan {min-width:0;padding:10px 12px 13px;border:1px solid var(--frame);border-radius:11px;background:var(--surface)}
+.stageCaption {display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;font-size:13px;font-weight:600;color:var(--gold)}
+.stageCaption small {font-size:11.5px;font-weight:400;color:var(--muted)}
+.stageCaption .haveCount {margin-left:auto;color:var(--mint)}
+.stageUnits {display:grid;grid-template-columns:repeat(var(--count),minmax(0,1fr));gap:clamp(6px,2cqw,9px);margin-top:10px;max-width:calc(var(--count) * 52px - 8px)}
+.stageUnit {min-width:0;display:grid}
+.stageUnit .planFace {width:100%;max-width:44px;align-self:start}
+.shopTargets {display:grid;grid-template-columns:repeat(auto-fit,minmax(29%,1fr));gap:7px;margin-top:9px}
 .shopTarget {
-  display:grid;grid-template-columns:var(--shop-cols,auto minmax(0,1fr));justify-items:var(--shop-align,start);
-  gap:2px 6px;align-items:center;position:relative;
-  padding:6px;color:var(--text);font-size:12px;font-weight:600;line-height:1.4;
-  background:var(--s2);border:1px solid var(--line);border-radius:9px
+  min-width:0;display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;align-items:center;
+  column-gap:8px;position:relative;padding:7px 8px;line-height:1.3;
+  background:var(--s2);border:1px solid var(--line);border-radius:10px;font-variant-numeric:tabular-nums
 }
-.shopTarget.recommended {background:var(--lead);border-color:var(--accent-line);color:var(--gold)}
+.shopTarget.recommended,.shopTarget.projected {background:var(--lead);border-color:var(--accent-line)}
 .shopTarget:has(:focus-visible),.shopTarget:hover {border-color:var(--brass);background:var(--tint)}
-.shopTarget>span {max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.shopTarget .heroHit {display:block;grid-row:1/3}
-.shopTarget img {display:block;width:33px;height:33px;border-radius:7px;border:2px solid var(--price);object-fit:cover}
-.shopTarget b {
-  font-size:11px;line-height:1.25;color:var(--muted);font-weight:500;
-  position:var(--cost-anchor,static);right:3px;top:26px;background:var(--cost-bg,transparent);border-radius:4px
-}
-.shopTargets.longNames .shopTarget>span {white-space:normal;overflow-wrap:anywhere}
-.shopTargets.longNames.trio {--shop-cols:1fr;--shop-align:center;--cost-anchor:absolute;--cost-bg:var(--s)}
+.shopTarget .planFace {grid-row:1/3;width:36px}
+.offerPrice,.afterBuy,.afterBuy i,.ai .messageMeta .actionPrice {display:inline-flex;align-items:center;gap:3px}
+.offerPrice {font-size:13px;color:var(--light)}
+.offerPrice svg,.actionPrice svg {width:15px;height:15px}
+.afterBuy {font-size:12px;white-space:nowrap;color:var(--muted);flex-wrap:wrap}
+.afterBuy i {width:auto;height:auto;font-style:normal;font-weight:600;color:var(--warning);gap:1px}
+.afterBuy i svg {width:13px;height:13px}
+.ai .messageMeta .actionPrice {color:var(--foil);font-weight:650;font-size:14px;opacity:1}
+.ai .messageMeta .actionPrice svg {color:#ffda76;fill:none}
 .shopTarget.recommended:after {
   content:"";position:absolute;top:-4px;right:9px;width:6px;height:6px;transform:rotate(45deg);
   background:var(--swatch);border:1px solid var(--brass);box-shadow:inset 0 0 0 1px var(--s)
 }
 .turnPlan {margin:9px 0 0;padding:7px 0 0;border-top:1px solid var(--line);color:var(--text);line-height:1.6;font-size:13px}
-.turnPlan summary {display:flex;gap:9px;cursor:pointer;align-items:baseline;list-style:none}
+.turnPlan summary {display:flex;gap:7px;cursor:pointer;align-items:center;list-style:none}
+.turnPlan summary svg {color:var(--gold)}
+.turnPlan summary span {min-width:0;white-space:normal;overflow-wrap:anywhere}
 .turnPlan summary b {flex:none;color:var(--gold)}
-.turnPlan summary:after {content:"";width:6px;height:6px;border:solid var(--dim);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 5px 4px auto;flex:none}
+.turnPlan summary:after {content:"";width:6px;height:6px;border:solid var(--dim);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:0 5px 4px auto;flex:none;align-self:center}
 .turnPlan[open] summary:after {transform:rotate(225deg);margin-bottom:0}
 .turnPlan p {margin:5px 0 0;font-size:13px;color:var(--muted)}
+.turnRules {margin-top:8px;padding:7px 10px;border-radius:8px;background:var(--s2);overflow-wrap:anywhere}
+.turnRules summary b {color:var(--mint)}
+.turnRules summary span,.turnRules .turnAdjustment {color:var(--text)}
 .turnPlan summary:hover,.turnPlan summary:hover b {color:var(--gold)}
-.railFoot,.dockOnly {display:none}
-body.docked>main {display:block;height:100vh}
-body.docked #content,body.docked aside,body.docked .railPin {display:none}
-body.docked #coachRail {height:100vh;border:1px solid var(--frame);--inset:13px}
-body.docked .dockOnly {display:inline-flex}
-body.docked .railHead {cursor:move;padding:8px var(--inset);min-height:46px;gap:8px}
-body.docked .railHead h2 {font-size:16px}
-body.docked .railBadge {width:28px;height:28px}
-body.docked .railFoot {display:flex;gap:7px;padding:6px var(--inset);border-top:1px solid var(--line);background:var(--s2)}
-body.docked .railFoot button {color:var(--gold)}
-body.docked #dockStart {margin-left:auto}
-body.docked #railLatest {bottom:51px}
-body.docked #railVitals {padding:5px 9px;pointer-events:none}
-body.docked #railProgress {padding-top:9px}
-body.docked .railEvidence .railMessage {padding-bottom:10px}
-body.docked .roundGroup.isCurrent {padding-top:10px}
-body.docked .isCurrent .ai {--card-pad:13px;padding-top:10px;margin-bottom:0}
-body.docked .isCurrent .ai strong {font-size:18px}
-body.docked .actionPortrait img {width:40px;height:40px}
-body.docked .spendSummary {margin-top:8px;padding-block:7px}
-body.docked .railMessage p {line-height:1.55;font-size:13px}
-body.docked #railEmpty {padding-bottom:9%}
-body.docked .railCaption {display:none}
-@container coach (min-width:375px) and (max-width:395px) {
-  .shopTargets.trio .shopTarget {padding-inline:4px;column-gap:4px}
+@container coach (min-width:375px) and (max-width:420px) {
+  .shopTargets.trio .shopTarget {padding-inline:6px;column-gap:6px}
+  .shopTargets.trio .planFace {width:32px}
+  .shopTargets.trio .afterBuy {font-size:11.5px}
 }
 @container coach (max-width:374px) {
+  .stagePlan {padding:8px 9px 11px}
+  .stageUnits {gap:6px}
+  .stageUnit .planFace {border-radius:6px}
+  .planLine {gap:9px}
+  .planLine .planFace {width:28px}
+  .seekUnits,.returnUnits {gap:6px}
+  .planLine .railStat {gap:3px}
+  .upgradeBudget {gap:4px;font-size:13px}
+  .upgradeBudget .railStat {gap:3px}
+  .upgradeBudget .railStat:last-child {min-width:62px}
+  .faceMark {min-width:13px;height:13px}
   .railHead {gap:7px;padding-block:12px;min-height:52px}
   .railHead h2 {font-size:16px;gap:6px}
-  .railBadge {width:28px;height:28px}
   #railState,#callCount {font-size:11px}
   #railProgress li {gap:4px;font-size:12px}
   #railProgress ol {gap:5px}
   #railProgress li i {width:14px;height:14px}
-  #railVitals {font-size:13px}
+  #railVitals span b {font-size:15px}
   .isCurrent>.ai strong {font-size:18px}
   .ai p {font-size:13px}
   .actionPortrait img {width:40px;height:40px}
   .spendSummary {font-size:12px}
   .spendSummary span {gap:4px}
-  .shopTargets.trio {--shop-cols:1fr;--shop-align:center;--cost-anchor:absolute;--cost-bg:var(--s)}
-  .shopTargets.trio .shopTarget {padding:5px 2px;gap:4px}
+  .shopTargets.trio .shopTarget {grid-template-columns:1fr;justify-items:center;gap:3px;padding:7px 2px}
+  .shopTargets.trio .afterBuy {justify-content:center}
 }
 @container coach (max-width:325px) {
   #railVitals span+span {border:0}
   #railVitals span {flex:auto}
   #railProgress {padding-top:10px}
   .spendSummary {font-size:11.5px}
-  .spendSummary svg {display:none}
+  .spendSummary svg {width:14px;height:14px}
+  .planLine .planFace {width:26px}
+  .planLine .railStat {font-size:11.5px}
   .railHead {gap:5px}
   #railState {gap:4px}
   .railMessage.ai {--card-pad:12px;padding-top:10px}
@@ -251,10 +345,11 @@ body.docked .railCaption {display:none}
   .railMessage p,.turnPlan {font-size:12px}
 }
 @container coach (max-width:295px) {
-  #railVitals span svg {display:none}
+  #railVitals span svg {width:14px;height:14px}
+  #railVitals span b {font-size:13px}
   #railProgress li {font-size:11px}
   #railProgress li i {width:12px;height:12px}
-  #callCount {max-width:50px;text-overflow:ellipsis;overflow:hidden}
+  #callCount {white-space:normal;overflow-wrap:anywhere;min-width:0}
 }
 .board-head .editBoard {margin:0 12px 0 auto;color:var(--gold)}
 @container (max-width: 1179px) {
@@ -297,29 +392,14 @@ body.docked .railCaption {display:none}
   #heading #sub {max-width:285px}
 }
 @media(max-width:1100px) {
-  main {grid-template-columns:minmax(0,1fr) clamp(304px,36vw,360px);grid-template-rows:auto minmax(0,1fr)}
-  #coachRail {grid-area:1 / 2 / 3 / 3}
-  aside {display:grid;grid-template-columns:minmax(210px,40%) minmax(0,1fr);grid-template-rows:auto 1fr;gap:8px 14px;padding:12px 14px;align-items:start;border-bottom:1px solid var(--line);max-height:36vh}
-  .track {grid-column:1;grid-row:1/3;padding:10px}
-  .intro {margin:3px 0 8px;font-size:12px}
-  .track h2 {font-size:16px}
-  .board-head,.board {grid-column:2}
-  .board-head {padding-bottom:5px}
-  .board {overflow:auto;margin:0;max-height:19vh}
-  .label {margin-bottom:4px}.block {margin-bottom:8px}
-  .empty {height:32px;font-size:12px}
   #coachRail {--inset:13px}
 }
-@media(max-width:900px){
-  .eyebrow {font-size:11px;gap:5px}
-  #resolution {display:none}
-  .pair button {font-size:11px}
-  aside {gap:7px 10px;padding:10px}
-}
-@media(max-width:720px){
-  main {grid-template-columns:minmax(0,1fr) clamp(248px,40vw,288px)}
-  aside {display:flex}
-  .track,.board,.board-head {width:100%}
+@media(max-width:760px){
+  main {grid-template-columns:minmax(290px,45vw) minmax(0,1fr)}
   #coachRail {--inset:10px}
+  .railHead h2 svg,#resolution {display:none}
+  .railHead {padding-block:12px}
   .card .rtitle {gap:5px}
 }
+.traitCue {display:flex;gap:6px;align-items:flex-start;color:var(--buy);font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.traitCue svg {flex:none;width:15px;height:15px;margin-top:2px}

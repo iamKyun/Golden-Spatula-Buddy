@@ -1,4 +1,315 @@
 'use strict';
+// Endpoint selection is kept separate from turn decisions. Only the active
+// profile's public fields are loaded. Unsaved keys live in the form only.
+const AIProfiles=(()=>{
+  let current={profileId:0,profiles:[],enabled:false},probe=0;
+  // Only keep the active form's model IDs and preferences here. A list refresh
+  // may narrow the available choices without changing the saved profile.
+  const capabilities=new Map(),efforts=new Map();
+  // Bind a typed Key to this form's endpoint. The credential itself stays in
+  // the password input and is discarded with the form.
+  const keyBase=new WeakMap();
+  function checkDraftKey(bind){
+    const key=$('#aiKey'),base=$('#aiBase').value.trim().replace(/\/+$/,'');
+    if(key.value&&keyBase.has(key)&&keyBase.get(key)!==base){
+      key.value='';
+      key.placeholder='地址已变，请重新填写密钥';
+    }
+    if(!key.value)keyBase.delete(key);
+    else if(bind&&base)keyBase.set(key,base);
+    if(current.hasKey&&$('#aiProfile'))key.placeholder=base===current.base?'已加密保存，留空沿用':'新地址需重填密钥';
+    return key.value;
+  }
+  let preferred='auto';
+  const labels={auto:'自动 · 按局势',default:'跟随接口',none:'关闭',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'极高',max:'最高'};
+  const levels=['none','minimal','low','medium','high','xhigh','max'];
+  const validEffort=value=>typeof value==='string'&&Object.hasOwn(labels,value)?value:'auto';
+  function capability(mode,options,wire){
+    const declared=['effort','toggle','unsupported'].includes(mode)?mode:'unknown';
+    const values=declared==='effort'&&Array.isArray(options)?[...new Set(options.filter(id=>levels.includes(id)))]:[];
+    const wires=declared==='effort'?['effort','nested']:declared==='toggle'?['enabled','toggle','template','thinking']:[];
+    const format=wires.includes(wire)?wire:'auto';
+    return {mode:declared,efforts:values,wire:format};
+  }
+  function reasoning(){
+    const id=$('#aiModel').value.trim(),field=$('#aiReasoningEffort');
+    const {mode,efforts:options}=capabilities.get(id)||capability();
+    const allowed=mode==='unsupported'?[]:mode==='toggle'?['none','medium']:
+      options.length?levels.filter(k=>options.includes(k)):levels.filter(k=>k!=='max');
+    const available=['auto','default',...allowed];
+    const choice=efforts.get(id)??preferred;
+    preferred=choice;
+    const fallback=!available.includes(choice),value=fallback?'auto':choice;
+    const row=field.closest('.aiReasoning');
+    if(row.dataset.mode!==mode||field.dataset.options!==available.join()){
+      field.replaceChildren(...available.map(key=>new Option(mode==='toggle'&&key==='medium'?'开启':labels[key],key)));
+      field.dataset.options=available.join();
+    }
+    row.dataset.mode=mode;
+    row.dataset.fallback=String(fallback);
+    field.value=value;
+    let hint;
+    if(mode==='unsupported')hint='当前模型不支持调节思考强度，使用接口默认设置。';
+    else if(fallback)hint=(mode==='toggle'?'当前模型只支持开关':'当前模型未提供「'+labels[choice]+'」')+'，保存后使用自动。';
+    else if(value==='default')hint='由接口自行决定，不发送思考参数。';
+    else if(mode==='toggle')hint=value==='auto'?'模型只支持开关，教练会按局势决定是否开启。':
+      value==='medium'?'仅支持开关。开启思考可能更慢、费用更高。':'仅支持开关。请求关闭额外思考。';
+    else{
+      const tip=value==='auto'?'按局势调整思考深度。':value==='none'?'请求关闭额外思考。':
+        ['high','xhigh','max'].includes(value)?'深度思考可能更慢、费用更高。':
+        value==='medium'?'兼顾分析深度和响应速度。':'优先快速回应。';
+      hint=tip+(mode==='unknown'||!options.length?'档位未声明，不支持时回退到接口默认。':'');
+    }
+    $('#aiReasoningHint').textContent=hint;
+  }
+  function selectEffort(){
+    preferred=validEffort($('#aiReasoningEffort').value);
+    efforts.set($('#aiModel').value.trim(),preferred);
+    reasoning();
+  }
+  const button=(action,glyph,label,cls='outline')=>Actions.button(
+    'class="'+cls+'" data-coach="'+action+'"',glyph,label);
+  function paint(adding=false){
+    const c=current,list=c.profiles||[],stored=list.length>0;
+    const creating=adding||!stored;
+    const draft=creating?{}:c;
+    capabilities.clear();
+    efforts.clear();
+    preferred=validEffort(draft.reasoningEffort);
+    if(draft.model){
+      capabilities.set(draft.model,capability(draft.reasoningMode,draft.reasoningOptions,draft.reasoningWire));
+      efforts.set(draft.model,preferred);
+    }
+    const selector=list.map(p=>{
+      const repeated=list.some(other=>other.id!==p.id&&other.name===p.name&&other.model===p.model);
+      const name=(p.name===p.model?p.name:p.name+' · '+p.model)+(repeated?'  #'+p.id:'');
+      return '<option value="'+p.id+'" '+(c.profileId===p.id?'selected':'')+'>'+esc(name)+'</option>';
+    }).join('');
+    const controls=creating?button('cancelProfile','back','取消新增，返回当前接口','text'):
+      button('newProfile','plus','添加接口')+button('resetConfig','trash','删除当前接口和密钥','text');
+    const heading=creating?stored?'添加接口':'配置接口':'当前接口';
+    const note=creating&&stored?'保存后切换 · 当前使用 '+esc(c.name):stored?'选择后立即切换':'保存后可添加其他接口';
+    $('#aiForm').innerHTML='<div class="prefBlock">'+
+      '<label class="prefRow" for="aiEnabled"><span>启用实时 AI<small>由智能体根据局势安排复核，切换接口时保留开关状态</small></span><input type="checkbox" class="prefSwitch" role="switch" id="aiEnabled" '+(c.enabled?'checked':'')+'></label>'+
+      '</div><div class="prefHeading"><h3>'+heading+'</h3><small id="profileHint">'+note+'</small></div>'+
+      '<div class="prefBlock aiProfile" data-new="'+creating+'">'+
+      (stored?'<div class="aiPicker">'+(creating?'<span>新接口</span>':'<select id="aiProfile" aria-label="切换 AI 接口">'+selector+'</select>')+controls+'</div>':'')+
+      '<div class="aiFields">'+
+      '<label>名称<input id="aiName" maxlength="40" autocomplete="off" placeholder="可选，默认使用模型 ID" value="'+esc(draft.name||'')+'"></label>'+
+      '<label>URL<input id="aiBase" type="url" autocomplete="off" spellcheck="false" placeholder="https://你的服务商地址/v1" value="'+esc(draft.base||'')+'"></label>'+
+      '<label>Key<input id="aiKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="'+(draft.hasKey?'已加密保存，留空沿用':'本地服务可留空')+'"></label>'+
+      '<div class="aiModelField"><label for="aiModel">模型 ID</label><div class="aiModelRow">'+
+        '<div class="modelCombo"><input id="aiModel" role="combobox" aria-autocomplete="list" aria-controls="aiModels" aria-expanded="false" autocomplete="off" spellcheck="false" placeholder="手动输入或点右侧获取" value="'+esc(draft.model||'')+'">'+
+        '<div id="aiModels" role="listbox" aria-label="可用模型" hidden></div></div>'+
+        button('fetchModels','refresh','获取模型列表')+
+      '</div></div></div>'+
+      '<div class="aiReasoning"><label for="aiReasoningEffort">思考强度</label>'+
+        '<select id="aiReasoningEffort" aria-describedby="aiReasoningHint"></select>'+
+        '<small id="aiReasoningHint" aria-live="polite"></small></div>'+
+      '<p class="assistNote">兼容 OpenAI Chat Completions · 远程接口需用 HTTPS，换地址需重填密钥。</p>'+
+      '<div class="cRow aiActions"><span id="testStatus" role="status"></span>'+
+      (!creating&&c.enabled?button('disable','power','立即停用实时 AI'):'')+button('testConfig','plug','发送一次请求测试连接，不验证思考强度')+
+      button('saveConfig','save',creating&&stored?'保存并切换到新接口':'保存设置','primary')+'</div></div>';
+    reasoning();
+  }
+  function load(data){
+    current=data;
+    if(!$('#aiBase'))return;
+    paint();
+    const text=data.change==='selectCoach'?'已切换 · '+data.name:data.change==='resetCoach'?'已删除当前接口 · 实时 AI 已关闭':
+      data.change==='disableCoach'?'实时 AI 已停用':'已保存 · '+data.name;
+    if(data.change)toast(text);
+  }
+  function unlock(status){
+    delete status.dataset.request;
+    for(const el of $$('#aiForm [data-coach=testConfig],#aiForm [data-coach=fetchModels]')){
+      el.disabled=false;
+      el.removeAttribute('aria-busy');
+    }
+  }
+  function reply(data){
+    const el=$('#testStatus');
+    if(!el||el.dataset.request!==String(data.request))return;
+    unlock(el);
+    el.textContent=data.error||'连接成功 · '+data.ms+' ms · 未验证思考强度';
+  }
+  function closeModels(clear=false){
+    const list=$('#aiModels'),input=$('#aiModel');
+    if(!list)return;
+    list.hidden=true;
+    input.setAttribute('aria-expanded','false');
+    input.removeAttribute('aria-activedescendant');
+    if(clear){
+      list.replaceChildren();
+      $('.modelCombo [data-coach=toggleModels]')?.remove();
+    }
+  }
+  function highlight(option){
+    const old=$('#aiModels [aria-selected=true]');
+    if(old)old.setAttribute('aria-selected','false');
+    const input=$('#aiModel');
+    if(!option){input.removeAttribute('aria-activedescendant');return;}
+    option.setAttribute('aria-selected','true');
+    input.setAttribute('aria-activedescendant',option.id);
+    option.scrollIntoView({block:'nearest'});
+  }
+  function openModels(filter=false){
+    const input=$('#aiModel'),list=$('#aiModels');
+    if(!list?.childElementCount)return;
+    const query=filter?input.value.trim().toLowerCase():'';
+    let selected=null,first=null;
+    for(const row of list.children){
+      row.hidden=!row.textContent.toLowerCase().includes(query);
+      if(!row.hidden)first??=row;
+      if(row.textContent===input.value)selected=row;
+    }
+    if(!first){closeModels();return;}
+    const box=input.getBoundingClientRect(),pane=$('.settingsBody').getBoundingClientRect();
+    const above=box.top-pane.top-10,below=pane.bottom-box.bottom-10;
+    // Prefer opening up so the model's effort controls remain visible.
+    const upward=above>=Math.min(204,list.childElementCount*36+12)||above>below;
+    list.classList.toggle('above',upward);
+    list.style.setProperty('--model-room',Math.max(42,Math.floor(upward?above:below))+'px');
+    list.hidden=false;
+    input.setAttribute('aria-expanded','true');
+    highlight(selected||first);
+  }
+  function choose(row){
+    const input=$('#aiModel');
+    input.value=row.textContent;
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    closeModels();
+    input.focus({preventScroll:true});
+  }
+  function models(data){
+    const status=$('#testStatus');
+    if(!status||status.dataset.request!==String(data.request))return;
+    unlock(status);
+    if(data.error){status.textContent=data.error;return;}
+    const list=$('#aiModels');
+    capabilities.clear();
+    list.replaceChildren(...data.models.map((id,i)=>{
+      if(data.capabilities&&Object.hasOwn(data.capabilities,id)){
+        const info=data.capabilities[id];
+        capabilities.set(id,capability(info?.mode,info?.efforts,info?.wire));
+      }
+      const option=document.createElement('div');
+      option.id='modelChoice'+i;option.setAttribute('role','option');option.textContent=id;
+      return option;
+    }));
+    reasoning();
+    if(!$('.modelCombo [data-coach=toggleModels]'))list.insertAdjacentHTML('beforebegin',button('toggleModels','arrow','选择模型','text'));
+    status.textContent='已获取 '+data.models.length+' 个模型';
+    if($('#aiPane').hidden)return;
+    $('#aiModel').focus({preventScroll:true});
+    openModels();
+  }
+  function form(type){
+    const model=$('#aiModel').value.trim(),caps=capabilities.get(model)||capability();
+    return {type,newProfile:$('.aiProfile').dataset.new==='true',name:$('#aiName').value.trim(),
+      base:$('#aiBase').value.trim(),key:checkDraftKey(true),model,enabled:$('#aiEnabled').checked,
+      reasoningEffort:validEffort($('#aiReasoningEffort').value),reasoningMode:caps.mode,
+      reasoningOptions:caps.efforts,reasoningWire:caps.wire};
+  }
+  async function submit(msg){
+    const status=$('#testStatus');
+    if(!status||status.dataset.pending)return;
+    closeModels(msg.type==='listCoachModels');
+    const listing=msg.type==='listCoachModels',test=msg.type==='testCoach';
+    delete status.dataset.request;
+    if(listing||test){
+      msg.request=++probe;
+      status.dataset.request=String(msg.request);
+      $('[data-coach=testConfig]').disabled=true;
+      $('[data-coach=fetchModels]').disabled=true;
+      if(listing)$('[data-coach=fetchModels]').setAttribute('aria-busy','true');
+    }else{
+      status.dataset.pending='true';
+      for(const field of $$('#aiForm input,#aiForm button,#aiForm select'))field.disabled=true;
+    }
+    status.textContent=listing?'正在获取模型…':test?'正在连接…':msg.type==='selectCoach'?'正在切换…':'正在保存…';
+    try{await native.core.invoke('dispatch',{msg:{...msg,profileId:current.profileId||0}});}
+    catch(e){
+      if(!status.isConnected||msg.request&&status.dataset.request!==String(msg.request))return;
+      delete status.dataset.pending;unlock(status);
+      status.textContent=String(e);
+      if($('#aiProfile'))$('#aiProfile').value=String(current.profileId);
+      for(const field of $$('#aiForm input,#aiForm button,#aiForm select'))field.disabled=false;
+      Settings.resetConfirmation();
+    }
+  }
+  function init(){
+    const root=$('#aiForm');
+    root.addEventListener('keydown',ev=>{
+      if(ev.target.id!=='aiModel'||ev.isComposing)return;
+      const list=$('#aiModels'),key=ev.key;
+      if(!list.childElementCount)return;
+      if(key==='Tab'){closeModels();return;}
+      if(key==='Escape'&&!list.hidden){ev.preventDefault();ev.stopPropagation();closeModels();return;}
+      const selected=list.querySelector('[aria-selected=true]');
+      if(key==='Enter'&&!list.hidden&&selected){ev.preventDefault();choose(selected);return;}
+      if(key!=='ArrowDown'&&key!=='ArrowUp')return;
+      ev.preventDefault();
+      if(list.hidden){openModels();return;}
+      const rows=$$('#aiModels [role=option]:not([hidden])');
+      const i=rows.indexOf(selected)+(key==='ArrowDown'?1:-1);
+      highlight(rows[(i+rows.length)%rows.length]);
+    });
+    root.addEventListener('pointerdown',ev=>{
+      if(ev.target.closest('#aiModels'))ev.preventDefault();
+    });
+    root.addEventListener('click',ev=>{
+      const row=ev.target.closest('#aiModels [role=option]');
+      if(row)choose(row);
+      else if(ev.target.id==='aiModel')openModels();
+    });
+    root.addEventListener('focusout',ev=>{
+      if(ev.target.closest('.modelCombo')&&!ev.relatedTarget?.closest('.modelCombo'))closeModels();
+    });
+    const changed=ev=>{
+      if(ev.target.id==='aiProfile')return;
+      Settings.resetConfirmation();
+      if($('#aiProfile'))$('#profileHint').textContent='尚未保存，切换会放弃修改';
+      const status=$('#testStatus');
+      unlock(status);
+      status.textContent='';
+      if(ev.target.id==='aiBase'||ev.target.id==='aiKey'){
+        checkDraftKey(ev.target.id==='aiKey'||ev.type==='change');
+        closeModels(true);
+        capabilities.clear();
+        efforts.clear();
+        reasoning();
+      }
+      if(ev.target.id==='aiReasoningEffort')selectEffort();
+      if(ev.target.id==='aiModel'){reasoning();if(ev.type==='input')openModels(true);}
+    };
+    root.addEventListener('input',changed);
+    root.addEventListener('change',ev=>{
+      if(ev.target.id!=='aiProfile'){changed(ev);return;}
+      const nextId=Number(ev.target.value);
+      if(nextId!==current.profileId)submit({type:'selectCoach',nextId});
+    });
+  }
+  function handle(k,confirm){
+    switch(k){
+      case 'newProfile':paint(true);$('#aiName').focus();break;
+      case 'cancelProfile':paint();$('#aiProfile')?.focus();break;
+      case 'saveConfig':submit(form('saveCoach'));break;
+      case 'testConfig':submit(form('testCoach'));break;
+      case 'fetchModels':submit(form('listCoachModels'));break;
+      case 'toggleModels':{
+        const open=$('#aiModels').hidden;
+        $('#aiModel').focus({preventScroll:true});
+        if(open)openModels();else closeModels();
+        break;
+      }
+      case 'disable':submit({type:'disableCoach'});break;
+      case 'resetConfig':if(confirm('确认删除当前接口和密钥'))submit({type:'resetCoach'});break;
+    }
+  }
+  return {init,paint,load,reply,models,handle};
+})();
+
 const Settings=(()=>{
   let goal='balance';
   const visible=()=>!$('#settingsPage').hidden;
@@ -10,28 +321,38 @@ const Settings=(()=>{
   }
   function showOverlayState(){
     const enabled=$('#hudEnabled').checked;
-    for(const button of $$('button[data-do="hud"]')){
-      Actions.set(button,enabled?'eye':'eyeOff','局内浮层');
-      button.setAttribute('aria-pressed',String(enabled));
-      button.dataset.tip=enabled?'隐藏局内浮层':'显示局内浮层';
-    }
+    const pin=$('.railPin');
+    pin.setAttribute('aria-pressed',String(enabled));
+    pin.dataset.tip=enabled?'已置顶 AI 教练 · 点击关闭':'在游戏内置顶 AI 教练';
+    Timeline.pinHint();
     $('#rapidShop').disabled=!enabled;
     $('#fieldMarks').disabled=!enabled;
     return enabled;
   }
   function syncOverlay(){
     const enabled=showOverlayState();
-    if(native)send('overlay',{enabled,fast:$('#rapidShop').checked,theme:document.documentElement.dataset.theme});
+    let position=null;
+    try{position=JSON.parse(read('coachPosition'));}catch{}
+    if(native)send('overlay',{enabled,fast:$('#rapidShop').checked,detailed:read('coachDetailed')==='yes',
+      textSize:Number($('#coachText').value),position});
   }
   function init(){
+    AIProfiles.init();
+    $('#openLogs').onclick=()=>send('openLogs');
+    $('#matchLog').onchange=e=>send('diagnostics',{enabled:e.target.checked});
+    const font=$('#coachText'),size=read('coachText');
+    if([...font.options].some(o=>o.value===size))font.value=size;
+    font.onchange=()=>{save('coachText',font.value);syncOverlay();};
     for(const id of ['hudEnabled','rapidShop']){
       const el=$('#'+id);
       el.checked=read(id)!=='no';
-      el.onchange=()=>{save(id,el.checked?'yes':'no');syncOverlay();};
+      el.onchange=()=>{
+        save(id,el.checked?'yes':'no');syncOverlay();
+        if(id==='hudEnabled')toast(!el.checked?'已关闭局内教练':live?'已置顶 · 回到己方棋盘显示':'已置顶 · 恢复识别后显示');
+      };
     }
     showOverlayState();
-    $('#themeChoices').addEventListener('change',()=>queueMicrotask(syncOverlay));
-    for(const id of ['autoRead','autoArchive','fieldMarks','speakTips','autoScout','recordGames']){
+    for(const id of ['autoArchive','fieldMarks','speakTips','autoScout','recordGames']){
       const el=$('#'+id);
       el.checked=id==='speakTips'?read(id)==='yes':read(id)!=='no';
       el.onchange=()=>{
@@ -42,13 +363,7 @@ const Settings=(()=>{
         if(db)render(true);
       };
     }
-    const mini=$('#autoMini'),delay=$('#interval');
-    mini.checked=read('autoMini')==='yes';
-    mini.onchange=()=>{
-      save('autoMini',mini.checked?'yes':'no');
-      miniOnMatch=live&&mini.checked;
-      setStatus();
-    };
+    const delay=$('#interval');
     const stored=read('yikeInterval');
     if([...delay.options].some(o=>o.value===stored))delay.value=stored;
     interval=Number(delay.value)/1000;
@@ -79,7 +394,7 @@ const Settings=(()=>{
     delete button.dataset.yes;
     Actions.set(button,'erase','清除本季校准样本');
     const reset=$('#aiForm [data-coach=resetConfig]');
-    if(reset){delete reset.dataset.yes;Actions.set(reset,'trash','删除接口和密钥');}
+    if(reset){delete reset.dataset.yes;Actions.set(reset,'trash','删除当前接口和密钥');}
   }
   function select(section){
     for(const button of $$('.settingsSide [data-pane]')){
@@ -89,12 +404,10 @@ const Settings=(()=>{
       $('#'+button.dataset.pane+'Pane').hidden=!current;
     }
     resetConfirmation();
-    if(section==='ai'&&!$('#aiBase'))refreshAI();
+    if(section==='ai'&&!$('#aiBase'))AIProfiles.paint();
     if(section==='data')refreshData();
+    if(section==='knowledge'){Notebook.paint();Coach.showKnowledge();}
     $('.settingsBody').scrollTop=0;
-  }
-  function refreshAI(){
-    if(visible())$('#aiForm').innerHTML=Coach.settings();
   }
   function vision({set,phase,detail,percent}){
     if(!db||db.set!==set)return;
@@ -110,13 +423,14 @@ const Settings=(()=>{
   function refreshData(){
     if(!visible())return;
     $('#forgetSamples').disabled=!db;
+    if(!$('#knowledgePane').hidden){Notebook.paint();Coach.showKnowledge();}
     if($('#dataPane').hidden)return;
-    $('#dataStatus').textContent=db?'S'+db.set+' · '+db.version+'　'+$('#source').textContent:'暂无本地数据';
+    $('#dataStatus').textContent=db?'DataJ · S'+db.set+' · '+db.version+'　'+$('#source').textContent+
+      '　榜单 '+db.comps.filter(c=>c.sampleCount>=(db.rankMinSample??50)).length+' 套 · 全库 '+db.comps.length+' 套':'暂无本地数据';
     $('#sync').disabled=progress;
-    Coach.showKnowledge();
   }
   function open(){
-    if(visible()||compact||dialog.open)return;
+    if(visible()||dialog.open)return;
     $('main').hidden=true;
     $('#settingsPage').hidden=false;
     const button=$('#settingsButton');
@@ -129,6 +443,7 @@ const Settings=(()=>{
     if(!visible())return;
     // Never keep an unsaved credential or a pending search after leaving settings.
     $('#aiForm').replaceChildren();
+    if($('#memoryEditor').matches(':popover-open'))$('#memoryEditor').hidePopover();
     Coach.clearLookup();
     $('#settingsPage').hidden=true;
     $('main').hidden=false;
@@ -141,5 +456,7 @@ const Settings=(()=>{
     if(document.activeElement===document.body&&document.body.matches(':focus-visible'))button.focus({preventScroll:true});
     Timeline.resized();
   }
-  return {init,syncOverlay,open,close,visible,refreshAI,refreshData,vision,resetConfirmation,get goal(){return goal;}};
+  return {init,syncOverlay,coachDetailed:detailed=>save('coachDetailed',detailed?'yes':'no'),
+    coachPosition:point=>save('coachPosition',JSON.stringify(point)),
+    open,close,visible,refreshData,vision,resetConfirmation,get goal(){return goal;}};
 })();

@@ -1,63 +1,29 @@
-/* Color roles shared by the main window, dialogs and the in-game panel. */
+/* One glass surface for the main window, settings and coach. Colour is
+   reserved for actionable states and the game's own art. */
 :root {
-  color-scheme:light;
-  --light:#202f45; --text:#405269; --muted:#54667a; --dim:#627183;
-  --s:#fff; --line:#e0e4e9; --edge:#b9c3cf; --cell:#dce3eb; --shade:#17263b66;
-  --mint:#007460; --mint-bg:#e3f6ef; --mint-line:#91d4c3; --buy:#175dc2;
-  --warning:#98451f; --warning-bg:#fcece1;
-  --tier-s:#844804; --tier-s-bg:#ffe6ae; --tier-a:#633aa3; --tier-a-bg:#eee5ff;
-  --tier-b:#255a89; --tier-b-bg:#dceefc;
-  --shadow:0 3px 9px #28364b07,0 1px 2px #28364b05;
-  --bg:#f6f6f4; --s2:#faf9f6; --trait-filter:brightness(.35) sepia(.35);
-}
-[data-theme="amber"] {
-  --gold:#884900; --swatch:#efaa29; --primary:linear-gradient(115deg,#ffda79,#ffbc45);
-  --primary-hover:#ffc351; --on-primary:#402700;
-  --accent-line:#e6af4d; --tint:#fff2d3; --lead:#fff8e6; --hover:#fbeac5;
-}
-[data-theme="jade"] {
-  --gold:#006752; --swatch:#13ab91; --primary:linear-gradient(115deg,#087e69,#006d5c);
-  --primary-hover:#005747; --on-primary:#fff;
-  --accent-line:#66bcaa; --tint:#dcf6ee; --lead:#ebfcf6; --hover:#d2eee7;
-  --bg:#f1f6f5; --s2:#f6faf9; --line:#d9e6e2; --mint:#146871;
-}
-[data-theme="violet"] {
-  --gold:#6240a5; --swatch:#9066da; --primary:linear-gradient(115deg,#7752bf,#663bb0);
-  --primary-hover:#523195; --on-primary:#fff;
-  --accent-line:#ad8ee7; --tint:#efe7ff; --lead:#f5f0ff; --hover:#eae0fb;
-  --bg:#f5f4f9; --s2:#f9f8fc; --line:#e4e0ee;
-}
-[data-theme="ocean"] {
   color-scheme:dark;
-  --bg:#0c1522; --s:#152336; --s2:#111c2c; --line:#304257; --edge:#476078;
-  --light:#f2f6ff; --text:#cddbed; --muted:#adc1d7; --dim:#9aafca;
-  --gold:#ffce75; --swatch:#35598c; --primary:linear-gradient(115deg,#ffe096,#ffbf57);
-  --primary-hover:#ffdc99; --on-primary:#312007;
-  --accent-line:#9c733e; --tint:#393123; --lead:#29303a; --hover:#293c52;
-  --mint:#57e2c6; --mint-bg:#133c39; --mint-line:#306762; --buy:#9ac7ff;
-  --warning:#ffc198; --warning-bg:#4c301c; --shade:#010610a8;
-  --tier-s:#ffda92; --tier-s-bg:#503e23; --tier-a:#dac2ff; --tier-a-bg:#403361;
-  --tier-b:#95cfff; --tier-b-bg:#28445f; --cell:#253548; --trait-filter:none;
+  --bg:#18191b;--s:#303134;--s2:#26272a;--line:#ffffff1c;--edge:#ffffff47;--cell:#44464b;--shade:#0008;
+  --light:#fbfbfd;--text:#e6e7eb;--muted:#c1c3ca;--dim:#b2b4ba;
+  --gold:#e9effa;--swatch:#72b4ff;--accent-line:#ffffff54;--tint:#ffffff15;--lead:#ffffff0c;--hover:#ffffff20;
+  --primary:linear-gradient(155deg,#fafbfc,#d2d5dc);--primary-hover:#fff;--on-primary:#191a1d;
+  --mint:#82eed1;--mint-bg:#1b473e;--mint-line:#54bba1;--buy:#99ceff;
+  --warning:#ffc0a6;--warning-bg:#56372d;
+  --tier-s:#ffe0a5;--tier-s-bg:#54422a;--tier-a:#deccff;--tier-a-bg:#453862;
+  --tier-b:#acd9ff;--tier-b-bg:#2d495e;--trait-filter:none;
+  --shadow:0 3px 8px #05060720,inset 0 1px #ffffff0f;
 }
-body {background:var(--bg);accent-color:var(--gold)}
+body {background:var(--bg);accent-color:var(--swatch)}
 header {border-bottom-color:var(--line)}
 .brand .tag,.copy,.quick .filter.active,.filter.active {color:var(--gold);background:var(--tint);border-color:var(--accent-line)}
 .brand .tag {border:1px solid color-mix(in srgb,var(--accent-line) 45%,transparent);border-radius:6px}
 nav .on:after {height:3px;background:var(--swatch)}
-[data-theme="ocean"] nav .on:after {background:var(--gold)}
 .primary {box-shadow:0 2px 5px #1a273812}
 .primary:hover {background:var(--primary-hover)}
 .copy:hover {background:var(--hover)}
 .tools .outline,.outline,select,.filter,.pair button {border-color:var(--line);background:var(--s)}
 .outline:hover,.pair button:hover,.filter:hover,.tools .outline:hover {color:var(--gold);background:var(--hover)}
-#start.stop:hover {background:var(--mint-bg);color:var(--mint)}
-aside {background:var(--s);padding:18px 18px 0;gap:16px}
-.track {padding:15px 14px 16px;background:linear-gradient(135deg,var(--lead),var(--s2));border:1px solid var(--line);border-radius:13px}
-.track h2 {font-size:19px}
-.intro {margin:5px 0 14px}
 .pair button {font-size:12px}
 .board-head {padding:0 1px 9px;border-bottom:1px solid var(--line)}
-.board-head h3 {font-size:15px}
 .block {margin-bottom:16px}
 .label {font-weight:600}
 .label button {font-weight:400}
@@ -71,10 +37,7 @@ aside {background:var(--s);padding:18px 18px 0;gap:16px}
 .cta .text {color:var(--text);font-weight:500}
 .cta .text:hover {color:var(--gold)}
 .decision {background:linear-gradient(110deg,var(--tint),var(--lead));border-color:var(--accent-line)}
-#mini {background:linear-gradient(160deg,var(--lead),var(--s) 68%);border-color:var(--accent-line)}
-.miniTop b,.miniRow:first-child b {color:var(--gold)}
-@media(min-width:956px){main{grid-template-columns:296px minmax(0,1fr)}}
-@media(max-width:955px){aside{padding:14px 13px 0}.track{padding:12px}.tools{gap:4px}}
+@media(max-width:955px){.tools{gap:4px}}
 @media(max-width:820px){header{gap:15px}.brand .tag{display:none}}
-@media(max-width:755px){aside{padding-inline:10px}.track{padding:11px 8px}.pair button{font-size:11px}}
-@media(max-height:740px){aside{gap:12px}#heading{padding-block:12px}.track{padding-block:11px}.intro{margin:3px 0 9px}}
+@media(max-width:755px){.pair button{font-size:11px}}
+@media(max-height:740px){#heading{padding-block:12px}}

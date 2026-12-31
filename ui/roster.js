@@ -6,7 +6,7 @@ const Roster=(()=>{
   const sync=()=>send('archiveLineups',{enabled:$('#autoArchive').checked});
   const deleted=new Set();
   let key='',records=[],teams=[],draft=null,unreadable=false;
-  const phase=['前期','中期','后期'];
+  const phase=Formation.names;
   let incoming,opened=false;
   function prepare(data){incoming=data;}
   function firstPinned(){
@@ -15,25 +15,42 @@ const Roster=(()=>{
     return !!teams[0]?.archive.pinned;
   }
   const latest=a=>a?.stages?.[2]||a?.stages?.[1]||a?.stages?.[0];
+  const slotFor=(row,id)=>{
+    const stage=row?.boards?.[2]||latest(row);
+    return stage&&!stage.temporary?.includes(id)?stage.slots.find(s=>s.id===id):null;
+  };
+  function gearFor(loadouts,id,slot){
+    const gear=loadouts?.[id];
+    return (Array.isArray(gear)?gear:slot?.items||[]).filter(i=>typeof i==='string'&&items[i]?.name).slice(0,3);
+  }
+  function stagesFor(a){
+    return Object.values({...a.stages,...a.boards}).filter(s=>s.slots.length);
+  }
   function teamFor(row){
     if(row?.set!==db.set||!/^mine-[a-z0-9-]+$/.test(row.id)||!Array.isArray(row.units)||
       !row.units.every(u=>Array.isArray(u)&&typeof u[0]==='string'&&heroes[u[0]]?.name===u[1])||
       !row.units.length||typeof row.title!=='string'||!row.notes)return;
-    const {team}=E.customTeam('',row.units.map(u=>u[1]).join(' '),db);
+    const {team}=E.customTeam('',row.units.map(u=>u[1]).join(' '),db,true);
     if(!team||team.heroes.some((h,i)=>h.heroId!==row.units[i][0])||
       (row.carry&&team.heroes[0].heroId!==row.carry))return;
     if(!row.stages||!row.tasks||!Array.isArray(row.changed)||Object.values(row.stages).some(stage=>
       ![0,1,2].includes(stage?.index)||!Array.isArray(stage.priority)||!Array.isArray(stage.slots)||
       stage.slots.some(s=>!Array.isArray(s?.items)||s.id!==null&&heroes[s.id]?.name!==s.name)))return;
+    if(row.boards){
+      for(const [key,board] of Object.entries(row.boards)){
+        if(!['0','1','2'].includes(key)||!Formation.valid(board,+key,heroes,items))return;
+        if(key==='2'&&(board.carry!==row.carry||board.population!==row.units.length||
+          row.units.some(([id])=>!Formation.piece(board,id))))return;
+      }
+    }
     if(!row.carry)team.heroes[0].isCarry=team.heroes[0].isCore=false;
-    const final=latest(row);
     for(const h of team.heroes){
-      const slot=final?.slots.find(s=>s.id===h.heroId);
-      if(!slot)continue;
-      h.position=slot.row+','+slot.col;
-      if(slot.stars)h.heroStarNum=slot.stars;
-      if(slot.items.length>=2)h.isCore=true;
-      for(const equipId of slot.items)if(items[equipId])team.equips.push({heroId:h.heroId,equipId});
+      const slot=slotFor(row,h.heroId);
+      if(slot)h.position=slot.row+','+slot.col;
+      if(slot?.stars)h.heroStarNum=slot.stars;
+      const gear=gearFor(row.loadouts,h.heroId,slot);
+      if(gear.length>=2)h.isCore=true;
+      for(const equipId of gear)team.equips.push({heroId:h.heroId,equipId});
     }
     return {...team,compId:row.id,name:row.title,archive:row};
   }
@@ -52,16 +69,74 @@ const Roster=(()=>{
       unreadable=!Array.isArray(rows);
       refresh(unreadable?[]:rows);
     }catch{unreadable=true;refresh([]);}
-    if(!unreadable&&incoming)importLocal(incoming);
+    if(!unreadable&&incoming)for(const row of Array.isArray(incoming)?incoming:[incoming])if(row)importLocal(row);
   }
-  // One local import can populate this player's profile on startup. Never
+  // Local imports can populate this player's profile on startup. Never
   // resurrect a deleted row, overwrite player edits, or change a match lock.
+  // A local gear correction must name the old items and the exact slot.
+  // Keep the original import marker even when the player deleted the record.
+  function correctGear(data){
+    if(data.version!==db.version||!Array.isArray(data.gearFixes)||!Array.isArray(data.pages))return;
+    const row=find(data.id)?.archive;
+    if(!row?.local||row.version!==db.version||JSON.stringify(row.units)!==JSON.stringify(data.units))return;
+    const stages={...row.stages};
+    let changed=false;
+    for(const fix of data.gearFixes.slice(0,9)){
+      if(![0,1,2].includes(fix?.index)||!Array.isArray(fix.before)||!heroes[fix.id])continue;
+      const current=stages[fix.index],page=data.pages.slice(0,3).find(p=>p?.stage?.index===fix.index);
+      const next=page&&observation(page)?.stage;
+      const slot=next?.slots.find(p=>p.id===fix.id);
+      if(!current||!slot?.items.length||slot.items.length!==page.stage.slots.find(p=>p.id===fix.id)?.items?.length)continue;
+      const previous={...next,slots:next.slots.map(p=>p===slot?{...p,items:fix.before}:p)};
+      if(JSON.stringify(previous)!==JSON.stringify(current)||JSON.stringify(next)===JSON.stringify(current))continue;
+      stages[fix.index]=next;
+      changed=true;
+    }
+    if(changed)store({...row,stages});
+  }
+  // A revised split board may arrive after the player has already made the
+  // same two substitutions by hand. Keep their ordering, carry and loadouts.
+  function correctFinish(data){
+    const fix=data.finishFix,row=find(data.id)?.archive;
+    if(!fix||!row?.local||row.boards?.[2]||row.version!==db.version||data.version!==db.version||!row.stages[2]||
+      !Array.isArray(data.pages)||!Array.isArray(fix.changes)||fix.changes.length!==2)return;
+    const page=observation(data.pages.find(p=>p?.stage?.index===2)),stage=page?.stage;
+    if(!stage||!Season.split95(db,page.ids,stage.temporary||[]))return;
+    const swaps=new Map();
+    for(const change of fix.changes){
+      if(!Array.isArray(change)||change.length!==2)return;
+      const [before,after]=change;
+      if(!heroes[before]?.name||!page.ids.includes(after)||page.ids.includes(before)||
+        stage.temporary.includes(before)||swaps.has(before))return;
+      swaps.set(before,after);
+    }
+    if(new Set(swaps.values()).size!==2)return;
+    const signature=ids=>ids.slice().sort().join(',');
+    const next=signature(page.ids),previous=signature(page.ids.filter(id=>![...swaps.values()].includes(id)).concat([...swaps.keys()]));
+    const current=signature(row.units.map(([id])=>id));
+    if(row.original!==previous||![previous,next].includes(current)||data.units.length!==page.ids.length||
+      !data.units.every(u=>Array.isArray(u)&&heroes[u[0]]?.name===u[1])||
+      signature(data.units.map(u=>u[0]))!==next)return;
+    const replace=id=>swaps.get(id)||id;
+    const slots=row.stages[2].slots.map(p=>swaps.has(p.id)?{...p,id:replace(p.id),name:heroes[replace(p.id)].name}:p);
+    // No positional guesses. Every slot, star, item and temporary ID must agree.
+    if(JSON.stringify({...row.stages[2],slots})!==JSON.stringify(stage))return;
+    if(current===previous&&(swaps.has(row.carry)||[...swaps.keys()].some(id=>row.loadouts?.[id]?.length)))return;
+    const units=row.units.map(u=>swaps.has(u[0])?[replace(u[0]),heroes[replace(u[0])].name]:u);
+    const notes={...row.notes},topic='换人顺序';
+    if(!row.changed.includes(topic)&&typeof fix.beforeNote==='string'&&notes[topic]===fix.beforeNote&&
+      typeof data.notes?.[topic]==='string'&&data.notes[topic].trim())notes[topic]=data.notes[topic].slice(0,800);
+    store({...row,original:next,units,notes,stages:{...row.stages,2:stage}});
+  }
   function importLocal(data){
     if(data.schema!==1||data.set!==db.set||!/^mine-[a-z0-9-]{1,48}$/.test(data.id)||typeof data.title!=='string'||
-       !Array.isArray(data.units)||data.units.length<2||data.units.length>12||typeof data.version!=='string')return;
+       !Array.isArray(data.units)||!data.units.length||data.units.length>Formation.capacity||typeof data.version!=='string')return;
     const marker=key+':import:'+data.id;
     try{
-      if(localStorage.getItem(marker))return;
+      if(localStorage.getItem(marker)){
+        correctFinish(data);
+        return correctGear(data);
+      }
       if(records.some(r=>r?.id===data.id)){localStorage.setItem(marker,'yes');return;}
       const units=data.units;
       if(units.some(u=>!Array.isArray(u)||u.length!==2||typeof u[0]!=='string'||!heroes[u[0]]||heroes[u[0]].name!==u[1])||
@@ -83,18 +158,22 @@ const Roster=(()=>{
     }catch{toast('本机阵容导入未完成，已有记录保留');}
   }
   const find=id=>teams.find(c=>c.compId===id);
+  // Only a saved record ID can identify an edit destination. An unrelated
+  // import or a deleted snapshot may be saved as a new local record.
+  const source=c=>c?.archive&&find(c.archive.sourceId||c.archive.id);
   function store(row,remove=false){
     if(unreadable){toast('本机阵容表读取失败，已保留原数据');return false;}
     const rows=records.filter(r=>r?.id!==row.id);
     if(!remove){
-      if(!teamFor(row))return false;
+      if(!teamFor(row)){toast('请核对本赛季弈子和装备，阵容未保存');return false;}
       rows.unshift(row);
     }
     if(rows.length>200&&!remove){toast('本赛季已收录 200 套，请先整理自定义阵容');return false;}
     try{localStorage.setItem(key,JSON.stringify(rows));}
     catch{toast('本机存储空间不足，阵容未保存');return false;}
     refresh(rows);
-    if(tab==='library'&&!compact)renderList(boardNow());
+    Notebook.invalidate();
+    if(tab==='library')renderList(boardNow());
     return true;
   }
   function readStage(s,ids){
@@ -103,11 +182,12 @@ const Roster=(()=>{
     const all=[...ids,...temporary];
     if(!s||![0,1,2].includes(s.index)||s.population!==all.length||new Set(all).size!==all.length||!Array.isArray(s.slots)||
        s.slots.length>all.length+3||new Set(s.slots.map(k=>k?.row+','+k?.col)).size!==s.slots.length)return;
+    const middle=temporary.length===9&&Season.split95(db,ids,temporary);
     const slots=[];
     for(const p of s.slots){
       if(!p||!Number.isInteger(p.row)||p.row<1||p.row>4||!Number.isInteger(p.col)||p.col<1||p.col>7||
         (p.id!==null&&!all.includes(p.id)))return;
-      if(temporary.length&&(s.index!==2||!p.id||p.col===4||temporary.includes(p.id)!==(p.col<4)))return;
+      if(temporary.length&&(s.index!==2||!p.id||(!middle&&p.col===4)||temporary.includes(p.id)!==(p.col<=4)))return;
       slots.push({id:p.id,name:heroes[p.id]?.name||'',row:p.row,col:p.col,stars:[1,2,3,4].includes(p.stars)?p.stars:0,
         items:Array.isArray(p.items)?p.items.filter(id=>items[id]?.name).slice(0,3):[]});
     }
@@ -172,7 +252,7 @@ const Roster=(()=>{
       title:old?.edited?old.title:title||old?.title||heroes[ids[0]].name+'等 '+ids.length+' 人',
       units:units.slice().sort((a,b)=>Number(b[0]===carry)-Number(a[0]===carry)),
       carry,notes,portraits:!!data.portraits&&(!old||old.portraits),
-      edited:!!old?.edited,changed:old?.changed||[],stages,tasks,unitsEdited:!!old?.unitsEdited
+      boards:old?.boards,loadouts:old?.loadouts,edited:!!old?.edited,changed:old?.changed||[],stages,tasks,unitsEdited:!!old?.unitsEdited
     };
     if(old&&JSON.stringify(row)===JSON.stringify({...old,updated:undefined}))return;
     row.updated=Date.now();
@@ -193,6 +273,7 @@ const Roster=(()=>{
     const saved=teams.map(t=>t.archive).find(r=>r.original===original&&r.sourceTitle===title&&r.carry&&ids.includes(r.carry));
     const custom=teams.find(t=>t.archive.local&&t.archive.pinned&&t.archive.version===db.version&&
       t.heroes.length===ids.length&&t.heroes.every(h=>ids.includes(h.heroId))&&Season.blueprint95(db,t))?.archive;
+    const record=custom||(saved?.units.length===ids.length&&saved.units.every(([id])=>ids.includes(id))?saved:null);
     const marked=data.carry||saved?.carry||(custom&&!custom.estimated&&custom.carry);
     const order=active||ids;
     const weight=id=>{
@@ -205,7 +286,7 @@ const Roster=(()=>{
     const units=ids.slice().sort((a,b)=>Number(b===carry)-Number(a===carry)).map(id=>[id,heroes[id].name]);
     const notes=Object.fromEntries(topics.filter(t=>t!=='我的备注'&&typeof data.notes?.[t]==='string')
       .map(t=>[t,data.notes[t].slice(0,400)]));
-    const row={id:'mine-current',set:db.set,version:db.version,title,units,carry,estimated:!marked,
+    const row={id:'mine-current',sourceId:record?.id,set:db.set,version:db.version,title,units,carry,estimated:!marked,
       notes:custom?{...notes,...custom.notes}:notes,portraits:true,stages:{...custom?.stages,...(stage?{2:stage}:{})},tasks:{},
       local:!!custom,changed:[],updated:Date.now()};
     const team=teamFor(row);
@@ -215,8 +296,8 @@ const Roster=(()=>{
     return team;
   }
   function search(text){
-    if(!compact&&!Guide.active()&&!Settings.visible())$('nav [data-id="library"]').classList.remove('rosterNew');
-    return !text?teams:teams.filter(c=>[c.name,Season.blueprint95(db,c)?'史密斯95 史密奇95 卡奇丽95':'',...Object.values(c.archive.notes),...c.traits.map(t=>t.name),
+    if(!Guide.active()&&!Settings.visible())$('nav [data-id="library"]').classList.remove('rosterNew');
+    return !text?teams:teams.filter(c=>[c.name,Season.blueprint95(db,c)?'史密斯95 史密奇95 卡奇丽95'+(Season.isRemix(c)?' 卡奇丽2.0 海之歌 芸阿娜 艾希 史密奇 十五 九五':''):'',...Object.values(c.archive.notes),...c.traits.map(t=>t.name),
       ...c.heroes.flatMap(h=>[h.heroName,short(h.heroName),...(heroes[h.heroId].aliases||[])])].join(' ').toLowerCase().includes(text));
   }
   function flags(c){
@@ -233,11 +314,11 @@ const Roster=(()=>{
     }
     return '<div class="rosterTable">'+rows.map(c=>{
       const a=c.archive,n=Object.keys(a.notes).length;
-      const stages=Object.keys(a.stages).map(i=>phase[i]).join(' / ');
+      const stages=stagesFor(a).map(s=>phase[s.index]).join(' / ');
       const meta=[a.version,c.heroes.length+' 人',stages||(a.local?'手动创建':'游戏识别'),n?n+' 条思路':'',a.edited?'已编辑':'',!a.carry?'主 C 待核对':''];
       return '<article class="rosterRow'+(a.pinned?' pinned':'')+'" data-do="detail" tabindex="0" data-comp="'+c.compId+'" data-id="'+c.compId+'">'+
         '<div class="rosterBar"><div><h3>'+esc(c.name)+'</h3><small>'+esc(meta.filter(Boolean).join(' · '))+'</small></div>'+
-        flags(c)+action('editRoster','edit','编辑阵容和思路',c.compId,'text')+action('deleteRoster','trash','删除本机阵容',c.compId,'text')+
+        Mains.button(c)+flags(c)+action('editRoster','edit','编辑阵容和思路',c.compId,'text')+action('deleteRoster','trash','删除本机阵容',c.compId,'text')+
         action('useRoster','swords','本局使用 · '+c.name,c.compId,'copy')+'</div>'+
         '<div class="lineup">'+c.heroes.map(h=>face(h,false,false,h.isCarry)).join('')+'</div>'+
         (n?'<p>'+esc(a.notes['运营思路']||a.notes['我的备注']||Object.values(a.notes)[0])+'</p>':'')+'</article>';
@@ -250,58 +331,232 @@ const Roster=(()=>{
     const sources=special?'<div class="rosterSources"><span>参考 · S19 '+esc(a.version)+'</span>'+
       [['smeech-rule','解锁条件'],['smeech-tempo','运营节奏'],['smeech-bench','留牌思路']].map(([id,title])=>
         '<span>'+title+'</span>'+action('source','link','查看'+title,id,'text')).join('')+'</div>':'';
-    const origin=a.local?special?'站位与装备取自游戏 · 换人按羁绊推算':'本机整理':a.changed.length?'本机整理':'游戏画面识别';
+    const origin=a.loadouts?'本机整理 · 自定义出装':a.local?special?'站位与装备取自游戏 · 换人按羁绊推算':'本机整理':a.changed.length?'本机整理':'游戏画面识别';
     const body=topics.filter(t=>a.notes[t]).map(t=>'<div class="rosterNote"><b>'+t+'</b><p>'+esc(a.notes[t])+'</p></div>').join('');
     const tasks=Object.entries(a.tasks).filter(([id])=>heroes[id]?.unlock).map(([id,desc])=>'<div class="rosterNote"><b>'+esc(heroes[id].name)+'</b><p>'+esc(desc)+'</p></div>').join('');
     return (body?section(special?'运营路线':'阵容笔记',origin)+body:'')+sources+
+      (a.sources?.length?'<div class="rosterSources">构筑参考 · '+esc(a.buildVersion)+Notebook.sources(a.sources)+'</div>':'')+
       (tasks?'<details class="rosterTasks"><summary>解锁条件 · 游戏画面识别</summary>'+tasks+'</details>':'');
   }
   function positions(c,section,grid,equipment){
-    const a=c.archive,stage=latest(a);
-    if(!stage)return '';
-    const temp=stage.temporary?.length;
-    return section('阶段站位',temp?'左 '+temp+' 解锁 · 右 '+(stage.population-temp)+' 成型':'游戏画面识别')+'<div id="rosterStages">'+
-      Object.values(a.stages).map(s=>{
-        const units=s.slots.map(p=>{
-          const h=heroes[p.id]?.name===p.name?heroes[p.id]:null;
-          return {archived:true,heroId:h?.id||'',heroName:h?.name||'额外占位',heroStarNum:p.stars,price:h?.price,position:p.row+','+p.col};
-        });
-        const equips=s.slots.flatMap(p=>p.items.map(equipId=>({heroId:p.id,equipId})));
-        const priority=s.priority.filter(id=>items[id]).map(id=>'<span title="'+esc(items[id].name)+'">'+image('i',id,'item')+'</span>').join('');
-        return '<div data-phase="'+s.index+'" '+(s.index===stage.index?'':'hidden')+'>'+
-          '<div class="quick">'+Object.values(a.stages).map(t=>action('rosterStage','people',phase[t.index]+' · '+(t.temporary?.length?'任务组与成型组':t.population+' 人口'),t.index,'filter '+(t.index===s.index?'active':''),t.population-(t.temporary?.length||0))).join('')+'<span class="smallnote">'+phase[s.index]+'</span></div>'+
-          grid(units)+(priority?'<div class="rosterPriority">优先装备'+priority+'</div>':'')+equipment({equips,archive:a},units)+'</div>';
-      }).join('')+'</div>';
+    const a=c.archive,list=stagesFor(a),stage=list.at(-1);
+    const current=!a.boards?.[2]&&(a.loadouts||a.unitsEdited||!stage)?equipment(c,c.heroes,'自定义阵容'):'';
+    if(!stage)return current;
+    function diagram(s,personal){
+      const units=s.slots.map(p=>{
+        const h=heroes[p.id]?.name===p.name?heroes[p.id]:null;
+        return {archived:true,heroId:h?.id||'',heroName:h?.name||'额外占位',heroStarNum:p.stars,price:h?.price,
+          isCarry:p.id===s.carry,position:p.row+','+p.col};
+      });
+      const equips=s.slots.flatMap(p=>p.items.map(equipId=>({heroId:p.id,equipId})));
+      const priority=s.priority.filter(id=>items[id]).map(id=>'<span title="'+esc(items[id].name)+'">'+image('i',id,'item')+'</span>').join('');
+      return grid(units)+(priority?'<div class="rosterPriority">优先装备'+priority+'</div>':'')+
+        equipment({equips,archive:a},units,personal?'自定义出装':'收录时出装');
+    }
+    const original=Object.values(a.stages).filter(s=>a.boards?.[s.index]).map(s=>'<details class="originalFormation"><summary>'+
+      phase[s.index]+' · 收录原图'+(s.temporary?.length?'（左侧解锁参考，右侧成型）':'')+'</summary>'+diagram(s,false)+'</details>').join('');
+    return current+section('阶段站位',stage.temporary?.length?'左侧解锁参考 · 右侧成型':'')+'<div id="rosterStages">'+
+      list.map(s=>{
+        const personal=!!a.boards?.[s.index];
+        const tabs=list.map(t=>action('rosterStage','people',phase[t.index]+' · '+(t.temporary?.length?'任务组与成型组':t.population+' 人口'),
+          t.index,'filter '+(t.index===s.index?'active':''),t.population-(t.temporary?.length||0))).join('');
+        return '<div data-phase="'+s.index+'" '+(s===stage?'':'hidden')+'><div class="quick">'+tabs+'<span class="smallnote">'+
+          phase[s.index]+' · '+(personal?Formation.threshold(s)+' 级起':'游戏收录')+(s.carry?' · 主 C '+esc(heroes[s.carry].name):'')+'</span></div>'+diagram(s,personal)+'</div>';
+      }).join('')+'</div>'+original;
   }
   function showStage(index){
     const stages=$$('#rosterStages [data-phase]');
     if(stages.some(s=>+s.dataset.phase===index))stages.forEach(s=>s.hidden=+s.dataset.phase!==index);
   }
-  function preview(){
-    const {team,error}=E.customTeam('',$('#rosterUnits').value,db);
-    if(team&&!team.heroes.some(h=>h.heroId===draft.carry))draft.carry=null;
-    $('#rosterFaces').innerHTML=team?team.heroes.map(h=>'<button type="button" data-unit="'+h.heroId+'" aria-pressed="'+
-      (draft.carry===h.heroId)+'" aria-label="'+esc(h.heroName)+' · 选为主 C">'+image('h',h.heroId)+'</button>').join(''):'';
-    $('#rosterInfo').textContent=error||(draft.carry?'主 C · '+heroes[draft.carry].name:'点击头像选主 C');
-    $('#rosterSave').disabled=!team||(draft.use&&!draft.carry)||!$('#rosterTitle').value.trim();
-    return team;
+  const board=()=>draft.boards[draft.index];
+  const history=()=>draft.history[draft.index];
+  function change(mutate,select=draft.selected,typing=false){
+    const previous=board(),next=structuredClone(previous);
+    mutate(next);
+    if(!Formation.valid(next,draft.index,heroes,items))return;
+    if(JSON.stringify(previous)!==JSON.stringify(next)){
+      history().push(previous);
+      if(history().length>30)history().shift();
+      draft.boards[draft.index]=next;
+    }
+    draft.selected=select;
+    renderBoard(typing);
+  }
+  function stage(index){
+    draft.index=index;draft.selected=board().carry;$('#rosterText').open=false;
+    renderBoard();
+    if(draft.picker==='notes')focusPhaseNote();
+  }
+  function place(id,point){
+    if(!heroes[id])return;
+    if(board().population>=Formation.capacity&&!Formation.piece(board(),id)&&!(point&&Formation.at(board(),point.row,point.col))){
+      $('#rosterInfo').textContent='棋盘已满，拖到已有弈子上可替换';
+      return;
+    }
+    change(b=>Formation.place(b,heroes[id],point),id);
+  }
+  function equip(item,id=draft.selected){
+    const unit=Formation.piece(board(),id);
+    if(!unit||unit.items.length>=3){
+      $('#rosterInfo').textContent=unit?'装备已满，点击装备可卸下':'先在棋盘选中接收装备的弈子';
+      return;
+    }
+    change(b=>Formation.piece(b,id).items.push(item),id);
+  }
+  function renderPool(){
+    const kind=draft.picker;
+    if(kind!=='h'&&kind!=='i')return;
+    const pool=$('#rosterPool'),query=$('#rosterQuery').value.trim().toLowerCase();
+    const list=kind==='h'?db.heroes.slice().sort((a,b)=>a.price-b.price):
+      db.items.slice().sort((a,b)=>Number(b.type==='成型装备')-Number(a.type==='成型装备'));
+    const matches=list.filter(o=>(kind!=='h'||!draft.cost||o.price===draft.cost)&&
+      (!query||[o.name,o.baseName,o.type,o.price,...(o.aliases||[]),...(o.traits||[])].join(' ').toLowerCase().includes(query)));
+    pool.innerHTML=matches.map(o=>{
+      const disabled=kind==='h'&&Formation.piece(board(),o.id);
+      const title=(disabled?'已上场 · ':kind==='h'?'上场 · ':'装备 · ')+o.name+(kind==='h'?' · '+o.price+' 费 · '+o.traits.join('、'):'');
+      return '<div class="rosterChoice"><button type="button" data-kind="'+kind+'" data-choice="'+esc(o.id)+'" style="--price:'+
+        (accent[o.price]||'var(--frame)')+'" aria-label="'+esc(title)+'"'+(disabled?' disabled':'')+'>'+image(kind,o.id)+
+        (disabled?icon('check'):'')+'</button><small>'+esc(o.name)+'</small></div>';
+    }).join('')||'<span class="smallnote">没有匹配结果</span>';
+  }
+  function focusPhaseNote(){
+    const field=$('#rosterFields [data-note="'+Formation.topics[draft.index]+'"]');
+    for(const label of $$('#rosterFields label'))label.classList.toggle('phaseNote',label===field?.parentNode);
+    $('#rosterFields').scrollTop=0;
+  }
+  function pick(kind){
+    draft.picker=kind;
+    $('#rosterPicker').hidden=kind!=='h'&&kind!=='i';
+    $('#rosterCosts').hidden=kind!=='h';
+    $('#rosterFields').hidden=kind!=='notes';
+    $('#studio').hidden=kind!=='ai';
+    $('#rosterTools input[value="'+kind+'"]').checked=true;
+    $('#rosterEquip').setAttribute('aria-expanded',String(kind==='i'));
+    const input=$('#rosterQuery');
+    input.value='';draft.cost=0;$('#rosterCosts input').checked=true;
+    input.placeholder=kind==='h'?'搜索弈子、羁绊或费用':'搜索装备名或类型';
+    renderPool();$('#rosterPool').scrollTop=0;
+    if(kind==='notes')focusPhaseNote();
+  }
+  function traitPreview(slots){
+    const counts=new Map();
+    for(const p of slots)for(const name of heroes[p.id].traits)
+      counts.set(name,(counts.get(name)||0)+(name==='K/DA'?p.stars||1:1));
+    return [...counts].map(([name,n])=>{
+      const t=traitMap[name],need=String(t?.numList||'').split('|').map(Number).filter(Boolean);
+      return {t,name,n,active:name!=='合奏'&&need.some(k=>n>=k),need};
+    }).sort((a,b)=>b.active-a.active||b.n-a.n).map(({t,name,n,active,need})=>
+      '<span class="'+(active?'active':'')+'" title="'+esc(name+' · '+(need.join(' / ')||n))+'">'+(t?image('t',t.id):icon('hex'))+
+      '<b>'+n+'</b>'+esc(name)+'</span>').join('');
+  }
+  function cell(row,col){
+    const p=Formation.at(board(),row,col),coords='第 '+row+' 排第 '+col+' 格';
+    const attrs='type="button" data-row="'+row+'" data-col="'+col+'"';
+    if(!p)return '<button '+attrs+' aria-label="'+coords+' · 空位"><span class="hexTile">'+icon('plus')+'</span></button>';
+    const carry=p.id===board().carry;
+    const title=p.name+(carry?' · 主 C':'')+(p.stars?' · '+p.stars+' 星':'')+' · '+coords+(p.items.length?' · '+p.items.map(i=>items[i].name).join('、'):'');
+    return '<button '+attrs+' data-board-unit="'+p.id+'" aria-label="'+esc(title)+'" aria-pressed="'+(p.id===draft.selected)+
+      '" style="--price:'+(accent[heroes[p.id].price]||accent[0])+'"><span class="hexTile" data-name="'+esc(p.name)+'">'+image('h',p.id)+'</span>'+
+      (carry?'<i class="carryMark"></i>':'')+(p.stars?'<span class="unitStars">'+icon('star').repeat(p.stars)+'</span>':'')+
+      '<span class="unitGear">'+p.items.map(i=>image('i',i)).join('')+'</span></button>';
+  }
+  function selection(){
+    const {slots,carry}=board(),p=Formation.piece(board(),draft.selected);
+    $('#rosterEmpty').hidden=!!p;$('#rosterBuild').hidden=!p;
+    if(!p)return;
+    $('#rosterPortrait').innerHTML=image('h',p.id);
+    $('#rosterHolder').innerHTML=slots.map(s=>'<option value="'+s.id+'">'+esc(s.name)+'</option>').join('');
+    $('#rosterHolder').value=p.id;
+    $('#rosterCarry').setAttribute('aria-pressed',String(carry===p.id));
+    Actions.set($('#rosterCarry'),'sword',carry===p.id?'取消本阶段主 C':'设为本阶段主 C · '+p.name);
+    Actions.set($('#rosterStar'),'star','目标星级 · '+(p.stars||'不限')+'，点击切换');
+    $('#rosterStar').dataset.stars=p.stars||'';
+    $('#rosterGear').innerHTML=[0,1,2].map(n=>p.items[n]?
+      '<button type="button" data-unequip="'+n+'" aria-label="卸下 · '+esc(items[p.items[n]].name)+'">'+image('i',p.items[n])+'</button>':
+      Actions.button('type="button" data-add-gear','plus','为'+p.name+'添加装备')).join('');
+  }
+  function validate(){
+    const last=draft.boards[2],missing=!last.slots.length,title=$('#rosterTitle').value.trim();
+    const populated=draft.boards.filter(b=>b.population);
+    const overlap=populated.some((b,i)=>i>0&&Formation.threshold(populated[i-1])>=Formation.threshold(b));
+    const invalid=!!draft.error||missing||!title||overlap;
+    $('#rosterSave').disabled=invalid||draft.use&&!last.carry;
+    $('#rosterApply').disabled=invalid||!last.carry||mismatch;
+    $('#rosterInfo').textContent=draft.error||(overlap?'请让前期、中期、后期的启用等级依次升高':missing?'请先在后期棋盘放置弈子':!title?'请填写阵容名':
+      last.carry?'后期主 C · '+heroes[last.carry].name+'　·　'+last.population+' 人':'可在后期选中弈子，点击剑形按钮设为主 C');
+  }
+  function renderBoard(typing=false){
+    const b=board(),{slots,carry}=b;
+    if(!Formation.piece(b,draft.selected))draft.selected=carry||slots[0]?.id||null;
+    for(const input of $$('#rosterStageTabs input')){
+      const index=+input.dataset.stageEdit;
+      input.checked=draft.index===index;
+      input.nextElementSibling.textContent=draft.boards[index].population;
+    }
+    $('#rosterBoardCopy').disabled=!draft.boards[draft.index-1]?.population;
+    $('#rosterBoardUndo').disabled=!history().length;
+    $('#rosterBoardClear').disabled=!slots.length;
+    $('#rosterBoardHint').textContent=slots.length?'拖动换位 · 右键下场':'将右侧弈子拖入空格';
+    $('#rosterCount').textContent=String(slots.length);
+    const level=$('#rosterLevel');
+    level.options[0].textContent='自动 · '+Formation.threshold({...b,level:0})+' 级起';
+    level.value=b.level||0;
+    $('#rosterBoardEditor').innerHTML=[1,2,3,4].map(row=>'<div class="formationRow">'+
+      [1,2,3,4,5,6,7].map(col=>cell(row,col)).join('')+'</div>').join('');
+    $('#rosterTraits').innerHTML=traitPreview(slots)||'<span>上场后显示羁绊</span>';
+    $('#rosterChosenLabel').textContent=phase[draft.index]+'阵容'+(slots.length?' · 点头像选主 C':'');
+    $('#rosterFaces').innerHTML=slots.map(p=>'<span class="rosterUnit'+(p.id===carry?' carry':'')+'"><button type="button" data-unit="'+p.id+
+      '" aria-pressed="'+(p.id===carry)+'" aria-label="'+esc(p.name)+' · 选为主 C">'+image('h',p.id)+'</button>'+
+      Actions.button('type="button" data-drop="'+p.id+'"','close','下场 · '+p.name)+'</span>').join('');
+    if(!typing)$('#rosterUnits').value=slots.map(p=>p.name).join(' ');
+    draft.error='';selection();renderPool();validate();
   }
   function edit(c,use){
-    const a=c?.archive||{title:'',units:[],notes:{},set:db.set};
-    draft={id:a.id,set:a.set,carry:a.carry,use,notes:a.notes};
-    $('#rosterHeading').textContent=!c?'新建自定义阵容':use?'选择本局主 C':'编辑阵容';
-    $('#rosterTitle').value=a.title;
-    $('#rosterUnits').value=a.units.map(u=>u[1]).join(' ');
-    const fields=topics.filter(t=>a.notes[t]||t==='我的备注'||t==='运营思路');
-    $('#rosterFields').innerHTML=fields.map(t=>'<label>'+t+'<textarea rows="2" maxlength="800" data-note="'+t+'"></textarea></label>').join('');
-    for(const el of $$('#rosterFields textarea'))el.value=a.notes[el.dataset.note]||'';
-    Actions.set($('#rosterSave'),use?'swords':'save',use?'保存并设为本局目标':'保存阵容');
-    preview();
+    const saved=source(c),base=saved?.archive||c?.archive;
+    const roster=c?E.playable(c):[];
+    const ids=base?base.units.map(u=>u[0]):roster.map(h=>h.heroId);
+    const loadouts={...base?.loadouts};
+    if(c&&!base)for(const {heroId,equipId} of c.equips||[]){
+      if(items[equipId]&&ids.includes(heroId))(loadouts[heroId]??=[]).push(equipId);
+    }
+    const active=Lineup.custom;
+    const locked=!!c&&boardNow().lock==='imported'&&(active===c||!!saved&&source(active)===saved);
+    const carry=base?base.carry:roster.find(h=>h.isCarry)?.heroId;
+    const boards=phase.map((_,i)=>{
+      if(base?.boards?.[i])return structuredClone(base.boards[i]);
+      const raw=base?.stages?.[i];
+      const members=i===2?ids:raw?.slots.filter(p=>p.id&&!raw.temporary?.includes(p.id)).map(p=>p.id)||[];
+      return Formation.build(i,members,heroes,i===2?carry:null,id=>{
+        if(i!==2)return Formation.piece(raw,id);
+        const h=roster.find(h=>h.heroId===id);
+        const [row,col]=h?.position?.split(',').map(Number)||[];
+        const p=slotFor(base,id)||{row,col,stars:h?.heroStarNum};
+        return {...p,items:gearFor(loadouts,id,p)};
+      });
+    });
+    draft={base,id:saved?.compId,set:db.set,use,notes:base?.notes||{},active:locked?active:null,
+      boards,history:[[],[],[]],index:2,selected:carry,picker:'h',cost:0};
+    $('#rosterHeading').textContent=!c?'新建阵容':use?'选择本局主 C':!saved?'另存为自定义阵容':'编辑阵容';
+    $('#rosterSubtitle').textContent=locked?'本局锁定 · 另存不换阵':'S'+db.set+' · 自定义构筑';
+    $('#rosterTitle').value=base?.title||c?.name||'';
+    $('#rosterText').open=false;
+    const fields=topics.filter(t=>draft.notes[t]||['运营思路','前期过渡','中期运营','后期运营','我的备注'].includes(t));
+    $('#rosterFields').innerHTML=fields.map(t=>'<label>'+t+'<textarea rows="3" maxlength="800" data-note="'+t+'"></textarea></label>').join('');
+    for(const el of $$('#rosterFields textarea'))el.value=draft.notes[el.dataset.note]||'';
+    Actions.set($('#rosterSave'),use?'swords':'save',use?'保存并设为本局目标':locked?'仅保存到阵容库':'保存阵容');
+    $('#rosterApply').hidden=use||!locked;
+    $('#rosterMain').checked=!!saved&&Mains.has(saved);
+    $('#rosterCosts').innerHTML=[0,...new Set(db.heroes.map(h=>h.price).sort((a,b)=>a-b))].map(n=>
+      '<label style="--price:'+(n?accent[n]:'var(--light)')+'"><input type="radio" name="price" value="'+n+'">'+(n||'全部')+'</label>').join('');
+    Studio.reset();
+    pick('h');renderBoard();
     form().showPopover();
+    $('#rosterFields').scrollTop=$('#studio').scrollTop=0;
   }
   function handle(action,id,el){
+    if(action==='buildTeam'){edit(null,false);pick('ai');$('#studioIdea').focus();return;}
     if(action==='newRoster'){edit(null,false);return;}
-    const c=find(id);
+    const c=action==='editRoster'?Lineup.find(id):find(id);
     if(!c)return;
     if(action==='starRoster'||action==='pinRoster'){
       const prop=action==='starRoster'?'favorite':'pinned',on=!c.archive[prop];
@@ -317,6 +572,8 @@ const Roster=(()=>{
         return;
       }
       if(store(c.archive,true)){
+        Mains.change(id,'remove');
+        render(true);
         deleted.add(c.archive.original+'|'+c.archive.sourceTitle);
         for(const s of Object.values(c.archive.stages))deleted.add(s.slots.filter(p=>p.id).map(p=>p.id).sort().join(',')+'|'+c.archive.sourceTitle);
         toast('已删除 · '+c.name);
@@ -330,20 +587,96 @@ const Roster=(()=>{
   }
   function init(){
     $('#rosterClose').onclick=()=>form().hidePopover();
-    form().addEventListener('beforetoggle',e=>{if(e.newState==='closed')draft=null;});
-    $('#rosterUnits').oninput=$('#rosterTitle').oninput=preview;
-    $('#rosterFaces').onclick=e=>{
-      const unit=e.target.closest('[data-unit]')?.dataset.unit;
-      if(unit){draft.carry=unit;preview();}
+    form().addEventListener('beforetoggle',e=>{if(e.newState==='closed'){Studio.cancel();draft=null;}});
+    $('#rosterTitle').oninput=validate;
+    $('#rosterLevel').innerHTML=Array.from({length:11},(_,n)=>'<option value="'+n+'">'+(n?n+' 级起':'自动')+'</option>').join('');
+    $('#rosterLevel').onchange=e=>change(b=>{b.level=+e.target.value;});
+    $('#rosterUnits').oninput=e=>{
+      const raw=e.target.value,{team,error}=E.customTeam('',raw,db,true);
+      if(raw.trim()&&error){draft.error=error;validate();return;}
+      const ids=team?.heroes.map(h=>h.heroId)||[],b=board();
+      const next=Formation.build(draft.index,ids,heroes,b.carry,id=>Formation.piece(b,id));
+      change(target=>Object.assign(target,next),draft.selected,true);
     };
+    $('#rosterPick').onclick=()=>{pick('h');$('#rosterQuery').focus();};
+    $('#rosterEquip').onclick=()=>pick('i');
+    $('#rosterDone').onclick=()=>pick('h');
+    $('#rosterTools').onchange=e=>pick(e.target.value);
+    $('#rosterCosts').onchange=e=>{draft.cost=+e.target.value;renderPool();$('#rosterPool').scrollTop=0;};
+    $('#rosterQuery').oninput=()=>{renderPool();$('#rosterPool').scrollTop=0;};
+    $('#rosterQuery').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)e.preventDefault();};
+    $('#rosterStageTabs').onchange=e=>stage(+e.target.dataset.stageEdit);
+    $('#rosterBoardCopy').onclick=()=>{
+      const prev=draft.boards[draft.index-1];
+      if(prev?.population)change(b=>Object.assign(b,structuredClone(prev),{index:draft.index,level:b.level||0}),prev.carry);
+    };
+    $('#rosterBoardUndo').onclick=()=>{
+      if(!history().length)return;
+      draft.boards[draft.index]=history().pop();
+      renderBoard();
+    };
+    $('#rosterBoardClear').onclick=()=>change(b=>{b.slots=[];b.carry=null;b.population=0;});
+    const remove=id=>change(b=>Formation.remove(b,id));
+    $('#rosterBoardRemove').onclick=()=>remove(draft.selected);
+    $('#rosterHolder').onchange=e=>{draft.selected=e.target.value;renderBoard();};
+    $('#rosterCarry').onclick=()=>change(b=>{b.carry=b.carry===draft.selected?null:draft.selected;});
+    $('#rosterStar').onclick=()=>change(b=>{
+      const p=Formation.piece(b,draft.selected);
+      p.stars=p.stars>=3?0:p.stars+1;
+    });
+    $('#rosterGear').onclick=e=>{
+      const btn=e.target.closest('button');
+      if(!btn)return;
+      if(btn.hasAttribute('data-add-gear'))pick('i');
+      else change(b=>Formation.piece(b,draft.selected).items.splice(+btn.dataset.unequip,1));
+    };
+    $('#rosterPool').onclick=e=>{
+      const el=e.target.closest('[data-choice]:not(:disabled)');
+      if(!el)return;
+      if(el.dataset.kind==='i')equip(el.dataset.choice);
+      else place(el.dataset.choice);
+    };
+    $('#rosterFaces').onclick=e=>{
+      const {drop,unit}=e.target.closest('button')?.dataset||{};
+      if(drop)remove(drop);
+      if(unit)change(b=>{b.carry=unit;},unit);
+    };
+    const point=el=>({row:+el.dataset.row,col:+el.dataset.col});
+    $('#rosterBoardEditor').onclick=e=>{
+      const el=e.target.closest('[data-row]');
+      if(!el)return;
+      if(el.dataset.boardUnit){draft.selected=el.dataset.boardUnit;renderBoard();}
+      else if(draft.selected)place(draft.selected,point(el));
+    };
+    $('#rosterBoardEditor').oncontextmenu=e=>{
+      const el=e.target.closest('[data-board-unit]');
+      if(el){e.preventDefault();remove(el.dataset.boardUnit);}
+    };
+    Formation.bindDrag(form(),({id,kind,placed},target)=>{
+      if(!draft)return;
+      if(kind==='i'){
+        if(target.dataset.boardUnit)equip(id,target.dataset.boardUnit);
+      }else if(target.dataset.row)place(id,point(target));
+      else if(placed)remove(id);
+    });
     form().onsubmit=e=>{
       e.preventDefault();
       if(!draft)return;
-      const {id,use}=draft,team=preview();
+      const {id,base,active}=draft,final=draft.boards[2],carry=final.carry;
+      validate();
+      const {team}=E.customTeam('',final.slots.map(p=>p.name).join(' '),db,true);
+      const apply=e.submitter===$('#rosterApply');
       if(!team||$('#rosterSave').disabled||draft.set!==db.set)return;
+      if(apply&&(!active||active!==Lineup.custom||boardNow().lock!=='imported'||mismatch||!carry)){
+        $('#rosterInfo').textContent='本局目标已变更，请仅保存到阵容库';
+        return;
+      }
+      const use=draft.use||apply;
+      if($('#rosterMain').checked&&!carry){$('#rosterInfo').textContent='请在后期选择主 C，再加入主玩阵容';return;}
       const old=id?find(id)?.archive:{id:'mine-'+crypto.randomUUID(),set:db.set,version:db.version,local:true,
-        units:[],sourceTitle:'',original:team.heroes.map(h=>h.heroId).sort().join(','),notes:{},changed:[],stages:{},tasks:{}};
-      if(!old)return;
+        units:[],sourceTitle:'',original:team.heroes.map(h=>h.heroId).sort().join(','),notes:base?.notes||{},
+        changed:base?.changed||[],stages:base?.stages||{},tasks:base?.tasks||{}};
+      if(!old){$('#rosterInfo').textContent='原阵容已删除，请重新打开';return;}
       const notes={...old.notes},changed=new Set(old.changed);
       for(const el of $$('#rosterFields textarea')){
         const t=el.dataset.note,s=el.value.trim();
@@ -351,17 +684,69 @@ const Roster=(()=>{
         if(s)notes[t]=s;else delete notes[t];
         changed.add(t);
       }
-      const units=team.heroes.map(h=>[h.heroId,h.heroName]).sort((a,b)=>Number(b[0]===draft.carry)-Number(a[0]===draft.carry));
-      const unitsEdited=old.unitsEdited||old.carry!==draft.carry||JSON.stringify(old.units)!==JSON.stringify(units);
-      const row={...old,unitsEdited,title:$('#rosterTitle').value.trim(),units,carry:draft.carry,notes,edited:true,changed:[...changed],updated:Date.now()};
+      const units=team.heroes.map(h=>[h.heroId,h.heroName]).sort((a,b)=>Number(b[0]===carry)-Number(a[0]===carry));
+      const boards={...old.boards};
+      for(const b of draft.boards){
+        if(draft.history[b.index].length||(!id&&(b.population||base?.boards?.[b.index]))||draft.proposal&&!draft.proposal.keep)boards[b.index]=b;
+      }
+      const unitsEdited=old.unitsEdited||!!boards[2]||old.carry!==carry||JSON.stringify(old.units)!==JSON.stringify(units);
+      const row={...old,unitsEdited,title:$('#rosterTitle').value.trim(),units,carry,notes,edited:true,changed:[...changed],updated:Date.now()};
+      // Never replace game-page observations with placements made in the editor.
+      if(Object.keys(boards).length)row.boards=boards;
+      if(boards[2])row.loadouts=Object.fromEntries(boards[2].slots.map(p=>[p.id,p.items]));
       if(old.carry!==row.carry)delete row.estimated;
+      if(draft.proposal){row.sources=draft.proposal.sources;row.buildVersion=db.version;}
       if(!store(row))return;
+      const saved=find(row.id);
+      if(Mains.has(saved)!==$('#rosterMain').checked)Mains.change(row.id,'toggle');
+      if(draft.proposal&&$('#saveKnowledge').checked){
+        const fields=Object.keys(draft.proposal.notes).filter(k=>notes[k]);
+        if(fields.length)Notebook.remember(saved,{...draft.proposal,notes:Object.fromEntries(fields.map(k=>[k,notes[k]]))});
+      }
       form().hidePopover();
-      if(use&&!mismatch)Lineup.useRoster(find(id));
-      else toast(Lineup.custom?.archive?.id===id?'已保存，重新选用后更新本局目标':'已保存 · '+row.title);
+      if(use&&!mismatch)Lineup.useRoster(find(row.id));
+      else{
+        render(true);
+        toast(active?'已保存到阵容库，本局仍用原阵容':'已保存 · '+row.title);
+      }
     };
   }
-  return {init,sync,load,prepare,firstPinned,flags,receive,observation,target,find,search,html,notes,positions,showStage,handle,get count(){return teams.length;}};
+  function snapshot(){
+    if(!draft)return;
+    const final=draft.boards[2];
+    const units=final.slots.map(p=>p.id).sort((a,b)=>Number(b===final.carry)-Number(a===final.carry));
+    return {units,gear:Object.fromEntries(final.slots.map(p=>[p.id,[...p.items]])),boards:draft.boards.map(b=>Formation.wire(b))};
+  }
+  function applyPlan(plan){
+    if(!draft)return;
+    if(!plan.keep){
+      const boards=Formation.proposal(plan,heroes,items);
+      if(!boards){$('#rosterInfo').textContent='三阶段棋盘不完整，原草稿已保留';return false;}
+      for(const b of boards){
+        const old=draft.boards[b.index];
+        if(JSON.stringify(old)!==JSON.stringify(b)){
+          const stack=draft.history[b.index];
+          stack.push(old);if(stack.length>30)stack.shift();
+          draft.boards[b.index]=b;
+        }
+      }
+      if(!$('#rosterTitle').value.trim())$('#rosterTitle').value=plan.title||heroes[boards[2].carry].name+' · 自定义';
+      stage(0);
+    }
+    for(const k of topics){
+      if(!plan.notes[k]||k==='我的备注')continue;
+      let el=$('#rosterFields [data-note="'+k+'"]');
+      if(!el){
+        const label=document.createElement('label');label.textContent=k;el=document.createElement('textarea');
+        el.rows=2;el.maxLength=800;el.dataset.note=k;label.append(el);$('#rosterFields').append(label);
+      }
+      el.value=plan.notes[k];
+    }
+    draft.proposal=plan;$('#saveKnowledgeLabel').hidden=false;$('#saveKnowledge').checked=true;
+    pick('notes');validate();$('#rosterInfo').textContent=plan.keep?'已更新运营，棋盘不变':'三阶段已摆好，切换棋盘核对后保存';
+    return true;
+  }
+  return {init,sync,load,prepare,snapshot,applyPlan,all:()=>teams.slice(),firstPinned,flags,receive,observation,target,find,source,search,html,notes,positions,showStage,handle,get count(){return teams.length;}};
 })();
 
 // One player action authorizes one change. Ordinary collection events can
@@ -379,7 +764,7 @@ const TargetScan=(()=>{
     clearTimeout(timeout);
     request=0;until=0;applied=null;hint='';
     buttons();send('scanTarget',{request:0});
-    lastBoard='';lastHUD='';
+    lastBoard='';
   }
   function toggle(){
     if(request){cancel();render(true);toast('已取消，目标未变');return;}
@@ -395,8 +780,7 @@ const TargetScan=(()=>{
       cancel();render(true);toast('未核对到完整阵容，目标未变');
     },30000);
     send('scanTarget',{request});
-    if(!compact&&tab!=='live')showTab('live');else render(true);
-    if(compact)toast('回到游戏，打开已应用阵容的后期页');
+    if(tab!=='live')showTab('live');else render(true);
   }
   function observe(page,pick){
     if(!request||!live||source!=='live'||mismatch||Date.now()>=until)return;

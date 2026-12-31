@@ -1,0 +1,60 @@
+'use strict';
+// Cheap offline checks for files which are embedded or linked, not imported by
+// Node, and for desktop snapshot names that cannot run on a headless checkout.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const root=path.resolve(__dirname,'..');
+const read=file=>fs.readFileSync(path.join(root,file),'utf8').replace(/\r\n/g,'\n');
+const list=dir=>fs.readdirSync(path.join(root,dir));
+const captures=(s,re)=>Array.from(s.matchAll(re),m=>m[1]);
+
+const conf=JSON.parse(read('src-tauri/tauri.conf.json'));
+const {version}=conf;
+assert.match(version,/^\d+\.\d+\.\d+$/);
+const versions=[
+  ['Cargo.toml',read('src-tauri/Cargo.toml').match(/^\[package\]\n[^\[]*?\nversion\s*=\s*"([^"]+)"/m)?.[1]],
+  ['Cargo.lock',read('src-tauri/Cargo.lock').match(/^name = "golden-spatula-buddy"\nversion = "([^"]+)"/m)?.[1]],
+  ['使用说明.md',read('使用说明.md').match(/^# 金铲铲搭子 (\S+)/)?.[1]],
+  ['CHANGELOG.md',read('CHANGELOG.md').match(/^## (\d+\.\d+\.\d+)\b/m)?.[1]]
+];
+for(const [file,value] of versions)assert.equal(value,version,file+' and tauri.conf.json disagree');
+
+const html=read('ui/index.html');
+const files=list('ui');
+const refs=captures(html,/<(?:script|link|img)\b[^>]*?\b(?:href|src)=["']([^"']+)["']/gi);
+for(const ref of refs)assert.ok(fs.statSync(path.join(root,'ui',ref)).isFile(),'Missing UI file '+ref);
+const modules=refs.filter(f=>/\.(js|css)$/.test(f));
+assert.deepEqual(modules.slice().sort(),files.filter(f=>/\.(js|css)$/.test(f)).sort(),'Load each UI module once');
+assert.equal(modules.filter(f=>f.endsWith('.js')).at(-1),'app.js','Initialize after the UI modules');
+const nodeIds=captures(html,/\sid=["']([^"']+)["']/g);
+assert.equal(new Set(nodeIds).size,nodeIds.length,'Duplicate HTML IDs');
+
+const css=modules.filter(f=>f.endsWith('.css')).map(file=>read('ui/'+file)).join('\n');
+const webFonts=captures(css,/url\(["']?(fonts\/[^"')]+\.(?:ttf|otf))/gi);
+const nativeFonts=captures(read('src-tauri/src/overlay/canvas.rs'),/"(fonts\/[^"]+\.(?:ttf|otf))"/gi);
+assert.ok(webFonts.length);
+assert.deepEqual([...new Set(webFonts)].sort(),[...new Set(nativeFonts)].sort(),'Main and pinned coach fonts disagree');
+for(const file of webFonts)assert.ok(fs.statSync(path.join(root,'ui',file)).size>0,'Missing '+file);
+const notices=read('tools/notices.cjs');
+for(const license of list('ui/fonts').filter(f=>f.endsWith('-LICENSE.txt'))){
+  assert.ok(notices.includes(license),'Missing font notice for '+license);
+}
+
+const steps=captures(read('src-tauri/checks/webview.js'),/\bsnap\(['"]([^'"]+)['"]\)/g);
+const registry=read('src-tauri/src/smoke.rs').match(/matches!\(\s*stage\.as_str\(\),([\s\S]*?)\)\s*\{/)?.[1];
+assert.ok(steps.length&&registry,'Missing desktop snapshot registrations');
+const allowed=new Set(captures(registry,/"([^"]+)"/g));
+for(const step of steps)assert.ok(allowed.has(step),'Unregistered desktop snapshot '+step);
+
+const docs=['AGENTS.md','README.md','CHANGELOG.md','使用说明.md','CONTRIBUTING.md',
+  ...list('docs').filter(f=>f.endsWith('.md')).map(f=>'docs/'+f)];
+for(const file of docs){
+  const links=captures(read(file),/\]\(([^)\s]+)\)/g);
+  for(const link of links){
+    if(/^(?:[a-z]+:|#|\/\/)/i.test(link))continue;
+    const target=decodeURIComponent(link.split('#')[0]);
+    assert.ok(fs.existsSync(path.resolve(root,path.dirname(file),target)),file+' links to missing '+target);
+  }
+}
+console.log('PASS • v'+version+', '+modules.length+' UI modules, shared fonts, '+allowed.size+' snapshot names and '+docs.length+' documents');

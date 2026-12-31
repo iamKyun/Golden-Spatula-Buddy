@@ -6,7 +6,6 @@
   max-width:min(300px,calc(100vw - 12px));max-height:calc(100vh - 12px);
   white-space:pre-line;overflow-wrap:anywhere;overflow:hidden;
 }
-[data-theme=ocean] #buttonTip {color:#162338;background:#f0f4fc;border-color:#fff}
 button[data-glyph] {
   flex-shrink:0;min-width:34px;width:34px;height:34px;justify-content:center;
   padding:0;gap:0;border-radius:8px;color:var(--text)
@@ -31,11 +30,7 @@ header nav button.on:after {display:none}
 header .tools {gap:5px}
 header .tools button[data-glyph],#settingsButton {width:36px;height:36px;padding:0;border-radius:9px}
 header nav button[data-glyph] svg,header .tools button[data-glyph] svg {width:20px;height:20px}
-.tools .toolMini {margin-right:4px}
-.capture-row {gap:8px;margin-top:14px}
-.capture-row button[data-glyph] {height:39px;width:40px}
-.capture-row button[data-glyph] svg {width:19px;height:19px}
-button[data-do=scanTarget][aria-pressed=true],body.docked .railFoot button[data-do=scanTarget][aria-pressed=true] {background:var(--tint);color:var(--gold);box-shadow:inset 0 0 0 1px var(--brass)}
+button[data-do=scanTarget][aria-pressed=true] {background:var(--tint);color:var(--gold);box-shadow:inset 0 0 0 1px var(--brass)}
 #start svg {width:21px;height:21px}
 #start[data-glyph=play] svg {stroke-width:2.2}
 #start[data-glyph=pause] svg {stroke-width:3.3}
@@ -62,15 +57,9 @@ button[data-do=scanTarget][aria-pressed=true],body.docked .railFoot button[data-
 .card .cta .copy:disabled {background:var(--s2);color:var(--muted);border-color:var(--line)}
 #railVitals button {height:26px;width:24px;min-width:24px}
 #railVitals button svg {width:14px;height:14px;color:var(--muted)}
-body:not(.docked) #railVitals {cursor:pointer}
-body.docked #railVitals button {display:none}
+#railVitals {cursor:pointer}
 .railHead .railPin svg {display:block;width:16px;height:16px}
 #railLatest {padding:0}
-.railFoot .dockOnly,.miniTop button[data-glyph],.railHead .dockOnly {min-width:27px;width:27px;height:27px;padding:0}
-.railFoot .dockOnly svg,.miniTop button[data-glyph] svg,.railHead .dockOnly svg {width:16px;height:16px}
-body.docked .railFoot #dockStart {background:var(--tint)}
-.miniTop {gap:4px}
-#miniCopy {width:100%}
 #dialog .popupTitle {gap:9px}
 #dialog .popupTitle .primary {width:39px}
 #dialog .popupTitle #pickerCount {margin-right:auto}
@@ -110,8 +99,6 @@ body.docked .railFoot #dockStart {background:var(--tint)}
   .board .block {margin-bottom:4px}
   .board .chipwrap {gap:5px}
   .piece {height:33px;width:33px}
-  .capture-row {gap:6px;margin-top:10px}
-  .capture-row button[data-glyph] {height:35px;width:36px}
   .board-head button[data-glyph],.label button[data-glyph] {min-width:26px;width:26px;height:26px}
   #railVitals {font-size:12px;padding-inline:7px}
   #railVitals span {gap:3px}
@@ -119,7 +106,6 @@ body.docked .railFoot #dockStart {background:var(--tint)}
 @media(max-height:680px){
   .settingsBody {padding-block:13px}
   .settingsBody h2 {font-size:20px;margin-bottom:10px;line-height:28px}
-  #themeChoices .themePreview {height:52px}
   .prefBlock:not(:has(>.prefRow)) {padding-block:12px}
   .prefRow {min-height:55px;padding-block:7px}
   .prefHeading {margin-block:12px 7px}

@@ -25,6 +25,15 @@
 .guideColumns .strategy>div {line-height:1.7;align-items:baseline;gap:10px}
 .guideColumns .strategy>div+div {margin-top:9px}
 .guideColumns .strategy b {padding:2px 7px;border-radius:6px;background:var(--tint);font-size:12px;font-weight:600;line-height:1.5}
+.guideColumns .compRoute>div {align-items:center;line-height:1.6}
+.compRoute>div>div,.rolePair {display:flex;align-items:center;gap:6px}
+.compRoute>div>div {min-width:0;flex-wrap:wrap;overflow-wrap:anywhere}
+.compRoute>div>b {min-width:50px;text-align:center}
+.rolePair {gap:4px;padding:3px 6px 3px 3px;background:var(--s2);border:1px solid var(--line);border-radius:9px}
+.rolePair small {color:var(--muted);font-size:12px}
+.compRoute .heroHit,.compRoute .heroHit img {width:29px;height:29px;border-radius:7px;object-fit:cover;padding:0}
+.compRoute .heroHit {flex:none;display:grid;place-items:center}
+.compRoute .routeItem {width:22px;height:22px;border-radius:5px}
 .guideColumns .reason {margin-left:1px}
 .guideColumns .quick {gap:6px;margin-bottom:10px}
 #stage .filter {padding:0 8px;gap:5px;min-width:48px;height:30px}
@@ -78,13 +87,11 @@
 }
 /* A portrait button owns the click instead of its parent lineup or card. */
 .heroHit {border-radius:9px;min-width:0}
-.hero[data-do=hero],.shopTarget,.miniRow,[data-do=detail] {cursor:pointer}
+.hero[data-do=hero],.shopTarget,[data-do=detail] {cursor:pointer}
 .hero .heroHit {width:100%}
 .heroHit:hover .face,.heroHit:focus-visible .face,.heroHit:hover>img {box-shadow:0 0 0 2px var(--gold)}
-.hero[data-do=hero]:hover .name,.miniRow:hover b,.compare strong[data-do=detail]:hover {color:var(--gold)}
+.hero[data-do=hero]:hover .name,.compare strong[data-do=detail]:hover {color:var(--gold)}
 .compare strong[data-do=detail] svg,.coachLabel[data-do=detail] svg {width:14px;height:14px;margin-left:4px;color:var(--gold)}
-#miniList .heroHit {grid-row:span 2}
-#miniList .miniRow:hover {background:var(--lead);border-radius:6px}
 .shopTarget .heroHit {max-width:100%}
 .boardPiece {display:grid;place-items:center;width:37px;height:37px}
 .boardPiece .heroHit {width:100%;height:100%;border-radius:6px}

@@ -3,19 +3,44 @@ const fs=require('node:fs');
 const path=require('node:path');
 const assert=require('node:assert/strict');
 const engine=require('../ui/engine');
+const playbook=require('../ui/playbook');
+const season=require('../ui/season');
 const root=path.resolve(__dirname,'..');
 const read=f=>JSON.parse(fs.readFileSync(path.join(root,f),'utf8'));
-const db=fs.existsSync(path.join(root,'app/library.json'))?read('app/library.json'):null;
+const smokeDir=process.argv[2]?path.resolve(process.argv[2]):path.join(root,'.work/smoke');
+const output=name=>path.join(smokeDir,name);
+const report=name=>JSON.parse(fs.readFileSync(output(name),'utf8'));
 const live=read('.work/sync-test/library.json');
-const smoke=read('.work/smoke/smoke.json');
-assert.deepEqual(smoke.brand,['金铲铲搭子 - Golden Spatula Buddy','金铲铲搭子','金铲铲搭子']);
+if(process.argv[2]){
+  const staged=report('data/library.json');
+  assert.equal(staged.version,live.version);
+  assert.equal(staged.set,live.set);
+  const codes=db=>db.comps.map(c=>[c.compId,c.gameCode]);
+  assert.deepEqual(codes(staged),codes(live),'test copy and current roster codes differ');
+}
+const smoke=report('smoke.json');
+assert.deepEqual(smoke.brand,['金铲铲搭子 - Golden Spatula Buddy','金铲铲搭子']);
 assert.equal(smoke.appVersion,'v'+read('src-tauri/tauri.conf.json').version);
 assert.equal(smoke.versionFits,true);
-assert.deepEqual(smoke.settingsLabels,['通用','AI 教练','数据与知识库','使用说明']);
+assert.equal(smoke.scoutOrder,true,'older scouting frame must not replace newer evidence');
+assert.deepEqual(smoke.settingsLabels,['通用','AI 教练','知识库','数据与更新','使用说明']);
+for(const key of ['mainPool','notebook','studio','studioBoards','allBoardCells','autoSea','learnedTeam'])assert.equal(smoke[key],true,key);
 assert.equal(smoke.error,undefined,smoke.error);
+for(const key of ['coachText','coachDraw','coachHand','coachHold','coachReturn','coachPath'])assert.equal(smoke[key],true,key);
+for(const key of ['traitCompare','traitTrack','traitExplain','traitByName','traitWatch','traitBudget','traitStale','traitFits','traitHeld','traitConflict','traitOff','traitNearby','trackOther'])
+  assert.equal(smoke[key],true,key);
+for(const key of ['traitOptions','traitLookup','traitNearbyCard','traitNarrow','traitBench'])assert.ok(smoke[key].width>=800,key);
+assert.equal(smoke.matchLogging,true,'diagnostics switch');
+assert.equal(smoke.logPrivacy,true,'diagnostics excludes player metadata');
+const logSample=report('diagnostic-sample.json');
+assert.deepEqual(logSample.moves.map(m=>m.estimate),[7,8,9]);
+assert.equal(logSample.quest.count,5);
+assert.equal(logSample.moves[0].in,'4561');
+assert.equal(logSample.moves[0].out,'2556');
+assert.equal(JSON.stringify(logSample).includes('private_'),false);
 assert.deepEqual(smoke.sourceLinks,['https://www.dataj.cc/comp']);
-for(const key of ['creditsTip','creditPlacement','creditsMiniHidden','creditsFit'])assert.equal(smoke[key],true,key);
-for(const field of ['fromList','guideOpen','stageHero','hexHero','keepGuide','equipHero','lockGuide','listTop','miniGuide','libraryGuide','noCodeGuide','manualGuide','sideHero','sideRemove','liveGuide','coachHero','stayList','coachGuide','guideFits','heroFits']){
+for(const key of ['creditsTip','creditPlacement','creditsFit'])assert.equal(smoke[key],true,key);
+for(const field of ['fromList','guideOpen','stageHero','hexHero','keepGuide','equipHero','lockGuide','listTop','libraryGuide','noCodeGuide','manualGuide','sideHero','sideRemove','liveGuide','coachHero','stayList','coachGuide','guideFits','heroFits']){
   assert.equal(smoke[field],true,field);
 }
 const kayle=live.comps.find(c=>c.name==='五杀摇滚');
@@ -25,33 +50,55 @@ assert.equal(smoke.popular,5);
 assert.equal(smoke.kayleStats[0],live.heroStats['4558'].top4Rate.toFixed(2)+'%');
 for(const name of ['versionGear','pickHero','jumpBuild','wideGuideFits'])assert.equal(smoke[name],true,name);
 assert.ok(live.heroes.every(h=>live.heroStats[h.id]?.recommendedEquips.some(e=>live.items.some(i=>i.id===e.equipId))));
-assert.equal(smoke.themeRestored,true);
-for(const field of ['unified','prefRestored','draft','discarded','syncPending','visionDownload','visionDeferred','visionRetry','visionReady','restoreLibrary','tooltip','miniTooltip','smallTooltip','staySettings','saveUI','focusTip','confirmReset','liveIcon']){
+assert.equal(smoke.singleGlass,true);
+for(const field of ['unified','prefRestored','draft','discarded','syncPending','visionDownload','visionDeferred','visionRetry','visionReady','restoreLibrary','tooltip','smallTooltip','staySettings','saveUI','focusTip','confirmReset','liveIcon']){
   assert.equal(smoke[field],true,field);
 }
 assert.ok(smoke.buttonChecks>=12);
+for(const field of ['profileDraft','profileAdd','profileSwitch','profileProbe','profileLate','profileDelete'])assert.equal(smoke[field],true,field);
+assert.ok(smoke.profiles.width>=800);
+for(const field of ['llmFields','modelsDraft','modelFilter','modelKeyboard','modelPick','modelClear','modelsSaved','modelsLate','reviewInterrupt'])assert.equal(smoke[field],true,field);
+assert.ok(smoke.modelPicker.width>=800);
 assert.deepEqual(smoke.toolPages,['overview','board','gear','hex','rivals']);
-assert.deepEqual(smoke.settingsFit,[true,true,true,true]);
-assert.equal(new Set(smoke.palettes).size,4);
-assert.equal(smoke.miniTheme,smoke.palettes[1]);
-assert.equal(smoke.retainedTheme,'violet');
-assert.deepEqual(smoke.rig.steps,[true,true,true,true,true]);
-assert.equal(smoke.rig.calls,5);
-assert.deepEqual(smoke.rig.replies.map(m=>m.calls),[3,2]);
+assert.deepEqual(smoke.settingsFit,[true,true,true,true,true]);
+assert.match(smoke.glassPrimary,/gradient/);
+assert.equal(smoke.glassExpanded,true);
+assert.deepEqual(smoke.rig.steps,[true,true,true]);
+assert.equal(smoke.rig.calls,3);
+assert.equal(smoke.nativeMarker,true,'loopback mark agrees with native overlay pixel and HUD log');
+assert.equal(smoke.boardMark,true,'validated Rig position reaches HUD and timeline');
+assert.ok(smoke.rig.replies[0].tools.includes('mark_board'));
+for(const name of ['compare_tempo','compare_traits','unlock_routes','check_swap'])assert.ok(smoke.rig.replies[0].tools.includes(name),name);
+assert.equal(smoke.rig.replies[0].review.marker,'model');
+assert.equal(smoke.rig.replies[1].review.marker,'linked');
+assert.deepEqual(smoke.rig.replies[1].mark,{kind:'shop',id:'4558'});
+assert.ok(smoke.rig.replies[1].tools.includes('mark_shop')&&smoke.linkedBuy);
+assert.deepEqual(smoke.linkSteps,Array(7).fill(true));
+assert.deepEqual(smoke.linkedActions,[['buy','model',2],['deploy','model',2],['hold','',1],['deploy','model',2]]);
+assert.deepEqual(smoke.linkedMarks,[{kind:'shop',id:'4568'},{kind:'deploy',id:'4568',off:'1563'},null,{kind:'deploy',id:'1563',off:'4568'}]);
+assert.equal(smoke.linkedCues,true);
+assert.ok(fs.statSync(output('hud-linked.png')).size>16000);
+for(const key of ['reasoningRecord','stableTraits','effortGeneric','effortDeclared','effortSwitch','effortSaved','effortClear','earlySaving','savingRefresh','savingShop','manualHex','forecast','recheck','iconGuard','manualStreak'])assert.equal(smoke[key],true,key);
+assert.ok(fs.statSync(output('hud-tempo.png')).size>10000);
+assert.deepEqual(smoke.rig.replies.map(m=>m.calls),[2,1]);
 for(const r of smoke.rig.replies){
   assert.equal(r.managed,false);
   for(const t of ['read_state','rank_comps','economy_plan','plan_rounds','lookup_guide','validate_action'])assert.ok(r.tools.includes(t));
 }
 assert.equal(smoke.unlimited,true);
-assert.equal(smoke.rig.meter,'5 次');
-assert.match(smoke.rig.detail,/买完剩 48 金/);
-assert.deepEqual(smoke.rig.progressSteps,['compared','purchase','compared']);
+assert.equal(smoke.rig.meter,'3 次');
+assert.match(smoke.rig.detail,/主力优先，掉一档利息也拿。买后停刷。/);
+assert.deepEqual(smoke.rig.progressSteps,['compared','tempo','purchase','compared']);
 assert.deepEqual(smoke.rounds,['4-2','4-3']);
 assert.ok(smoke.shopThumbs>=1);
-assert.match(smoke.spend,/52 → 48 金.*利息 5 → 4 金/);
+assert.deepEqual(smoke.spend,[['52 → 48','买后余额 52 → 48 金'],['5 → 4','常规利息 5 → 4 金，少 1 金']]);
+assert.equal(smoke.selectedBudget,true);
+assert.deepEqual(smoke.railStats,['4-2','7','52','73']);
+for(const key of ['holdBudget','railStatsFit','oneCoach','modeRestored','dragRestored','pinIdle','pinStale','pinResume'])assert.equal(smoke[key],true,key);
 assert.equal(smoke.preferred,'4558');
-assert.deepEqual(smoke.vitals,['4-3','52 金','73 血']);
-for (const key of ['actionFits','dockFits','actionLast','recap','dockBadge','dockDetach','dockOpen','foldNoRequest'])assert.equal(smoke[key],true,key);
+assert.deepEqual(smoke.vitals,['4-3','7','52','73']);
+assert.equal(smoke.taskRecap,true);
+for (const key of ['actionFits','actionLast','recap','pinLive'])assert.equal(smoke[key],true,key);
 assert.equal(smoke.heldHistory,true);
 assert.equal(smoke.resumed,true);
 assert.equal(smoke.directSettings,true);
@@ -59,60 +106,60 @@ assert.equal(smoke.newGame,true);
 assert.equal(smoke.gameExit,true);
 assert.equal(smoke.replayPreview,true);
 assert.equal(smoke.historyBounded,true);
+for(const key of ['mergedBudget','localBudget','noExtraReview'])assert.equal(smoke[key],true,key);
 assert.match(smoke.budget,/凯尔.*48/);
-assert.deepEqual(smoke.foldSize,[294,62,true,true]);
-assert.deepEqual(smoke.dockSize,[344,330,true,true]);
-for(const field of ['coachNormal','coachWide','coachDock','coachNarrow']){
+for(const field of ['coachNormal','coachWide','coachNarrow']){
   const layout=smoke[field];
-  assert.ok(layout.fits&&layout.costRow,field+' '+JSON.stringify(layout));
+  assert.ok(layout.fits&&layout.costRow&&layout.icons,field+' '+JSON.stringify(layout));
 }
-assert.ok(smoke.coachNormal.width>=Math.min(400,smoke.coachNormal.viewport*.30));
+assert.ok(smoke.coachNormal.width>=Math.min(400,smoke.coachNormal.viewport*.45));
 assert.ok(smoke.coachNormal.center>=smoke.coachNormal.viewport*.47);
-assert.ok(smoke.coachWide.width>=smoke.coachNormal.width&&smoke.coachWide.width<=490);
-assert.equal(smoke.coachDock.width,344);
-assert.equal(smoke.coachNarrow.width,304);
-for(const field of ['meterHint','historyHeld','jumpBack'])assert.equal(smoke[field],true,field);
+assert.ok(smoke.coachWide.width>=smoke.coachNormal.width&&smoke.coachWide.width<=740);
+assert.ok(smoke.coachNarrow.width>=344&&smoke.coachNarrow.center>=smoke.coachNarrow.viewport*.50);
+for(const field of ['meterHint','historyHeld','jumpBack','briefReview','briefBuy','briefStale'])assert.equal(smoke[field],true,field);
 assert.deepEqual(smoke.fits,[true,true,true,true,true]);
-for(const key of ['readOnlyHints','budgetSimulation','autoPick','autoScout','draftMode','summaries','purge','matchRefresh','oneRival','matchPivotOffer','matchSwitch','matchUnlock','matchEnter','matchLock','matchChoices','matchTaken','matchBrowse','matchReturn','codeBeforeMatch','codeFits','codeLock','codeInvalid','codeBatch','codeSwap','codeRejectBoard','codeScan','codeCarry','codeCustom','codeSeparate','codeRemember','codeForget','matchReset','matchPaused','idle','noPrematch','previewLocal','clipThumbs','clipEdit','readFirst','comparing','done','miniFromDock','dockRestored','paused','cleared'])assert.equal(smoke[key],true,key);
+for(const key of ['guideCatalog','guideSearch','strictSplit','seaRoster','heldLevel','asheSeen','seaPath','seaHold','seaFinish','seaFlex','rosterGear','routeCatalog','roleFaces','liveRoute','strategyCatalog','strategySearch','strategyMatch','nativePlan','tacticFaces','tacticBudget','tacticItems','tacticHint','tacticDetails','tacticFonts','tacticFits','suppressSwap'])assert.equal(smoke[key],true,key);
+for(const key of ['readOnlyHints','budgetSimulation','autoPick','autoScout','draftMode','summaries','purge','matchRefresh','oneRival','matchPivotOffer','matchSwitch','matchUnlock','matchEnter','matchLock','matchChoices','matchTaken','matchBrowse','matchReturn','codeBeforeMatch','codeFits','codeLock','codeInvalid','codeBatch','codeSwap','codeRejectBoard','codeScan','codeCarry','codeCustom','codeSeparate','codeRemember','codeForget','matchReset','matchPaused','idle','noPrematch','previewLocal','clipThumbs','clipEdit','previewClosed','readFirst','comparing','done','paused','cleared'])assert.equal(smoke[key],true,key);
 assert.equal(smoke.demoRemoved,true);
 assert.equal(smoke.gearPlus,smoke.gear+1);assert.equal(smoke.rivalCount,1);
 assert.equal(smoke.hex,3);assert.equal(smoke.gold,37);
 assert.ok(smoke.lookups>=4);assert.ok(smoke.configVisible);
-for(const key of ['scoutSeparated','autoMini','automatic','noFunds','seenOnce','deduped','noStale','second'])assert.equal(smoke[key],true,key);
+for(const key of ['scoutSeparated','stayMain','automatic','noFunds','seenOnce','deduped','noStale','second'])assert.equal(smoke[key],true,key);
 assert.equal(smoke.previewCount,3);
 assert.equal(smoke.board.frame.pc,true);
-for(const key of ['watch','overlayOff','overlayOn','hudMain','hudMini','hudDock','hudRestored','seasonGuard','horizon','shopStale','combatIdle'])assert.equal(smoke[key],true,key);
+for(const key of ['watch','overlayOff','overlayOn','hudMain','hudRestored','seasonGuard','horizon','shopStale','combatIdle'])assert.equal(smoke[key],true,key);
 assert.deepEqual(smoke.board.quick,{ids:['4569','4558','2557','2550','3552'],pc:true,gold:52});
 const hud=smoke.board.hud;
-assert.ok(hud.mousePass&&hud.noActivate&&hud.hidden&&hud.aligned&&hud.blended,JSON.stringify(hud));
+assert.ok(hud.mousePass&&hud.toggle&&hud.noActivate&&hud.hidden&&hud.aligned&&hud.blended,JSON.stringify(hud));
 assert.deepEqual(hud.centers,[449,555]);
 assert.equal(smoke.slimHud,true);
+assert.equal(hud.plans,3);
+assert.equal(hud.missions,5);
+assert.ok(fs.statSync(output('hud-missions.png')).size>16000);
 assert.deepEqual(hud.fonts,[true,true]);
-assert.equal(smoke.dockFonts,true);
-assert.equal(smoke.miniFonts,true);
+assert.equal(smoke.railFonts,true);
 assert.equal(smoke.pcPlate,true,JSON.stringify(hud));
-assert.deepEqual(hud.caption,[480,114]);
-assert.ok(hud.wings&&hud.robot>=12&&hud.shopHeight>=25,JSON.stringify(hud));
+assert.deepEqual(hud.caption,[401,106]);
+assert.ok(smoke.hudInteraction&&hud.dragged,JSON.stringify(hud));
+assert.ok(hud.glass&&hud.robot>=12&&hud.shopHeight>=25,JSON.stringify(hud));
 if(hud.foreground)assert.equal(hud.hitTest,3);
 assert.deepEqual(smoke.board.frame.economy,{gold:52,hp:73,level:7,xp:[24,48],timer:19});
 assert.equal(smoke.board.frame.round,'4-2');
 assert.equal(smoke.started,true);assert.equal(smoke.stopped,true);
 assert.equal(smoke.noHints,true);
 assert.equal(smoke.noHelpHints,true);
-assert.equal(smoke.pasteButton,true);
+assert.equal(smoke.coachHomeLayout,true);
 assert.match(smoke.emptyMessage,/剪贴板里没有图片/);
 assert.match(smoke.badImageMessage,/未识别到棋盘/);
 assert.match(smoke.goodMessage,/已从剪贴板导入/);
 assert.equal(smoke.keptLive,true);
 assert.equal(smoke.imported.source,'clipboard');
-assert.equal(smoke.miniCopy,'复制首选阵容码');
-assert.equal(smoke.miniMinimized,'true');
-assert.equal(smoke.miniRestored,true);
+assert.ok(smoke.previewPrevious&&smoke.previewFollow,'clipboard updates the automatic recommendation');
 assert.doesNotMatch(fs.readFileSync(path.join(root,'src-tauri/Cargo.lock'),'utf8'),/name = "(tauri-plugin-global-shortcut|global-hotkey)"/);
 assert.equal(smoke.caption,3);
 assert.equal(smoke.draggable,'deep');
 assert.equal(smoke.captionVisible,true);
-assert.equal(smoke.captionAfterMini,true);
+assert.equal(smoke.captionAfterPin,true);
 assert.equal(smoke.decoration,'false');
 assert.equal(smoke.minimized,'true');
 assert.deepEqual(smoke.maximized.slice(0,2),[true,'还原']);
@@ -123,27 +170,72 @@ for(const label of ['本地推算','DataJ 对局样本'])assert.ok(smoke.origins
 if(live.set===19){
   assert.ok(live.heroes.filter(h=>h.unlock).length>=32);
   assert.equal(smoke.heroGate,true);assert.equal(smoke.guideRules,true);
-  for(const key of ['panelRead','panelHidden','panelFull','panelDone','panelUndo'])assert.equal(smoke[key],true,key);
+  for(const key of ['visualPlan','expandedPlan','singleBuy','mergeReady','noShopMerge'])assert.equal(smoke[key],true,key);
+  for(const key of ['panelRead','panelHidden','panelFull','panelDone','panelUndo','specificPlan','planGlass','planNarrow','planHero','ordinaryRefresh','taskRecruit'])assert.equal(smoke[key],true,key);
 }
 if(smoke.initial[0]>=1032&&smoke.initial[1]===815)assert.ok(smoke.visibleRows>=2);
 assert.deepEqual(smoke.initial,smoke.expanded.slice(0,2));
-assert.deepEqual(smoke.compact,[310,244,'compact',3]);
 assert.ok(smoke.sharedLineup.width>=800);
-for(const k of ['myRosters','rosterPanel','rosterEdit','rosterBoard','scanTarget'])assert.ok(smoke[k].width>=800,k);
-for(const k of ['rosterReject','rosterSave','rosterList','rosterGuide','rosterBoardFits','rosterEditSaved','rosterTarget','rosterRemove','rosterPin','rosterCreate','rosterUnpin','rosterNoRestore'])assert.equal(smoke[k],true,k);
-for(const k of ['targetMini','targetDock','targetSmall','targetUnpinned','targetArmed','targetWait','targetFold',
+for(const k of ['myRosters','rosterPanel','rosterEdit','rosterBoard','scanTarget','markerTurn','rosterLocked'])assert.ok(smoke[k].width>=800,k);
+for(const k of ['rosterReject','rosterSave','rosterList','rosterGuide','rosterBoardFits','rosterEditSaved','rosterTarget','editLocked','applyEdited','copyRoster','datajList','rosterRemove','rosterPin','rosterCreate','formationEditor','formationSplit','rosterUnpin','rosterNoRestore'])assert.equal(smoke[k],true,k);
+for(const k of ['targetSmall','targetUnpinned','targetArmed','targetWait','targetFold',
   'targetApplied','targetFollows','targetQuest','targetPending','targetCompleted','targetAgain','targetOverride','targetTimeout','targetDirect','targetPaused'])assert.equal(smoke[k],true,k);
 assert.equal(smoke.board.width,2560);assert.equal(smoke.board.height,1440);
 assert.equal(smoke.board.frame.match,true);assert.equal(smoke.recommendation,'五杀摇滚');
 assert.equal(smoke.imported.title,smoke.recommendation);assert.equal(smoke.six,6);
-assert.equal(smoke.loaded,live.comps.filter(c=>c.gameCode).length);
-assert.equal(smoke.library,live.comps.length);assert.equal(smoke.noCode,live.comps.length-smoke.loaded);
+const website=live.comps.filter(c=>!c.conditions.length&&c.sampleCount>=(live.rankMinSample??50)).sort((a,b)=>b.pickRate-a.pickRate).slice(0,10);
+assert.equal(smoke.loaded,website.length);
+assert.deepEqual(smoke.boardOrder,website.map(c=>c.compId));
+assert.equal(smoke.library,live.comps.length);assert.equal(smoke.noCode,live.comps.filter(c=>!c.gameCode).length);
 assert.ok(smoke.portraits>0 && smoke.choices>0 && smoke.steps>0);
 assert.equal(smoke.search,1);assert.equal(smoke.manual,'五杀摇滚');
 const ids=new Set(live.heroes.map(h=>h.id));
 for(const c of live.comps){
-  const old=db?.comps.find(p=>p.compId===c.compId);
-  if(old && live.version===db.version) assert.equal(old.gameCode,c.gameCode);
+  const profile=engine.profile(c),roster=profile.team.map(h=>h.heroId);
+  assert.ok(profile.lead&&ids.has(profile.lead.heroId),c.name);
+  const roles=[profile.lead,profile.front,profile.support].filter(Boolean).map(h=>h.heroId);
+  assert.equal(roles.length,new Set(roles).size,c.name);
+  const carry=roles[0],gear=c.equips?.find(g=>g.heroId===carry);
+  // Check early play across the catalogue, including reroll comps whose
+  // intended search level may already be the current level.
+  for(const [level,gold,xp] of [[4,9,[0,12]],[5,0,[2,20]],[5,20,[2,20]],[6,48,[12,20]],[7,52,null]]){
+    const b={round:level<=5?'2-3':'3-2',economy:{level,gold,xp,hp:90},lock:c.compId,
+      units:[],pieces:[],choices:[],confirmed:[],traits:{},augments:[],items:[],shop:[],rivals:[]};
+    Object.assign(b,season.inspect(live,b));
+    const rows=engine.rank(live,b),r=rows[0],route=engine.route(b,r,rows),stage=engine.transition(live,b,r);
+    const recruits=engine.recruits(live,b,r,stage,route);
+    const play=playbook.plan(live,b,r,rows,stage,route,[],[],new Set(),null,recruits);
+    const pace=playbook.hudPlan(live,{b,r,play})?.pace;
+    if(play.tempo.roll)assert.ok(play.tempo.roll.level<=level+1,c.name);
+    if(pace?.kind==='level'||pace?.kind==='later')assert.equal(pace.level,level+1,c.name);
+    if(pace?.seek)assert.equal(pace.when,level+1,c.name);
+    if(pace?.kind==='save'){
+      assert.equal(pace.at,(Math.floor(gold/10)+1)*10,c.name);
+      assert.ok(pace.at<=50&&pace.at<play.tempo.upgrade.threshold&&!play.timing.max&&!play.timing.level,c.name);
+    }
+    const rates=engine.shopRates(live,level);
+    if(rates&&level+1<route.target)for(const id of play.transition.find)
+      assert.ok(rates[live.heroes.find(h=>h.id===id).price-1]>0,c.name);
+  }
+  for(const level of [5,7,8,9]){
+    const b={round:'4-2',economy:{level,hp:level===7?27:74,gold:level===5?null:63,xp:[0,32]},
+      units:[carry],pieces:[[carry,null,1,310,490,96]],lock:c.compId,traits:{},augments:[],tasks:{},choices:[],
+      shop:level===5?[carry]:level===8?[roles[1]||carry]:[],items:gear?[gear.equipId]:[],
+      rivals:level===9?[{observed:'4-1',units:[carry],copies:{[carry]:6},id:c.compId}]:[]};
+    const rows=engine.rank(live,b),r=rows[0];
+    assert.equal(r.c.compId,c.compId);
+    const route=engine.route(b,r,rows),stage=engine.transition(live,b,r);
+    const recruits=engine.recruits(live,b,r,stage,route);
+    r.offer=engine.shopOffer(recruits.filter(h=>b.shop.includes(h.heroId)),b.economy.gold);
+    const play=playbook.plan(live,b,r,rows,stage,route,[],[],new Set(),null,recruits);
+    const valid=id=>!id||roster.includes(id);
+    assert.ok([play.adapt.seek,play.adapt.focus,play.adapt.front,play.adapt.support].every(valid),c.name);
+    assert.ok(recruits.every(h=>roster.includes(h.heroId)||stage?.ids.includes(h.heroId)),c.name);
+    assert.equal(route.plan.byId.get(carry).copies,1,c.name);
+    if(level===9)assert.equal(route.plan.byId.get(carry).contested,true,c.name);
+    if(b.economy.gold==null||r.offer?.budget)assert.ok(!play.timing.max&&!play.timing.level,c.name);
+    if(play.timing.max)assert.equal(play.timing.keep,b.economy.gold-2*play.timing.max,c.name);
+  }
   for(const h of engine.playable(c))assert.ok(ids.has(h.heroId));
   for(const stage of c.steps)for(const plan of stage.builds)
     for(const h of plan.heroes)assert.ok(ids.has(h.heroBaseId));
@@ -152,13 +244,14 @@ const expected=['6护卫','五杀摇滚','高能流行'];
 for(const width of [1280,1920,2560])for(let i=0;i<4;i++){
   const frame=read('.work/rust-'+width+'-'+i+'.json');
   if(i===3){assert.equal(frame.match,false);continue;}
-  const picks=engine.rank(live,frame,{codesOnly:true});
+  const picks=engine.rank(live,frame);
   assert.equal(picks[0].c.name,expected[i]);
-  assert.ok(picks.every(r=>r.c.gameCode));
+  assert.equal(picks.length,live.comps.length);
   assert.ok(picks[0].matched.every(h=>frame.units.includes(h.heroId)));
   assert.ok(picks[0].buying.every(h=>!frame.units.includes(h.heroId)&&frame.shop.includes(h.heroId)));
   const state=engine.stabilize(null,frame,10000);
   assert.equal(engine.stabilize(state,null,10100).held,true);
   assert.equal(engine.stabilize(state,null,17500),null);
 }
-console.log('PASS • 4 palettes + reload, 6 Rig tools, 3+2 requests, 9 matches, 3 non-matches, '+(smoke.board.fixture?'2K fixture (no WGC)':'2K capture')+', clipboard, overlay, no global shortcuts');
+const toolCount=new Set(smoke.rig.replies.flatMap(r=>r.tools)).size;
+console.log('PASS • glass + reload, '+toolCount+' Rig tools, 2+1 and 2+2+1+2 loopback requests, 9 matches, 3 non-matches, '+(smoke.board.fixture?'2K fixture (no WGC)':'2K capture')+', clipboard, linked shop, board and bench, no global shortcuts');

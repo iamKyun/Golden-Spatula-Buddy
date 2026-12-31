@@ -1,7 +1,7 @@
 'use strict';
 const Guide=(()=>{
   let shopKey='',selected='', stepIndex=0, buildIndex=0;
-  let entered=false,following=false,suggested=false, returnTop=0, pending=null, lastView='', lastData=null, manualStage=false;
+  let entered=false,following=false,suggested=false, returnTop=0, lastView='', lastData=null, manualStage=false;
   let pickerReturn=null;
   const current=()=>Lineup.find(selected);
   function grid(lineup){
@@ -20,29 +20,47 @@ const Guide=(()=>{
     }).join('')+'</div>').join('')+'</div>';
   }
 
-  function planHint(c,b){
-    const members=E.playable(c);
-    const carry=members.find(h=>h.isCarry)||members.find(E.core)||members[0];
-    const chase=members.filter(h=>h.heroStarNum===3 && h.price<=3 && E.core(h));
-    const plan=c.steps||[];
-    const start=plan.find(s=>s.peopleNum<=5);
-    const p=start?.builds[0];
-    const starter=(p?.heroes||[]).map(h=>heroes[h.heroBaseId]).filter(Boolean);
-    const keep=members.filter(m=>starter.some(q=>q.id===m.heroId));
-    let early=keep.length?'过渡时优先留'+names(keep.slice(0,4))+'，后面还能继续用。':starter.length?'可先用'+starter.slice(0,3).map(q=>short(q.name)).join('、')+'过渡，主力到手后再换。':'先用两星前排稳住血量，输出装备可先交给过渡弈子。';
-    const level=chase.length?Math.max(5,Math.min(...chase.map(h=>h.price))+4):8;
-    let mid=chase.length?level+' 级附近留利息慢搜'+names(chase.slice(0,3))+'。同行多或血量吃紧时，先凑两星稳住，再决定是否追三。':carry.price>=4?'前期保经济，8 级先补两星前排和输出。'+(carry.price===5?'稳住后再升 9 找'+short(carry.heroName)+'。':'优先找'+short(carry.heroName)+'，成型后再升人口。'):'先补主力两星。现有卡少时别硬追三星，优先把关键羁绊开出来。';
-    const gate=b.tasks[carry.heroId];
-    if(gate&&!gate.ready)mid=gate.full?'留 '+carry.price+' 金，结算后先看下次商店。':gate.blocked?'另一形态已出现，优先换阵。':'先完成'+short(carry.heroName)+'的解锁任务，留 '+carry.price+' 金等下次商店刷新。';
-    const end=members.filter(h=>!b.units.includes(h.heroId)&&E.core(h));
-    const late=end.length?'优先补'+names(end.slice(0,3))+'。':'核心已齐，优先补前排质量和对位。';
-    const targetCost=chase.length?Math.min(...chase.map(h=>h.price)):carry.price;
-    const reason=gate&&!gate.ready?'任务完成后下次商店刷新会出现该弈子。':chase.length?('这套阵容要追三星的低费核心里，'+names(chase.filter(h=>h.price===targetCost))+'是 '+targetCost+' 费卡，建议在 '+level+' 级左右慢搜。'):
-      (carry.price>=4?'主力'+short(carry.heroName)+'是 '+carry.price+' 费卡，建议先升人口。':'这套阵容没有标记需要追三星的低费核心，建议优先补两星。');
-    return '<div class="strategy">'+[['开局',early],['搜牌',mid],['成型',late+(c.traits[0]?'主羁绊目标为 '+c.traits[0].num+' '+c.traits[0].name+'。':'')]].map(([l,t])=>'<div><b>'+l+'</b><span>'+esc(t)+'</span></div>').join('')+'</div>'+
-      '<details class="reason"><summary>推算依据</summary><p>'+esc(reason)+(c.imported?'':'开局留牌参考 DataJ 过渡样本，')+'成型补牌会对照你已持有的弈子。推算未计入当前金币、血量和同行数量。</p></details>';
+  function planHint(c,b,playing){
+    const active=playing?Coach.current():null;
+    const profile=active?.route.plan||E.profile(c);
+    const {team,lead,front,support,stages}=profile;
+    if(!lead)return '';
+    const portrait=(id,role)=>heroes[id]?heroButton(id,image('h',id),'heroHit',role+' · '+heroes[id].name):'';
+    const line=(title,content)=>content?'<div><b>'+title+'</b><div>'+content+'</div></div>':'';
+    const roles=[[lead,'主力'],[front,'前排'],[support,'副核']].filter(([h])=>h&&heroes[h.heroId]).map(([h,role])=>{
+      const gear=(c.equips||[]).filter(e=>e.heroId===h.heroId&&items[e.equipId]).slice(0,2);
+      return '<span class="rolePair">'+portrait(h.heroId,role)+'<small>'+role+'</small>'+gear.map(e=>'<img class="routeItem" src="'+baseImage+db.set+'-i'+esc(e.equipId)+'.png?v='+artRev+'" alt="'+esc(items[e.equipId].name)+'" title="'+esc(items[e.equipId].name)+'">').join('')+'</span>';
+    }).join('');
+    const first=stages.find(x=>x.n<=6&&x.build.heroes.every(h=>heroes[h.heroBaseId]));
+    const starter=first?.build.heroes.map(h=>h.heroBaseId)||[];
+    const retained=starter.filter(id=>team.some(h=>h.heroId===id));
+    const start=retained.length?retained:starter;
+    const initial=start.map(id=>portrait(id,retained.length?'过渡可留':'过渡样本')).join('');
+    const focus=active?.route.focus,gate=b.tasks[lead.heroId];
+    const chase=team.filter(h=>E.core(h)&&h.price<=3&&h.heroStarNum===3);
+    const primary=focus?team.find(h=>h.heroId===focus):!active?chase.find(h=>h.isCarry)||chase[0]:null;
+    const level=active?.route.target||(primary?primary.price+4:lead.price>=5?9:8);
+    const roll=active?.play.tempo.roll;
+    const seek=roll?.id||active?.play.adapt?.seek||primary?.heroId||lead.heroId;
+    const pace=gate&&!gate.ready?portrait(lead.heroId,'解锁目标')+esc(gate.blocked?'形态互斥，先保过渡':gate.next||'等解锁确认'):
+      roll?.stopped?'本轮停 D':roll?.max?'D '+portrait(seek,'刷新目标')+' × '+roll.max+' · '+roll.keep+' 金停':
+      active?.play.tempo.purchase?'本店优先，买后复核':
+      roll?.threshold?'攒到 '+roll.threshold+' 金找 '+portrait(seek,'刷新目标'):
+      active?.play.tempo.upgrade&&roll?.level?'升 '+active.play.tempo.upgrade.level+'，'+roll.level+' 级找 '+portrait(seek,'升级后补强'):
+      (primary?level+' 级追 '+portrait(primary.heroId,'追三星')+' 三星':
+        level+' 级补 '+portrait(seek,'补强目标')+' 两星');
+    const reserve=team.filter(h=>!starter.includes(h.heroId)&&!b.units.includes(h.heroId)&&
+      (E.core(h)||h===front||h===support)&&!b.tasks[h.heroId]?.blocked).slice(0,3);
+    const late=reserve.map(h=>portrait(h.heroId,'成型补位')).join('');
+    const detail=active?.play.adjustment||'';
+    const premise=first?'开局参考 '+first.n+' 人口 DataJ 过渡样本（'+num(first.build.sampleCount)+' 局）。':'按本套弈子、费用和站位推算。';
+    return '<div class="strategy compRoute">'+line('分工',roles)+
+      line(retained.length?'开局留':'过渡',initial)+line('节奏',pace)+line('成型补',late)+
+      (detail?line('本轮',esc(detail)):'')+'</div>'+
+      '<details class="reason"><summary>推算依据</summary><p>'+premise+
+      (lead.isCarry?'':'主力未标注，按名单顺序和核心标记推算。')+
+      (active?'按当前持牌、近期掉血、装备和同行调整，商店来牌单独核对。':'本局选用后会结合实战读数调整。')+'</p></details>';
   }
-
   function route(chooseBest=true){
     const c=Lineup.find(selected);
     const b=boardNow();
@@ -73,7 +91,7 @@ const Guide=(()=>{
     const note=source?'<span class="origin '+(inferred?'inferred':'')+'">'+source+'</span>':'';
     return '<h3 class="subTitle">'+label+note+'</h3>';
   }
-  function equipment(c,units){
+  function equipment(c,units,source){
     const rows=units.map(h=>{
       const gear=c.equips.filter(e=>e.heroId===h.heroId).map(e=>items[e.equipId]).filter(Boolean);
       if(!gear.length)return '';
@@ -81,9 +99,26 @@ const Guide=(()=>{
         heroButton(h.heroId,image('h',h.heroId))+'<strong>'+esc(short(h.heroName))+'</strong>'+
         gear.map(item=>'<span title="'+esc(item.name)+'">'+image('i',item.id,'item')+'</span>').join('')+'</div>';
     }).join('');
-    return rows?section('核心出装',c.archive?'游戏画面识别':'DataJ')+'<div class="equipment">'+rows+'</div>':'';
+    return rows?section('核心出装',source||(c.archive?'游戏画面识别':'DataJ'))+'<div class="equipment">'+rows+'</div>':'';
   }
-  function taskRow(t,b,portrait=true){
+  function taskAdvice(t,plan){
+    if(!t||t.blocked)return '';
+    const s=plan?.synergy;
+    const projection=s?.goal===t.id?s:s?.others?.find(p=>p.goal===t.id);
+    if(projection?.hint)return '本局试算 · '+projection.hint;
+    const action=t.fromPanel?t.note:t.next;
+    return action&&!action.startsWith('场上已识别')?action:'';
+  }
+  // Shop and bench changes need not rebuild the guide or move its scroll position.
+  function updateAdvice(plan){
+    for(const row of $$('#guide .taskRow[data-task]')){
+      const el=row.querySelector('.taskNext'),label=el.querySelector('span');
+      const text=taskAdvice(plan.b.tasks[row.dataset.task],plan);
+      if(label.textContent!==text)label.textContent=text;
+      el.hidden=!text;
+    }
+  }
+  function taskRow(t,b,portrait=true,active){
     const h=heroes[t.id];
     const canToggle=(hasBoard(b)||b.shop.length||b.round||t.marked)&&(!t.ready||t.marked)&&!t.blocked;
     const auto=t.reading?.done&&t.label==='已解锁';
@@ -94,22 +129,22 @@ const Guide=(()=>{
       (t.progress?token(t.value,t.target,t.progress):'');
     const status=t.label===t.progress?(t.fromPanel?'任务栏':'棋盘估算'):t.label;
     const origin=t.fromPanel&&!t.reading.stale&&status!=='任务栏'?'任务栏':auto?(t.reading.source==='seen'?'来牌记录':'任务栏'):'';
-    const action=t.fromPanel?t.note:t.next;
+    const action=taskAdvice(t,active);
     const detail=t.blocked?t.note:Season.describe(h);
     const source=h.corrected?Actions.button('class="text" data-coach="ref" data-id="https://shouyou.3dmgame.com/gl/645250.html"','link','查看星级补充依据 · 3DM 手游'):'';
     return '<div class="taskRow '+(t.ready?'isDone':t.blocked?'isBlocked':'')+'" data-task="'+t.id+'">'+
       (portrait?heroButton(t.id,image('h',t.id)):'')+'<div class="taskText"><div><b>'+esc(short(h.name))+'</b><small>'+esc(status)+'</small>'+(origin?'<span class="taskSource">'+icon('scan')+origin+'</span>':'')+source+'</div>'+
       '<p>'+esc(detail)+'</p>'+(meters?'<div class="taskMeters">'+meters+'</div>':'')+
-      (action&&!t.blocked&&!action.startsWith('场上已识别')?'<p class="taskNext">'+icon('arrow')+esc(action)+'</p>':'')+'</div>'+toggle+'</div>';
+      '<p class="taskNext"'+(action?'':' hidden')+'>'+icon('arrow')+'<span>'+esc(action)+'</span></p></div>'+toggle+'</div>';
   }
-  function missions(c,b){
-    const rows=Season.forComp(c,b),first=Season.priority(c,b);
+  function missions(c,b,active){
+    const rows=Season.forComp(c,b),first=rows.find(t=>t.id===active?.task?.id)||Season.priority(c,b);
     const other=rows.filter(t=>t!==first);
     const tour=b.tours.map(t=>'<div class="prismatic">'+icon('spark')+'<div><b>'+esc(t.name)+'</b><p>'+esc(t.goal)+'</p></div></div>').join('');
     if(!first)return tour;
-    const rest=other.length?'<details class="taskRest"><summary>其余任务 · '+other.length+'</summary>'+other.map(t=>taskRow(t,b)).join('')+'</details>':'';
+    const rest=other.length?'<details class="taskRest"><summary>其余任务 · '+other.length+'</summary>'+other.map(t=>taskRow(t,b,true,active)).join('')+'</details>':'';
     return section('解锁任务',rows.filter(t=>t.ready).length+' / '+rows.length+' 可用')+
-      '<div class="taskDeck">'+taskRow(first,b)+rest+'</div>'+tour;
+      '<div class="taskDeck">'+taskRow(first,b,true,active)+rest+'</div>'+tour;
   }
   function mechanics(c,b){
     if(db.set!==19)return '';
@@ -133,11 +168,23 @@ const Guide=(()=>{
   }
   function paint(c,b,fresh=false){
     const wrap=$('#guideScroll'),header=$('#guideBar');
-    const playing=tab==='live'&&Coach.inGame()&&Coach.current().r.c.compId===c.compId;
+    const playing=tab==='live'&&Coach.inGame()&&Coach.current()?.r.c.compId===c.compId;
     const nextShop=b.shop.join(',');
-    const key=JSON.stringify([artRev,playing,c.compId,c.archive?.updated,b.lock,b.units,!!b.shop.length,b.traits,b.economy.level,Season.forComp(c,b),b.tours]);
+    const active=playing?Coach.current():null;
+    const routeKey=active?JSON.stringify([active.play.adjustment,active.play.adapt?.seek,active.play.tempo.roll,active.route.target,active.route.focus,!!active.play.tempo.purchase]):'';
+    const saved=Roster.source(c);
+    const key=JSON.stringify([artRev,playing,c.compId,Mains.has(c),Mains.pinned(c),c.archive?.updated,saved?.archive.updated,b.lock,b.units,!!b.shop.length,b.traits,b.economy.level,Season.forComp(c,b),b.tours]);
     if(!fresh&&lastView===key&&lastData===db){
-      if(playing)Match.paint(Coach.current());
+      if(playing){
+        Match.paint(active);
+        updateAdvice(active);
+        const hint=$('#compRoute');
+        if(hint&&hint._route!==routeKey){
+          const open=hint.querySelector('.reason')?.open;
+          hint.innerHTML=planHint(c,b,true);hint._route=routeKey;
+          if(open)hint.querySelector('.reason').open=true;
+        }
+      }
       if(nextShop!==shopKey){
         shopKey=nextShop;
         for(const tile of $$('#guideScroll .lineup .hero')){
@@ -156,7 +203,7 @@ const Guide=(()=>{
       return;
     }
     const top=fresh?0:wrap.scrollTop;
-    const keyOf=el=>el.dataset.rule||el.querySelector('summary')?.textContent;
+    const keyOf=el=>el.dataset.play||el.dataset.rule||el.querySelector('summary')?.textContent;
     const expanded=new Set(fresh?[]:$$('#guide details[open]').map(keyOf));
     shopKey=nextShop;lastView=key;lastData=db;
     const locked=b.lock===c.compId,mine=c.archive&&c.compId!=='imported';
@@ -169,27 +216,30 @@ const Guide=(()=>{
       stepIndex=(c.steps||[]).reduce((k,s,i)=>Math.abs(s.peopleNum-target)<Math.abs(c.steps[k].peopleNum-target)?i:k,0);
     }
     $('#guide').dataset.comp=c.compId;
-    header.innerHTML=action('guideBack','back',tab==='library'?'返回阵容库':'返回推荐列表')+
+    header.innerHTML=action('guideBack','back',tab==='library'?'返回阵容库':'返回主玩阵容')+
       (c.archive?'<span class="rosterEmblem">'+icon('book')+'</span>':'<span class="tier '+esc(c.tier)+'">'+esc(c.tier||'–')+'</span>')+'<h1 id="guideName" title="'+esc(c.name)+'">'+esc(c.name)+'</h1>'+
       (locked?'<small>已锁定</small>':playing&&!b.lock?'<small>推荐</small>':'')+
-      (c.archive&&Object.keys(c.archive.stages).length?action('guideJump','board','定位到阶段站位与出装','','text'):'')+
-      (mine?Roster.flags(c)+action('editRoster','edit','编辑阵容和思路',c.compId,'text'):c.imported?(Lineup.remembered?action('forgetCode','trash','忘记此分享码的本机名单，保留本局目标','','text'):''):action('guideJump','board','定位到成型站位与出装','','text')+
+      (c.archive&&(Object.keys(c.archive.stages).length||c.archive.boards)?action('guideJump','board','定位到阶段站位与出装','','text'):'')+
+      action('editRoster','edit',saved?'编辑自定义阵容':'另存为自定义阵容',c.compId,'text')+
+      (mine?Roster.flags(c):c.imported?(Lineup.remembered?action('forgetCode','trash','忘记此分享码的本机名单，保留本局目标','','text'):''):action('guideJump','board','定位到成型站位与出装','','text')+
       action('source','link','在 DataJ 查看原页',c.compId,'text'))+
-      (mine?action('useRoster','swords','本局使用 · '+c.name,c.compId,'primary'):(c.gameCode||locked||Coach.inGame())?Actions.button('class="outline" data-coach="lock" data-id="'+esc(c.compId)+'" aria-pressed="'+locked+'"',locked?'unlock':'lock',locked?'取消锁定':Coach.inGame()?'本局使用 · '+c.name:'锁定阵容'):'')+(c.archive?'':copyButton(c,true));
+      Mains.button(c)+(mine?action('useRoster','swords','本局使用 · '+c.name,c.compId,'primary'):
+      tab==='library'&&!locked?'':Actions.button('class="outline" data-coach="lock" data-id="'+esc(c.compId)+'" aria-pressed="'+locked+'"',locked?'unlock':'lock',locked?'取消锁定':Coach.inGame()?'本局使用 · '+c.name:'锁定阵容'))+(c.archive?'':copyButton(c,true));
     wrap.innerHTML=(playing?'<section id="matchPanel" aria-label="本局决策"></section>':'')+
       '<div class="guideSummary"><div class="row">'+stats(c)+
       (c.imported?'':'<span class="smallnote">'+num(c.sampleCount)+' 局'+(c.sampleCount<50?' · 小样本':'')+'</span>')+'</div>'+
       '<div class="lineup">'+units.map(h=>face(h,b.units.includes(h.heroId),b.shop.includes(h.heroId),h.isCarry)).join('')+'</div>'+
       traitsHTML(c,b,true)+(c.conditions.length?'<div class="guideFlag">需强化　'+esc(requirements(c))+'</div>':'')+
       (chase.length?'<div class="guideFlag">追三星　'+esc(names(chase))+'</div>':'')+'</div>'+
-      '<div class="guideColumns"><div class="guidePlay">'+Roster.notes(c,section)+missions(c,b)+(c.archive&&(!c.archive.carry||Season.blueprint95(db,c))?'':section('运营思路','本地推算',true)+planHint(c,b))+
+      '<div class="guideColumns"><div class="guidePlay">'+Roster.notes(c,section)+missions(c,b,active)+(c.archive&&(!c.archive.carry||Season.blueprint95(db,c))?'':section('运营思路','本地推算',true)+'<div id="compRoute">'+planHint(c,b,playing)+'</div>')+
       (c.imported?'':section('过渡与变阵','DataJ 对局样本')+'<div id="stage">'+(c.steps?.length?'':'暂无过渡样本')+'</div>')+'</div>'+
       '<div class="guideBuild">'+(c.archive?Roster.positions(c,section,grid,equipment):c.imported?'':section('成型站位','DataJ')+grid(c.heroes)+equipment(c,units))+
       (c.augments?.length?section('常见强化','DataJ')+'<div class="chipwrap">'+c.augments.map(a=>'<span class="chip">'+esc(a)+'</span>').join('')+'</div>':'')+
       (unlocks?section('解锁条件','DataJ')+'<div class="describe">'+unlocks+'</div>':'')+mechanics(c,b)+
       (c.archive?'':c.gameCode?'<details class="guideCode"><summary>阵容码</summary><code>'+esc(c.gameCode)+'</code></details>':'<p class="smallnote">暂无阵容码</p>')+
       '</div></div>';
-    if(playing)Match.paint(Coach.current());
+    if(playing)Match.paint(active);
+    if($('#compRoute'))$('#compRoute')._route=routeKey;
     if(shownStage!=null)Roster.showStage(+shownStage);
     route(!manualStage);
     $$('#guide details').forEach(el=>{el.open=expanded.has(keyOf(el));});
@@ -224,7 +274,12 @@ const Guide=(()=>{
     delete $('#guide').dataset.comp;
   }
   function reset(){
-    leave();entered=false;following=false;suggested=false;pending=null;
+    leave();entered=false;following=false;suggested=false;
+  }
+  // A new imported board may replace an automatic recommendation. Keep
+  // explicit browsing, a chosen stage and the current lock untouched.
+  function preview(){
+    if(selected&&following&&!manualStage)reset();
   }
   function back(){
     if(!selected)return;
@@ -236,30 +291,17 @@ const Guide=(()=>{
     $('#list').scrollTop=returnTop;
     $$('#list article').find(el=>el.dataset.id===id)?.focus({preventScroll:true});
   }
-  function expand(kind,id,comp){
-    pending={kind,id,comp};
-    send('expand');
-  }
   function followTarget(id){
     if(tab!=='live'||dialog.open||Settings.visible())return;
-    if(compact){pending={kind:'target',id};return;}
     open(id);
   }
-  function resume(){
-    if(!pending)return;
-    const {kind,id,comp}=pending;
-    pending=null;
-    if(kind==='target'&&boardNow().lock!==id)return;
-    if(kind==='hero')hero(id,comp);else open(id);
-  }
   function recommend(id){
-    if(!suggested&&!selected&&!compact&&!pending&&tab==='live'&&!dialog.open&&!Settings.visible()){
-      suggested=true;open(id);
+    if(!suggested&&!selected&&tab==='live'&&!dialog.open&&!Settings.visible()){
+      suggested=true;open(id,boardNow(),true);
     }
   }
   function open(id,b=boardNow(),follow=false){
     if(tab==='review')showTab('live');
-    if(compact){expand('detail',id);return;}
     const c=Lineup.find(id);
     if(!c){toast('当前版本暂无这套阵容');return;}
     if(dialog.open)closeModal();
@@ -273,7 +315,7 @@ const Guide=(()=>{
     paint(c,b,true);
   }
   function observe(b,top){
-    if(!TargetScan.pending&&top&&tab==='live'&&Coach.inGame()&&!dialog.open&&!Settings.visible()&&!state.held&&!pending){
+    if(!TargetScan.pending&&top&&tab==='live'&&Coach.inGame()&&!dialog.open&&!Settings.visible()&&!state.held){
       if(!entered||(selected&&following&&!manualStage&&selected!==top.c.compId)){
         entered=true;suggested=true;open(top.c.compId,b,true);return;
       }
@@ -283,13 +325,12 @@ const Guide=(()=>{
       if(!c)leave();else paint(c,b);
       return;
     }
-    if(TargetScan.pending||suggested||pending||!top||tab!=='live'||dialog.open||Settings.visible()||state?.held||source==='replay')return;
+    if(TargetScan.pending||suggested||!top||tab!=='live'||dialog.open||Settings.visible()||state?.held||source==='replay')return;
     // A patch leaderboard by itself is never a match. Respect an explicit return to the list.
     const matched=top.matched.length||top.overlap.length||top.gears.some(e=>e.type!=='part')||top.common.length;
-    if(b.lock||matched)open(top.c.compId,b);
+    if(b.lock||matched)open(top.c.compId,b,!b.lock);
   }
   function hero(id,context){
-    if(compact){expand('hero',id,context);return;}
     const h=heroes[id];
     if(!h)return;
     if(picker&&dialog.open&&$('#pickerInput')){
@@ -336,7 +377,7 @@ const Guide=(()=>{
       action('watch','star',Coach.watching(id)?'取消本局关注':'本局关注 · 商店标记',id,Coach.watching(id)?'text watching':'text')+
       action('heroSource','link','在 DataJ 查看英雄',id,'text')+closeBtn+'</div>'+
       '<div class="heroMeta"><span>'+metadata+'</span><small>DataJ · '+esc(db.version)+stamp+'</small></div>'+
-      (b.tasks[id]?'<div class="taskDeck">'+taskRow(b.tasks[id],b,false)+'</div>':'')+stats+
+      (b.tasks[id]?'<div class="taskDeck">'+taskRow(b.tasks[id],b,false,Coach.inGame()&&!Coach.refreshing()?Coach.current():null)+'</div>':'')+stats+
       (itemRows?'<div class="heroTitle"><h3>'+caption+'</h3><small>'+esc(note)+'</small></div><div class="heroItems">'+itemRows+'</div>':'<p class="smallnote">当前版本暂无出装数据</p>')+
       (alternatives?'<div class="heroTitle"><h3>版本常用装备</h3><small>装备样本数</small></div><div class="heroPopular">'+alternatives+'</div>':'')+
       (h.unlock&&!b.tasks[id]?'<div class="heroUnlock"><b>解锁</b>'+esc(h.unlock)+'</div>':'')+'</div>');
@@ -348,5 +389,5 @@ const Guide=(()=>{
     pickerReturn=null;
     return true;
   }
-  return {open,back,choose,jump,rule,observe,leave,reset,hero,resume,followTarget,recommend,returnToPicker,active:()=>!!selected};
+  return {open,back,choose,jump,rule,observe,leave,reset,preview,hero,followTarget,recommend,returnToPicker,active:()=>!!selected};
 })();

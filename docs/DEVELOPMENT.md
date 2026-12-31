@@ -31,7 +31,7 @@ rustc --version
 
 | 命令 | 结果 |
 | --- | --- |
-| `./build-rust.ps1 -CheckOnly` | JavaScript 语法检查、合成棋盘推荐测试和 Rust 常规测试，不覆盖运行目录 |
+| `./build-rust.ps1 -CheckOnly` | 仓库一致性、样本隔离、JavaScript 语法、合成棋盘和 Rust 常规测试，不覆盖运行目录 |
 | `./build-rust.ps1` | 构建正式版到 `GoldenSpatulaBuddy/`。启动时按需获取数据 |
 | `./build-rust.ps1 -Test -Package` | 运行测试、构建正式版、生成干净便携包和 SHA-256 |
 | `./build-rust.ps1 -Test -Installer` | 同时生成安装版、便携包和各自的 SHA-256。首次构建从 Tauri 二进制发布页下载 NSIS 3.13，校验后缓存在 `.work/installer-tools/` |
@@ -45,6 +45,8 @@ rustc --version
 
 参阅[模型训练、部署与验证](VISION.md)。训练工具在 `tools/vision/`，使用已有 CUDA 环境和数据盘上的隔离目录。常规编译不需要这些工具。装有 `.work/models/vision` 时，本地读盘和桌面测试会使用增强包。若同时存在 `.work/ml/board/split.json` 和固定测试素材，`-Test` 还会跑 `local_models_2k`。无增强包时测试回退路径。
 
+[腾讯官方图鉴核对](OFFICIAL_CATALOG.md)和[强化识别训练](VISION.md)均为可选步骤。桌面测试按 [fixtures.ps1](../tools/fixtures.ps1) 的文件清单准备 `.work/models/` 下的 `vision`、`identity`、`augments` 和 `.work/ml/qq19/official.json`。不完整的模型组不会沿用上次的文件。常规编译只复制基础模型和许可，保留玩家已有的增强模型。
+
 ### 视觉增强包更新测试
 
 普通 `-CheckOnly` 覆盖名单变化、修订号比较、损坏下载、解压失败和对局暂缓。以下两项单独运行，使用 `.work/sync-test/library.json` 与临时安装目录。第一项还需将已发布的 S19 ZIP 放入 `.work/download-v110/`，验证安装、升级、故障恢复、复用和换季。第二项直接访问 GitHub，验证当前名单对应的正式附件及二次检查，无需运行桌面程序。桌面冒烟测试仅模拟更新消息。
@@ -55,6 +57,21 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 ```
 
 ## 测试范围
+
+- `node tests/repository.cjs` 离线核对版本号、前端入口、原生与 WebView 共用的字体、桌面截图名称和本地文档链接。无需安装 npm 依赖。
+- `./tests/fixtures.ps1` 用合成文件检查跨季图标、旧配置、可选模型缺件和完整模型组的隔离。两个检查都随 `-CheckOnly` 和 `-Test` 运行。
+
+- `node tests/coach.cjs` 包含 `tests/tempo.cjs`。覆盖连胜升级、连败保息、侦察失效、危险对子、投资跨线、经验和利息强化。单跑 `node tests/tempo.cjs` 不需要赛季库。
+- `cargo test --manifest-path src-tauri/Cargo.toml --release --locked -- coach::` 用合成输入和回环服务测试模型列表声明、按接口保存、思考参数、拒绝后的兼容路径、到期计划的多轮试算与最终动作。默认跳过真实接口。不要无过滤地运行所有忽略的测试。只有玩家主动要求读取已选接口的列表时才可单独跑 `selected_model_metadata`，它发送一次获取模型请求。真实聊天探测另需明确授权，可能计费。
+- `-Test -Smoke` 另检查思考档位与接口切换、工具比较进度、2K 置顶预告和备战席联动。实机图标样本与原生 PC 画面测试见[训练和验证](VISION.md)，合成评估和录像裁图不能代替完整实战复测。
+
+**羁绊与解锁试算**　`node tests/coach.cjs` 用合成棋盘对照独立穷举的最少换人结果，并检查零至两张缺牌、备战席与商店分离、同名和星级、不同目标、锁阵与临时跟踪、等级、预算及任务栏冲突。Rust 的 `verified_trait_projection_separates_draws_and_deployments` 检查 Rig 重算、无效路径和购买限制。桌面测试的 `traitOptions.png`、`traitLookup.png`、`traitNearbyCard.png`、`traitNarrow.png` 和 `traitBench.png` 分别检查多种补法、按羁绊查牌与关注、顺带解锁、窄窗和拿到牌后的槽位提示，并验证明细展开、悬停提示、换店撤回与清局。画面由测试数据构造。
+
+**主玩与构筑**　`node tests/coach.cjs` 覆盖主玩筛选、跨局固定、本局覆盖、专属强化、热门回退和记忆评分。桌面测试同时检查 `mainPool`、`notebook`、`studio`、`autoSea` 与 `learnedTeam`。`studioBoards` 核对三阶段草稿预览、采纳与回填，`allBoardCells` 检查 28 格保存。`node tests/coach.cjs` 另测阶段切换、站位、换人和装备交接。构筑单元测试使用合成内容和回环服务验证工具补查、接口不支持工具、引用筛选、非法弈子及装备、阶段坐标和启用等级、保留原队。实战工具测试检查阶段名单与过渡目标一致性及笔记隔离。默认测试不调用公网搜索或真实模型。
+
+单独运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml coach::search::tests::public_search -- --ignored --nocapture` 可检查公开攻略检索。依赖网络和站点页面结构，不使用模型配置。结果为空时检查补丁、站点变动或搜索可用性。
+
+实战日志可用 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml diagnostics::tests` 在临时目录验证。覆盖重复牌和空格、同回合换人、过期回复、预览和对手隔离、换局、按份滚动及关闭记录。桌面回归检查设置开关与 WebView 生成的换阵建议经过 Rust 字段筛选后的结果。测试数据只用模拟输入。
 
 `node tests/coach.cjs` 使用合成棋盘验证 S19 的场上弈子去重、星级、备战席、互斥任务、强化来源、任务读数过期、纠错及下一步建议。Rust 测试另行验证同版本旧库替换、工具上下文和刷新限制。联网测试核对任务与数据完整性。
 
@@ -67,27 +84,39 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 1. 在 `.work/sync-test` 准备匹配版本的 library.json、knowledge.sqlite3 与 img 目录。
 2. 提供 12 张基线图，文件名格式为 `.work/test-{宽度}-{序号}.png`。宽度为 1280、1920、2560，每组序号 0 到 3 依次验证护卫、五杀摇滚、高能流行和非棋盘画面。另需提供 `.work/full-sim.png`。
 3. 如需生成 2K 模拟图，在 `.work/research/jinchan-tft-assistant/tests/images` 放入有权使用的 board_ingame、reward_balls、bench_forge、augment_choose 四个 PNG。开发辅助脚本通过 `npm install --prefix .work sharp@0.35.6` 安装图像处理依赖。运行 `node tools/game-2k.cjs`。再用 `./tools/task-fixtures.ps1` 在模拟图上生成左、右、中间任务栏、缩放、数字变化、遮挡和干扰图。它们用于测试 OCR 和去重，不能代替当前客户端实拍。样本齐全时 `./build-rust.ps1 -Test -CheckOnly` 会自动执行这两步并跑离线识别测试，不会覆盖正在使用的程序。
-4. 关闭助手，在可用的 2560 × 1440 桌面运行 `./build-rust.ps1 -Test -Smoke`。测试程序使用独立的 .work/smoke 目录。查看 smoke.json、各阶段窗口抓图和控制台断言。
+4. 关闭助手，在可用的 2560 × 1440 桌面运行 `./build-rust.ps1 -Test -Smoke`。每次在 `.work/temp/buddy-test-*` 新建空目录，包括测试专用的 WebView 和接口配置。验证使用当次生成的报告、图片与阵容库。成功后将报告和图片复制到 `.work/smoke/`，再移除当次临时目录。失败时控制台会给出保留目录，可以运行 `node tests/verify.cjs <目录>` 定位失败的断言。不要把之前的成功报告当成本次结果。
 
 **PC 客户端回放**　单独运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::pc_replay -- --ignored --exact`。在上述资料外，还需本机的 `.work/pc_replay/s12.png`（原生 2560 × 1440，1-2，100 血，花式射手和五杀乐队各 1，倍速按钮可见）与 `.work/pc-reference-2.png`（PC 商店 4-2）。此用例离线核对正常画面切入回放、时间轴遮挡、返回正常商店、重复帧缓存和缩放画面。
 
 同一命令去掉 `--exact` 会一并运行 `bench::pc_replay_playing`。另需 `.work/pc_replay/` 下六张收起时间轴的 2K 备战图。`s22-before.png`、`s22-after.png` 对应第三格塔里克购买前后，金币 15、14，备战席 1、2 名。`s26.png`、`s27.png`、`s35.png`、`s36.png` 分别核对场上和备战席数量 4+5、5+5、7+2、7+5，以及小小英雄遮挡、星级和 3-5 与 3-6 的区别。测试只在本机读图，不控制游戏或调用在线服务。不要提交这些图片。
 
-**决策与复盘测试**　`node tests/coach.cjs` 检查过渡与换人、任务保护、卖牌门槛、散件消耗、卡池版本隔离和站位。桌面测试的 `decisions.png`、`carousel.png`、`review.png` 分别展示追牌与装备、选秀和结算后复盘。另用合成的对手、选秀、结算、已选强化面板测试中文 OCR。仅用固定假数据验证场景切换，不能据此推断实战识别率。测试包禁止自动启动实时捕获，联调使用回环服务。
+**教练回归**　`node tests/coach.cjs` 覆盖阵容分工、装备适配、同行时效、相邻回合失血、当级过渡、解锁留牌、位置去重、二三星预估、买前买后升级缺口、复核条件、智能体调度、关键事件打断和强化原始位置。`tests/verify.cjs` 对同步库中每套阵容构造 5、7、8、9 人口的局势，核对目标归属、可购优先级、停手线和持有张数。`coach::tests` 用回环服务检查首次直接回复、补查、工具兼容和过期取消。`-Test -Smoke` 另检查两轮分析合计 2 + 1 次模型请求、余额变化撤回动作、同局势合并、历史定位，以及 `transition.png` 中的 6 级过渡和换回条件。另核对头像、持有与商店标记、聚焦提示、展开名单、角标边界和模型选牌后的余额。
+
+**决策与复盘测试**　`node tests/coach.cjs` 检查过渡与换人、任务保护、卖牌门槛、散件消耗、卡池版本隔离和站位。桌面测试的 `decisions.png`、`carousel.png`、`review.png` 分别展示追牌与装备、选秀和结算后复盘。`tactics.png` 使用固定棋盘，核对上下场组合、备战席编号、装备合成与接收者、D 牌目标和停手预算。降低下场者识别置信度后，新建议应撤回换人组合。另用合成的对手、选秀、结算、已选强化面板测试中文 OCR。仅用固定假数据验证场景切换，不能据此推断实战识别率。测试包禁止自动启动实时捕获，联调使用回环服务。
 
 **弈子身份**　使用上面的五张备战图（不含购买前）和同目录的 `targets.json`，将本机审核过的弈子模型放在 `.work/models/identity`。运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::identity_2k -- --ignored --nocapture` 分别统计场上与备战席的有标注数、认对数、错名数、未标注但输出名字的位置。标注按帧存放回合和各位置的千分比坐标、英雄 ID、星级、备战席索引，身份不确定用 null。标注和图像都不入库。
 
-**阵容码**　`node tests/coach.cjs` 验证分享文字、空标题、换行、重名、多条码、歧义码和自选名单。`-Smoke` 用隔离阵容库模拟剪贴板和游戏详情，检查未开局锁定、旧结果隔离、主 C 调整、名单记忆与删除、主窗与小窗联动和换局清除。该测试默认使用模拟 ID，若 `.work/smoke/data/lineup-2k.png` 存在则从图片读取。
+**多接口**　`-CheckOnly` 检查旧配置迁移、独立的 DPAPI 密钥、切换持久化、过期表单和删除。桌面测试用两个不同端口的回环服务检查添加、切换、连通性和删除，并验证切换后旧的连接测试结果不会覆盖新表单。一个验证测试专用的密钥与模型，另一个拒绝任何鉴权头。模型列表测试覆盖新表单和已保存的密钥、手填和筛选、鼠标与键盘选择、过期结果和失败回退。截图见 `.work/smoke/profiles.png` 和 `.work/smoke/modelPicker.png`。另用 20 秒的模拟等待验证新回合立即复核。
+
+**棋盘标记**　`-CheckOnly` 验证 Rig 提案、最终动作不一致时的撤回、原生行列换算、装备接收人、备战席身份和换位时效。用离屏的 2560 × 1440 窗口验证标记像素、无效落点隐藏和日志撤回。`-Smoke` 通过回环模型调用 `mark_board`，核对教练记录和浮层计划，下一回合不沿用旧标记。另用同一局的四次读盘检查 `mark_shop` 买牌、`mark_board` 临时换人、满进度等待、确认解锁后反向换回。将 WebView 的四份浮层方案交给原生绘制，查看 `.work/smoke/hud-linked.png`。图中商店卡槽和棋子排列为模拟示意，AI 置顶、标记和头像使用实际绘制代码。另有一次直接返回购买动作的回环请求，用于检查本地联动不会额外调用模型。在 2K 测试棋盘注入同一组弈子与标记，检查原生窗口目标格中心像素及日志中的弈子和行列。模拟数据不代表实战精度。
+
+**榜单与自定义阵容**　`node tests/coach.cjs` 检查样本门槛、无码阵容和同出场率顺序。`-Smoke` 逐项核对首页阵容 ID 与全库数量，检查锁定页增删弈子、修改出装、保留原始阶段、仅保存及主动应用到本局。`formationEditor` 以 WebView 指针事件检查 28 个格子的命中、拖入、互换、拖出、装备、跨阶段复制、独立撤销和保存后重开。`formationSplit` 检查九人解锁参考和八人成型组的隔离。手动验收时还应在 800 × 590 窗口用鼠标拖动弈子和装备，检查棋盘、阶段选择和保存按钮能否同时看全。
+
+**阵容码**　`node tests/coach.cjs` 验证分享文字、空标题、换行、重名、多条码、歧义码和自选名单。`-Smoke` 用隔离阵容库模拟剪贴板和游戏详情，检查未开局锁定、旧结果隔离、主 C 调整、名单记忆与删除、主窗口与教练栏同步和换局清除。该测试默认使用模拟 ID，若 `.work/lineup-2k.png` 存在则从图片读取。
 
 单独验证中文 OCR 时，在 `.work/lineup-2k.png` 准备一张 2560 × 1440 的模拟图，包含「S19 阵容详情」标题和从左到右的「凯尔」「凯南」「纳尔」名字。准备好 `.work/sync-test/library.json` 与模拟棋盘 `.work/test-2560-1.png` 后运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::lineup_2k -- --ignored --nocapture`。
 
 **任务与留牌**　运行 `node tests/coach.cjs` 核对临时上场、替补、过期读数、缺金与解锁时机。Rust 测试 `temporary_nine_is_checked_separately_from_the_locked_team` 复核解锁计划、可买名单和动作限制。桌面回归同时检查 8/9、满格等结算、明确解锁三种状态。
 
-**隔离桌面**　只有在非活动 Windows 桌面无法提供窗口捕获画面时，才在独立测试进程中设置 `BUDDY_SMOKE_FIXTURE=1`。此时验证窗口尺寸，并用固定的 2K 棋盘图验证读盘、商店分区和原生浮层。报告的 `board.fixture` 会标记为 `true`。该模式不生成窗口截图，不覆盖 Windows Graphics Capture 和前台鼠标命中测试，默认测试仍要求真实抓窗。
+**隔离桌面**　测试窗口最小化后没有可捕获的客户区。截屏前测试程序会尝试恢复自身窗口，不激活窗口。只有在非活动 Windows 桌面无法提供窗口捕获画面时，才在独立测试进程中设置 `BUDDY_SMOKE_FIXTURE=1`。此时验证窗口尺寸，并用固定的 2K 棋盘图验证读盘、商店分区和原生浮层。报告的 `board.fixture` 会标记为 `true`。该模式不生成窗口截图，不覆盖 Windows Graphics Capture 和前台鼠标命中测试，默认测试仍要求真实抓窗。
 
-**浮层测试**　`-Smoke` 检查主窗口、阵容小窗、置顶教练与设置页的开关同步、重启恢复和切换时保留对局状态。模拟 2K 金翼位置，检查置顶摘要、头像入口、展开记录和撤下金翼，核对按时间向下追加、回看与返回底部。摘要与展开截图为 `dockFold.png` 和 `dock.png`。`-Test` 在有完整样本时检查 2K 商店首读、重复画面 OCR 次数、买牌后空槽和金币。`-Smoke` 使用独立的 2560 × 1440 客户区验证金翼教练浮层（480 × 114 像素）、机器人角标、透明边缘、商店标记尺寸、内嵌字体加载、原生窗口位置、鼠标命中、焦点和隐藏，输出 `.work/smoke/hud.png` 与 `smoke.json` 的 `board.hud`。图片只合成测试窗口与程序自己的绘制表面。若测试窗口没有获得前台，离屏检查不会验证命中游戏窗口，此时查看 `foreground` 和 `hitTest`。读图耗时不代表游戏帧率。
+**任务与工具回归**　`overlay::mission_checks` 用独立棋盘验证当前任务、商店预览、备战席换人和确认后的换回顺序，同时检查换店、金币不足、卡槽重复、过期消息和 720p 到 4K 的字号调节。桌面测试用 `hud-tempo.png` 核对 2-3、5 级、0 金时的过渡牌和下一档利息，再检查来牌、金币和经验变化后的提示。用 `hud-missions.png` 对照 AI 置顶的缩略与详情，`board.hud.missions` 记录场景数。WebView 测试还覆盖跨重启字号、手动追踪、专项多步换阵和目标不变。完成桌面测试后可运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml overlay::mission_checks::preview_mission_steps -- --ignored`，在 `.work/temp/hud-sizes.png` 对比三档字号，使用相同的商店与上场场景。回环服务检查扩展工具注册和按需查询。Rust 单元测试分别核对换人试算、任务比较以及商店提案与最终购买的一致性。
 
-**浮层字体**　`-CheckOnly` 检查两款字体的实际选用、缺字回退、空文本和缓存命中，并在 720p、1080p、1440p 和 2160p 下核对换人、任务段数、读数来源和长标题。`overlay::wing::tests` 用临时图标检查头像裁切、缩放、缓存命中与赛季隔离。`node tests/coach.cjs` 检查上场目标、换人和商店动作对应的头像。`-Smoke` 同时检查 `board.hud.fonts`、`miniFonts` 和 `dockFonts`。更换字体时更新 [字体目录](../ui/fonts/)、原生字体名称、CSS 和 [分发声明](../tools/notices.cjs)。
+**AI 置顶与浮层测试**　`-Smoke` 检查主界面为教练与阵容两栏、棋盘可收起、截图及单帧按钮已移除、教练栏只有一个图钉，验证与设置页同步、重载后保留布局和显隐偏好、旧版自动小窗设置失效。切换时保留本局状态，同时检查顶部四项读数、消息向下追加、回看与返回底部。`-Test` 在有完整样本时检查 2K 商店首读、重复画面 OCR 次数、买牌后空槽和金币。`-Smoke` 使用独立的 2560 × 1440 客户区验证 AI 置顶（缩略 401 × 106，详细 401 × 280 像素）、玻璃边缘与机器人入口、透明边缘、商店标记尺寸、内嵌字体加载、原生窗口位置、鼠标命中、焦点和隐藏，输出 `.work/smoke/hud.png` 和 `smoke.json` 的 `board.hud`。`hud-focus.png` 对比同一模拟棋盘上鼠标移入前后的详细教练框。`board.hud.alpha` 应按半透明、不透明、半透明变化，`dragged` 验证从六点抓手拖到原区域外的位置变化和松手保存。`hud-plans.png` 用测试输入和原生绘图展示缩略与详细模式的判断和决策、换人、分装、D 牌、升级时机、关注头像和悬停名称。单元测试检查切换前后复用原窗口、机器人中心不动、计划不变且隐藏后不再响应。用离屏原生窗口验证负坐标拖动、松手保存、边缘缩放和右键复位。验证拖动不改变缩略或详细偏好，单次按键状态缺失不会提前松手。通过离屏窗口传入模拟坐标，核对不同缩放、头像行距、同一接收人的装备分组、负屏幕坐标、错季清理及移开隐藏。重新加载时验证旧版配色键不再影响单一玻璃样式，其他偏好照常保留。另检查知识库策略目录与搜索、本轮策略匹配、同店旧动作失效以及连续刷新时的停手线。图片只合成测试窗口与程序自己的绘制表面。若测试窗口没有获得前台，离屏检查不会验证命中游戏窗口，此时查看 `foreground` 和 `hitTest`。读图耗时不代表游戏帧率。
+
+**来牌与解锁**　运行 `node tests/coach.cjs` 检查艾希出现后立即买走、失去识别、手动纠错和换局清空。`worker::tests::quick_shop_needs_a_fresh_full_read_in_the_same_slot` 检查错位、过期、对手和回放隔离。`-Smoke` 检查海之歌过渡的解锁记录进入本轮教练上下文，商店证据不计入持有。
+
+**AI 置顶与浮层字体**　`-CheckOnly` 检查两款字体的实际选用、缺字回退、空文本和缓存命中，并在 720p、1080p、1440p 和 2160p 下核对换人、动态任务缺口、读数来源和长标题。`overlay::wing::tests` 用临时图标检查头像裁切、缩放、缓存命中与赛季隔离。`node tests/coach.cjs` 检查上场目标、换人和商店动作对应的头像。`-Smoke` 同时检查 `board.hud.fonts`、`miniFonts` 和 `dockFonts`。更换字体时更新 [字体目录](../ui/fonts/)、原生字体名称、CSS 和 [分发声明](../tools/notices.cjs)。
 
 有上述素材时，`cargo test --release --locked --manifest-path src-tauri/Cargo.toml preview_hud_2k -- --ignored` 在屏幕外创建原生分层窗口，在 `.work/` 生成 `hud-preview-sim.png` 和 `hud-preview-board_ingame.png`。`bench::more::season_boundary` 将模拟的 S19 棋盘换成 S16 羁绊，再遮挡羁绊并恢复原图，检查隔离与自动恢复。
 
@@ -97,7 +126,9 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 - `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::archive_pc -- --ignored --exact` 在本地读取 `.work/roster-pc-0.png` 至 `roster-pc-3.png`，依次为 S19「摇滚恶魔·薇恩」前期 4 人、中期 7 人、后期 9 人及后期解锁任务。保留原 1440 高度和两个完整页签，可将裁片按原尺寸放进 2560 × 1440 画布。需要本机 S19 测试库和头像、装备图标。断言包含额外占位、主 C、出装和攻略关键词。
 - 在已准备的 S19 测试库、模拟棋盘及 Pillow 环境运行 `python tools/vision/roster_fixtures.py`，再运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::archive_2k -- --ignored --exact`。模拟图覆盖姓名行、头像行、页面补充、跨季和普通棋盘。两组均不需要在线服务。不要上传测试图或玩家数据。
 
-**原生 PC 版浮层校准**　上面的 `board_ingame` 只用于旧布局回归，`full-sim` 是模拟棋盘。验证 PC 版请用完整客户区，保留顶部回合条、底部商店和左右边缘。运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::pc_sample -- --ignored --nocapture` 需要匹配的 S19 模型和四张本地授权图。按 [测试中的数据表](../src-tauri/src/bench.rs) 准备 `.work/pc-reference.png` 和 `pc-reference-1.png` 至 `pc-reference-3.png`，分别覆盖战斗开始、空槽与四张重复牌、五种来牌和相邻重复牌。测试分别检查整盘、遮挡己方血量与经验条、清空缓存后的商店快读和连续不变的画面，预览写入同目录的 `hud-pc-reference*.png`。行动文案为测试输入。源图及合成图都不入库。只有局部资料时可用 `preview_pc_shop` 单独检查 `.work/pc-public-0.png` 和 `.work/pc-public-1.png` 两张按测试坐标排好的商店裁片，不能用来推断全屏识别率。
+**海之歌九五教练**　`node tests/coach.cjs` 和 Rust 共用 [S19 测试数据](../tests/smeech.json)，覆盖参考组分区、过渡、升级预留、备战席路径、解锁证据和十级补位。桌面测试的 `seaBridge.png` 用模拟棋盘检查三步换阵。另检查任务满进度停手、解锁后换回、努努和加里奥补羁绊、十级按来牌换人、攻略检索与重复导入。`seaRoster` 核对已手动调整顺序时的后期页更新和冲突保护。个人阵容文件不作测试夹具。`worker::tests::pc_level_survives_only_a_short_same_round_gap` 检查同回合短缺、超时和切换视角，`heldLevel` 检查主窗口等级提示。另可运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml readouts::pc_xp_label -- --ignored`，只核对 `.work/pick-pc-0.png` 可见的 6 级与 20/36 经验。
+
+**原生 PC 版浮层校准**　上面的 `board_ingame` 只用于旧布局回归，`full-sim` 是模拟棋盘。验证 PC 版请用完整客户区，保留顶部回合条、底部商店和左右边缘。运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::pc_sample -- --ignored --nocapture` 需要匹配的 S19 模型和四张本地授权图。按 [测试中的数据表](../src-tauri/src/bench.rs) 准备 `.work/pc-reference.png` 和 `pc-reference-1.png` 至 `pc-reference-3.png`，分别覆盖战斗开始、空槽与四张重复牌、五种来牌和相邻重复牌。测试分别检查整盘、经验数字褪色、遮挡己方血量与经验条、清空缓存后的商店快读和连续不变的画面，预览写入同目录的 `hud-pc-reference*.png`。行动文案为测试输入。源图及合成图都不入库。只有局部资料时可用 `preview_pc_shop` 单独检查 `.work/pc-public-0.png` 和 `.work/pc-public-1.png` 两张按测试坐标排好的商店裁片，不能用来推断全屏识别率。
 
 **单图回放**　在未运行金铲铲搭子时，可通过 `GoldenSpatulaBuddy.exe --preview-stdin` 从标准输入传入一张完整 PNG（原始字节，最多 40 MiB、4000 万像素，写入后关闭流）。仅首次启动时主动传入该参数才读取，复用剪贴板的本地预览，不会改写剪贴板、保存截图或调用模型。常规操作仍使用剪贴板按钮。测试图片须有使用授权，不能提交入库。
 

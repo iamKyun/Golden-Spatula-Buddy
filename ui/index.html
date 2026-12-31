@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: http://portrait.localhost; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'">
 <title>金铲铲搭子 - Golden Spatula Buddy</title>
-<script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="coach.css">
 <link rel="stylesheet" href="theme.css">
@@ -16,6 +15,7 @@
 <link rel="stylesheet" href="arena.css">
 <link rel="stylesheet" href="match.css">
 <link rel="stylesheet" href="roster.css">
+<link rel="stylesheet" href="studio.css">
 <script src="actions.js" defer></script>
 <script src="strategy.js" defer></script>
 <script src="tempo.js" defer></script>
@@ -30,6 +30,8 @@
 <script src="lineup.js" defer></script>
 <script src="roster.js" defer></script>
 <script src="mains.js" defer></script>
+<script src="notebook.js" defer></script>
+<script src="studio.js" defer></script>
 <script src="coach.js" defer></script>
 <script src="settings.js" defer></script>
 <script src="match.js" defer></script>
@@ -39,12 +41,8 @@
 <body>
 <header data-tauri-drag-region="deep">
   <div class="brand"><img src="mark.svg" width="34" height="34" draggable="false" alt=""><b>金铲铲搭子</b><span class="tag" id="version">S19</span></div>
-  <nav aria-label="功能导航"><button class="on" data-do="tab" data-id="live" aria-current="page" data-glyph="swords" aria-label="对局推荐"></button><button data-do="tab" data-id="library" data-glyph="library" aria-label="阵容库"></button><button data-do="tab" data-id="review" data-glyph="chart" aria-label="对局复盘与战绩"></button></nav>
+  <nav aria-label="功能导航"><button class="on" data-do="tab" data-id="live" aria-current="page" data-glyph="swords" aria-label="本局教练与推荐"></button><button data-do="tab" data-id="library" data-glyph="library" aria-label="阵容库"></button><button data-do="tab" data-id="review" data-glyph="chart" aria-label="对局复盘与战绩"></button></nav>
   <div class="tools">
-    <button id="importCode" data-do="importCode" data-glyph="importCode" aria-label="从剪贴板导入阵容码，锁定本局目标" aria-controls="lineupForm" aria-expanded="false"></button>
-    <button class="assistantBtn" data-coach="overview" data-glyph="grid" aria-label="对局工具"></button>
-    <button data-do="hud" data-glyph="eye" aria-label="局内浮层" aria-pressed="true"></button>
-    <button class="toolMini" data-do="mini" data-glyph="panel" aria-label="阵容小窗"></button>
     <button id="settingsButton" data-do="settings" aria-controls="settingsPage" aria-expanded="false" data-glyph="cog" aria-label="设置"></button>
   </div>
   <div class="windowButtons" hidden data-tauri-drag-region="false">
@@ -54,12 +52,102 @@
   </div>
 </header>
 <form id="rosterForm" popover="auto" aria-label="自定义阵容" autocomplete="off">
-  <div class="rosterBar"><strong id="rosterHeading">编辑阵容</strong><button type="button" data-glyph="close" id="rosterClose" aria-label="取消编辑"></button></div>
-  <label>阵容名<input id="rosterTitle" maxlength="40" required autofocus></label>
-  <label>弈子<input id="rosterUnits" maxlength="240" placeholder="用空格分隔弈子名" required spellcheck="false"></label>
-  <div id="rosterFaces" aria-label="点击头像选择主 C"></div>
-  <div id="rosterFields"></div>
-  <div class="rosterBar"><span role="status" id="rosterInfo"></span><button type="submit" class="primary" data-glyph="save" id="rosterSave" aria-label="保存阵容"></button></div>
+  <div class="rosterHeader">
+    <i data-icon="board"></i>
+    <div><strong id="rosterHeading">编辑阵容</strong><small id="rosterSubtitle"></small></div>
+    <input id="rosterTitle" maxlength="40" aria-label="阵容名" placeholder="输入阵容名" required autofocus>
+    <button type="button" data-glyph="close" id="rosterClose" aria-label="取消编辑"></button>
+  </div>
+  <div class="rosterWorkspace">
+    <section class="rosterBoardSection" aria-label="阶段站位">
+      <div class="formationTop">
+        <div id="rosterStageTabs" class="rosterTabs" role="radiogroup" aria-label="编辑阶段站位">
+          <label><input type="radio" name="phase" data-stage-edit="0">前期<small></small></label>
+          <label><input type="radio" name="phase" data-stage-edit="1">中期<small></small></label>
+          <label><input type="radio" name="phase" data-stage-edit="2" checked>后期<small></small></label>
+        </div>
+        <div class="rosterBoardActions">
+          <button type="button" id="rosterBoardCopy" data-glyph="copy" aria-label="复制上一阶段到当前棋盘"></button>
+          <button type="button" id="rosterBoardUndo" data-glyph="reset" aria-label="撤销当前阶段的上一步"></button>
+          <button type="button" id="rosterBoardClear" data-glyph="trash" aria-label="清空当前阶段"></button>
+        </div>
+      </div>
+      <div class="formationField">
+        <div class="formationLegend"><i data-icon="people"></i><b id="rosterCount"></b><select id="rosterLevel" aria-label="本阶段启用等级" title="教练从几级开始参考本阶段"></select><span id="rosterBoardHint"></span></div>
+        <div id="rosterBoardEditor" role="group" aria-label="阶段棋盘"></div>
+        <div id="rosterBoardBench">
+          <div id="rosterTraits" aria-label="当前阶段羁绊"></div>
+          <div class="formationOff"><i data-icon="erase"></i>拖到这里下场</div>
+        </div>
+      </div>
+      <div class="formationTools">
+        <div id="rosterEmpty"><i data-icon="board"></i>从弈子库拖入棋盘，或点头像上场</div>
+        <div id="rosterBuild" hidden>
+          <span id="rosterPortrait"></span>
+          <select id="rosterHolder" aria-label="选择当前阶段的弈子"></select>
+          <button type="button" id="rosterCarry" data-glyph="sword" aria-label="设为本阶段主 C"></button>
+          <button type="button" id="rosterStar" data-glyph="star" aria-label="调整目标星级"></button>
+          <div id="rosterGear" aria-label="当前弈子的装备"></div>
+          <button type="button" id="rosterEquip" data-glyph="gear" aria-label="打开装备库" aria-controls="rosterPicker"></button>
+          <button type="button" id="rosterBoardRemove" data-glyph="erase" aria-label="从本阶段移除弈子"></button>
+        </div>
+      </div>
+    </section>
+    <section class="rosterSidebar" aria-label="阵容配置">
+      <div id="rosterTools" class="rosterTabs" role="radiogroup" aria-label="构筑工具">
+        <label><input type="radio" name="tool" value="h" checked>弈子</label>
+        <label><input type="radio" name="tool" value="i">装备</label>
+        <label><input type="radio" name="tool" value="notes">运营</label>
+        <label><input type="radio" name="tool" value="ai"><i data-icon="spark"></i>AI 构筑</label>
+      </div>
+      <div id="rosterPicker">
+        <div class="rosterSearch">
+          <i data-icon="search"></i><input id="rosterQuery" type="search" maxlength="40" aria-label="搜索弈子或装备" spellcheck="false">
+          <button type="button" id="rosterDone" data-glyph="close" aria-label="清空搜索并返回弈子库"></button>
+        </div>
+        <div id="rosterCosts" role="radiogroup" aria-label="费用筛选"></div>
+        <div id="rosterPool"></div>
+        <div id="rosterChosen">
+          <div class="rosterBar">
+            <span id="rosterChosenLabel"></span>
+            <button type="button" data-glyph="plus" id="rosterPick" aria-label="搜索并添加弈子" aria-controls="rosterPicker"></button>
+          </div>
+          <div id="rosterFaces" aria-label="点击头像选择本阶段主 C"></div>
+          <details id="rosterText"><summary>批量输入本阶段弈子名</summary>
+            <input aria-label="弈子名" id="rosterUnits" maxlength="480" placeholder="用空格分隔弈子名" spellcheck="false">
+          </details>
+        </div>
+      </div>
+      <div id="rosterFields" hidden></div>
+      <div id="studio" hidden>
+        <div class="studioFields">
+          <div class="rosterBar"><strong>前中后期构筑</strong><small id="studioModel"></small></div>
+          <textarea id="studioIdea" rows="3" maxlength="600" aria-label="你的构筑想法" placeholder="想玩谁、用什么过渡？可以先摆好想保留的核心牌。"></textarea>
+          <div class="studioTools">
+            <select id="studioMode" aria-label="构筑方式"><option value="team">三阶段自动摆阵</option><option value="keep">只优化运营</option></select>
+            <label><input type="checkbox" id="studioWeb" checked>联网搜索</label>
+          </div>
+          <div class="studioTools" id="studioQueryBox">
+            <input id="studioQuery" maxlength="48" aria-label="攻略搜索词" placeholder="搜索词 · 默认用主 C 和赛季">
+            <button type="button" data-glyph="search" id="studioSearch" aria-label="只查公开攻略，不调用模型"></button>
+          </div>
+          <div class="rosterBar"><small id="studioStatus" role="status"></small>
+            <button type="button" id="studioCancel" data-glyph="close" aria-label="取消构筑" hidden></button>
+            <button type="button" class="primary" data-glyph="spark" id="studioRun" aria-label="生成 AI 构筑草案"></button>
+          </div>
+          <div id="studioResults"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div class="rosterBar rosterFoot">
+    <span role="status" id="rosterInfo"></span>
+    <label class="studioCheck" id="saveKnowledgeLabel" hidden><input type="checkbox" id="saveKnowledge">同步运营思路到知识库</label>
+    <label class="studioCheck"><input type="checkbox" id="rosterMain">加入主玩阵容</label>
+    <button type="submit" class="primary" data-glyph="save" id="rosterSave" aria-label="保存阵容"></button>
+    <button type="submit" data-glyph="swords" id="rosterApply" aria-label="保存并用于本局" hidden></button>
+  </div>
+  <div id="rosterGhost" aria-hidden="true" hidden></div>
 </form>
 <form id="lineupForm" popover="auto" aria-label="导入本局目标" autocomplete="off">
   <div><strong>导入阵容码</strong><button type="button" data-glyph="close" aria-label="关闭导入" id="lineupClose"></button></div>
@@ -77,29 +165,64 @@
   <div><span role="status" id="lineupInfo"></span><button type="submit" class="primary" id="lineupApply" data-glyph="lock" aria-label="设为本局目标" disabled></button></div>
 </form>
 <main>
-  <aside>
-    <section class="track">
-      <div class="eyebrow"><span id="light"></span><span id="mode">本地识别</span><span id="resolution"></span></div>
-      <h2 id="signal">等待读盘</h2>
-      <div class="intro" id="explain" hidden></div>
-      <div class="capture-row">
-        <button class="primary" data-do="live" id="start" data-glyph="play" aria-label="开始实时识别"></button>
-        <button class="outline" data-do="paste" id="importShot" data-glyph="paste" aria-label="从剪贴板导入截图"></button>
-        <button class="outline" data-do="once" data-glyph="camera" aria-label="识别一帧"></button>
+  <section id="coachRail" aria-labelledby="railTitle">
+    <div class="railHead">
+      <h2 id="railTitle"><i data-icon="spark"></i>AI 教练</h2>
+      <span id="railState" role="status">待机</span>
+      <small id="callCount" tabindex="0" aria-label="本局模型请求次数" hidden></small>
+      <button data-do="live" id="start" data-glyph="pause" aria-label="暂停识别"></button>
+      <button class="railPin" data-do="hud" data-glyph="pin" aria-label="局内置顶 AI 教练" aria-pressed="true"></button>
+    </div>
+    <div class="coachDesk">
+      <div class="deskBar">
+        <button id="boardToggle" data-glyph="board" aria-controls="boardDrawer" aria-expanded="false" aria-label="展开本局棋盘"></button>
+        <div id="deskSummary"><b>本局棋盘</b><span id="deskFaces"></span></div>
+        <div class="deskTools" role="group" aria-label="阵容与对局工具">
         <button class="outline" id="scanTarget" data-do="scanTarget" data-glyph="scanTeam" aria-pressed="false" aria-label="识别游戏内阵容并设为本局目标"></button>
+        <button id="importCode" data-do="importCode" data-glyph="importCode" aria-label="从剪贴板导入阵容码，锁定本局目标" aria-controls="lineupForm" aria-expanded="false"></button>
+        <button class="assistantBtn" data-coach="overview" data-glyph="grid" aria-label="对局工具"></button>
+        </div>
       </div>
-    </section>
-    <div class="board-head"><h3><i data-icon="board"></i>我的棋盘</h3><button class="editBoard" data-coach="board" data-glyph="calibrate" aria-label="校准棋盘"></button><button data-do="clear" data-glyph="trash" aria-label="清空本局棋盘和记录"></button></div>
-    <div id="board" class="board"></div>
-  </aside>
+      <div id="boardDrawer" hidden>
+        <div class="board-head"><span id="mode"></span><small id="resolution"></small><button class="editBoard" data-coach="board" data-glyph="calibrate" aria-label="校准棋盘"></button><button data-do="clear" data-glyph="trash" aria-label="清空本局棋盘和记录"></button></div>
+        <div id="board" class="board"></div>
+      </div>
+    </div>
+    <div id="explain" role="status" hidden></div>
+    <div id="railVitals" data-coach="board" hidden>
+      <span role="img" class="stagePill" title="当前回合"><i data-icon="flag"></i><b id="railRound"></b></span>
+      <span role="img" title="等级"><i data-icon="level"></i><b id="railLevel"></b></span>
+      <span role="img" title="金币"><i data-icon="coins"></i><b id="railGold"></b></span>
+      <span role="img" title="血量"><i data-icon="heart"></i><b id="railHp"></b></span>
+      <button data-coach="board" data-glyph="edit" aria-label="核对回合、等级、金币和血量"></button>
+    </div>
+    <div id="railProgress" role="status" hidden>
+      <ol aria-label="分析进度"><li><i></i>读盘</li><li><i></i>阵容分析</li><li><i></i>行动建议</li></ol>
+      <div id="railActivity"></div>
+    </div>
+    <div id="railEmpty">
+      <div class="coachGlass">
+        <span class="coachBot" aria-hidden="true"><img src="coach-bot.png" alt="" draggable="false"></span>
+        <div role="status"><strong id="emptyTitle">等待对局</strong><p id="emptyHint">读盘后自动分析</p></div>
+      </div>
+    </div>
+    <div id="railLog" role="log" aria-live="polite" aria-label="本局教练消息" tabindex="0" hidden></div>
+    <button id="railLatest" data-glyph="arrowDown" aria-label="回到最新建议" hidden></button>
+  </section>
   <div id="content">
     <section id="review" aria-label="对局复盘与战绩" hidden></section>
     <div id="heading">
       <div><h1 id="title">版本推荐</h1><div id="sub"></div></div>
       <div id="filters">
+        <div id="mainActions">
+          <button type="button" data-do="showLibrary" data-glyph="library" aria-label="从推荐阵容库添加"></button>
+          <button type="button" data-do="showMine" data-glyph="book" aria-label="我的自定义阵容"></button>
+          <button class="primary" type="button" data-do="buildTeam" data-glyph="spark" aria-label="AI 构筑"></button>
+        </div>
         <div id="searchBox" hidden><i data-icon="search"></i><input id="search" maxlength="36" placeholder="搜阵容、英雄、羁绊"></div>
+        <button id="openStudio" type="button" data-do="buildTeam" data-glyph="spark" aria-label="AI 构筑" hidden></button>
         <button id="newRoster" class="primary" type="button" data-do="newRoster" data-glyph="plus" aria-label="新建自定义阵容" hidden></button>
-        <select id="sort" aria-label="排序方式"><option value="fit">综合排序</option><option value="top4">前四率</option><option value="win">登顶率</option><option value="sample">样本数</option></select>
+        <select id="sort" aria-label="排序方式"><option value="fit">出场率</option><option value="pick">出场率</option><option value="avg">平均排名</option><option value="top4">前四率</option><option value="win">登顶率</option><option value="sample">样本数</option></select>
       </div>
     </div>
     <div id="list"></div>
@@ -108,47 +231,6 @@
       <div id="guideScroll" tabindex="0" aria-label="阵容玩法"></div>
     </section>
   </div>
-  <section id="coachRail" aria-labelledby="railTitle">
-    <div id="dockPeek">
-      <button class="dockAvatar" data-do="dockOpen" aria-label="展开教练记录"><img src="coach-bot.png" alt="" draggable="false"></button>
-      <div class="peekText"><small id="peekStatus"></small><b id="peekAction"></b></div>
-      <button data-do="dockOpen" data-glyph="openLog" aria-label="展开教练记录"></button>
-      <button data-do="expand" data-glyph="expand" aria-label="返回主界面"></button>
-    </div>
-    <div class="railHead">
-      <h2 id="railTitle"><span class="railBadge"><i data-icon="spark"></i></span>AI 教练</h2>
-      <span id="railState">待机</span>
-      <small id="callCount" tabindex="0" aria-label="本局模型请求次数" hidden></small>
-      <button class="railPin" data-do="dock" data-glyph="pin" aria-label="置顶教练"></button>
-      <button class="dockOnly" data-do="fold" data-glyph="fold" aria-label="收起教练记录"></button>
-      <button class="dockOnly" data-do="expand" data-glyph="expand" aria-label="返回主界面"></button>
-      <button class="dockOnly" data-do="toggle" data-glyph="minus" aria-label="最小化教练"></button>
-    </div>
-    <div id="railVitals" data-coach="board" hidden>
-      <span class="stagePill" title="当前回合"><i data-icon="flag"></i><b id="railRound"></b></span>
-      <span title="等级"><i data-icon="level"></i><b id="railLevel"></b></span>
-      <span title="金币"><i data-icon="coins"></i><b id="railGold"></b></span>
-      <span title="血量"><i data-icon="heart"></i><b id="railHp"></b></span>
-      <button data-coach="board" data-glyph="edit" aria-label="核对回合、等级、金币和血量"></button>
-    </div>
-    <div id="railProgress" role="status" hidden>
-      <ol aria-label="分析进度"><li><i></i>读盘</li><li><i></i>阵容分析</li><li><i></i>行动建议</li></ol>
-      <div id="railActivity"></div>
-    </div>
-    <div id="railEmpty">
-      <div class="railArt" aria-hidden="true"><img src="coach-mark.svg" width="240" height="176" alt="" draggable="false"></div>
-      <strong id="emptyTitle">等待对局</strong>
-      <p id="emptyHint">读盘后自动分析</p>
-    </div>
-    <div id="railLog" role="log" aria-live="polite" aria-label="本局教练消息" tabindex="0" hidden></div>
-    <button id="railLatest" data-glyph="arrowDown" aria-label="回到最新建议" hidden></button>
-    <div class="railFoot">
-      <button class="dockOnly" data-do="mini" data-glyph="panel" aria-label="阵容小窗"></button>
-      <button class="dockOnly" data-do="hud" data-glyph="eye" aria-label="局内浮层" aria-pressed="true"></button>
-      <button class="dockOnly" data-do="scanTarget" data-glyph="scanTeam" aria-pressed="false" aria-label="识别游戏内阵容并设为本局目标"></button>
-      <button class="dockOnly" id="dockStart" data-do="live" data-glyph="play" aria-label="开始识别"></button>
-    </div>
-  </section>
 </main>
 <section id="settingsPage" aria-labelledby="settingsTitle" hidden>
   <div class="settingsSide">
@@ -156,18 +238,15 @@
     <div role="navigation" aria-label="设置分类">
       <button data-pane="general" aria-controls="generalPane" aria-current="page" data-glyph="settings" aria-label="通用"></button>
       <button data-pane="ai" aria-controls="aiPane" data-glyph="spark" aria-label="AI 教练"></button>
-      <button data-pane="data" aria-controls="dataPane" data-glyph="book" aria-label="数据与知识库"></button>
+      <button data-pane="knowledge" aria-controls="knowledgePane" data-glyph="book" aria-label="知识库"></button>
+      <button data-pane="data" aria-controls="dataPane" data-glyph="refresh" aria-label="数据与更新"></button>
       <button data-pane="help" aria-controls="helpPane" data-glyph="help" aria-label="使用说明"></button>
     </div>
   </div>
   <div class="settingsBody">
     <section id="generalPane" aria-labelledby="generalTitle">
       <h2 id="generalTitle">通用</h2>
-      <div class="prefBlock">
-        <h3 id="themeHeading">主题色 <small id="themeName"></small></h3>
-        <div id="themeChoices" role="radiogroup" aria-labelledby="themeHeading"></div>
-      </div>
-      <h3 class="prefHeading">对局偏好</h3>
+      <h3 class="prefHeading">对局与识别</h3>
       <div class="prefBlock">
         <div class="prefRow">
           <span id="goalLabel">运营目标 <small id="goalName"></small></span>
@@ -177,10 +256,6 @@
             <label data-tip="冲第一"><input type="radio" name="goal" value="win" aria-label="冲第一"><i data-icon="medal"></i></label>
           </div>
         </div>
-        <label class="prefRow" for="autoRead">
-          <span>启动后等待游戏<small>进入前台对局时自动读盘</small></span>
-          <input id="autoRead" class="prefSwitch" type="checkbox" role="switch" checked>
-        </label>
         <label class="prefRow" for="autoArchive">
           <span>自动收录阵容<small>实时识别时，将游戏阵容详情保存在本机</small></span>
           <input id="autoArchive" class="prefSwitch" type="checkbox" role="switch" checked>
@@ -189,22 +264,36 @@
           <span>整盘间隔<small>战斗时自动降频</small></span>
           <select id="interval" aria-label="识别间隔"><option value="1000">每 1 秒</option><option value="2000" selected>每 2 秒</option><option value="3000">每 3 秒</option><option value="5000">每 5 秒</option></select>
         </label>
+      </div>
+      <h3 class="prefHeading">局内教练</h3>
+      <div class="prefBlock coachPrefs">
         <label class="prefRow" for="hudEnabled">
-          <span>局内浮层<small>点工具栏的眼睛可快速显隐</small></span>
+          <span>AI 置顶<small>游戏里的 AI 教练。轻点机器人展开，拖动换位置，右键复位</small></span>
           <input id="hudEnabled" class="prefSwitch" type="checkbox" role="switch" checked>
+        </label>
+        <label class="prefRow" for="coachText">
+          <span>AI 置顶窗字号<small>只调整机器人旁的文字，缩略和详情同时生效</small></span>
+          <select id="coachText" aria-label="AI 置顶窗字号">
+            <option value="78">小号 · 78%</option>
+            <option value="86" selected>适中 · 86%</option>
+            <option value="100">原大小 · 100%</option>
+          </select>
         </label>
         <label class="prefRow" for="rapidShop">
           <span>快速 D 牌提示<small>备战时单独识别五个卡槽</small></span>
           <input id="rapidShop" class="prefSwitch" type="checkbox" role="switch" checked>
         </label>
         <label class="prefRow" for="fieldMarks">
-          <span>站位与备战席<small>仅提示主 C 站位、上场和可卖</small></span>
+          <span>棋盘与商店浮层<small>跟随 AI 置顶标出买牌、换人和解锁后换回，也可提示站位与分装</small></span>
           <input id="fieldMarks" class="prefSwitch" type="checkbox" role="switch" checked>
         </label>
         <label class="prefRow" for="speakTips">
           <span>关键语音<small>使用 Windows 本机语音，仅播报重要变化</small></span>
           <input id="speakTips" class="prefSwitch" type="checkbox" role="switch">
         </label>
+      </div>
+      <h3 class="prefHeading">侦察与记录</h3>
+      <div class="prefBlock">
         <label class="prefRow" for="autoScout">
           <span>自动侦察<small>识别到对手画面时记录，不保存昵称</small></span>
           <input id="autoScout" class="prefSwitch" type="checkbox" role="switch" checked>
@@ -213,10 +302,11 @@
           <span>本机复盘与记忆<small>保存最近 40 局摘要，不保存画面</small></span>
           <input id="recordGames" class="prefSwitch" type="checkbox" role="switch" checked>
         </label>
-        <label class="prefRow" for="autoMini">
-          <span>自动进入阵容小窗<small>首次读到棋盘时切换</small></span>
-          <input id="autoMini" class="prefSwitch" type="checkbox" role="switch">
-        </label>
+        <div class="prefRow" id="loggingRow">
+          <span>实战诊断日志<small id="matchLogHint" role="status">仅本机保存最近 10 局，不含截图和密钥</small></span>
+          <button class="outline" id="openLogs" data-glyph="folder" aria-label="打开实战日志文件夹"></button>
+          <input id="matchLog" class="prefSwitch" type="checkbox" role="switch" aria-label="实战诊断日志" aria-describedby="matchLogHint" disabled>
+        </div>
         <div class="prefRow">
           <span>弈子外观校准<small>本赛季的本机样本</small></span>
           <button class="outline" data-coach="forget" id="forgetSamples" data-glyph="erase" aria-label="清除本季校准样本"></button>
@@ -224,11 +314,11 @@
       </div>
     </section>
     <section id="aiPane" aria-labelledby="aiTitle" hidden>
-      <h2 id="aiTitle">AI 教练</h2>
+      <h2 id="aiTitle">AI 教练 · LLM 设置</h2>
       <div id="aiForm" class="prefForm"></div>
     </section>
     <section id="dataPane" aria-labelledby="dataTitle" hidden>
-      <h2 id="dataTitle">数据与知识库</h2>
+      <h2 id="dataTitle">数据与更新</h2>
       <div class="prefBlock">
         <div class="prefRow">
           <span>阵容数据<small id="dataStatus"></small></span>
@@ -241,30 +331,67 @@
           <button id="syncVision" class="outline" data-do="syncVision" data-glyph="refresh" aria-label="检查视觉增强包更新" disabled></button>
         </div>
       </div>
-      <div class="prefHeading"><h3>本地知识库</h3><small id="bookCount"></small></div>
-      <p class="prefNote">教练自动查阅，资料随阵容同步。</p>
-      <div class="prefForm">
+    </section>
+    <section id="knowledgePane" aria-labelledby="knowledgeTitle" hidden>
+      <div class="bookHead"><h2 id="knowledgeTitle">知识库</h2><small id="memoryCount"></small>
+        <button type="button" id="addMemory" class="primary" data-glyph="plus" aria-label="新建教练记忆"></button>
+      </div>
+      <div class="bookTabs" role="group" aria-label="知识分类">
+        <label><input name="bookView" type="radio" value="mine" checked><i data-icon="book"></i>我的策略</label>
+        <label><input name="bookView" type="radio" value="memory"><i data-icon="spark"></i>对局记忆</label>
+        <label><input name="bookView" type="radio" value="source"><i data-icon="library"></i>版本资料</label>
+      </div>
+      <div id="personalBook">
+        <div class="lookupBox"><i data-icon="search"></i><input type="search" id="noteSearch" aria-label="搜索我的策略" placeholder="查找阵容、笔记或运营策略"></div>
+        <p class="prefNote">按阵容和局势调用。个人文字只在本机显示，选阵偏好参与本地评分。</p>
+        <div id="noteCards"></div>
+      </div>
+      <div id="matchBook" hidden>
+        <div class="prefRow"><span>参考本赛季的对局<small>仅使用已记录的实际对局，手动固定优先。清除记忆会保留复盘。</small></span>
+          <input id="useMemory" aria-label="使用对局记忆" class="prefSwitch" type="checkbox" role="switch" checked>
+          <button id="clearMemory" type="button" data-glyph="trash" aria-label="清除本赛季对局记忆"></button></div>
+        <div id="learnedCards"></div>
+      </div>
+      <div id="sourceBook" class="prefForm" hidden>
+        <div class="prefHeading"><h3>赛季资料</h3><small id="bookCount"></small></div>
+        <p class="prefNote">阵容样本与攻略随数据更新。点编辑图标，另存到「我的策略」。</p>
         <div class="lookupBox"><i data-icon="search"></i><input type="search" id="lookup" aria-label="搜索知识库" placeholder="搜索阵容、弈子、装备、强化或运营节奏" maxlength="42" autocomplete="off"></div>
         <div id="lookupHits" aria-live="polite"></div>
       </div>
+      <form id="memoryEditor" popover="auto" autocomplete="off">
+        <div class="rosterBar"><strong id="memoryHeading">新建策略</strong><button type="button" id="cancelMemory" data-glyph="close" aria-label="取消编辑"></button></div>
+        <label>标题<input type="text" id="memoryName" required maxlength="50" placeholder="例如 四阶段保血"></label>
+        <label>适用阵容<select id="memoryTeam"></select></label>
+        <div class="memoryPair">
+          <label>触发时机<select id="memoryWhen"><option value="">整局</option><option value="early">前期 · 1–2 阶段</option><option value="mid">中期 · 3–4 阶段</option><option value="late">后期 · 5 阶段起</option><option value="low">血量 ≤ 35</option><option value="rich">金币 ≥ 50</option></select></label>
+          <label>教练怎么用<select id="memoryEffect"><option value="">仅提醒</option><option value="prefer">优先考虑这套阵容</option><option value="avoid">降低这套阵容优先级</option><option value="safe">偏向保分</option><option value="win">偏向争第一</option></select></label>
+        </div>
+        <label>内容<textarea id="memoryBody" rows="5" maxlength="1400" required placeholder="写下你的运营偏好、换人条件或想记住的经验"></textarea></label>
+        <div class="rosterBar"><span id="memoryStatus" role="status">仅保存在本机</span><button type="submit" data-glyph="save" class="primary" aria-label="保存策略"></button></div>
+      </form>
     </section>
     <section id="helpPane" aria-labelledby="helpTitle" hidden>
       <h2 id="helpTitle">使用说明</h2>
       <div class="prefBlock how" id="helpContent">
+        <h3>主玩阵容</h3>
+        <p>在推荐阵容库点加号，或保存自定义阵容时勾选加入主玩。教练按局势比较主玩阵容，已选专属强化单独考虑。没有可用主玩时才看热门备选。首页点锁可以跨局固定一套，双剑只对本局生效。</p>
+        <h3>AI 构筑与知识库</h3>
+        <p>点首页星光图标，输入打法生成三阶段站位、主 C、装备和运营。选「只优化运营」可保留现有棋盘。放大镜搜索公开攻略，星光生成草稿，采纳后仍可编辑。设置里的知识库可手写策略、指定条件、查看对局记忆和保存版本资料。</p>
         <h3>识别棋盘</h3>
-        <p>默认等待前台对局，备战时展开羁绊栏。<i data-icon="play"></i> 恢复识别，<i data-icon="camera"></i> 读取一帧，<i data-icon="paste"></i> 导入剪贴板截图。导入成功后暂停实时识别。点「待核对」缩略图校准弈子。</p>
+        <p>游戏启动后自动识别，切回己方备战棋盘即可。点教练顶部的 <i data-icon="pause"></i> 暂停，<i data-icon="play"></i> 恢复。点 <i data-icon="board"></i> 展开本局棋盘，核对弈子、羁绊和商店。</p>
         <h3>局内提示</h3>
-        <p>开实时识别后切回游戏。点英雄资料中的 <i data-icon="star"></i> 可额外关注。金翼标主力和关注牌，青色菱形标其他目标。掉息或缺金时显示文字。照常按 D 和点击买牌。</p>
+        <p>AI 置顶显示任务缺口、商店格位和换人顺序。轻点机器人看原因和下一步，字号可在「通用」里调整。开启实时 AI 和浮层后，按商店的「买」、棋盘的「换下」和备战席的「上场」或「换回」操作。</p>
+        <p>点英雄资料中的 <i data-icon="star"></i> 可额外关注。金翼标主力和关注牌，青色菱形标其他目标。商店标记带勾时，AI 已复核这次购买。D 牌时见到目标或到停手金额就停。</p>
         <p>站位标记按已知棋子推算。备战席满时查看可卖提示，先核对装备。选秀与强化会自动切换。需要语音时在通用设置开启。</p>
         <h3>查看建议</h3>
         <p><i data-icon="chart"></i> 查看本机复盘与版本变化。名次未知的对局不计入前四率。</p>
-        <p>S19 备战时展开游戏的解锁任务，露出弈子名和进度。左侧列出读数，教练会提醒下一步。满进度需等游戏结算。识别有误可在英雄资料中撤销。</p>
-        <p><i data-icon="pin"></i> 置顶教练后，点机器人头像展开记录。<i data-icon="panel"></i> 切换阵容小窗，<i data-icon="expand"></i> 返回主界面。独占全屏遮挡时可切换到无边框全屏。</p>
+        <p>S19 备战时展开游戏的解锁任务，露出弈子名和进度。展开本局棋盘可查看读数，教练会提醒下一步。满进度需等游戏结算。识别有误可在英雄资料中撤销。</p>
+        <p><i data-icon="pin"></i> 点亮教练栏的图钉，回到己方棋盘。鼠标移入教练框时底板不透明，移开后恢复半透明。按住左侧机器人栏或上方六个点拖动，松手保存位置，右键复位。轻点机器人切换缩略和详细。缩略显示两行动作，详细补充判断和下一步。完整记录在主窗口教练区。独占全屏遮挡时可用无边框全屏。</p>
         <h3>阵容与校准</h3>
         <p><i data-icon="scanTeam"></i> 识别本局阵容。30 秒内回游戏打开「收藏阵容」，有展开箭头时进入「后期」。核对成功后锁定，再点可取消识别。</p>
         <p><i data-icon="route"></i> 在主窗口查看运营和站位。点英雄头像查看出装，点头像角标增删弈子。<i data-icon="copy"></i> 复制阵容码。用 <i data-icon="calibrate"></i> 校准读数，<i data-icon="plus"></i> 补充弈子或羁绊。新局点 <i data-icon="trash"></i> 清空上局记录。</p>
         <h3>设置与隐私</h3>
-        <p><i data-icon="settings"></i> 调整识别间隔和主题。<i data-icon="spark"></i> 配置教练，<i data-icon="plug"></i> 测试连接，<i data-icon="save"></i> 保存。测试和实时分析可能产生接口费用，截图保留在本机。</p>
+        <p><i data-icon="settings"></i> 调整识别间隔和局内提示。<i data-icon="spark"></i> 配置教练，<i data-icon="refresh"></i> 获取模型，<i data-icon="plug"></i> 测试连接，<i data-icon="save"></i> 保存。测试和实时分析可能产生接口费用，截图保留在本机。</p>
         <p><i data-icon="book"></i> 查阅知识库，<i data-icon="refresh"></i> 更新资料。阵容与过渡样本来自 DataJ。点击资料来源可核对原文。</p>
         <p class="prefNote">悬停或用 Tab 聚焦图标即可查看名称。</p>
       </div>
@@ -280,19 +407,6 @@
     <a href="https://www.dataj.cc/comp" rel="noreferrer" aria-label="金铲铲大数据 · 阵容与英雄统计">DataJ<i data-icon="link"></i></a>
   </div>
 </footer>
-<section id="mini" aria-label="金铲铲搭子对局小窗" hidden>
-  <div class="miniTop">
-    <img src="mark.svg" width="22" height="22" draggable="false" alt="">
-    <b>金铲铲搭子</b><span id="miniLabel"></span>
-    <button data-do="hud" data-glyph="eye" aria-label="局内浮层" aria-pressed="true"></button>
-    <button data-do="scanTarget" data-glyph="scanTeam" aria-pressed="false" aria-label="识别游戏内阵容并设为本局目标"></button>
-    <button data-do="dock" data-glyph="spark" aria-label="切换到教练"></button>
-    <button data-do="expand" data-glyph="expand" aria-label="返回主界面"></button>
-    <button data-do="toggle" data-glyph="minus" aria-label="最小化小窗"></button>
-  </div>
-  <div id="miniList"></div>
-  <button data-do="copyFirst" id="miniCopy" class="primary" data-glyph="copy" aria-label="复制首选阵容码"></button>
-</section>
 <div id="shade" hidden></div>
 <dialog id="dialog" aria-labelledby="modalHeading"><div id="modal"></div></dialog>
 <div id="buttonTip" role="tooltip" hidden></div>

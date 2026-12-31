@@ -72,7 +72,6 @@ const Lineup=(()=>{
     close();
     custom=team.imported?team:null;
     remembered=key;
-    lastHUD='';
     if(!quiet)Settings.close();
     Coach.select(team.compId,true,quiet);
   }
@@ -90,7 +89,7 @@ const Lineup=(()=>{
     const key=rows.length?await keyFor(result.code):'';
     if(token!==generation||mismatch)return true;
     const row=key&&rows.find(r=>r.key===key);
-    if(row&&row.units.length>=2&&row.units.length<=12&&row.units.every(u=>Array.isArray(u)&&heroes[u[0]]?.name===u[1])){
+    if(row&&row.units.length>=2&&row.units.length<=Formation.capacity&&row.units.every(u=>Array.isArray(u)&&heroes[u[0]]?.name===u[1])){
       const raw=row.units.map(u=>u[1]).join(' ');
       const {team}=E.customTeam(result.code,raw,db);
       if(team&&team.heroes.every((h,i)=>h.heroId===row.units[i]?.[0])){

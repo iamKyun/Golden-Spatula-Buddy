@@ -1,39 +1,146 @@
 'use strict';
-// The same DOM is reused when the rail is pinned. No transcript is saved or sent back to the model.
+// The transcript stays in the main window. It is never sent back to the model.
 const Timeline=(()=>{
   const byId=id=>document.getElementById(id);
   const log=byId('railLog'),latest=byId('railLatest'),empty=byId('railEmpty');
   const progress=byId('railProgress'),activity=byId('railActivity'),badge=byId('railState');
   const vitals=byId('railVitals'),meter=byId('callCount'),steps=[...progress.querySelectorAll('li')];
-  let current=null,signature='',previous=null,follow=true,kind='',lastLiveRound='';
+  let current=null,signature='',groupKey='',previous=null,follow=true,kind='',lastLiveRound='';
   function node(tag,cls,text){
     const el=document.createElement(tag);
     el.className=cls;
     if(text!=null)el.textContent=text;
     return el;
   }
+  // Visible icons share the same descriptions with hover and keyboard focus.
+  function stat(glyph,value,tip,cls=''){
+    const el=node('span','railStat '+cls);
+    el.innerHTML=icon(glyph);
+    if(value!=='')el.append(document.createTextNode(value));
+    el.dataset.tip=tip;
+    el.setAttribute('role','img');
+    el.setAttribute('aria-label',tip);
+    el.tabIndex=0;
+    return el;
+  }
+  function face(id,tip,cls=''){
+    const h=heroes[id],el=node('button','heroHit planFace '+cls);
+    el.dataset.do='hero';el.dataset.id=id;
+    el.dataset.fallback=short(h.name);
+    el.style.setProperty('--costColor',accent[h.price]||'var(--edge)');
+    el.setAttribute('aria-label',[h.name,tip,'查看出装'].filter(Boolean).join(' · '));
+    el.innerHTML=image('h',id);
+    return el;
+  }
+  function mark(button,glyph,cls,text=''){
+    const badge=node('i','faceMark '+cls);
+    badge.setAttribute('aria-hidden','true');
+    badge.innerHTML=icon(glyph);
+    if(text)badge.prepend(document.createTextNode(text));
+    button.append(badge);
+  }
+  function itemIcon(id,tip){
+    const label=items[id]?.name||'装备',el=node('span','itemIcon');
+    el.dataset.id=id;el.dataset.tip=label+(tip?' · '+tip:'');el.dataset.fallback=label;
+    el.setAttribute('role','img');el.setAttribute('aria-label',el.dataset.tip);el.tabIndex=0;
+    el.innerHTML=image('i',id);
+    return el;
+  }
+  function connector(glyph='arrow'){
+    const el=node('span','stepArrow');
+    el.innerHTML=icon(glyph);el.setAttribute('aria-hidden','true');
+    return el;
+  }
+  // Match and the coach rail render exactly the same checked assignments.
+  function tactics(play){
+    const box=node('div','tactics'),t=play.transfer;
+    if(t||play.tempo.fill){
+      const {id,level,slot}=play.tempo.fill||{};
+      const row=node('div','changeStep'),incoming=t?.add||id;
+      if(t?.remove){
+        const off=face(t.remove,'下场 · '+t.offStar+' 星 · 换下后留在备战席','outgoing');
+        mark(off,'minus','minus');
+        row.append(stat('swap','换人',t.step+' · '+t.detail),off,connector());
+      }else if(t)row.append(stat('plus','空位',t.step+' · '+t.detail));
+      else row.append(stat('level',level+' 级补','升到 '+level+' 级后再上场'));
+      const pos=t?.slot??slot,bench=Number.isInteger(pos)?'备战席第 '+(pos+1)+' 格':'备战席';
+      const on=face(incoming,[t?'上场':'升级后上场',t?.star&&t.star+' 星',bench].filter(Boolean).join(' · '),'incoming');
+      mark(on,'plus','plus');row.append(on);
+      if(Number.isInteger(pos))row.append(stat('board',pos+1,bench,'benchSlot'));
+      if(t?.gain?.length)row.append(node('small','stepWhy','+'+t.gain.join('、')));
+      else if(t?.reason?.startsWith('开 '))row.append(node('small','stepWhy',t.reason));
+      box.append(row);
+    }
+    for(const g of play.gear.assigned){
+      const row=node('div','gearStep');
+      row.append(stat('gear',g.mode,g.tip));
+      if(g.recipe)row.append(itemIcon(g.recipe[0],'合成散件'),connector('plus'),itemIcon(g.recipe[1],'合成散件'),connector());
+      const finished=itemIcon(g.equipId,g.mode);
+      finished.classList.add('completed');
+      row.append(finished,connector());
+      if(g.temp)row.append(face(g.temp,'代拿 · '+g.tip,'holder'),connector());
+      row.append(face(g.heroId,g.tip,'recipient'));
+      box.append(row);
+    }
+    return box;
+  }
+  function rollRow(tempo){
+    const {id,max,keep,stop,threshold,level}=tempo.roll;
+    const row=node('div','rollStep');
+    const label=tempo.roll.stopped?'这轮停 D':max?'最多 D '+max+' 次':threshold?'攒到 '+threshold+' 金再 D':level+' 级再看';
+    row.append(stat('refresh',label,tempo.action+' · '+tempo.budget),
+      face(id,tempo.roll.stopped?'本轮到此停手':max?'刷新目标 · '+stop:'到条件后再找'));
+    if(max){
+      const cue=tempo.roll.star?stat('star',tempo.roll.star+' 星停','合成 '+tempo.roll.star+' 星后停手','stopStar'):node('small','stepWhy',stop);
+      row.append(stat('coins',keep,'到 '+keep+' 金停，已留买牌钱','rollKeep'),node('small','stepWhy','或'),cue);
+    }
+    return row;
+  }
+  function upgradeBudget(up,name){
+    const {level,cost,floor,gap,left}=up,row=node('div','upgradeBudget');
+    const plan=(name?'单买'+name+'后，':'')+'升 '+level+' 级约 '+cost+' 金，留 '+floor+' 金';
+    if(name)row.append(node('small','','买后'));
+    row.append(stat('level',level,plan),stat('coins',cost,'升级费用约 '+cost+' 金'),
+      stat('shield',floor,'保留 '+floor+' 金'),
+      stat(gap?'wait':'check',gap?'差 '+gap:'余 '+left,plan+(gap?'还差 '+gap+' 金':'，升级后剩 '+left+' 金'),gap?'shortfall':'enough'));
+    return row;
+  }
+  function shopCards(offer,gold,funds){
+    const row=node('div','shopTargets'+(offer.targets.length===3?' trio':''));
+    for(const h of offer.targets){
+      const budget=E.shopCost(gold,h.price,funds);
+      const chip=node('div','shopTarget');
+      if(budget&&!row.childElementCount)chip.classList.add('projected');
+      chip.dataset.do='hero';chip.dataset.id=chip.dataset.unit=h.heroId;
+      const why=budget&&h.merge?'可合 '+h.merge+' 星':h.role;
+      const info=budget?'买后剩 '+budget.left+' 金，'+(budget.loss?'少 '+budget.loss+' 金利息':'利息不变'):offer.detail;
+      const photo=face(h.heroId,[why,h.price+' 金',info].join(' · '));
+      if(budget&&h.merge)mark(photo,'star','merge',h.merge);
+      const price=node('b','offerPrice');
+      price.innerHTML=icon('coins');price.append(document.createTextNode(h.price??'–'));
+      chip.append(photo,price);
+      if(budget){
+        const after=node('span','afterBuy'+(budget.loss?' lostInterest':''));
+        after.append(document.createTextNode('→ '+budget.left));
+        if(budget.loss){
+          const loss=node('i','');
+          loss.innerHTML=icon('chart');loss.append(document.createTextNode('−'+budget.loss));
+          after.append(loss);
+        }
+        chip.append(after);
+      }
+      row.append(chip);
+    }
+    return row;
+  }
   // Anchor only a visible history entry. The live / auto-follow path never
   // measures the list. Group synchronous tool events into one adjustment.
-  let anchor=null,scrollFrame=0,peekPending=false;
-  // Render the detached digest from the same validated message as the full rail.
-  function syncPeek(){
-    if(peekPending||!document.body.classList.contains('dockFold'))return;
-    peekPending=true;
-    queueMicrotask(()=>{
-      peekPending=false;
-      const active=current?.classList.contains('isCurrent')&&current;
-      const state=badge.textContent;
-      const action=active&&(active.querySelector('.ai strong')?.textContent||
-        active.querySelector('.local strong')?.textContent||
-        [...active.querySelectorAll('.shopTarget>span')].map(el=>el.textContent).join('、'));
-      byId('peekStatus').textContent=[active&&previous?.round,state].filter(Boolean).join(' · ');
-      byId('peekAction').textContent=action||(!empty.hidden?byId('emptyTitle').textContent:
-        !progress.hidden&&activity.textContent||'等待下一次读盘');
-    });
-  }
+  let anchor=null,scrollFrame=0;
+  // A collapsed turn or a hidden pane can temporarily clamp scrollTop to
+  // zero. Don't interpret that layout change as a user reading history.
+  let openedFromEnd=null;
   function followEnd(){
-    syncPeek();
-    if(!follow||scrollFrame||log.hidden||document.body.classList.contains('dockFold'))return;
+    if(!follow||scrollFrame||log.hidden)return;
     scrollFrame=requestAnimationFrame(()=>{
       scrollFrame=0;
       if(follow&&!log.hidden)jump();
@@ -70,29 +177,37 @@ const Timeline=(()=>{
     const stamp=ev.target.closest('.roundStamp');
     if(!stamp)return;
     const opening=!stamp.parentElement.open;
-    if(opening)follow=false;
+    if(opening){
+      openedFromEnd=follow?stamp:null;
+      follow=false;
+    }else if(openedFromEnd===stamp){
+      openedFromEnd=null;
+      follow=true;
+      followEnd();
+    }
     requestAnimationFrame(()=>{
       if(!opening&&log.scrollHeight-log.scrollTop-log.clientHeight<24)follow=true;
       latest.hidden=follow||log.scrollHeight<=log.clientHeight;
     });
   });
+  for(const event of ['wheel','pointerdown','keydown']){
+    log.addEventListener(event,ev=>{
+      if(ev.target.closest?.('.roundStamp'))return;
+      openedFromEnd=null;
+      if(scrollFrame){cancelAnimationFrame(scrollFrame);scrollFrame=0;}
+    },{passive:true});
+  }
   log.addEventListener('scroll',()=>{
-    if(anchor||!log.clientHeight||document.body.classList.contains('dockFold'))return;
+    if(anchor||!log.clientHeight||follow&&scrollFrame)return;
     follow=log.scrollHeight-log.scrollTop-log.clientHeight<24;
-    if(follow)latest.hidden=true;
-  });
-  byId('coachRail').addEventListener('mousedown',ev=>{
-    if(ev.button===0&&document.body.classList.contains('docked')&&ev.target.closest('.railHead,#dockPeek')&&!ev.target.closest('button')){
-      ev.preventDefault();send('drag');
-    }
+    latest.hidden=follow;
   });
   function clear(resetSession=false){
     if(resetSession)lastLiveRound='';
-    anchor=null;current=null;signature='';previous=null;kind='';
+    anchor=null;openedFromEnd=null;current=null;signature='';groupKey='';previous=null;kind='';
     log.replaceChildren();log.hidden=true;
     latest.hidden=true;follow=true;progress.hidden=true;empty.hidden=false;
     meter.hidden=true;vitals.hidden=true;
-    syncPeek();
   }
   function newGame(frame){
     const prior=Number(lastLiveRound.split('-')[0]);
@@ -102,7 +217,6 @@ const Timeline=(()=>{
   function status(label,mode=''){
     badge.textContent=label;
     badge.dataset.mode=mode;
-    syncPeek();
   }
   function showStep(done,text){
     if(activity.textContent!==text)preserveHistory();
@@ -120,11 +234,17 @@ const Timeline=(()=>{
     meter.hidden=!config.enabled||!log.childElementCount||kind!=='live';
     const label=calls+' 次';
     if(meter.textContent!==label)meter.textContent=label;
-    const tip='本局模型请求次数 · '+label+(info?'\n'+info:'');
+    const tip='本局模型请求次数 · '+label+(config.name?'\n当前接口 · '+config.name:'')+(info?'\n'+info:'');
     if(meter.dataset.tip!==tip)meter.dataset.tip=tip;
   }
+  function pinHint(){
+    if(empty.hidden||!empty.hasAttribute("data-waiting"))return;
+    const pinned=byId('hudEnabled').checked;
+    byId('emptyHint').textContent=!pinned?'点亮右上角图钉，在局内显示':
+      live?'已置顶 · 进入己方棋盘后自动分析':source==='paused'?'点顶部播放键恢复自动识别':'已置顶 · 游戏启动后自动识别';
+  }
   function idle(mode,enabled){
-    Actions.set(byId('dockStart'),live?'pause':'play',live?'暂停识别':'开始识别');
+    empty.removeAttribute('data-waiting');
     progress.hidden=true;
     const paused=mode==='paused',hold=mode==='hold';
     vitals.hidden=true;
@@ -166,11 +286,28 @@ const Timeline=(()=>{
       byId('emptyHint').textContent='等待 S'+db.set+' 对局';
       return;
     }
-    status(live?'识别中':paused?'已暂停':enabled?'待机':'未启用',live?'on':'');
-    byId('emptyTitle').textContent=live?'等待备战棋盘':'等待对局';
-    byId('emptyHint').textContent=live?'请展开左侧羁绊栏':enabled?'读盘后自动分析':'当前仅提供本地建议';
+    const waiting=live&&(!signal||signal.startsWith('等待金铲铲'));
+    status(paused?'已暂停':live&&waiting?'自动识别':live?'等待棋盘':enabled?'待机':'本地建议',live?'on':'');
+    byId('emptyTitle').textContent=paused?'识别已暂停':waiting?'等待金铲铲启动':live?'等待己方棋盘':'等待对局';
+    empty.setAttribute('data-waiting','');
+    pinHint();
   }
-  function append(type,title,body='',hint=''){
+  function markerRow(m){
+    const row=node('div','boardCue railEvidence');
+    row.append(stat('board','',m.kind==='shop'?'AI 商店标记':'AI 棋盘标记'));
+    if(m.kind==='shop'){
+      row.append(face(m.id,'本店目标'),node('span','','本店优先'));
+      if(m.after)row.append(node('span','','· 买后换下'),face(m.after,'买到后再换下，先留在备战席'));
+      return row;
+    }
+    if(m.kind==='equip')row.append(itemIcon(m.item,'交给'),connector());
+    if(m.kind==='deploy'&&m.off)row.append(face(m.off,'换下'),connector());
+    row.append(face(m.id,m.kind==='deploy'?m.verb:m.kind==='equip'?'接收装备':'目标站位'));
+    if(m.kind==='position')row.append(node('span','',m.row+' 排 '+m.col+' 列'));
+    if(m.kind==='deploy')row.append(node('span','','备战席 '+m.slot+' · '+m.verb));
+    return row;
+  }
+  function append(type,title,body='',hint='',marker){
     if(!current)return;
     const key=[type,title,body].join('\n');
     if([...current.querySelectorAll('.railMessage')].some(el=>el._key===key))return;
@@ -185,35 +322,44 @@ const Timeline=(()=>{
     meta.append(symbol,node('span','',caption));
     if(hint)meta.append(node('small','',hint));
     message.append(meta,node('strong','',title));
+    if(marker)message.append(markerRow(marker));
     if(body)message.append(node('p','',body));
     if(type==='ai'){
       // Match the Rust-validated action title only. The free-form explanation never selects a card.
       const target=previous.shop.map(id=>heroes[id]).find(h=>h&&title==='拿下'+h.name+' · '+h.price+' 金');
-      if(target){
-        const portrait=node('button','actionPortrait');
-        portrait.dataset.do='hero';
-        portrait.dataset.id=target.id;
-        portrait.setAttribute('aria-label',target.name+' · 查看出装');
-        portrait.innerHTML=image('h',target.id);
+      const budget=target&&E.shopCost(previous.economy.gold,target.price,previous.funds);
+      if(budget){
+        const {gold,left,before,after,loss}=budget;
+        const portrait=face(target.id,target.price+' 金','actionPortrait');
         message.prepend(portrait);
-        const gold=previous.economy.gold,remaining=gold-target.price;
-        if(Number.isInteger(gold)&&remaining>=0){
-          const interest=n=>Math.min(5,Math.floor(n/10));
-          const spend=node('div','spendSummary');
-          const before=interest(gold),after=interest(remaining);
-          const balance=node('span','','买后 '+gold+' → '+remaining+' 金');
-          const income=node('span',before>after?'lostInterest':'',before===after?'利息不变':'利息 '+before+' → '+after+' 金');
-          balance.insertAdjacentHTML('afterbegin',icon('coins'));
-          income.insertAdjacentHTML('afterbegin',icon('chart'));
-          spend.append(balance,income);
-          spend.title='按常规利息估算，特殊模式或强化可能改变结果';
-          message.append(spend);
-          const detail=current.querySelector('.local .shopTargets + p');
-          if(detail)detail.hidden=true;
-          for(const candidate of current.querySelectorAll('.shopTarget')){
-            if(candidate.dataset.unit===target.id)candidate.classList.add('recommended');
-          }
-        }
+        const heading=message.querySelector('strong');
+        heading.textContent='拿下'+target.name;
+        heading.setAttribute('aria-label',title);
+        const spend=node('div','spendSummary');
+        spend.append(stat('coins',gold+' → '+left,'买后余额 '+gold+' → '+left+' 金'),
+          stat('chart',before+' → '+after,'常规利息 '+before+' → '+after+' 金'+(loss?'，少 '+loss+' 金':'，不变'),loss?'lostInterest':''));
+        message.append(spend);
+        const price=node('small','actionPrice');
+        price.innerHTML=icon('coins');price.append(document.createTextNode(target.price));
+        meta.append(price);
+      }
+      for(const chip of current.querySelectorAll('.shopTarget')){
+        chip.classList.remove('projected');
+        chip.classList.toggle('recommended',chip.dataset.unit===target?.id);
+      }
+      // A validated model choice can differ from the local first option.
+      // Reprice the upgrade against that card, or the wallet for a hold.
+      const upgrade=current.querySelector('.upgradeBudget:not(.savings)');
+      if(upgrade){
+        const up=Playbook.levelBudget(previous.economy,current._levelRoute,budget);
+        if(up)upgrade.replaceWith(upgradeBudget(up,budget?target.name:''));
+      }
+      const review=current.querySelector('.turnPlan .postPurchase');
+      if(review){
+        const next=budget?'买后核对持有和余额':'来牌或余额变化后复核';
+        review.textContent=next;
+        const note=current.querySelector('.turnPlan .purchaseNote');
+        if(note&&(!budget||target.id!==note.dataset.id))note.hidden=true;
       }
       const step=current.querySelector('.railTask.tracked small');
       if(step)step.hidden=body.includes(step.textContent);
@@ -231,13 +377,10 @@ const Timeline=(()=>{
     preserveHistory();
     current.classList.remove('isCurrent');
     const summary=current.querySelector('.roundStamp');
-    const takeaway=current.querySelector('.ai strong')?.textContent||current.querySelector('.compare strong,.local strong')?.textContent;
+    const takeaway=current.querySelector('.ai strong')?.textContent||current.dataset.recap||current.dataset.summary||current.querySelector('.local strong')?.textContent;
     let note=current.dataset.note;
     if(!takeaway&&note==='金币变化'&&previous?.economy.gold!=null){
       note='剩余 '+previous.economy.gold+' 金';
-    }else if(!takeaway&&(note==='备战'||note==='商店变化')){
-      const offers=[...current.querySelectorAll('.shopTarget>span')].map(el=>el.textContent);
-      if(offers.length)note='来牌 · '+offers.join('、');
     }
     summary.querySelector('span').textContent=takeaway||note;
     current.open=false;
@@ -246,10 +389,12 @@ const Timeline=(()=>{
   function readings(b){
     const e=b.economy;
     vitals.hidden=false;
-    byId('railRound').textContent=b.round||'–';
-    byId('railLevel').textContent=e.level==null?'–':e.level+' 级';
-    byId('railGold').textContent=e.gold==null?'–':e.gold+' 金';
-    byId('railHp').textContent=e.hp==null?'–':e.hp+' 血';
+    for(const [id,value] of [['railRound',b.round||null],['railLevel',e.level],['railGold',e.gold],['railHp',e.hp]]){
+      const el=byId(id),stat=el.parentElement;
+      if(id==='railLevel')stat.title=e.levelHeld?'等级 · 本回合上次确认':'等级';
+      el.textContent=value??'–';
+      stat.setAttribute('aria-label',stat.title+' '+(value??'未知'));
+    }
     byId('railHp').parentElement.classList.toggle('lowHp',e.hp!=null&&e.hp<=35);
   }
   function change(b,prev){
@@ -270,13 +415,105 @@ const Timeline=(()=>{
     if(prev.economy.gold!==b.economy.gold)return '金币变化';
     return '局势更新';
   }
+  function gamePlan(plan){
+    const {b,play,primary,r}=plan,{tempo,transition:t}=play;
+    const box=node('section','roundPlan');
+    const steps=tactics(play);
+    if(steps.childElementCount)box.append(steps);
+    const note=(glyph,text)=>{
+      const line=node('div','planNote');
+      line.innerHTML=icon(glyph);line.append(node('span','',text));box.append(line);
+    };
+    if(tempo.why)note('chart',tempo.why);
+    if(tempo.checkpoint)note('route',tempo.next);
+    if(tempo.bank){
+      const gold=b.economy.gold,at=tempo.bank;
+      const row=node('div','upgradeBudget savings bank');
+      row.append(stat('coins',gold+' → '+at,'投资奖励在回合开始时按余额结算'),
+        stat('refresh',Tempo.reward(gold)+' → 3 次','回合开始可获得的永久刷新次数'),
+        stat('wait','差 '+(at-gold),tempo.budget,'shortfall'));
+      box.append(row);
+      return box;
+    }
+    if(plan.quest?.dynamic||plan.quest?.remix&&(play.transfer||plan.quest.met&&!plan.quest.ready))return box;
+    if(tempo.saving){
+      const gold=b.economy.gold,at=tempo.saving;
+      const row=node('div','upgradeBudget savings');
+      row.append(stat('coins',gold+' → '+at,'下一档存钱目标 '+at+' 金'),
+        stat('chart','利息 +1','按常规利息计算，到 '+at+' 金时多 1 金利息'),
+        stat('wait','差 '+(at-gold),tempo.budget,'shortfall'));
+      box.append(row);
+    }else if(tempo.upgrade){
+      current._levelRoute=plan.route;
+      box.append(upgradeBudget(tempo.upgrade,tempo.purchase?r.offer.targets[0].heroName:''));
+    }else if((!tempo.roll||!tempo.roll.max&&!tempo.roll.threshold&&!tempo.roll.stopped)&&!tempo.purchase&&tempo.budget!==r.offer?.detail){
+      const line=node('div','planNote');
+      line.innerHTML=icon('coins');
+      line.append(node('span','',primary===tempo.action?tempo.budget:tempo.action+'。'+tempo.budget));
+      box.append(line);
+    }
+    if(tempo.roll)box.append(rollRow(tempo));
+    const targets=node('div','planLine');
+    if(t.find.length){
+      const seek=node('div','seekUnits');
+      seek.append(stat('calibrate','优先','优先找牌，从左到右'));
+      for(const id of t.find){
+        const card=plan.recruits.find(h=>h.heroId===id);
+        const photo=face(id,card?.merge?'再拿一张可合 '+card.merge+' 星':card?.role);
+        if(card?.merge)mark(photo,'star','merge',card.merge);
+        seek.append(photo);
+      }
+      targets.append(seek);
+    }
+    if(t.returnTo){
+      const swap=node('div','returnUnits');
+      swap.append(stat('swap',t.returnTo.cue,t.swap));
+      for(const id of t.returnTo.ids){
+        const locked=b.tasks[id]&&!b.tasks[id].ready;
+        const photo=face(id,t.returnTo.when+'换回'+(locked?' · 待解锁':''));
+        if(locked)mark(photo,'lock','locked');
+        swap.append(photo);
+      }
+      targets.append(swap);
+    }
+    if(targets.childElementCount)box.append(targets);
+    if(t.ids.length&&!plan.quest?.remix){
+      const stage=node('div','stagePlan'),caption=node('div','stageCaption');
+      const held=t.ids.length-t.missing.length,estimated=t.source==='本地推算';
+      const title=b.economy.level+' 级'+(t.phase?' · '+t.phase:estimated?'留牌':'过渡');
+      const subtitle=t.phase?(t.carry?'主 C · '+heroes[t.carry].name:'自定义站位'):t.source;
+      caption.append(stat('board',title,title+' · '+t.source),node('small','',subtitle),
+        stat('check',held+'/'+t.ids.length,'已持有 '+held+' 名，共 '+t.ids.length+' 名','haveCount'));
+      const units=node('div','stageUnits');
+      units.style.setProperty('--count',t.ids.length);
+      for(const id of t.ids){
+        const own=b.units.includes(id),seen=!own&&b.shop.includes(id);
+        const unit=node('span','stageUnit'+(own?' held':seen?' offered':''));
+        const photo=face(id,own?'已持有':seen?'商店来牌，未持有':'未见持有');
+        if(own||seen)mark(photo,own?'check':'shop',own?'owned':'offered');
+        unit.append(photo);units.append(unit);
+      }
+      stage.append(caption,units);box.append(stage);
+    }
+    if(t.phase&&t.note){
+      const guide=node('details','turnPlan phasePlan'),label=node('summary','');
+      label.innerHTML=icon('book');
+      label.append(node('b','',t.phase+'运营'),node('span','',t.carry?'主 C · '+heroes[t.carry].name:'阵容参考'));
+      guide.append(label,node('p','',t.note));
+      box.append(guide);
+    }
+    if(t.swap&&!t.returnTo&&t.swap!==primary){
+      const note=node('div','planNote');
+      note.innerHTML=icon('swap');note.append(node('span','',t.swap));box.append(note);
+    }
+    return box;
+  }
   function observe(plan,mode){
     const {b,r,primary,item,picks}=plan;
-    Actions.set(byId('dockStart'),live?'pause':'play',live?'暂停识别':'开始识别');
     if(mode!==kind)clear();
     readings(b);
     const replay=mode==='replay';
-    const key=replay?JSON.stringify([b.round,b.combat,b.traits,b.units,b.pieces.map(p=>[p[0],p[1],p[2]]),b.choices]):plan.signature+JSON.stringify(b.events||[]);
+    const key=replay?JSON.stringify([b.round,b.combat,b.traits,b.units,b.pieces.map(p=>[p[0],p[1],p[2]]),b.choices]):plan.signature+JSON.stringify([b.events||[],plan.records.map(k=>k.id)]);
     if(key===signature&&current){
       if(!current.classList.contains('isCurrent')){
         current.classList.add('isCurrent');current.open=true;followEnd();
@@ -286,15 +523,22 @@ const Timeline=(()=>{
     preserveHistory();
     kind=mode;signature=key;
     empty.hidden=true;log.hidden=false;
-    if(previous&&current&&previous.round===b.round&&change(b,previous)==='解锁变化'){
-      current.remove();current=null;
-    }else archive();
+    // Ordinary refreshes update the existing local plan. Rebuild its contents
+    // so a budget change cannot inherit the old purchase, AI or tool evidence.
+    const group=JSON.stringify([plan.reviewKey,[...plan.context.buyable].sort(),plan.context.events,b.draft]);
+    const replace=mode==='live'&&current&&previous?.round===b.round&&
+      (group===groupKey||change(b,previous)==='解锁变化');
+    const planOpen=replace&&current.querySelector('.turnPlan')?.open;
+    const rulesOpen=replace&&current.querySelector('.turnRules')?.open;
+    const oldNote=replace&&current.dataset.note;
+    if(replace)current.remove();
+    else archive();
+    groupKey=group;
     const round=b.round;
-    const note=mode==='live'||replay?change(b,previous):mode==='clipboard'?'剪贴板截图':'单帧识别';
+    const note=oldNote||((mode==='live'||replay)?change(b,previous):mode==='clipboard'?'剪贴板截图':'单帧识别');
     if(mode==='live'&&b.round)lastLiveRound=b.round;
     const facts=[b.economy.level!=null?b.economy.level+' 级':'',b.economy.gold!=null?b.economy.gold+' 金':'',
       b.economy.hp!=null?b.economy.hp+' 血':''].filter(Boolean);
-    const changed=previous&&previous.round===b.round;
     current=node('details','roundGroup isCurrent');
     current.dataset.note=note;
     current.dataset.comp=r.c.compId;
@@ -324,29 +568,44 @@ const Timeline=(()=>{
     }
     const relevant=plan.task?.reading||r.matched.length||r.overlap.length||r.gears.length||r.common.length||b.lock||r.buying.length;
     const targets=r.offer?.targets||[];
-    let title=b.draft?'选秀 · '+plan.play.draft.join(' / '):picks.length?primary:r.offer?r.offer.title:relevant?primary:
+    const moving=plan.quest?.path?.length&&plan.play.transfer;
+    const visual=plan.play.transfer||plan.play.gear.assigned.length;
+    const headline=plan.play.transfer&&primary===plan.play.change?
+      (plan.play.gear.assigned.some(g=>g.receiver)?'先换人，再给装备':'调整上场阵容'):
+      primary===plan.play.equip?'分配装备':primary===plan.play.tempo.focus?'本轮搜牌':primary;
+    const title=b.draft?'选秀 · '+plan.play.draft.join(' / '):picks.length?primary:r.offer?r.offer.title:relevant?headline:
       b.shop.length?'已识别 '+b.shop.length+' 张商店牌':'已读取棋盘';
-    const detail=plan.quest&&!picks.length&&!b.draft&&!r.offer?plan.quest.detail:b.draft?'按阵容缺件排序，先看可立即合成的装备。':picks.length?picks[0].why:!relevant?'等待更多弈子或羁绊信息。':
-      r.offer?r.offer.detail:item||plan.operate;
-    if(changed&&note==='持有变化'){
-      const newly=b.units.filter(id=>!previous.units.includes(id)).map(id=>short(heroes[id]?.name||'')).filter(Boolean);
-      if(newly.length)title='新增 '+newly.slice(0,3).join('、');
-    }
-    const freshEvents=!previous||JSON.stringify(previous.events)!==JSON.stringify(b.events)||previous.round!==b.round;
+    const detail=b.draft?'按阵容缺件排序，先看可立即合成的装备。':picks.length?picks[0].why:!relevant?'等待更多弈子或羁绊信息。':
+      r.offer?r.offer.detail:moving?'':plan.quest?plan.quest.detail:!visual&&item&&item!==primary?item:'';
+    current.dataset.summary=r.offer?.focus||(relevant?primary:title);
+    if(note==='目标变化'||previous?.round===b.round&&previous.lock!==b.lock)
+      current.dataset.recap=(b.lock?'已锁定 ':'推荐 ')+r.c.name;
+    const freshEvents=replace||!previous||JSON.stringify(previous.events)!==JSON.stringify(b.events)||previous.round!==b.round;
     previous=b;
     const task=plan.task,tracked=task&&(task.fromPanel||task.reading?.fresh),tour=!tracked&&b.tours?.[0];
-    const msg=append('local',title,tracked&&detail===plan.operate?'':detail);
-    if(relevant&&!picks.length&&(task||tour)){
+    const msg=append('local',title,detail);
+    if(!targets.length&&!picks.length&&!b.draft)msg.classList.add('compactRead');
+    if(relevant&&!picks.length&&!b.draft&&(task||tour)){
       const btn=node('div','railTask');
       btn.dataset.do=plan.outside?'hero':'detail';btn.dataset.id=plan.outside?task.id:r.c.compId;
       const source=tracked?(task.ready?'已解锁':task.reading.stale?'上次读数':'任务栏'):'';
-      const heading=plan.quest?plan.quest.line:tour?tour.name:short(heroes[task.id].name)+' · '+(source||task.progress||task.label);
-      const body=plan.quest?plan.quest.step:tour?tour.goal:tracked?(task.ready?task.next:task.note):task.next&&!task.next.startsWith('场上已识别')?task.next:
+      const heading=plan.quest?.panel&&tracked&&!task.ready?'史密奇 · '+plan.quest.phase+' · 任务栏':
+        plan.quest?plan.quest.line:tour?tour.name:short(heroes[task.id].name)+' · '+(source||task.progress||task.label);
+      if(tracked&&!targets.length){
+        current.dataset.recap=plan.quest?.line||[heading,!task.ready&&task.progress,task.full&&!task.reading.stale&&task.label==='等结算'&&'等结算']
+          .filter(Boolean).join(' · ');
+      }
+      const body=moving?(plan.quest.bridge?[moving.delta,'本步预计 '+Math.min(task.target,moving.count)+'/'+task.target+'，换后复核'].filter(Boolean).join(' · '):'换后复核星级和装备'):plan.quest?plan.quest.step:tour?tour.goal:tracked?(task.ready?task.next:task.note):task.next&&!task.next.startsWith('场上已识别')?task.next:
         task.blocked?'同名形态无法同时解锁':detail.startsWith(task.note)?'解锁后留 '+heroes[task.id].price+' 金等刷新':task.note;
       if(tracked&&!targets.length&&title===short(heroes[task.id].name)+' · '+task.label){
         msg.classList.add('taskOnly');
       }
-      btn.innerHTML=tracked?image('h',task.id):icon(tour?'spark':'lock');
+      if(tour)btn.innerHTML=icon('spark');
+      else {
+        const photo=face(task.id,source||task.label);
+        mark(photo,task.ready?'unlock':'lock',task.ready?'owned':'locked');
+        btn.append(photo);
+      }
       btn.classList.toggle('tracked',!!tracked);
       btn.classList.toggle('complete',!!task?.ready);
       const link=node('button','text');
@@ -361,24 +620,21 @@ const Timeline=(()=>{
         const bar=node('span','taskMeter');
         bar.append(meter,node('span','',task.progress));copy.append(bar);
       }
-      if(!tracked&&!detail.startsWith(body))copy.append(node('small','',body));
+      const showBody=body&&body!==title&&!title.endsWith(' · '+body);
+      if(!tracked&&showBody&&!detail.startsWith(body))copy.append(node('small','',body));
       btn.append(copy,link);
-      if(tracked)btn.append(node('small','',body));
+      if(tracked&&showBody)btn.append(node('small','',body));
       msg.append(btn);
     }
-    if(targets.length&&!picks.length){
-      const row=node('div',targets.length>=3?'shopTargets trio':'shopTargets');
-      for(const h of targets){
-        const chip=node('span','shopTarget');
-        chip.style.setProperty('--price',accent[h.price]);
-        chip.dataset.unit=h.heroId;
-        chip.innerHTML=heroButton(h.heroId,image('h',h.heroId));
-        chip.dataset.do='hero';
-        chip.dataset.id=h.heroId;
-        const name=short(h.heroName);
-        if(name.length>4)row.classList.add('longNames');
-        chip.append(node('span','',name),node('b','',h.price+' 金'));
-        row.append(chip);
+    if(targets.length&&!picks.length&&!b.draft){
+      const row=shopCards(r.offer,b.economy.gold,b.funds);
+      const symbol=msg.querySelector('.messageSymbol');
+      symbol.innerHTML=icon('shop');
+      if(r.offer.budget){
+        const hint=node('small','','单买 → 余额');
+        hint.title='每张牌单独买一张，箭头后是剩余金币，下降数字为少收的利息';
+        msg.querySelector('.messageMeta').append(hint);
+        msg.querySelector(':scope>p')?.remove();
       }
       const label=msg.querySelector('strong');
       if(title===r.offer.title){
@@ -391,13 +647,63 @@ const Timeline=(()=>{
       msg.append(node('small','trackNote',changes.join(' · ')));
     }
     if(relevant&&!picks.length&&!b.draft){
-      const next=plan.play.change||plan.play.sell||plan.play.equip||plan.play.preference;
-      if(next)msg.append(node('small','trackNote',next));
+      const sy=plan.synergy;
+      if(sy?.hint&&!moving&&(plan.quest?.dynamic&&targets.length||!plan.quest&&
+          (sy.goal?sy.goal!==task?.id:sy.best.fit&&!plan.play.transfer&&sy.best.source<=1))){
+        const cue=node('div','traitCue');
+        cue.innerHTML=icon('layers');
+        cue.append(node('span','',(sy.goal?short(heroes[sy.goal].name):'羁绊试算')+' · '+sy.hint));
+        msg.append(cue);
+      }
+      const next=plan.play.sell;
+      if(next&&next!==primary&&next!==detail)msg.append(node('small','trackNote',next));
+      msg.append(gamePlan(plan));
+      const {play}=plan;
+      if(!r.offer&&primary){
+        const selector=primary===play.change?'.changeStep .incoming':primary===play.equip?'.gearStep .planFace':
+          primary===play.tempo.focus?'.rollStep .planFace':'';
+        if(selector)msg.querySelector(selector)?.classList.add('actionTarget');
+      }
       const route=node('details','turnPlan');
+      route.open=!!planOpen;
       const line=node('summary','');
-      line.append(node('b','','下轮'),node('span','',plan.route.next));
-      route.append(line,node('p','','再下一轮 · '+plan.route.later));
+      const {tempo,transition}=plan.play;
+      const cue=tempo.purchase?'买后核对持有和余额':tempo.next;
+      line.innerHTML=icon('route');
+      line.append(node('b','','下轮'),node('span',tempo.purchase?'postPurchase':'',cue));
+      route.append(line);
+      if(cue!==tempo.next){
+        const note=node('p','',tempo.next);
+        if(tempo.purchase){note.className='purchaseNote';note.dataset.id=r.offer.targets[0].heroId;}
+        route.append(note);
+      }
+      const swap=plan.play.transfer;
+      if(swap)route.append(node('p','',swap.step+' · '+swap.detail));
+      for(const g of plan.play.gear.assigned)route.append(node('p','',g.tip));
+      if(tempo.saving&&tempo.upgrade){
+        const {level,cost,floor}=tempo.upgrade;
+        route.append(node('p','','按当前经验升 '+level+' 级约 '+cost+' 金，另留 '+floor+' 金。经验变化后重算。'));
+      }else if(tempo.roll||tempo.upgrade&&!tempo.purchase)route.append(node('p','',tempo.action+' · '+tempo.budget));
+      if(play.goal&&!plan.quest)route.append(node('p','','成型计划 · '+play.goal));
+      if(transition.find.length)route.append(node('p','','优先找 '+transition.find.map(id=>heroes[id].name).join('、')));
+      if(transition.temporary)route.append(node('p','',transition.temporary));
+      if(transition.returnTo)route.append(node('p','','换回 · '+transition.swap));
+      route.append(node('p','','再下一轮 · '+plan.route.later));
+      if(plan.play.preference)route.append(node('p','',plan.play.preference));
       if(r.contested.length)route.append(node('p','',plan.competition));
+      const rules=plan.records.filter(k=>k.source==='教练策略');
+      const guide=plan.records.find(k=>k.source==='运营参考');
+      if(rules.length||play.adjustment||guide){
+        const why=node('details','turnRules');
+        const head=node('summary','');
+        head.append(node('b','','依据'),node('span','',rules.map(k=>k.title.split(' · ')[0]).join(' · ')));
+        why.open=!!rulesOpen;
+        why.append(head,node('p','',plan.play.goal));
+        if(play.adjustment)why.append(node('p','turnAdjustment',play.adjustment));
+        if(guide)why.append(node('p','guideReason',guide.title+' · '+guide.date+'　'+guide.body));
+        for(const k of rules)why.append(node('p','',k.body));
+        route.append(why);
+      }
       msg.append(route);
       if(plan.swap&&mode==='live'){
         const row=node('div','swapNote');
@@ -419,8 +725,7 @@ const Timeline=(()=>{
     if(text){showStep(-1,text);}
   }
   function waiting(){
-    status('等待分析');
-    if(current)showStep(1,'已读到新局势，等待分析');
+    local('等待复核','');
   }
   function begin(){
     status('分析中','on');
@@ -434,7 +739,7 @@ const Timeline=(()=>{
       const comp=pinned||db.comps.find(c=>c.name===d.name);
       const traits=Object.entries(previous.traits).filter(([name,n])=>n>0&&comp?.traits.some(t=>t.name===name)).sort((a,b)=>b[1]-a[1]).slice(0,2).map(([name,n])=>n+' '+name);
       const evidence=[...traits,d.matched?'已持有 '+d.matched+' 名':'',d.contested?d.contested+' 家同行':''].filter(Boolean);
-      const caption=pinned?'已锁定 '+pinned.name:d.count&&d.name?'优先考虑 '+d.name:'暂无合适的阵容';
+      const caption=pinned?'已锁定 '+pinned.name:d.count&&d.name?d.name:'暂无合适的阵容';
       const same=!pinned||pinned.name===d.name;
       const message=append('compare',caption,same?evidence.join(' · '):'',same&&d.facts?d.facts+' 条参考资料':'');
       if(message&&comp&&d.count){
@@ -446,16 +751,20 @@ const Timeline=(()=>{
         if(!pinned)Guide.recommend(comp.compId);
       }
       showStep(2,'正在生成并核对行动建议…');
+    }else if(event.stage==='tempo'){
+      showStep(2,'已比较存钱、升人口和小 D'+(d.keep?' · 保护 '+d.keep+' 金':d.next?' · '+d.next+' 复核':''));
     }else if(event.stage==='purchase'&&d.name){
       append('purchase','买入'+d.name+' 后剩 '+d.left+' 金','花费 '+d.cost+' 金，预计保留 '+d.interest+' 金利息。');
     }
   }
-  function finish(text,ms){
+  function finish(text,ms,calls,marker,effort){
     if(!current||(current.querySelector('.ai')&&badge.dataset.mode==='done'))return;
     const [title,...rest]=text.split('\n');
     status('已更新','done');
     showStep(3,'');
-    append('ai',title,rest.join('\n'),ms?(ms/1000).toFixed(1)+' 秒':'');
+    progress.hidden=true;
+    const usage=[effort,calls&&calls+' 次请求',ms&&(ms/1000).toFixed(1)+' 秒'].filter(Boolean);
+    append('ai',title,rest.join('\n'),usage.join(' · '),marker);
   }
   function failure(reason){
     if(!current)return;
@@ -466,5 +775,9 @@ const Timeline=(()=>{
     followEnd();
   }
   window.addEventListener('resize',resized);
-  return {clear,stale,newGame,hasSession:()=>kind==='live'&&!!current,idle,observe,local,waiting,begin,update,finish,failure,usage,resized};
+  new ResizeObserver(resized).observe(log);
+  function invalidate(){
+    if(kind==='live'&&current?.classList.contains('isCurrent'))signature='';
+  }
+  return {tactics,rollRow,pinHint,clear,stale,invalidate,newGame,hasSession:()=>kind==='live'&&!!current,idle,observe,local,waiting,begin,update,finish,failure,usage,resized,preserveHistory};
 })();

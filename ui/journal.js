@@ -30,6 +30,7 @@ const Journal=(()=>{
     refresh(db.set);
   }
   function refresh(set){
+    Notebook.invalidate();
     personal=new Map();
     for(const game of saved){
       const row=game.turns.at(-1);
@@ -46,24 +47,44 @@ const Journal=(()=>{
     const repeated=Object.entries(v.often).find(([,n])=>n>=2)?.[0];
     return repeated?'之前多次出现「'+repeated+'」，本局提前检查':'本赛季使用过 '+v.games+' 次';
   }
+  function memories(since){
+    const groups=new Map();
+    for(const game of saved){
+      if(game.set!==db.set||game.date<=since)continue;
+      const last=game.turns.at(-1);
+      if(!last||(!last.locked&&!last.commit))continue;
+      const id=last.localId||last.id;
+      if(id==='imported')continue;
+      const c=Lineup.find(id);
+      if(!c||(!last.roster&&game.version!==db.version)||last.roster&&last.roster!==Mains.stamp(c))continue;
+      const v=groups.get(id)||{id,name:c.name,games:0,places:[],often:{}};
+      v.games++;
+      if(Number.isInteger(game.place)&&game.place>=1&&game.place<=8)v.places.push(game.place);
+      for(const tip of new Set(game.turns.filter(t=>(t.localId||t.id)===id).flatMap(t=>t.tips)))v.often[tip]=(v.often[tip]||0)+1;
+      groups.set(id,v);
+    }
+    return [...groups.values()].sort((a,b)=>b.games-a.games);
+  }
   function observe(plan){
     const {b,r,play,route}=plan;
     if(!$('#recordGames').checked||!b.round||!/^([1-9])-[1-7]$/.test(b.round)||b.combat||b.draft||b.rolling)return;
     if(!session)session={date:Date.now(),version:db.version,set:db.set,turns:[]};
     const arr=session.turns,last=arr.at(-1),same=last?.round===b.round;
     const before=same?arr.at(-2):last;
-    if(before&&E.age(b.round,before.round)>1&&b.round<before.round)return;
+    if(before&&!Number.isFinite(E.age(b.round,before.round)))return;
     const {hp,gold,level}=b.economy;
     const events=E.unique([...(same?last.events:[]),...b.events.filter(e=>e.kind!=='move').map(e=>(
       {buy:'买入',upgrade:'升星',sell:'疑似卖出'}[e.kind]||'变化')+' '+short(heroes[e.id]?.name||''))]).slice(-6);
     const tips=[];
     if(before&&E.age(b.round,before.round)===1){
       if(before.level===level&&level<route.target&&gold!=null&&before.gold>=gold+16&&hp>45)tips.push('升人口前花费较多');
-      if(before.hp!=null&&hp!=null&&before.hp-hp>=12)tips.push('单轮掉血较多');
       if(play.gear.assigned.some(g=>g.type==='craft'&&before.craft?.includes(g.equipId)))tips.push('可合装备跨回合闲置');
       if(before.level===level&&level<route.target&&route.cost&&gold>=50+route.cost)tips.push('有余钱升级');
     }
+    if(E.damage(b.round,hp,before)>=12)tips.push('单轮掉血较多');
     const row={round:b.round,level,hp,gold,id:r.c.compId,team:r.c.name,locked:!!b.lock,
+      localId:r.c.archive?.sourceId||r.c.archive?.id,roster:Mains.stamp(r.c),
+      commit:r.matched.length>=Math.max(3,Math.ceil(E.playable(r.c).length*.6)),
       move:play.immediate,events,tips,craft:play.gear.assigned.filter(g=>g.type==='craft').map(g=>g.equipId),
       names:b.units.slice(0,18).map(id=>short(heroes[id]?.name||'')),augments:b.augments.map(id=>db.hex[id]).filter(Boolean)};
     if(same){
@@ -85,6 +106,7 @@ const Journal=(()=>{
   }
   function discard(){session=null;dirty=true;}
   function clear(){
+    Notebook.invalidate();
     session=null;saved=[];personal.clear();write(key,[]);focus=0;turn=0;dirty=true;
   }
   const pct=v=>v.places.length?Math.round(v.places.filter(n=>n<=4).length/v.places.length*100)+'% 前四 · '+v.places.length+' 局有名次':'暂无名次';
@@ -116,5 +138,5 @@ const Journal=(()=>{
     pane.scrollTop=at;
   }
   function select(n){turn=n;paint(true);$('#review').scrollTop=0;}
-  return {observe,finish,discard,library,paint,preference,clear,select,active:()=>!!session};
+  return {observe,finish,discard,library,paint,preference,memories,clear,select,active:()=>!!session};
 })();

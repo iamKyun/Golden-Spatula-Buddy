@@ -42,6 +42,8 @@ if ($Test -or $CheckOnly) {
     if ($LASTEXITCODE -ne 0) {throw "JavaScript syntax check failed: $($file.Name)"}
   }
   & "$PSScriptRoot/tests/fixtures.ps1"
+  node tests/repository.cjs
+  if($LASTEXITCODE -ne 0){throw 'Repository check failed'}
   node tests/coach.cjs
   if($LASTEXITCODE -ne 0){throw 'Coach test failed'}
   Invoke-BuddyCargo test @common
@@ -65,29 +67,34 @@ if ($Smoke) {
   }
   if (Get-Process -Name GoldenSpatulaBuddy,GoldenSpatulaBuddyTest,JccHelper -ErrorAction SilentlyContinue) {throw 'Close Golden Spatula Buddy before running the desktop test.'}
   Invoke-BuddyCargo build @common --features smoke
-  $smokeDir=Join-Path $work 'smoke'
-  New-Item -ItemType Directory -Path "$smokeDir\data" -Force | Out-Null
-  if(Test-Path "$smokeDir\profile\coach.json"){Remove-Item -LiteralPath "$smokeDir\profile\coach.json" -Force}
-  Copy-Item -Path .work/sync-test/* -Destination "$smokeDir\data" -Recurse -Force
-  Copy-Item -LiteralPath .work/full-sim.png -Destination "$smokeDir\data\fixture.png" -Force
-  Copy-Item -LiteralPath .work/test-2560-1.png -Destination "$smokeDir\data\clipboard.png" -Force
-  Copy-Item -LiteralPath models -Destination $smokeDir -Recurse -Force
-  if (Test-Path .work/models/vision/manifest.json) {
-    Copy-Item -LiteralPath .work/models/vision -Destination "$smokeDir/models" -Recurse -Force
+  # Verify only artifacts produced by this run. An old WebView, captured image
+  # or optional model must never turn a missing input into a passing test.
+  $smokeDir=New-BuddyTestDirectory $work
+  try {
+    Initialize-BuddySmoke $work $smokeDir
+    $exe=Join-Path $smokeDir 'GoldenSpatulaBuddyTest.exe'
+    Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\GoldenSpatulaBuddy.exe" -Destination $exe
+    $testApp=Start-Process -FilePath $exe -WorkingDirectory $smokeDir -WindowStyle Hidden -PassThru
+    if(!$testApp.WaitForExit(135000) -or $testApp.ExitCode -ne 0 -or !(Test-Path -LiteralPath "$smokeDir/smoke.json")) {
+      throw 'UI tests did not finish'
+    }
+    node tests/verify.cjs $smokeDir
+    if($LASTEXITCODE -ne 0){throw 'Integration test failed'}
+    $results=New-Item -ItemType Directory -Force -Path "$work/smoke"
+    Get-ChildItem -LiteralPath $smokeDir -Filter '*.png' -File | Copy-Item -Destination $results.FullName -Force
+    Copy-Item -LiteralPath "$smokeDir/diagnostic-sample.json","$smokeDir/smoke.json" -Destination $results.FullName -Force
+  } catch {
+    Write-Warning "Desktop test failed. Inspect this run in $smokeDir"
+    throw
   }
-  Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\GoldenSpatulaBuddy.exe" -Destination "$smokeDir\GoldenSpatulaBuddyTest.exe" -Force
-  $start=Get-Date
-  $testApp=Start-Process -FilePath "$smokeDir\GoldenSpatulaBuddyTest.exe" -WorkingDirectory $smokeDir -PassThru
-  if(!$testApp.WaitForExit(135000) -or $testApp.ExitCode -ne 0 -or (Get-Item "$smokeDir\smoke.json").LastWriteTime -lt $start){throw 'UI tests did not finish'}
-  node tests/verify.cjs
-  if($LASTEXITCODE -ne 0){throw 'Integration test failed'}
+  Remove-BuddyTestDirectory $work $smokeDir
 }
 Invoke-BuddyCargo build @common
 $dest=Join-Path $PSScriptRoot 'GoldenSpatulaBuddy'
 New-Item -Path "$dest\data\img" -ItemType Directory -Force|Out-Null
 Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\GoldenSpatulaBuddy.exe" -Destination "$dest\GoldenSpatulaBuddy.exe" -Force
 if ($SyncData -and !(Test-Path "$dest\data\library.json")) {
-  Copy-Item -Path .work/sync-test/* -Destination "$dest\data" -Recurse -Force
+  Copy-BuddyLibrary "$work/sync-test" "$dest/data"
 }
 Copy-Item -LiteralPath '使用说明.md' -Destination $dest -Force
 Copy-BuddyBaseModels "$PSScriptRoot/models" "$dest/models"

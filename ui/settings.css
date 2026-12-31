@@ -21,7 +21,16 @@
 .prefBlock:has(>.prefRow) {padding-block:0}
 .prefRow {display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:74px;padding-block:14px;font-size:14px;font-weight:500}
 label.prefRow {cursor:pointer}
+#loggingRow {gap:12px}
+#loggingRow>span {flex:1;min-width:0}
+#loggingRow:has(:checked) small {color:var(--primary)}
 .prefRow+.prefRow {border-top:1px solid var(--line)}
+.coachPrefs .prefRow:has(input:disabled) {opacity:.55;cursor:default}
+.coachPrefs :is([for=coachText],[for=rapidShop],[for=fieldMarks]) {padding-left:22px;position:relative}
+.coachPrefs :is([for=coachText],[for=rapidShop],[for=fieldMarks]):before {
+  content:"";position:absolute;left:3px;width:8px;height:8px;
+  border-left:1px solid var(--edge);border-bottom:1px solid var(--edge);border-radius:0 0 0 3px
+}
 .prefRow select {min-width:106px;font-weight:400}
 .settingsBody .prefRow button[data-glyph] {width:37px;min-width:37px}
 .prefRow>span small {display:block;margin-top:3px}
@@ -39,34 +48,54 @@ label.prefRow {cursor:pointer}
 .prefSwitch:checked {background:var(--primary)}
 .prefSwitch:checked:before {left:19px;background:var(--on-primary)}
 #goals {display:flex;align-items:center;gap:3px;border-radius:9px;padding:3px;background:var(--s2);border:1px solid var(--line)}
-#goalName,#themeName {display:inline-block;margin-left:8px;font-size:12px;font-weight:500;color:var(--gold)}
+#goalName {display:inline-block;margin-left:8px;font-size:12px;font-weight:500;color:var(--gold)}
 #goals label svg {pointer-events:none}
 #goals label {width:43px;height:31px;display:grid;place-items:center;color:var(--muted);font-size:13px;border-radius:6px;cursor:pointer;position:relative}
 #goals label:hover {color:var(--gold)}
 #goals label:has(:checked) {color:var(--gold);font-weight:600;background:var(--tint);box-shadow:0 0 0 1px color-mix(in srgb,var(--accent-line) 60%,transparent)}
 #goals input {appearance:none;position:absolute;inset:0;margin:0;cursor:pointer;border-radius:6px}
-#themeChoices {display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:14px}
-#themeChoices label {display:block;position:relative;background:var(--s);border:1px solid var(--line);padding:6px;border-radius:11px;cursor:pointer}
-#themeChoices label:hover {border-color:var(--accent-line)}
-#themeChoices label:has(:checked) {font-weight:600;color:var(--gold);border-color:var(--accent-line);box-shadow:0 0 0 1px var(--accent-line)}
-#themeChoices input {appearance:none;position:absolute;right:11px;bottom:11px;cursor:pointer;margin:0;background:var(--s);height:16px;width:16px;border-radius:100%;border:1px solid var(--edge)}
-#themeChoices input:checked {background:var(--primary);border-color:transparent}
-#themeChoices input:checked:before {content:"";position:absolute;left:3px;top:3px;width:7px;height:4px;border:solid var(--on-primary);border-width:0 0 2px 2px;transform:rotate(-45deg)}
-.themePreview:not([data-theme=ocean]) {--s:#fff;--edge:#b9c3cf}
-.themePreview[data-theme=amber] {--bg:#f6f6f4;--line:#e0e4e9}
-.themePreview {display:block;height:78px;border-radius:6px;position:relative;overflow:hidden;border:1px solid var(--line);
-  background:linear-gradient(var(--gold),var(--gold)) 8px 6px / 17% 4px no-repeat,
-    linear-gradient(var(--line),var(--line)) 50% 15px / 100% 1px no-repeat,
-    linear-gradient(var(--s),var(--s)) 0 0 / 100% 15px no-repeat,
-    linear-gradient(to right,var(--tint) 30%,var(--bg) 30%)}
-.themePreview:before,.themePreview:after {content:"";position:absolute;background:var(--s);border-radius:4px;border:1px solid var(--line)}
-.themePreview:before {inset:23px 7px 7px 35%;background:linear-gradient(var(--edge),var(--edge)) 8px 7px / 50% 4px no-repeat,
-  linear-gradient(var(--line),var(--line)) 8px 16px / 72% 3px no-repeat,
-  linear-gradient(var(--line),var(--line)) 8px 24px / 41% 3px no-repeat,var(--s)}
-.themePreview:after {left:5%;top:26px;width:20%;height:10px;background:var(--primary);border:none}
-#aiForm #aiSeconds {height:36px}
 #aiForm .prefBlock:first-child {padding-bottom:4px}
-#aiForm .aiFields {gap:13px}
+#aiForm .aiFields {gap:13px 18px;grid-template-columns:repeat(2,minmax(0,1fr))}
+#aiForm .aiFields label:first-child {grid-column:auto}
+#aiForm .aiFields>* {min-width:0}
+.aiModelField {display:flex;flex-direction:column;gap:5px}
+.aiModelRow {display:flex;gap:8px;align-items:center}
+.modelCombo {position:relative;min-width:0;flex:1}
+.aiModelRow [data-coach=fetchModels] {flex:none;width:37px;height:37px}
+@media(prefers-reduced-motion:no-preference){
+  .aiModelRow [data-coach=fetchModels][aria-busy=true] svg {animation:refresh 1.3s linear infinite}
+}
+.modelCombo:has([data-coach=toggleModels]) #aiModel {padding-right:36px}
+.modelCombo [data-coach=toggleModels] {position:absolute;inset:3px 3px auto auto;width:31px;height:31px;color:var(--muted)}
+.modelCombo [data-coach=toggleModels] svg {transform:rotate(90deg);width:15px}
+#aiModels {position:absolute;top:calc(100% + 5px);left:0;right:0;max-height:min(204px,32vh,var(--model-room,204px));z-index:6;
+  overflow:auto;overscroll-behavior:contain;background:var(--s2);color:var(--text);border:1px solid var(--edge);
+  padding:4px;border-radius:10px;box-shadow:0 8px 22px #0006}
+#aiModels.above {top:auto;bottom:calc(100% + 5px)}
+#aiModels [role=option] {padding:7px 10px;border-radius:6px;line-height:1.55;cursor:pointer;overflow-wrap:anywhere}
+#aiModels [role=option][aria-selected=true] {background:var(--tint);color:var(--buy)}
+#aiModels [role=option]:hover {background:var(--hover);color:var(--light)}
+#aiForm .aiFields input,#aiForm .aiFields select {height:37px;width:100%;min-width:0}
+#aiForm .prefHeading h3 {flex:none}
+#profileHint {overflow-wrap:anywhere}
+.aiPicker {display:flex;align-items:center;gap:8px;margin-bottom:16px;padding-bottom:15px;border-bottom:1px solid var(--frame)}
+.aiPicker>:first-child {flex:1;min-width:0}
+.aiPicker select {font-size:14px;height:38px;text-overflow:ellipsis}
+.aiPicker .text {color:var(--warning)}
+.aiPicker button[data-glyph] {flex:none;width:36px;height:36px}
+.aiReasoning {display:grid;grid-template-columns:auto minmax(132px,164px) minmax(0,1fr);
+  gap:6px 14px;align-items:center;margin-top:16px;padding-top:14px;border-top:1px solid var(--frame)}
+.aiReasoning label {color:var(--text);font-size:13px;font-weight:500;cursor:pointer}
+#aiReasoningEffort {height:37px;width:100%;min-width:0}
+#aiReasoningHint {overflow-wrap:anywhere;line-height:1.55}
+.aiReasoning[data-fallback=true] #aiReasoningHint {color:var(--warning)}
+#aiForm .aiActions {border-top:1px solid var(--frame);padding-top:14px;justify-content:flex-end}
+#aiForm #testStatus {flex:1;min-width:0;margin:0;font-size:13px;overflow-wrap:anywhere}
+@media(max-width:820px){
+  #aiForm .aiFields {grid-template-columns:minmax(0,1fr)}
+  .aiReasoning {grid-template-columns:minmax(0,1fr) minmax(132px,164px)}
+  #aiReasoningHint {grid-column:1/-1}
+}
 #aiForm .assistNote {margin:7px 0 0}
 #aiForm .prefBlock:first-child .assistNote {margin-bottom:10px}
 .aiActions {margin-top:18px;flex-wrap:wrap}
@@ -86,15 +115,12 @@ label.prefRow {cursor:pointer}
 @media(max-width:940px){
   .settingsBody {padding-inline:17px}
   .prefBlock {padding-inline:16px}
-  #themeChoices {gap:8px}
 }
 @media(max-height:760px){
   .settingsBody,.settingsSide {padding-block:18px}
   .settingsBody h2,.settingsSide h1 {margin-bottom:14px}
   .prefRow {min-height:59px;padding-block:10px}
   .prefHeading {margin-top:16px;margin-bottom:9px}
-  #themeChoices {margin-top:9px}
-}
-@media(max-width:735px){
-  #themeChoices {grid-template-columns:repeat(2,1fr)}
+  .aiReasoning {margin-top:12px;padding-top:10px}
+  #aiForm .aiActions {margin-top:12px;padding-top:10px}
 }
