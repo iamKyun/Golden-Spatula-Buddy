@@ -74,12 +74,13 @@ impl Spec {
 // The icons of other players, the round bar and choice cards cannot qualify.
 fn strip(b: &Pixels) -> Option<(usize, usize, usize, usize)> {
     let (w, h) = (b.width, b.height);
-    if !(720..=2880).contains(&h) || w * 9 != h * 16 {
+    if !(720..=2880).contains(&h) || !crate::viewport::wide(w, h) {
         return None;
     }
     let side = (h * 325 + 5000) / 10000;
-    let x = (w * 324 + 500) / 1000;
-    let y = (h * 232 + 500) / 1000;
+    // Round the top-left once. Rounding the centre and half-width
+    // independently can shift a 25-pixel tile a full pixel to the right.
+    let y = (h * 232 + 500 - side * 500) / 1000;
     let ink = |x, y| {
         let [r, g, d] = rgb(b, x, y);
         (9..=64).contains(&r)
@@ -92,12 +93,9 @@ fn strip(b: &Pixels) -> Option<(usize, usize, usize, usize)> {
     let offset = (side / 15).max(1);
     for count in 1..=3 {
         let width = side * count;
-        for left in [
-            x - width / 2,
-            x - width / 2 - offset,
-            x - width / 2 + offset,
-        ] {
-            for top in [y - side / 2, y - side / 2 - offset, y - side / 2 + offset] {
+        let x = (w * 324 + 500 - width * 500) / 1000;
+        for left in [x, x - offset, x + offset] {
+            for top in [y, y - offset, y + offset] {
                 let mut inside = 0;
                 let mut outside = 0;
                 for i in 1..=8 {
@@ -224,6 +222,40 @@ impl Classifier {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn rounded_pc_widths_keep_the_selected_strip_in_bounds() {
+        for (width, height, left, top, side) in [
+            (1280, 720, 380, 156, 23),
+            (1366, 768, 405, 166, 25),
+            (1694, 953, 502, 206, 31),
+            (2560, 1440, 759, 311, 47),
+        ] {
+            let stride = width * 4 + 32;
+            let mut data = vec![0; stride * height];
+            for y in top..top + side {
+                for x in left..left + side * 3 {
+                    let p = y * stride + x * 4;
+                    data[p..p + 3].copy_from_slice(&[96, 48, 30]);
+                }
+            }
+            let b = Pixels {
+                data: &data,
+                width,
+                height,
+                stride,
+                bgra: true,
+            };
+            assert_eq!(strip(&b), Some((left, top, side, 3)));
+            assert_eq!(
+                strip(&Pixels {
+                    width: height * 8 / 5,
+                    ..b
+                }),
+                None
+            );
+        }
+    }
 
     #[test]
     fn identical_art_does_not_invent_a_chosen_variant() {

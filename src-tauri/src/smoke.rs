@@ -1,8 +1,9 @@
 // Only compiled with --features smoke. Captures are restricted to the test application's own HWND.
 use crate::{
-    capture::{Capture, Pixels},
+    capture::{Capture, Pixels, Read},
     post,
     reader::Reader,
+    viewport::Viewport,
     StateRef,
 };
 use anyhow::{Context, Result};
@@ -248,6 +249,78 @@ pub fn ready(app: &AppHandle) {
     };
     let _ = win.eval(include_str!("../checks/webview.js"));
 }
+// Compare the actual D3D11 shop copy to a full frame of the same static
+// WebView. Test both directions of a black-bar change without resizing.
+fn verify_shop_crop(handle: usize, image: &image::RgbaImage, fixture: bool) -> Result<Value> {
+    let src = Pixels {
+        data: image.as_raw(),
+        width: image.width() as usize,
+        height: image.height() as usize,
+        stride: image.width() as usize * 4,
+        bgra: false,
+    };
+    let area = Viewport::detect(&src);
+    let expected = area.shop_pixels(&src);
+    let mut verified = false;
+    let mut stale_rejected = false;
+    if !fixture {
+        let capture = || Capture::open(HWND(handle as _), 65);
+        let probe = capture()?;
+        for _ in 0..70 {
+            match probe.shop(area, |sample| {
+                Ok(
+                    (sample.width, sample.height) == (expected.width, expected.height)
+                        && (0..sample.height).all(|y| {
+                            (0..sample.width).all(|x| {
+                                let a = y * sample.stride + x * 4;
+                                let b = y * expected.stride + x * 4;
+                                sample.data[a] == expected.data[b + 2]
+                                    && sample.data[a + 1] == expected.data[b + 1]
+                                    && sample.data[a + 2] == expected.data[b]
+                            })
+                        }),
+                )
+            })? {
+                Read::Idle => thread::sleep(Duration::from_millis(15)),
+                Read::Resized => anyhow::bail!("快读与整盘画面边界不同"),
+                Read::Frame(matches) => {
+                    verified = matches;
+                    break;
+                }
+            }
+        }
+        drop(probe);
+        anyhow::ensure!(verified, "商店快读和当前完整画面的像素不符");
+        let stale = if area.client == (1920, 1200) && area.y == 0 {
+            Viewport {
+                y: 60,
+                height: 1080,
+                ..area
+            }
+        } else if area.client == (1366, 768) {
+            Viewport::from((1920, 1080))
+        } else {
+            Viewport::from(area.client)
+        };
+        let probe = capture()?;
+        for _ in 0..70 {
+            match probe.shop(stale, |_| Ok(()))? {
+                Read::Idle => thread::sleep(Duration::from_millis(15)),
+                Read::Frame(_) => anyhow::bail!("旧画面坐标仍然生效"),
+                Read::Resized => {
+                    stale_rejected = true;
+                    break;
+                }
+            }
+        }
+        anyhow::ensure!(stale_rejected, "没有取得用于核对旧坐标的画面");
+    }
+    Ok(json!({
+        "content":[area.x,area.y,area.width,area.height],
+        "shop":area.shop(),"verified":verified,"staleRejected":stale_rejected,
+    }))
+}
+
 pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
     let state = app.state::<StateRef>();
     let dir = state.dir.parent().unwrap().to_owned();
@@ -314,6 +387,10 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
             | "review"
             | "buildGuide"
             | "wideGuide"
+            | "boardHD"
+            | "boardLetter"
+            | "boardPillar"
+            | "boardNative"
             | "board"
             | "restored"
             | "coach"
@@ -364,13 +441,36 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
             // An inactive Windows desktop has no WGC surface. Opt in explicitly
             // to testing geometry and the fixture reader, never hide capture errors.
             let fixture = std::env::var("BUDDY_SMOKE_FIXTURE").as_deref() == Ok("1");
+            let layout = matches!(
+                stage.as_str(),
+                "boardHD" | "boardLetter" | "boardPillar" | "boardNative"
+            );
             let b = if fixture {
                 let win = app.get_webview_window("main").context("test window")?;
                 let size = win.inner_size()?;
-                if stage != "board" {
+                if stage != "board" && !layout {
                     return Ok(json!({"width":size.width,"height":size.height,"fixture":true}));
                 }
-                let img = image::open(dir.join("data/fixture.png"))?.to_rgba8();
+                let mut img = image::open(dir.join("data/fixture.png"))?.to_rgba8();
+                if layout {
+                    let (w, h) = match stage.as_str() {
+                        "boardLetter" | "boardPillar" => (1920, 1080),
+                        _ => (size.width, size.height),
+                    };
+                    let tile =
+                        image::imageops::resize(&img, w, h, image::imageops::FilterType::Triangle);
+                    img = image::RgbaImage::from_pixel(
+                        size.width,
+                        size.height,
+                        image::Rgba([0, 0, 0, 255]),
+                    );
+                    image::imageops::replace(
+                        &mut img,
+                        &tile,
+                        i64::from(size.width.saturating_sub(w) / 2),
+                        i64::from(size.height.saturating_sub(h) / 2),
+                    );
+                }
                 anyhow::ensure!(
                     img.dimensions() == (size.width, size.height),
                     "测试窗口和棋盘尺寸不符"
@@ -397,6 +497,9 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
                 b.save(dir.join(format!("{stage}.png")))?;
             }
             let mut info = json!({"width":b.width(),"height":b.height(),"fixture":fixture});
+            if layout {
+                info["crop"] = verify_shop_crop(handle, &b, fixture)?;
+            }
             if stage == "board" {
                 let state = app.state::<StateRef>();
                 let mut r = Reader::new(&state.lib.read().unwrap(), &state.dir.join("img"))?;
@@ -426,7 +529,9 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
                 } else {
                     let quick = Capture::open(HWND(handle as _), 65)?;
                     for _ in 0..60 {
-                        if let Some(probe) = quick.shop(|p| r.probe(&p, f.pc))? {
+                        if let crate::capture::Read::Frame(probe) =
+                            quick.shop((f.width, f.height).into(), |p| r.probe(&p, f.pc))?
+                        {
                             info["quick"] = json!(probe);
                             break;
                         }

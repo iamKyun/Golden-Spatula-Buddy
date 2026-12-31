@@ -7,9 +7,9 @@
 | 任务 | 优先阅读 | 修改时一起检查 |
 | --- | --- | --- |
 | 桌面与窗口 | `src-tauri/src/desktop.rs` | `ui/app.js` 的 dispatch 消息、窗口恢复与单实例行为 |
-| AI 置顶与浮层 | `overlay.rs`、`overlay/canvas.rs`、`overlay/glass.rs`、`overlay/wing.rs`、`overlay/briefing.rs`、`overlay/control.rs`、`overlay/tactics.rs`、`overlay/mission.rs`、`overlay/mission_checks.rs`、`board_mark.rs`、`overlay/paint.rs`、`shop.rs`、`shop/rail.rs`、`worker.rs`、`voice.rs` | `ui/coach.js` 的目标与时效、`settings.js`、`smoke.rs` 的 2K 定位与穿透验证 |
+| AI 置顶与浮层 | `overlay.rs`、`overlay/canvas.rs`、`overlay/glass.rs`、`overlay/wing.rs`、`overlay/briefing.rs`、`overlay/control.rs`、`overlay/tactics.rs`、`overlay/mission.rs`、`overlay/mission_checks.rs`、`board_mark.rs`、`overlay/paint.rs`、`shop.rs`、`shop/rail.rs`、`worker.rs`、`voice.rs` | `ui/coach.js` 的目标与时效、`settings.js`、`smoke.rs` 的多尺寸抓窗、定位与穿透验证 |
 | 应用升级 | `app_update.rs`、`app_update/release.rs`、`tools/installer.ps1`、`tools/installer.nsi` | `desktop.rs`、`worker.rs`、`ui/settings.js`、`tests/installer.ps1` 和发布附件文件名 |
-| 画面识别 | `capture.rs`、`worker.rs`、`clipboard_image.rs`、`reader.rs`、`lineup.rs`、`lineup_watch.rs`、`lineup_pc.rs`、`lineup_faces.rs` | `season_guard.rs`、`scenes.rs`、`missions.rs`、`readouts.rs`、`augment_icons.rs`、`pieces.rs`、`appearance.rs`、`identity.rs`、`tracking.rs`、`vision.rs`、`vision_update.rs`、`symbols.rs` |
+| 画面识别 | `capture.rs`、`viewport.rs`、`worker.rs`、`clipboard_image.rs`、`reader.rs`、`lineup.rs`、`lineup_watch.rs`、`lineup_pc.rs`、`lineup_faces.rs` | `season_guard.rs`、`scenes.rs`、`missions.rs`、`readouts.rs`、`augment_icons.rs`、`pieces.rs`、`appearance.rs`、`identity.rs`、`tracking.rs`、`vision.rs`、`vision_update.rs`、`symbols.rs` |
 | 数据与知识库 | `data.rs`、`knowledge.rs`、`knowledge/strategy.rs`、`knowledge/routes.rs`、`knowledge/guides.rs`、`retrieval.rs` | `ui/season.js` 的任务判断、`ui/engine.js` 的数据结构和 `ui/guide.js` 的版本来源 |
 | 玩法与交互 | `ui/index.html`、`app.js`、`lineup.js`、`roster.js`、`formation.js`、`guide.js`、`match.js`、`playbook.js`、`journal.js` | `arena.css` 与对应模块 CSS、`actions.js`、`settings.js`、`theme.css` |
 | 实时 AI | `ui/coach.js`、`ui/tempo.js`、`ui/synergy.js`、`ui/smeech.js`、`ui/strategy.js`、`ui/playbook.js`、`ui/timeline.js`、`ui/timeline.css` | `src-tauri/src/coach.rs`、`coach/profiles.rs`、`coach/models.rs`、`coach/reasoning.rs`、`coach/agent.rs`、`coach/tools.rs`、`coach/tools/tempo.rs`、`coach/economy.rs`、`coach/official.rs`、`coach/tools/traits.rs`、`coach/tools/recovery.rs`、`synergy.rs`、`smeech.rs`、`diagnostics.rs` |
@@ -25,7 +25,7 @@
 - **玩法**　阵容详情放在主窗口右栏。首次有效实时读盘进入对局页，返回列表后同局不抢回页面。只有玩家选择才能改变本局锁定阵容。阵容码按分享编号精确查找，标题不能用于自动匹配。多个编号需由玩家选择。未收录的码可按需读取阵容详情，核对名单后锁定。锁定只在本局生效，跨局复用名单需玩家勾选并在导入时复核赛季、ID 和名字。教练只接收校验过的弈子 ID，不传分享文字。对齐右栏、教练和浮层的目标与强化原始位置。保留搜索、滚动和人口方案。英雄头像打开资料，角标增删弈子。分开标明本阵容出装和版本常用装备。
 - **识别本局阵容**　主窗口使用一次性 `scanTarget`。识别前不清除原锁定，只有当前请求的两帧一致结果可以切换目标。收藏列表核对高亮和「取消应用」，折叠预览与前中期不用于锁定。超出常规人口时，须有明确分区文字和棋盘证据才能分离解锁参考。保留原始站位，参考弈子不计入成型目标。专属解锁方案用当季名单和规则核对，单独传递临时留牌，禁止用标题或攻略原文触发。普通浏览和收录不改变当前选择。
 - **自定义阵容**　本机新建、收藏与置顶按赛季保存。锁定页按本机记录 ID 编辑，来源缺失或公开阵容另存为副本。前中后期各自编辑站位、主 C、目标星级和装备，独立撤销。手动棋盘和出装与原始收录阶段分开保存，空列表代表玩家明确清空。各阶段 28 格均可编排，启用等级与棋盘容量分开。只有后期棋盘更新成型名单，过渡牌和解锁参考不得混入。导入按本机记录 ID 去重，不能反复恢复已删除内容。本机导入更正装备或分区成型名单前，先逐格复核原阶段，保留个人修改。名单修订只适用于明确给出替换关系、校验通过的同版专项，不能改动解锁参考或本局锁定。个人阵容文件不加入仓库或发行包。专项换人分开核实场上和备战席，Rig 只接受已核对的组合，不代玩家上下场。多步换阵每次只提示已校验路径的第一步，候选补位和商店试算不得当作已持有。游戏详情自动收录只在前台实时识别时运行。PC 页用双页签、阵容标题与人口校验，逐格比对本季头像，连续两帧一致才存。额外占位不得加入搜牌目标。按赛季分开存放，在已收录的阶段中优先用后期名单。保护玩家改动，同名不同名单时避免串阵。已保存的攻略和解锁描述不得当作已完成任务、实战数据或 AI 输入。仅在玩家选用时快照锁定，仅保存或删除不应改变本局目标。「保存并用于本局」须核对原锁定仍有效。
-- **识别**　2K 指游戏客户区 2560 × 1440 的实际像素。只处理游戏窗口或用户主动导入的图片。剪贴板和显式 `--preview-stdin` 回放共用本地预览，视频遮挡重试仅限截图。游戏内回放识别到倍速控件或收起后的播放图标时只做本地预览，隔离实战的商店快读、浮层、语音、模型请求和战绩。未知弈子只显示待核对位置。沿用低优先级、分区缓存与帧去重，避免在读盘循环做网络请求、反复加载模型或全量刷新 UI。暂停、切窗和换局时检查旧帧是否会覆盖新状态。PC 等级短时沿用必须核对己方、回合和金币，标注读数来源，不沿用经验值，不以场上人数补等级。
+- **识别**　按游戏客户区实际像素适配分辨率，2K 指 2560 × 1440 的基准样本。整盘、商店快读、AI 置顶及浮层共用 `Viewport`。仅成对黑边和内侧画面都核对通过才裁切，原生满幅保持原比例。尺寸或黑边变化撤回旧动作和跨帧证据，不算作刷新，不解除回放隔离。只处理游戏窗口或用户主动导入的图片。剪贴板和显式 `--preview-stdin` 回放共用本地预览，视频遮挡重试仅限截图。游戏内回放识别到倍速控件或收起后的播放图标时只做本地预览，隔离实战的商店快读、浮层、语音、模型请求和战绩。未知弈子只显示待核对位置。沿用低优先级、分区缓存与帧去重，避免在读盘循环做网络请求、反复加载模型或全量刷新 UI。暂停、切窗和换局时检查旧帧是否会覆盖新状态。PC 等级短时沿用必须核对己方、回合和金币，标注读数来源，不沿用经验值，不以场上人数补等级。
 - **本地模型**　训练入口在 `tools/vision/train.ps1`，详见 [训练和验证](docs/VISION.md)。样本、权重和开发依赖放在 D 盘的 `.work/`。赛季、ID、名字不匹配时停用卡名分类。定位框需独立血条验证。`-IdentityRecords` 单独训练场上与备战席分类器，按录像分组留出验证与测试。`models/identity` 只补全未知身份，不作自动校准或卖牌依据。商店快读只调用已预热的小模型，完整推理和 OCR 补读放在低优先级读盘线程。增强模型作为独立 Vision 附件分发。`vision_update.rs` 在读盘线程外按赛季、名单和格式自动更新。对局中推迟安装。保留手动安装目录，验证压缩包、内置运行库摘要、模型与名单后才能切换。
 - **局内术语**　「AI 置顶」专指机器人旁的 AI 教练窗口。「浮层」指模型用 `mark_board` 或 `mark_shop` 在商店、棋盘和备战席上绘制的标记。区分仅由本地规则绘制的基础提示。AI 置顶字号偏好只作用于缩略和详细文字，独立于窗口、机器人、头像和标记尺寸。按任务显示当前缺口、单位和来源，避免固定计数器。按人数或星级追踪其他任务时保留锁阵与购买权限。商店试算与备战席换人分开，普通追踪只在本局记录实际发生的临时换人。确认解锁后按现有位置和星级复核换回，成型专项沿用核验名单。
 - **AI 置顶与浮层联动**　商店「买」跟随已核验的 `buy`，单张一步达标时可预告「买后换下」。只有重新核对备战席与场上身份后，`deploy` 才能同时标记换下和上场或换回，沿用实际备战席格号。普通追踪换回在本机重算先前的路径和当前持牌，原始路径不发给模型。模型未提案而直接给出有效买牌或换人动作时，可在同一轮本地补调对应的 Rig 工具。无候选、提案无效或与动作冲突时不补画。日志区分模型提案、动作联动和原生显示结果。
@@ -55,7 +55,7 @@
 
 `tools/fixtures.ps1` 按清单准备桌面回归。每次从独立空目录启动，不从上次的 `.work/smoke/`、旧版 `app/` 或玩家运行目录补齐输入。验证通过后才复制报告和截图。
 
-原生 PC 商店校准另跑 `bench::pc_sample`。`board_ingame` 只用于旧布局回归，模拟图与裁剪图不能代替原生 PC 全屏图。游戏内回放和实战画面切换用 `bench::pc_replay` 和 `bench::pc_replay_playing` 检查。非活动桌面上的隔离测试可显式设置 `BUDDY_SMOKE_FIXTURE=1`，仅验证窗口尺寸和模拟图，不算实机抓窗通过。完整桌面测试依赖仓库外的图片与固定赛季资料，详见[样本准备](docs/DEVELOPMENT.md#测试范围)。报告里区分单元测试、模拟棋盘、公开画面和真实对局。缺少实战帧率数据时不要推断帧率变化。
+原生 PC 商店校准另跑 `bench::pc_sample`。多尺寸回归用 `bench::pc_resolutions` 和 `reader::readouts::low_resolution_xp_needs_matching_gauge`，区分原始客户区、缩放图与模拟黑边。`board_ingame` 只用于旧布局回归，模拟图与裁剪图不能代替原生 PC 全屏图。游戏内回放和实战画面切换用 `bench::pc_replay` 和 `bench::pc_replay_playing` 检查。非活动桌面上的隔离测试可显式设置 `BUDDY_SMOKE_FIXTURE=1`，仅验证窗口尺寸和模拟图，不算实机抓窗通过。完整桌面测试依赖仓库外的图片与固定赛季资料，详见[样本准备](docs/DEVELOPMENT.md#测试范围)。报告里区分单元测试、模拟棋盘、公开画面和真实对局。缺少实战帧率数据时不要推断帧率变化。
 
 ## 隐私与发布
 

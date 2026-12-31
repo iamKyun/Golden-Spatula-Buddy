@@ -1,7 +1,8 @@
 use crate::{
-    capture::{Capture, Pixels},
+    capture::{Capture, Pixels, Read},
     post,
     reader::{shop::Strip, Frame, Reader},
+    viewport::Viewport,
     Shared,
 };
 use anyhow::{ensure, Context, Result};
@@ -241,13 +242,19 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 let result = (|| {
                     if paste {
                         let image = get_picture()?;
-                        return crate::reader::lineup::read(picture_pixels(&image)?, &db, true);
+                        let px = picture_pixels(&image)?;
+                        return crate::reader::lineup::read(
+                            Viewport::detect(&px).pixels(&px),
+                            &db,
+                            true,
+                        );
                     }
                     #[cfg(feature = "smoke")]
                     return crate::smoke::lineup(&db);
                     #[cfg(not(feature = "smoke"))]
-                    Capture::refresh(&mut None, 1000)?
-                        .read(|px| crate::reader::lineup::read(px, &db, false))
+                    Capture::refresh(&mut None, 1000)?.read(|px| {
+                        crate::reader::lineup::read(Viewport::detect(&px).pixels(&px), &db, false)
+                    })
                 })();
                 let data = match result {
                     Ok(ids) => json!({"request":request, "ids":ids}),
@@ -268,7 +275,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                     let frame = snapshot
                         .as_ref()
                         .context("请先切到对手的棋盘")?
-                        .read(|pixels| eye.scan(pixels, true))?;
+                        .read(|px| eye.scan(Viewport::detect(&px).pixels(&px), true))?;
                     ensure!(frame.matched, "未识别到对手棋盘");
                     Ok(frame)
                 })();
@@ -396,7 +403,21 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 || !pace.ready
                 || pace.full.is_none_or(|at| begin >= at);
             if !full {
-                if let Some(strip) = c.shop(|px| r.probe(&px, pace.strip.pc))? {
+                let probe = c.shop(pace.area, |px| r.probe(&px, pace.strip.pc))?;
+                if matches!(probe, Read::Resized) {
+                    // The window may be unchanged while the content switches
+                    // between a native layout and centered black margins.
+                    state.hud.reset();
+                    if epoch == state.epoch.load(Ordering::SeqCst) && !pace.dirty {
+                        post(app, "shopDirty", "");
+                    }
+                    pace.reset_layout();
+                    r.reset_fast_cache();
+                    r.archive.reset();
+                    delay = 65;
+                    return Ok(None);
+                }
+                if let Read::Frame(strip) = probe {
                     if !c.foreground() || epoch != state.epoch.load(Ordering::SeqCst) {
                         state.hud.hide();
                         return Ok(None);
@@ -427,7 +448,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                     });
                     let seq = state
                         .hud
-                        .publish(game, pace.size, strip, false, remaining + 650);
+                        .publish(game, pace.area, strip, false, remaining + 650);
                     if changed && epoch == state.epoch.load(Ordering::SeqCst) {
                         state
                             .log
@@ -440,10 +461,19 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             let picking = target.is_some();
             let db = (live && (picking || archive_enabled && !pace.ready))
                 .then(|| state.lib.read().unwrap().clone());
-            let (mut frame, frost) = c.read(|pixels| {
+            let (mut frame, frost, area) = c.read(|pixels| {
+                let area = Viewport::detect(&pixels);
+                let pixels = area.pixels(&pixels);
+                let changed = pace.area != area;
+                if changed {
+                    pace.reset_layout();
+                    r.reset_fast_cache();
+                    r.archive.reset();
+                    state.hud.reset();
+                }
                 let frame = r.scan_game(
                     crate::capture::Pixels { ..pixels },
-                    force || pace.away,
+                    force || pace.away || changed,
                     db.as_deref(),
                     picking,
                 )?;
@@ -457,7 +487,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                     && frame.lineup_page.is_none())
                 .then(|| state.hud.sample(&pixels, frame.strip.pc))
                 .flatten();
-                Ok((frame, frost))
+                Ok((frame, frost, area))
             })?;
             if epoch != state.epoch.load(Ordering::SeqCst) {
                 return Ok(None);
@@ -482,10 +512,10 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             if r.archive.pending() {
                 delay = delay.min(650);
             }
-            if fast && !picking && !force && !pace.away {
+            if fast && !picking && !force && !pace.away && pace.area == area {
                 pace.verify_shop(&mut frame, begin);
             }
-            if !live || picking || force || pace.away || pace.size != (frame.width, frame.height) {
+            if !live || picking || force || pace.away || pace.area != area {
                 pace.level = None;
             }
             if live && !picking {
@@ -495,6 +525,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             pace.dirty = false;
             pace.probed = None;
             pace.size = (frame.width, frame.height);
+            pace.area = area;
             pace.game = Some(game);
             if frame.finished || frame.replay || frame.season_mismatch.is_some() {
                 target = None;
@@ -531,7 +562,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             if show {
                 serial = state.hud.publish(
                     game,
-                    pace.size,
+                    pace.area,
                     frame.strip.clone(),
                     frame.combat,
                     if fast && pace.ready {
@@ -551,7 +582,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 state.hud.reset();
                 serial = state.hud.publish(
                     game,
-                    pace.size,
+                    pace.area,
                     Strip {
                         pc: true,
                         ..Default::default()
@@ -668,6 +699,7 @@ struct Schedule {
     burst: Option<Instant>,
     strip: Strip,
     size: (usize, usize),
+    area: Viewport,
     game: Option<(isize, u32)>,
 }
 struct LevelRead {
@@ -678,6 +710,15 @@ struct LevelRead {
     confirmed: bool,
 }
 impl Schedule {
+    // A missing name after rescaling is not evidence of a shop refresh.
+    // Preserve the process identity and foreground state for the next frame.
+    fn reset_layout(&mut self) {
+        *self = Self {
+            game: self.game,
+            away: self.away,
+            ..Default::default()
+        };
+    }
     // A transient unreadable level is not a new level. Never infer it from
     // board size, transfer XP or extend the lifetime on a borrowed reading.
     fn stabilize_level(&mut self, frame: &mut Frame, now: Instant) {
@@ -771,6 +812,47 @@ fn removed_one(a: &Strip, b: &Strip) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn changing_layout_does_not_count_as_a_roll_or_confirm_an_unlock() {
+        let now = Instant::now();
+        let mut strip = Strip::default();
+        strip.ids[1] = Some("4558".into());
+        strip.ids[4] = Some("2551".into());
+        let mut pace = Schedule {
+            ready: true,
+            dirty: true,
+            game: Some((1, 2)),
+            area: Viewport {
+                client: (1920, 1200),
+                y: 60,
+                ..Viewport::from((1920, 1080))
+            },
+            size: (1920, 1080),
+            probed: Some(now),
+            full: Some(now + Duration::from_secs(1)),
+            burst: Some(now + Duration::from_millis(1350)),
+            strip: strip.clone(),
+            ..Default::default()
+        };
+        let mut frame = Frame {
+            width: 1920,
+            height: 1080,
+            matched: true,
+            shop: vec!["2551".into()],
+            strip,
+            ..Default::default()
+        };
+        frame.strip.ids[1] = None;
+        pace.reset_layout();
+        assert_eq!(pace.game, Some((1, 2)));
+        assert!(!pace.ready && !pace.dirty);
+        assert!(pace.full.is_none() && pace.probed.is_none());
+        assert_eq!(pace.poll(now), 165);
+        assert_eq!(pace.strip, Strip::default());
+        assert_ne!(pace.area, Viewport::from((1920, 1200)));
+        pace.verify_shop(&mut frame, now);
+        assert!(frame.verified_shop.is_empty());
+    }
     #[test]
     fn pc_level_survives_only_a_short_same_round_gap() {
         let start = Instant::now();

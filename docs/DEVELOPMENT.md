@@ -136,6 +136,17 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 **原生 PC 版浮层校准**　上面的 `board_ingame` 只用于旧布局回归，`full-sim` 是模拟棋盘。验证 PC 版请用完整客户区，保留顶部回合条、底部商店和左右边缘。运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::pc_sample -- --ignored --nocapture` 需要匹配的 S19 模型和四张本地授权图。按 [测试中的数据表](../src-tauri/src/bench.rs) 准备 `.work/pc-reference.png` 和 `pc-reference-1.png` 至 `pc-reference-3.png`，分别覆盖战斗开始、空槽与四张重复牌、五种来牌和相邻重复牌。测试分别检查整盘、经验数字褪色、遮挡己方血量与经验条、清空缓存后的商店快读和连续不变的画面，预览写入同目录的 `hud-pc-reference*.png`。行动文案为测试输入。源图及合成图都不入库。只有局部资料时可用 `preview_pc_shop` 单独检查 `.work/pc-public-0.png` 和 `.work/pc-public-1.png` 两张按测试坐标排好的商店裁片，不能用来推断全屏识别率。
 
+**多分辨率回归**　以下用例在本机离线运行。第一条需要上述 S19 商店样本与模型、`.work/pc_replay/s12.png` 和 `s22-before.png`。第二条需要 `.work/pc-reference-2.png`，以及 `.work/pc_replay/` 中的 `s27.png`、`s35.png` 和 `s36.png`。
+
+```powershell
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::pc_resolutions -- --ignored --exact --nocapture
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml reader::readouts::low_resolution_xp_needs_matching_gauge -- --ignored --exact
+```
+
+[九种布局](../src-tauri/src/bench/resolutions.rs) 包含 2560 × 1440 原图、1280 × 720、1366 × 768、1600 × 900、1694 × 953、1920 × 1080、3840 × 2160 的缩放图，以及 1920 × 1200 上下黑边、3440 × 1440 左右黑边两种居中画面。另用 2301 × 1435 满幅原图防止误裁。核对整盘与独立快读、空槽和重复牌、金币、经验、已选强化及回放隔离。四组经验数字先读清晰画面，再遮住三列笔画，错误读数应留空。这些结果不能外推为各分辨率的实战识别率。
+
+`-Smoke` 另用测试程序自己的窗口展示同一模拟棋盘，在 1366 × 768、1920 × 1200 居中和铺满、2304 × 1080 居中四种布局检查有效区域。正常模式逐像素比较 Windows 图形捕获整盘与商店区域的 RGB，并验证旧范围会被拒绝。检查报告里的 `boardHD`、`boardLetter`、`boardNative`、`boardPillar`。隔离模式只测尺寸和图片裁切，`verified`、`staleRejected` 保持为假。
+
 **单图回放**　在未运行金铲铲搭子时，可通过 `GoldenSpatulaBuddy.exe --preview-stdin` 从标准输入传入一张完整 PNG（原始字节，最多 40 MiB、4000 万像素，写入后关闭流）。仅首次启动时主动传入该参数才读取，复用剪贴板的本地预览，不会改写剪贴板、保存截图或调用模型。常规操作仍使用剪贴板按钮。测试图片须有使用授权，不能提交入库。
 
 仅在明确要用本机真实接口联调且接受费用时，才设置 `GOLDEN_SPATULA_BUDDY_LIVE_PROVIDER_TEST=1` 并单独运行被忽略的 provider_probe。日常检查不要批量运行全部被忽略的测试。

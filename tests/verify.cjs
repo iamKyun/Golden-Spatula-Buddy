@@ -133,6 +133,21 @@ assert.ok(smoke.lookups>=4);assert.ok(smoke.configVisible);
 for(const key of ['scoutSeparated','stayMain','automatic','noFunds','seenOnce','deduped','noStale','second'])assert.equal(smoke[key],true,key);
 assert.equal(smoke.previewCount,3);
 assert.equal(smoke.board.frame.pc,true);
+for(const [key,client,content] of [
+  ['boardHD',[1366,768],[0,0,1366,768]],
+  ['boardLetter',[1920,1200],[0,60,1920,1080]],
+  ['boardNative',[1920,1200],[0,0,1920,1200]],
+  ['boardPillar',[2304,1080],[192,0,1920,1080]],
+]){
+  const shot=smoke[key], {crop}=shot;
+  assert.deepEqual([shot.width,shot.height],client,key);
+  assert.equal(shot.fixture,smoke.board.fixture,key);
+  assert.deepEqual(crop.content,content,key);
+  const [x,y,w,h]=content, top=Math.floor(h*730/1000);
+  assert.deepEqual(crop.shop,[x,y+top,w,h-top],key);
+  assert.equal(crop.verified,!shot.fixture,key);
+  assert.equal(crop.staleRejected,!shot.fixture,key);
+}
 for(const key of ['watch','overlayOff','overlayOn','hudMain','hudRestored','seasonGuard','horizon','shopStale','combatIdle'])assert.equal(smoke[key],true,key);
 assert.deepEqual(smoke.board.quick,{ids:['4569','4558','2557','2550','3552'],pc:true,gold:52});
 const hud=smoke.board.hud;

@@ -42,6 +42,30 @@ fn ink(b: &Pixels, x: usize, y: usize) -> bool {
         && (1..=31).contains(&blue.saturating_sub(r))
 }
 
+// A bought-out card can merge both gutters into one dark rectangle after
+// resampling. Only accept an actual edge of a full, card-width run.
+fn empty_edge(w: usize, expected: usize, dark: impl Fn(usize) -> bool) -> Option<usize> {
+    let radius = w * 28 / 1000;
+    let a = expected - radius;
+    let z = expected + radius;
+    let (left, right, near) = match (dark(a), dark(z)) {
+        (true, false) => {
+            let left = (a - w / 8..a).rev().find(|&u| !dark(u))? + 1;
+            let right = (a..z).find(|&u| !dark(u))?;
+            (left, right, right)
+        }
+        (false, true) => {
+            let left = (a..z).rev().find(|&u| !dark(u))? + 1;
+            let right = (z..z + w / 8).find(|&u| !dark(u))?;
+            (left, right, left)
+        }
+        _ => return None,
+    };
+    (w * 94..=w * 121)
+        .contains(&((right - left) * 1000))
+        .then_some(near)
+}
+
 pub(crate) fn locate(b: &Pixels) -> Option<Rail> {
     let (w, h) = (b.width, b.height);
     if w < 640 || h < 360 {
@@ -65,28 +89,31 @@ pub(crate) fn locate(b: &Pixels) -> Option<Rail> {
         }
     }
     let top = top?;
-    // Validate four narrow, evenly spaced inter-card gaps. Reject panels and
-    // incomplete rows instead of estimating a pitch from one or two cards.
+    // Validate all four separators. Reject panels and incomplete rows instead
+    // of estimating a pitch from one or two cards.
     let mut gaps = [0i32; 4];
+    let hits = |u| (1..=12).filter(|j| ink(b, u, top + j * h / 123)).count();
     for (slot, x) in gaps.iter_mut().enumerate() {
         let expected = w * (396 + 106 * slot) / 1000;
         let radius = w * 28 / 1000;
-        let mut start = None;
-        let mut best = (0, 0);
-        for u in expected - radius..=expected + radius {
-            let good = (1..=12).filter(|j| ink(b, u, top + j * h / 123)).count();
-            if good >= 9 {
-                start.get_or_insert(u);
-            } else if let Some(a) = start.take() {
-                if u - a > best.1 && u - a <= w / 105 {
-                    best = (a, u - a);
+        let gutter = |threshold| {
+            let mut start = None;
+            let mut best = (0, 0);
+            for u in expected - radius..=expected + radius {
+                if hits(u) >= threshold {
+                    start.get_or_insert(u);
+                } else if let Some(a) = start.take() {
+                    if u - a > best.1 && u - a <= w / 105 {
+                        best = (a, u - a);
+                    }
                 }
             }
-        }
-        if best.1 < (w / 1100).max(1) {
-            return None;
-        }
-        *x = (best.0 + best.1 / 2) as i32;
+            (best.1 >= (w / 1600).max(1)).then_some(best.0 + best.1 / 2)
+        };
+        // At 720p a one-pixel gutter can mix with a bright gold card frame.
+        *x = gutter(9)
+            .or_else(|| empty_edge(w, expected, |u| hits(u) >= 9))
+            .or_else(|| if h < 900 { gutter(8) } else { None })? as i32;
     }
     let pitch = (gaps[3] - gaps[0]) as f32 / 3.;
     if !(0.094..=0.121).contains(&(pitch / w as f32))
@@ -112,14 +139,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn empty_card_requires_two_visible_edges_one_pitch_apart() {
+        assert_eq!(
+            empty_edge(1280, 642, |x| (524..661).contains(&x)),
+            Some(661)
+        );
+        assert_eq!(
+            empty_edge(1280, 506, |x| (524..661).contains(&x)),
+            Some(524)
+        );
+        for range in [524..540, 524..728, 480..580, 480..760] {
+            assert_eq!(empty_edge(1280, 506, |x| range.contains(&x)), None);
+        }
+    }
+
+    #[test]
     fn pc_gaps_require_the_whole_row_and_ignore_background() {
         // Test the PC layout independently of the OCR fixtures, also with WGC
         // channel order and row padding. The blue rail stops at the portrait.
         for (w, h, edge, pitch, offset, bgra) in [
+            (1280, 720, 611, 137, 525, false),
+            (1366, 768, 652, 146, 560, true),
+            (1600, 900, 764, 171, 657, false),
             (2560, 1440, 1244, 271, 1014, true),
             (2560, 1440, 1237, 277, 1053, false),
             (1694, 953, 824, 180, 673, true),
             (1920, 1080, 929, 205, 766, false),
+            (3840, 2160, 1833, 410, 1579, true),
         ] {
             let stride = w * 4 + 32;
             let mut bytes = vec![160; stride * h];

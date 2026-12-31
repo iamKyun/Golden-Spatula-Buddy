@@ -340,11 +340,22 @@ pub(super) fn strip_gold(b: &Pixels, pc: bool, rail: Option<Rail>) -> Option<u16
 }
 fn desktop_gold(b: &Pixels, rail: Rail, band: bool) -> Option<u16> {
     let r = Region(541, rail.line(-39, band), 564, rail.line(-11, band));
-    if band {
-        digit(b, r, 31, 95, 999)
-    } else {
-        digit(b, r, 8, 26, 999)
+    let (min, max) = if band { (31, 95) } else { (8, 26) };
+    // The full and cropped probes share the width. At small sizes the
+    // anti-aliased strokes can disappear before their neighbours do.
+    if b.width < 1920 {
+        let cuts = [132, 142, 125, 145, 155];
+        let mut seen = [None; 5];
+        for (i, cut) in cuts.into_iter().enumerate() {
+            let n = parse(&run_digits(b, r, min, max, cut), 999);
+            if n.is_some() && seen[..i].contains(&n) {
+                return n;
+            }
+            seen[i] = n;
+        }
+        return None;
     }
+    digit(b, r, min, max, 999)
 }
 
 // Adjacent to the PC wallet. An orange flame is a win streak, a blue
@@ -399,12 +410,59 @@ fn desktop_xp(b: &Pixels, rail: Rail) -> Option<[u16; 2]> {
     // at another. Retry only inside the label and require the same gauge.
     [125, 151, 174, 110]
         .into_iter()
-        .find_map(|cut| xp_label(b, rail, cut))
+        .find_map(|cut| xp_label(b, rail, cut, None))
+        .or_else(|| small_xp(b, rail))
 }
-fn xp_label(b: &Pixels, rail: Rail, cut: u8) -> Option<[u16; 2]> {
-    let (x, y, w, h) = Region(253, rail.line(-39, false), 296, rail.line(-20, false)).bounds(b);
+// Enlarge only the short XP label, not the board. A second reading must
+// corroborate the first. The gauge is always checked on the original pixels.
+fn small_xp(b: &Pixels, rail: Rail) -> Option<[u16; 2]> {
+    if !(720..=1080).contains(&b.height) {
+        return None;
+    }
+    let (x, y, w, h) = xp_area(rail).bounds(b);
+    let tile = image::RgbaImage::from_fn(w as u32, h as u32, |u, v| {
+        let [r, g, blue] = rgb(b, x + u as usize, y + v as usize);
+        image::Rgba([r, g, blue, 255])
+    });
+    let large = image::imageops::resize(
+        &tile,
+        (w * 2) as u32,
+        (h * 2) as u32,
+        image::imageops::FilterType::Lanczos3,
+    );
+    let src = Pixels {
+        data: large.as_raw(),
+        width: w * 2,
+        height: h * 2,
+        stride: w * 8,
+        bgra: false,
+    };
+    let mut found = None;
+    let mut matches = 0;
+    for cut in [105, 110, 125, 130, 135, 140, 145, 150] {
+        let Some(value) = xp_label(b, rail, cut, Some(&src)) else {
+            continue;
+        };
+        if found.is_some_and(|v| v != value) {
+            return None;
+        }
+        found = Some(value);
+        matches += 1;
+    }
+    found.filter(|_| matches >= 2)
+}
+
+fn xp_area(rail: Rail) -> Region {
+    Region(253, rail.line(-39, false), 296, rail.line(-20, false))
+}
+
+fn xp_label(b: &Pixels, rail: Rail, cut: u8, enlarged: Option<&Pixels>) -> Option<[u16; 2]> {
+    let (src, (x, y, w, h), screen) = match enlarged {
+        Some(big) => (big, (0, 0, big.width, big.height), b.height * 2),
+        None => (b, xp_area(rail).bounds(b), b.height),
+    };
     let cyan = |u: usize, v: usize| {
-        let [r, g, z] = rgb(b, x + u, y + v);
+        let [r, g, z] = rgb(src, x + u, y + v);
         if cut == 125 {
             g > 125 && z > 145 && z.saturating_sub(r) > 39
         } else {
@@ -418,7 +476,7 @@ fn xp_label(b: &Pixels, rail: Rail, cut: u8) -> Option<[u16; 2]> {
     let top = (0..h).find(|&v| has_ink(v))?;
     let bottom = (top..h).rfind(|&v| has_ink(v))? + 1;
     let height = bottom - top;
-    if !(7 * b.height..=13 * b.height).contains(&(height * 1000)) {
+    if !(7 * screen..=13 * screen).contains(&(height * 1000)) {
         return None;
     }
     let number = |from: usize, to: usize| -> Option<u16> {
@@ -438,6 +496,12 @@ fn xp_label(b: &Pixels, rail: Rail, cut: u8) -> Option<[u16; 2]> {
             if (d - t) * 4 < height * 3 {
                 return None;
             }
+            let (a, z) = if enlarged.is_some() {
+                let ink = |u: &usize| (t..d).any(|v| cyan(*u, v));
+                ((a..z).find(ink)?, (a..z).rfind(ink)? + 1)
+            } else {
+                (a, z)
+            };
             let n = glyph(z - a, d - t, |u, v| cyan(a + u, t + v))?;
             if i == 0 && count > 1 && n == 0 {
                 return None;
@@ -446,6 +510,13 @@ fn xp_label(b: &Pixels, rail: Rail, cut: u8) -> Option<[u16; 2]> {
         }
         Some(value)
     };
+    // Only the bottom stroke may touch the preceding digit when enlarged.
+    let stop = if enlarged.is_some() {
+        bottom - height / 5
+    } else {
+        bottom
+    };
+    let active = |u| (top..stop).any(|v| cyan(u, v));
     for a in start + 1..end {
         if !active(a) || active(a - 1) {
             continue;
@@ -469,7 +540,18 @@ fn xp_label(b: &Pixels, rail: Rail, cut: u8) -> Option<[u16; 2]> {
         let (Some(cur), Some(goal)) = (number(start, left), number(right, end)) else {
             continue;
         };
-        if checked_xp(b, rail, [cur, goal]) {
+        // The empty gauge cannot confirm the target. Do not accept a
+        // denominator with a gap wider than normal digit spacing.
+        if cur == 0 && (720..=1080).contains(&b.height) {
+            let mut gap = 0;
+            if (right..end).any(|u| {
+                gap = if active(u) { 0 } else { gap + 1 };
+                gap * 4 >= height
+            }) {
+                continue;
+            }
+        }
+        if checked_xp(b, rail, [cur, goal], enlarged.is_some()) {
             return Some([cur, goal]);
         }
     }
@@ -478,7 +560,7 @@ fn xp_label(b: &Pixels, rail: Rail, cut: u8) -> Option<[u16; 2]> {
 
 // Both the cyan and contrast passes must agree with the visible XP bar.
 // A hidden or covered bar is not evidence of zero experience.
-fn checked_xp(b: &Pixels, rail: Rail, [cur, goal]: [u16; 2]) -> bool {
+fn checked_xp(b: &Pixels, rail: Rail, [cur, goal]: [u16; 2], retry: bool) -> bool {
     if !(4..=150).contains(&goal) || goal % 2 != 0 || cur >= goal {
         return false;
     }
@@ -500,11 +582,85 @@ fn checked_xp(b: &Pixels, rail: Rail, [cur, goal]: [u16; 2]) -> bool {
         }
         visible += usize::from((ink + track) * 2 > h);
     }
+    // An empty gauge cannot corroborate the denominator. For the retry,
+    // require the observed endpoint to match to within one original pixel.
+    let delta = (cur as usize * w).abs_diff(goal as usize * filled);
     w > 0
         && visible * 4 >= w * 3
         && blue * 4 >= filled * 3
         && (cur == 0) == (filled == 0)
-        && (cur as usize * w).abs_diff(goal as usize * filled) * 100 <= 5 * goal as usize * w
+        && delta * 100 <= 5 * goal as usize * w
+        && (!retry || (filled > 0 && delta <= goal as usize))
+        && (!(720..=1080).contains(&b.height)
+            || xp_ticks(b, x, y + h / 2, w, filled, goal as usize, delta))
+}
+
+// Low-resolution digits can lose strokes. Check the four-XP dividers
+// against the label, counting back from the right edge. Missing ticks
+// can result from resampling. Never infer XP from a gauge alone.
+fn xp_ticks(
+    b: &Pixels,
+    x: usize,
+    y: usize,
+    w: usize,
+    filled: usize,
+    goal: usize,
+    delta: usize,
+) -> bool {
+    if delta * 2 > 3 * goal {
+        return false;
+    }
+    let g = |u| rgb(b, x + u, y)[1];
+    let (mut ticks, mut conflicts) = (0, 0);
+    for u in filled + 3..w.saturating_sub(3) {
+        let v = g(u);
+        if v < g(u - 1) && v <= g(u + 1) && g(u - 3).min(g(u + 3)).saturating_sub(v) >= 8 {
+            ticks += 1;
+            let rem = (w - u) * goal % (4 * w);
+            conflicts += usize::from(rem.min(4 * w - rem) * 2 > 3 * goal);
+        }
+    }
+    if ticks < 3 {
+        delta <= goal
+    } else {
+        conflicts < 2
+    }
+}
+
+#[test]
+#[ignore = "requires PC shop and replay fixtures with a visible XP bar"]
+fn low_resolution_xp_needs_matching_gauge() {
+    fn pixels(image: &image::RgbaImage) -> Pixels<'_> {
+        Pixels {
+            data: image.as_raw(),
+            width: 1920,
+            height: 1080,
+            stride: 1920 * 4,
+            bgra: false,
+        }
+    }
+    for (sample, xp, dx) in [
+        ("pc-reference-2", [28, 68], 70),
+        ("pc_replay/s27", [0, 20], 66),
+        ("pc_replay/s35", [4, 60], 61),
+        ("pc_replay/s36", [6, 60], 68),
+    ] {
+        let original = image::open(format!("../.work/{sample}.png"))
+            .unwrap()
+            .to_rgba8();
+        let mut image =
+            image::imageops::resize(&original, 1920, 1080, image::imageops::FilterType::Triangle);
+        let b = pixels(&image);
+        let rail = super::shop::rail::locate(&b).unwrap();
+        assert_eq!(desktop_xp(&b, rail), Some(xp), "{sample}");
+        let (x, y, _, h) = xp_area(rail).bounds(&b);
+        for v in y..y + h {
+            for u in x + dx..x + dx + 3 {
+                image.put_pixel(u as u32, v as u32, image::Rgba([30, 34, 43, 255]));
+            }
+        }
+        assert!(desktop_xp(&pixels(&image), rail).is_none(), "{sample}");
+    }
 }
 
 #[test]
@@ -529,7 +685,7 @@ fn pc_xp_label() {
     let mut wallet = Economy::default();
     desktop_wallet(&b, rail, &mut wallet);
     assert_eq!((wallet.level, wallet.xp), (Some(6), Some([20, 36])));
-    assert!(!checked_xp(&b, rail, [2, 36]));
+    assert!(!checked_xp(&b, rail, [2, 36], false));
 }
 
 // The PC standings show the local player's HP on a single line. Other
@@ -607,7 +763,7 @@ pub(super) fn desktop_wallet(b: &Pixels, rail: Rail, e: &mut Economy) {
 pub(super) fn desktop_timer(b: &Pixels) -> Option<u16> {
     // The narrow end cap also contains an illuminated ring. Exclude it.
     let mut best = None;
-    for cut in [160, 205, 135] {
+    for cut in [160, 200, 205, 135] {
         let row = run_digits(b, DESKTOP_TIMER, 9, 24, cut);
         if let Some(n) = parse(&row, 99) {
             if n >= 10 {
@@ -628,7 +784,7 @@ pub(super) fn desktop_stage(b: &Pixels) -> Option<String> {
         .or_else(|| digit(b, Region(412, 40, 419, 67), 9, 21, 7))?;
     // In the bold desktop font a 5 touches the hyphen. Check for
     // its flat top and open left stem before treating it as a 6.
-    let right = if right == 6 && b.width * 9 == b.height * 16 {
+    let right = if right == 6 && crate::viewport::wide(b.width, b.height) {
         let sample = |x, y| b.gray((b.width * x + 1280) / 2560, (b.height * y + 720) / 1440);
         if (66..=68).all(|y| sample(1057, y) > 159) && (77..=78).all(|y| sample(1057, y) < 105) {
             5

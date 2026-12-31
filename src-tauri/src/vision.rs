@@ -262,6 +262,67 @@ fn name(net: &mut Session, b: &Pixels, rect: Rect, r: &Roster, gold_retry: bool)
             }
         }
     }
+    classify_name(net, rect, r, a)
+}
+
+// Small PC names may be only nine pixels tall. Thresholding before the
+// resize erases the thin antialiased strokes. Recover their shape from the
+// green channel, where white ink still separates from blue and gold panels.
+fn resampled_name(
+    net: &mut Session,
+    b: &Pixels,
+    rect: Rect,
+    r: &Roster,
+    bg: u8,
+    gold: bool,
+    padded: bool,
+) -> Result<String> {
+    // A very small gold card can lose a faint top row and both outer
+    // strokes when title() bounds the bright pixels. Sample one extra
+    // pixel on those edges, but validate the original, unpadded aspect.
+    let pad = usize::from(padded);
+    ensure!(!padded || (rect.x > 0 && rect.y > 0 && rect.x + rect.w < b.width));
+    let ink =
+        image::GrayImage::from_fn((rect.w + 2 * pad) as u32, (rect.h + pad) as u32, |x, y| {
+            image::Luma([rgb(b, rect.x - pad + x as usize, rect.y - pad + y as usize)[1]])
+        });
+    // Match the training augmentation's 23–26 px sampling range.
+    let height = if !padded && gold && rect.h < 10 {
+        23
+    } else {
+        24
+    };
+    let advance = if padded || (gold && rect.h == 10) {
+        25
+    } else {
+        height
+    };
+    let h = rect.h + pad;
+    let w = (((rect.w + 2 * pad) * advance + h / 2) / h).clamp(1, 120) as u32;
+    let ink = image::imageops::resize(
+        &ink,
+        w,
+        height as u32,
+        image::imageops::FilterType::CatmullRom,
+    );
+    // Keep the upper third of the contrast range over the local panel.
+    let cut = if padded {
+        195
+    } else if height == 23 {
+        210
+    } else {
+        (164 + bg / 3).min(200)
+    };
+    let mut a = vec![0.0f32; 32 * 128];
+    for (x, y, pixel) in ink.enumerate_pixels() {
+        if pixel[0] >= cut {
+            a[(y as usize + 4) * 128 + x as usize + 4] = 1.;
+        }
+    }
+    classify_name(net, rect, r, a)
+}
+
+fn classify_name(net: &mut Session, rect: Rect, r: &Roster, a: Vec<f32>) -> Result<String> {
     let out = net.run(ort::inputs![Tensor::from_array(([1, 1, 32, 128], a))?])?;
     let (_, logits) = out[0].try_extract_tensor::<f32>()?;
     ensure!(logits.len() == r.labels.len() + 1);
@@ -401,12 +462,18 @@ impl Local {
                         (rect.x + rect.w + b.width / 160).min(b.width - 1),
                         rect.y + rect.h / 2,
                     );
-                    if strip.rail.is_some()
-                        && red > 128
-                        && green > 75
-                        && red.saturating_sub(blue) > 95
-                    {
-                        name(net, b, rect, r, true)
+                    let gold = red > 128 && green > 75 && red.saturating_sub(blue) > 95;
+                    if strip.rail.is_some() && !(18..=24).contains(&rect.h) {
+                        if let Ok(id) = resampled_name(net, b, rect, r, green, gold, false) {
+                            return Ok(id);
+                        }
+                    }
+                    if strip.rail.is_some() && gold {
+                        let blue = name(net, b, rect, r, true);
+                        if blue.is_err() && rect.h < 14 {
+                            return resampled_name(net, b, rect, r, green, gold, true);
+                        }
+                        blue
                     } else {
                         Err(e)
                     }
@@ -460,7 +527,7 @@ impl Local {
     }
     pub(super) fn refine(&mut self, b: &Pixels, out: &mut Vec<pieces::Piece>, force: bool) {
         let Some(pack) = &self.pack else { return };
-        if b.width < 1280 || b.width * 9 != b.height * 16 || out.len() >= 18 {
+        if b.width < 1280 || !crate::viewport::wide(b.width, b.height) || out.len() >= 18 {
             return;
         }
         let interval = if self.slow { 4000 } else { 1700 };

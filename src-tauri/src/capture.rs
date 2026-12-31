@@ -1,3 +1,4 @@
+use crate::viewport::Viewport;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use std::{
     mem::size_of,
@@ -118,6 +119,11 @@ pub struct Capture {
     cpu: ID3D11Texture2D,
     context: ID3D11DeviceContext,
     interval: u64,
+}
+pub(crate) enum Read<T> {
+    Idle,
+    Resized,
+    Frame(T),
 }
 impl Drop for Capture {
     fn drop(&mut self) {
@@ -242,7 +248,11 @@ impl Capture {
         }
     }
     pub fn read<T>(&self, process: impl FnOnce(Pixels<'_>) -> Result<T>) -> Result<T> {
-        self.read_region(false, process)?.context("暂时没有画面")
+        match self.read_region(None, process)? {
+            Read::Frame(frame) => Ok(frame),
+            Read::Idle => bail!("暂时没有画面"),
+            Read::Resized => bail!("窗口分辨率已改变，正在重新适配"),
+        }
     }
     pub fn target(&self) -> (isize, u32) {
         (self.window.0 as isize, self.pid)
@@ -250,22 +260,26 @@ impl Capture {
     pub fn foreground(&self) -> bool {
         unsafe { GetForegroundWindow() == self.window && !IsIconic(self.window).as_bool() }
     }
-    // Stage only the lower strip on shop probes. Never wait on a static game frame.
-    pub fn shop<T>(&self, process: impl FnOnce(Pixels<'_>) -> Result<T>) -> Result<Option<T>> {
-        self.read_region(true, process)
+    // Never wait on a static game frame. A layout change requires a full read.
+    pub fn shop<T>(
+        &self,
+        area: Viewport,
+        process: impl FnOnce(Pixels<'_>) -> Result<T>,
+    ) -> Result<Read<T>> {
+        self.read_region(Some(area), process)
     }
     fn read_region<T>(
         &self,
-        shop: bool,
+        shop: Option<Viewport>,
         process: impl FnOnce(Pixels<'_>) -> Result<T>,
-    ) -> Result<Option<T>> {
+    ) -> Result<Read<T>> {
         let deadline = Instant::now() + Duration::from_millis(1450);
         let mut frame = loop {
             if let Ok(frame) = self.pool.TryGetNextFrame() {
                 break frame;
             }
-            if shop {
-                return Ok(None);
+            if shop.is_some() {
+                return Ok(Read::Idle);
             }
             if Instant::now() >= deadline {
                 bail!("暂时没有画面，请检查全屏模式或窗口状态");
@@ -276,10 +290,10 @@ impl Capture {
             let _ = frame.Close();
             frame = newer;
         }
-        ensure!(
-            frame.ContentSize()? == self.size,
-            "窗口分辨率已改变，正在重新适配"
-        );
+        if frame.ContentSize()? != self.size {
+            frame.Close()?;
+            return Ok(Read::Resized);
+        }
         let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
         let (w, h) = (self.size.Width as usize, self.size.Height as usize);
         let mut rect = RECT::default();
@@ -294,20 +308,47 @@ impl Capture {
             } else {
                 (0, 0, w, h)
             };
-        let offset = if shop { height * 730 / 1000 } else { 0 };
-        let height = height - offset;
+        if shop.is_some_and(|old| old.client != (width, height)) {
+            frame.Close()?;
+            return Ok(Read::Resized);
+        }
         unsafe {
             let texture: ID3D11Texture2D = access.GetInterface()?;
-            let area = D3D11_BOX {
-                left: 0,
-                top: (top + offset) as u32,
-                front: 0,
-                right: w as u32,
-                bottom: (top + offset + height) as u32,
-                back: 1,
+            let copy = |(x, y, sw, sh): (usize, usize, usize, usize)| -> Result<()> {
+                ensure!(
+                    x + sw <= width && y + sh <= height && sw > 0 && sh > 0,
+                    "画面位置无效"
+                );
+                let area = D3D11_BOX {
+                    left: (left + x) as u32,
+                    top: (top + y) as u32,
+                    front: 0,
+                    right: (left + x + sw) as u32,
+                    bottom: (top + y + sh) as u32,
+                    back: 1,
+                };
+                self.context.CopySubresourceRegion(
+                    &self.cpu,
+                    0,
+                    x as u32,
+                    y as u32,
+                    0,
+                    &texture,
+                    0,
+                    Some(&area),
+                );
+                Ok(())
             };
-            self.context
-                .CopySubresourceRegion(&self.cpu, 0, 0, 0, 0, &texture, 0, Some(&area));
+            if let Some(area) = shop {
+                copy(area.shop())?;
+                if let Some(edges) = area.probe_edges() {
+                    for edge in edges {
+                        copy(edge)?;
+                    }
+                }
+            } else {
+                copy((0, 0, width, height))?;
+            }
             frame.Close()?;
         }
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
@@ -331,14 +372,24 @@ impl Capture {
         // All borrowed pixels expire before Unmap. No second desktop-sized CPU buffer.
         let data =
             unsafe { std::slice::from_raw_parts(mapped.pData as *const u8, stride * height) };
-        process(Pixels {
-            data: &data[left * 4..],
+        let src = Pixels {
+            data,
             width,
             height,
             stride,
             bgra: true,
-        })
-        .map(Some)
+        };
+        let pixels = if let Some(area) = shop {
+            // detect() reads exactly the edges staged above, or no pixels
+            // on a standard widescreen client. Never expose stale shop data.
+            if area != Viewport::detect(&src) {
+                return Ok(Read::Resized);
+            }
+            area.shop_pixels(&src)
+        } else {
+            src
+        };
+        process(pixels).map(Read::Frame)
     }
 }
 

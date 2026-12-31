@@ -564,10 +564,18 @@
       const img=new Image();img.onload=()=>ok(img);img.onerror=()=>fail(Error('fixture'));
       img.src='http://portrait.localhost/fixture.png';
     });
-    await submit({type:'smokeBoard'});
-    await pause(450);
-    fixture.style.cssText='position:fixed;inset:0;width:100vw;height:100vh;z-index:1200;object-fit:fill;';
-    document.body.append(fixture);await pause(280);
+    fixture.style.cssText='position:fixed;inset:0;width:100vw;height:100vh;z-index:1200;object-fit:fill;background:black;';
+    document.body.append(fixture);
+    const gameSize=async(layout,fit='fill')=>{
+      fixture.style.objectFit=fit;
+      await submit({type:'smokeBoard',layout});
+      await pause(360);
+    };
+    await gameSize('hd');await snap('boardHD');
+    await gameSize('letter','contain');await snap('boardLetter');
+    await gameSize('native');await snap('boardNative');
+    await gameSize('pillar','contain');await snap('boardPillar');
+    await gameSize();
     await snap('board');
     check.slimHud=check.board.hud?.caption[0]===401&&check.board.hud.caption[1]===106&&check.board.hud?.shopHeight<=29;
     const {alpha=[],rimAlpha=[]}=check.board.hud||{};

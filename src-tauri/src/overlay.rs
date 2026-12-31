@@ -1,5 +1,6 @@
 //! Read-only, non-activating coach. Only the robot receives clicks on its own surface.
 use crate::reader::shop::{center, Strip};
+use crate::viewport::Viewport;
 use serde_json::Value;
 use std::{
     sync::{
@@ -76,6 +77,7 @@ struct Plan {
 struct View {
     hwnd: isize,
     pid: u32,
+    viewport: Viewport,
     width: usize,
     height: usize,
     strip: Strip,
@@ -87,6 +89,43 @@ struct View {
     plan: Plan,
 }
 impl View {
+    fn same_surface(&self, other: &Self) -> bool {
+        self.hwnd == other.hwnd
+            && self.pid == other.pid
+            && self.viewport == other.viewport
+            && self.width == other.width
+            && self.height == other.height
+    }
+
+    // Recognition, shop rails and all local marks use the cropped game area.
+    // Convert its origin to screen pixels once, after checking the whole client.
+    fn content_origin(&self, client: POINT, w: i32, h: i32) -> anyhow::Result<POINT> {
+        let area = self.viewport;
+        anyhow::ensure!(
+            w >= 640
+                && h >= 360
+                && area.client == (w as usize, h as usize)
+                && (self.width, self.height) == (area.width, area.height)
+                && area.width >= 640
+                && area.height >= 360
+                && client.x.checked_add(w).is_some()
+                && client.y.checked_add(h).is_some()
+                && area
+                    .x
+                    .checked_add(area.width)
+                    .is_some_and(|x| x <= area.client.0)
+                && area
+                    .y
+                    .checked_add(area.height)
+                    .is_some_and(|y| y <= area.client.1),
+            "等待新尺寸"
+        );
+        Ok(POINT {
+            x: client.x + area.x as i32,
+            y: client.y + area.y as i32,
+        })
+    }
+
     fn panel_height(&self) -> f32 {
         if self.detailed {
             briefing::height(&self.plan, self.width as i32, self.height as i32)
@@ -135,12 +174,32 @@ impl View {
 #[derive(Default)]
 struct State {
     serial: u64,
+    publication: u64,
     view: View,
     board: Option<tactics::Board>,
     anchors: Vec<(String, i32, i32)>,
     until: Option<Instant>,
     enabled: bool,
     fast: bool,
+}
+impl State {
+    fn invalidate(&mut self) {
+        self.until = None;
+        self.board = None;
+        self.anchors.clear();
+        self.serial = self.serial.wrapping_add(1);
+        self.view.plan = Plan::default();
+        self.view.frost = None;
+    }
+
+    fn lost_surface(&mut self, serial: u64, publication: u64, view: &View) {
+        // A fresh worker read can arrive while Windows checks the foreground.
+        // Identical boards can reuse the serial, but never the publication.
+        if self.serial == serial && self.publication == publication && self.view.same_surface(view)
+        {
+            self.invalidate();
+        }
+    }
 }
 #[derive(Default)]
 pub struct Hub {
@@ -195,18 +254,16 @@ impl Hub {
                     .then_some(cursor);
                 let mut s = state.lock().unwrap();
                 let serial = s.serial;
+                let publication = s.publication;
                 let active = s.enabled && s.until.is_some_and(|u| u > Instant::now());
                 let (detailed, position) = (s.view.detailed, s.view.position);
                 let mut preview = None;
                 if hud.button.pressed() || input.is_some() {
                     let v = &s.view;
-                    if let Some((_, x, y)) = hud.last.as_ref().filter(|(prev, ..)| {
+                    if let Some((_, x, y)) = hud.last.as_ref().filter(|(prev, x, y)| {
                         active
-                            && prev.hwnd == v.hwnd
-                            && prev.pid == v.pid
-                            && prev.width == v.width
-                            && prev.height == v.height
-                            && unsafe { GetForegroundWindow() } == HWND(v.hwnd as _)
+                            && prev.same_surface(v)
+                            && Windows::screen_origin(v).is_ok_and(|pt| (pt.x, pt.y) == (*x, *y))
                     }) {
                         if let Some(action) = hud.button.follow(cursor).or(input) {
                             preview = s.view.interact(action, *x, *y);
@@ -237,7 +294,15 @@ impl Hub {
                                 || old.strip.ids != v.strip.ids
                                 || old.combat != v.combat
                         });
-                        let ok = hud.present(&v, cursor).is_ok();
+                        let ok = match hud.present(&v, cursor) {
+                            Ok(true) => true,
+                            Ok(false) => {
+                                state.lock().unwrap().lost_surface(serial, publication, &v);
+                                false
+                            }
+                            // A temporary paint failure should not discard a valid decision.
+                            Err(_) => false,
+                        };
                         if ok && changed {
                             let shared = app.state::<crate::StateRef>();
                             if shared.log.enabled() {
@@ -316,13 +381,7 @@ impl Hub {
         s.enabled && s.fast
     }
     pub fn reset(&self) {
-        let mut s = self.state.lock().unwrap();
-        s.until = None;
-        s.board = None;
-        s.anchors.clear();
-        s.serial = s.serial.wrapping_add(1);
-        s.view.plan = Plan::default();
-        s.view.frost = None;
+        self.state.lock().unwrap().invalidate();
         self.signal();
     }
     pub fn hide(&self) {
@@ -612,21 +671,19 @@ impl Hub {
     pub fn publish(
         &self,
         game: (isize, u32),
-        size: (usize, usize),
+        size: impl Into<Viewport>,
         strip: Strip,
         combat: bool,
         ttl: u64,
     ) -> u64 {
+        let viewport = size.into();
         let mut s = self.state.lock().unwrap();
-        let stale_fill =
-            s.view.plan.next_fill.is_some() && s.until.is_some_and(|t| t <= Instant::now());
-        if (s.view.hwnd, s.view.pid) != game || (s.view.width, s.view.height) != size || stale_fill
-        {
-            s.serial = s.serial.wrapping_add(1);
-            s.view.plan = Plan::default();
-            s.view.frost = None;
-            s.board = None;
-            s.anchors.clear();
+        s.publication = s.publication.wrapping_add(1);
+        // A fresh strip cannot validate a board after a gap in capture. Retire
+        // the entire decision before waking the painter, even for the same shop.
+        let expired = s.until.is_some_and(|t| t <= Instant::now());
+        if (s.view.hwnd, s.view.pid) != game || s.view.viewport != viewport || expired {
+            s.invalidate();
         } else if s.view.strip != strip || s.view.combat != combat {
             s.serial = s.serial.wrapping_add(1);
             // Keep the objective and names. Re-evaluate the new shop from scratch.
@@ -654,8 +711,9 @@ impl Hub {
         let v = &mut s.view;
         v.hwnd = game.0;
         v.pid = game.1;
-        v.width = size.0;
-        v.height = size.1;
+        v.viewport = viewport;
+        v.width = viewport.width;
+        v.height = viewport.height;
         v.strip = strip;
         v.combat = combat;
         s.until = s
@@ -1269,7 +1327,7 @@ impl Windows {
         self.anchor = None;
         self.last = None;
     }
-    fn present(&mut self, v: &View, cursor: Option<POINT>) -> anyhow::Result<()> {
+    fn screen_origin(v: &View) -> anyhow::Result<POINT> {
         let game = HWND(v.hwnd as _);
         let mut pid = 0;
         let mut pos = POINT::default();
@@ -1287,7 +1345,16 @@ impl Windows {
             GetClientRect(game, &mut client)?;
             ClientToScreen(game, &mut pos).ok()?;
         }
-        self.at_pointer(v, pos, client.right, client.bottom, cursor)
+        v.content_origin(pos, client.right, client.bottom)
+    }
+    // Ok(false) means the last captured surface is gone. Keep drawing errors
+    // separate so a transient DIB failure can recover without a new game frame.
+    fn present(&mut self, v: &View, cursor: Option<POINT>) -> anyhow::Result<bool> {
+        let Ok(origin) = Self::screen_origin(v) else {
+            return Ok(false);
+        };
+        self.at_pointer(v, origin, v.width as i32, v.height as i32, cursor)?;
+        Ok(true)
     }
     #[cfg(any(test, feature = "smoke"))]
     fn at(&mut self, v: &View, pos: POINT, w: i32, h: i32) -> anyhow::Result<()> {
@@ -1327,11 +1394,7 @@ impl Windows {
             .last
             .as_ref()
             .filter(|(old, x, y)| {
-                *x == pos.x
-                    && *y == pos.y
-                    && old.width == v.width
-                    && old.height == v.height
-                    && old.combat == v.combat
+                *x == pos.x && *y == pos.y && old.same_surface(v) && old.combat == v.combat
             })
             .map(|(old, ..)| old);
         // Shop bursts never repaint the larger transparent position layer.
@@ -1607,7 +1670,7 @@ pub fn smoke(
         ClientToScreen(game, &mut origin).ok()?;
     }
     if before == game {
-        bars.present(&v, None)?;
+        anyhow::ensure!(bars.present(&v, None)?, "测试窗口已切换或改变尺寸");
     } else {
         // Headless or unfocused test runner. Exercise the same native windows
         // offscreen without putting anything over another application.
@@ -1858,6 +1921,248 @@ pub(crate) fn preview_pc(
 mod tests {
     use super::*;
     #[test]
+    fn focus_loss_waits_for_a_fresh_board_without_erasing_a_newer_publication() {
+        let hud = Hub::default();
+        hud.configure(&serde_json::json!({"enabled":true,"detailed":true}));
+        let publish = || hud.publish((1, 2), (1366, 768), Strip::default(), false, 2500);
+        let serial = publish();
+        let plan = serde_json::json!({"serial":serial,"heading":"五杀摇滚","ai":"拿下凯尔",
+            "hints":[{"x":261,"y":762,"label":"上场"}]});
+        hud.targets(&plan);
+        let (old, view) = {
+            let s = hud.state.lock().unwrap();
+            (s.publication, s.view.clone())
+        };
+        assert_eq!(publish(), serial);
+        {
+            let mut s = hud.state.lock().unwrap();
+            let publication = s.publication;
+            s.lost_surface(serial, old, &view);
+            s.lost_surface(serial.wrapping_sub(1), publication, &view);
+            let shifted = View {
+                hwnd: 3,
+                ..view.clone()
+            };
+            s.lost_surface(serial, publication, &shifted);
+            assert_eq!(s.view.plan.ai, "拿下凯尔");
+            s.lost_surface(serial, publication, &view);
+            assert!(s.until.is_none() && s.board.is_none() && s.anchors.is_empty());
+            assert_eq!(s.view.plan, Plan::default());
+            assert!(s.view.detailed);
+        }
+        let fresh = publish();
+        assert_ne!(serial, fresh);
+        hud.targets(&plan);
+        assert_eq!(hud.state.lock().unwrap().view.plan, Plan::default());
+        let frame = crate::reader::Frame {
+            matched: true,
+            round: Some("2-5".into()),
+            width: 1366,
+            height: 768,
+            ..Default::default()
+        };
+        hud.prime(fresh, &frame, None);
+        let s = hud.state.lock().unwrap();
+        assert_eq!(s.view.plan.heading, "2-5");
+        assert!(s.view.plan.ai.is_empty() && s.view.plan.hints.is_empty());
+    }
+
+    #[test]
+    fn new_client_or_bars_invalidate_an_identically_sized_board() {
+        let hud = Hub::default();
+        hud.configure(&serde_json::json!({"enabled":true}));
+        let mut strip = Strip::default();
+        strip.ids[1] = Some("4558".into());
+        let mut area = Viewport::from((1280, 720));
+        let publish = |area| hud.publish((1, 2), area, strip.clone(), false, 2500);
+        let mut serial = publish(area);
+        for (client, x, y) in [
+            ((1280, 800), 0, 40),
+            ((1280, 800), 0, 39),
+            ((1680, 720), 200, 0),
+        ] {
+            let old = serde_json::json!({"serial":serial,"heading":"五杀摇滚","ai":"拿下凯尔",
+                "hints":[{"x":261,"y":762,"label":"上场"}],
+                "targets":[{"id":"4558","price":2}]});
+            hud.targets(&old);
+            assert_eq!(publish(area), serial);
+            let previous = {
+                let mut s = hud.state.lock().unwrap();
+                s.board = Some(tactics::Board::default());
+                s.anchors.push(("4558".into(), 261, 762));
+                assert_eq!(s.view.plan.hints.len(), 1);
+                s.view.clone()
+            };
+            area = Viewport {
+                client,
+                x,
+                y,
+                ..area
+            };
+            let next = publish(area);
+            assert_ne!(next, serial);
+            hud.targets(&old);
+            let s = hud.state.lock().unwrap();
+            assert!(!previous.same_surface(&s.view));
+            assert!(s.board.is_none() && s.anchors.is_empty());
+            assert_eq!(s.view.plan, Plan::default());
+            assert_eq!((s.view.width, s.view.height), (1280, 720));
+            serial = next;
+        }
+    }
+
+    #[test]
+    fn content_requires_a_matching_physical_client_and_valid_insets() {
+        let mut view = View {
+            width: 1280,
+            height: 720,
+            viewport: Viewport {
+                client: (1680, 720),
+                x: 200,
+                y: 0,
+                width: 1280,
+                height: 720,
+            },
+            ..Default::default()
+        };
+        let origin = POINT { x: -1800, y: 25 };
+        let point = view.content_origin(origin, 1680, 720).unwrap();
+        assert_eq!((point.x, point.y), (-1600, 25));
+        assert!(view.content_origin(origin, 1280, 720).is_err());
+        assert!(view.content_origin(origin, 1680, 721).is_err());
+        view.viewport.x = 401;
+        assert!(view.content_origin(origin, 1680, 720).is_err());
+        view.viewport.x = usize::MAX;
+        assert!(view.content_origin(origin, 1680, 720).is_err());
+    }
+
+    #[test]
+    fn field_bench_shop_and_controls_share_the_cropped_origin() -> anyhow::Result<()> {
+        let client = POINT {
+            x: -30000,
+            y: -30000,
+        };
+        let rect = |hwnd| -> anyhow::Result<RECT> {
+            let mut r = RECT::default();
+            unsafe { GetWindowRect(hwnd, &mut r)? };
+            Ok(r)
+        };
+        let dir = tempfile::tempdir()?;
+        image::RgbaImage::from_pixel(32, 32, image::Rgba([18, 191, 157, 255]))
+            .save(dir.path().join("19-h4558.png"))?;
+        let db = serde_json::json!({"set":19,"heroes":[{"id":"4558","name":"凯尔"}]});
+        let mut hud = Windows::with_icons(dir.path().to_path_buf());
+        let hub = Hub::default();
+        hub.configure(&serde_json::json!({"enabled":true}));
+        for (cw, ch, x, y) in [
+            (1280, 720, 0, 0),
+            (1366, 768, 0, 0),
+            (1920, 1200, 0, 60),
+            (3440, 1440, 440, 0),
+            (1920, 1200, 0, 0),
+            (3440, 1440, 0, 0),
+            (3840, 2160, 0, 0),
+        ] {
+            let (width, height) = (cw - 2 * x, ch - 2 * y);
+            let area = Viewport {
+                client: (cw, ch),
+                x,
+                y,
+                width,
+                height,
+            };
+            let (w, h) = (width as i32, height as i32);
+            let rail = crate::reader::shop::rail::Rail {
+                top: h * 864 / 1000,
+                edge: 864,
+                centers: [343, 449, 555, 661, 767],
+            };
+            let mut strip = Strip {
+                pc: true,
+                rail: Some(rail),
+                ..Default::default()
+            };
+            strip.ids[4] = Some("4558".into());
+            let serial = hub.publish((1, 2), area, strip, false, 2500);
+            hub.targets(
+                &serde_json::json!({"serial":serial,"heading":"本轮运营","step":"留钱","season":19,
+                "hints":[{"x":261,"y":762,"label":"上场"}],"watchIds":["4558"],
+                "targets":[{"id":"4558","price":2,"priority":true}]}),
+            );
+            let mut v = hub.state.lock().unwrap().view.clone();
+            let (col, row) = crate::board_mark::BoardMark::cell(3, 2).unwrap();
+            v.plan.hints.push(Hint {
+                x: col,
+                y: row,
+                label: "落位".into(),
+                key: true,
+                cue: Some(BoardCue::Position),
+            });
+            let origin = v.content_origin(client, cw as i32, ch as i32)?;
+            assert_eq!(
+                (origin.x, origin.y),
+                (client.x + x as i32, client.y + y as i32)
+            );
+            hud.at(&v, origin, w, h)?;
+            let field = rect(hud.field.hwnd)?;
+            let pixels = hud.field.pixels.as_ref().unwrap();
+            for (u, t) in [(360, 556), (261, 762)] {
+                let dx = origin.x + w * u / 1000 - field.left;
+                let dy = origin.y + h * t / 1000 - field.top;
+                assert!(pixels
+                    .get_pixel_checked(dx as u32, dy as u32)
+                    .is_some_and(|p| p[3] > 120));
+            }
+            let shop = rect(hud.shop.hwnd)?;
+            assert_eq!(
+                (shop.left, shop.bottom),
+                (origin.x + w / 5, origin.y + rail.top)
+            );
+            let dx = origin.x + w * 767 / 1000 - shop.left;
+            let pixels = hud.shop.pixels.as_ref().unwrap();
+            assert!((0..pixels.height()).any(|j| pixels.get_pixel(dx as u32, j)[3] > 150));
+            let a = hud.anchor.unwrap();
+            let robot = a.robot();
+            let grip = rect(hud.button.handle_for_test())?;
+            assert_eq!(grip.left + (grip.right - grip.left) / 2, robot.x);
+            assert_eq!(grip.top + (grip.bottom - grip.top) / 2, robot.y);
+            hud.at_pointer(&v, origin, w, h, Some(robot))?;
+            assert!(hud.art.focused);
+            let spot = hud.art.spots.first().unwrap();
+            let over = POINT {
+                x: a.x + spot.x,
+                y: a.y + spot.y,
+            };
+            hud.hover_at(over, &db)?;
+            assert_eq!(hud.hovered, Some(0));
+            let tip = rect(hud.tip.hwnd)?;
+            assert!(tip.left >= origin.x && tip.right <= origin.x + w);
+            assert!(tip.top >= origin.y && tip.bottom <= origin.y + h);
+            let (_, left, top) = hud.last.as_ref().unwrap();
+            let target = POINT {
+                x: origin.x + w / 2,
+                y: origin.y + h / 2,
+            };
+            v.interact(
+                control::Action::Drag {
+                    robot: target,
+                    released: true,
+                },
+                *left,
+                *top,
+            );
+            hud.at(&v, origin, w, h)?;
+            let moved = hud.anchor.unwrap().robot();
+            assert_eq!((moved.x, moved.y), (target.x, target.y));
+            hud.hover_at(over, &db)?;
+            assert!(hud.hovered.is_none());
+            assert_eq!(rect(hud.field.hwnd)?.left, field.left);
+            assert_eq!(rect(hud.shop.hwnd)?.bottom, shop.bottom);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn native_grip_moves_both_windows_and_restores_opacity() -> anyhow::Result<()> {
         // Same native controls as the desktop check, with no live game required.
         let mut client = Layer::default();
@@ -1909,6 +2214,41 @@ mod tests {
         assert_eq!(alpha[1], 255);
         assert_eq!(alpha[2], alpha[0]);
         Ok(())
+    }
+
+    #[test]
+    fn identical_probe_after_expiry_cannot_revive_a_board_or_late_reply() {
+        let hud = Hub::default();
+        hud.configure(&serde_json::json!({"enabled":true,"fast":true,"detailed":true}));
+        let mut strip = Strip::default();
+        strip.ids[1] = Some("4558".into());
+        let publish = || hud.publish((1, 2), (1366, 768), strip.clone(), false, 2500);
+        let serial = publish();
+        let old = serde_json::json!({"serial":serial,"title":"五杀摇滚","ai":"拿下凯尔",
+            "brief":{"why":"凯尔可以合星"},"targets":[{"id":"4558","name":"凯尔","price":4}],
+            "hints":[{"x":261,"y":762,"label":"上场"}]});
+        hud.targets(&old);
+        assert_eq!(publish(), serial);
+        {
+            let mut s = hud.state.lock().unwrap();
+            assert_eq!(s.view.plan.ai, "拿下凯尔");
+            assert_eq!(s.view.plan.hints.len(), 1);
+            assert!(s.view.plan.next_fill.is_none());
+            s.view.plan.board_mark = Some(crate::board_mark::BoardMark::Shop { id: "4558".into() });
+            s.board = Some(tactics::Board::default());
+            s.anchors.push(("4558".into(), 261, 762));
+            s.until = Some(Instant::now());
+        }
+        let current = publish();
+        assert_ne!(serial, current);
+        hud.targets(&old);
+        {
+            let s = hud.state.lock().unwrap();
+            assert_eq!(s.view.plan, Plan::default());
+            assert!(s.board.is_none() && s.anchors.is_empty() && s.view.detailed);
+        }
+        hud.targets(&serde_json::json!({"serial":current,"heading":"核对新棋盘"}));
+        assert_eq!(hud.state.lock().unwrap().view.plan.heading, "核对新棋盘");
     }
 
     #[test]

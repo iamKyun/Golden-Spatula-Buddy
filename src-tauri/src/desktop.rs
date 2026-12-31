@@ -378,8 +378,17 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
         "smokeBoard" => {
             let w = app.get_webview_window("main").unwrap();
             w.set_decorations(false)?;
+            // Smoke clients use physical pixels, independently of desktop DPI.
+            w.set_min_size(Some(tauri::PhysicalSize::new(640u32, 360u32)))?;
             w.set_position(tauri::PhysicalPosition::new(0, 0))?;
-            w.set_size(tauri::PhysicalSize::new(2560u32, 1440u32))?;
+            let size: (u32, u32) = match msg["layout"].as_str() {
+                Some("hd") => (1366, 768),
+                Some("letter" | "native") => (1920, 1200),
+                Some("pillar") => (2304, 1080),
+                None => (2560, 1440),
+                _ => return Err(anyhow!("未知的测试画面尺寸")),
+            };
+            w.set_size(tauri::PhysicalSize::new(size.0, size.1))?;
         }
         _ => return Err(anyhow!("未知操作")),
     }

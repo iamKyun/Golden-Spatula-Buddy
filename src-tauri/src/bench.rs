@@ -3,6 +3,13 @@ use std::{path::Path, time::Instant};
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 #[path = "bench_more.rs"]
 mod more;
+mod resolutions;
+
+#[test]
+#[ignore = "requires native PC and replay fixtures, S19 models, and Chinese OCR"]
+fn pc_resolutions() -> anyhow::Result<()> {
+    resolutions::run()
+}
 
 fn px(im: &image::RgbaImage) -> Pixels<'_> {
     Pixels {
@@ -572,10 +579,28 @@ fn pc_replay() -> anyhow::Result<()> {
     }
     let f = reader.scan(px(&obscured), false)?;
     assert!(f.replay && f.shop.is_empty());
+    // A resize or foreground restore requests fresh OCR. Cover both the
+    // playback icon and toolbar, leaving the board and trait counts visible.
+    let mut resized =
+        image::imageops::resize(&obscured, 1366, 768, image::imageops::FilterType::Triangle);
+    for y in resized.height() * 3 / 4..resized.height() {
+        for x in 0..resized.width() {
+            resized.put_pixel(x, y, image::Rgba([22, 29, 40, 255]));
+        }
+    }
+    for _ in 0..2 {
+        let held = reader.scan_game(px(&resized), true, None, false)?;
+        assert!(held.replay);
+        assert_eq!((held.width, held.height), (1366, 768));
+        assert!(held.shop.is_empty() && held.strip.rail.is_none());
+        assert!(held.augment_icons.is_empty() && held.streak.is_none() && held.events.is_empty());
+    }
     let after = reader.scan(px(&live), false)?;
     assert!(!after.replay && after.matched);
     assert_eq!(before.shop, after.shop);
     assert_eq!(before.economy, after.economy);
+    assert!(reader.scan(px(&replay), false)?.replay);
+    assert!(!reader.screenshot(px(&resized))?.replay);
     Ok(())
 }
 

@@ -17,6 +17,7 @@ mod smeech;
 mod smoke;
 mod symbols;
 mod synergy;
+mod viewport;
 mod vision_update;
 mod voice;
 mod worker;

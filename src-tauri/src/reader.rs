@@ -136,6 +136,40 @@ struct Cache {
     left_tasks: Vec<missions::Reading>,
     right_tasks: Vec<missions::Reading>,
 }
+#[derive(Clone, Copy)]
+enum ScanMode {
+    Game { force: bool },
+    Screenshot,
+}
+impl ScanMode {
+    // Resizing and refocusing force fresh OCR within the same game. The
+    // replay toolbar can disappear while the new geometry is settling.
+    fn carries_replay(self, previous: &Cache, has_shop: bool) -> bool {
+        matches!(self, Self::Game { .. })
+            && previous.data.replay
+            && !has_shop
+            && !previous.menu
+            && !previous.header.result
+    }
+}
+#[test]
+fn forced_game_reads_keep_replay_isolation_but_imports_start_fresh() {
+    let mut cache = Cache::default();
+    let refresh = ScanMode::Game { force: true };
+    assert!(!refresh.carries_replay(&cache, false));
+    cache.data.replay = true;
+    for force in [false, true] {
+        let mode = ScanMode::Game { force };
+        assert!(mode.carries_replay(&cache, false));
+        assert!(!mode.carries_replay(&cache, true));
+    }
+    assert!(!ScanMode::Screenshot.carries_replay(&cache, false));
+    cache.menu = true;
+    assert!(!refresh.carries_replay(&cache, false));
+    cache.menu = false;
+    cache.header.result = true;
+    assert!(!refresh.carries_replay(&cache, false));
+}
 impl Cache {
     fn changed(&mut self, index: usize, region: Region, b: &Pixels, force: bool) -> bool {
         let key = region.key(b);
@@ -706,7 +740,8 @@ impl Reader {
     // controls overlapping the shop. Only retry incomplete fields, never in
     // the periodic capture loop or on a menu or augment screen.
     pub fn screenshot(&mut self, src: Pixels) -> Result<Frame> {
-        let mut frame = self.scan(Pixels { ..src }, true)?;
+        let src = crate::viewport::Viewport::detect(&src).pixels(&src);
+        let mut frame = self.scan_frame(Pixels { ..src }, ScanMode::Screenshot, None, false)?;
         if frame.replay || !frame.matched || !frame.pc || !frame.choices.is_empty() {
             return Ok(frame);
         }
@@ -785,7 +820,6 @@ impl Reader {
             }
         }
     }
-    #[cfg(test)]
     pub(crate) fn reset_fast_cache(&mut self) {
         self.fast = shop::Shop::default();
     }
@@ -802,6 +836,19 @@ impl Reader {
         archive_db: Option<&Value>,
         targeted: bool,
     ) -> Result<Frame> {
+        self.scan_frame(src, ScanMode::Game { force }, archive_db, targeted)
+    }
+    fn scan_frame(
+        &mut self,
+        src: Pixels,
+        mode: ScanMode,
+        archive_db: Option<&Value>,
+        targeted: bool,
+    ) -> Result<Frame> {
+        let force = match mode {
+            ScanMode::Game { force } => force,
+            ScanMode::Screenshot => true,
+        };
         let (w, h) = (src.width, src.height);
         ensure!(
             w >= 480 && h >= 270 && w >= h && w <= 16384 && h <= 8192,
@@ -817,11 +864,7 @@ impl Reader {
         };
         let replay = controls
             || readouts::replay_icon(&src)
-            || (!force
-                && self.cache.data.replay
-                && rail.is_none()
-                && !self.cache.menu
-                && !self.cache.header.result);
+            || mode.carries_replay(&self.cache, rail.is_some());
         let hidden_shop = replay && rail.is_none();
         let changed_mode = replay != self.cache.data.replay;
         if changed_mode {
@@ -1378,7 +1421,7 @@ impl Reader {
                 && !scout
                 && (rail.is_some() || replay)
                 && (1280..=4096).contains(&w)
-                && w * 9 == h * 16
+                && crate::viewport::wide(w, h)
             {
                 let scan = &self.cache.task_scan;
                 self.local.identify(&mut board.pieces, w >= 2400, |p| {

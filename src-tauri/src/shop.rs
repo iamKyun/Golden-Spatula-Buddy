@@ -195,16 +195,27 @@ impl Reader {
         let stride = b.width * 4;
         let mut row = vec![0u8; stride * h];
         let mut any = false;
+        let mut small_gold = false;
         for (i, id) in strip.ids.iter().enumerate() {
             if id.is_some() {
                 continue;
             }
             let (x, _, w, _) = name_region(true, Some(rail), i, band).bounds(b);
+            let [red, green, blue] = readouts::rgb(b, x + w - 1, y + h / 2);
+            let gold = b.width < 1920 && red > 128 && green > 75 && red.saturating_sub(blue) > 95;
+            small_gold |= gold;
             for v in 0..h {
                 for u in x..x + w {
-                    let l = name_light(b, u, y + v);
                     let start = v * stride + u * 4;
-                    let val = l.saturating_sub(112).saturating_mul(2);
+                    let val = if gold {
+                        readouts::rgb(b, u, y + v)[1]
+                            .saturating_sub(155)
+                            .saturating_mul(4)
+                    } else {
+                        name_light(b, u, y + v)
+                            .saturating_sub(112)
+                            .saturating_mul(2)
+                    };
                     row[start..start + 3].fill(val);
                     any |= val > 170;
                 }
@@ -219,8 +230,9 @@ impl Reader {
                 bgra: false,
             };
             let area = Region(280, 0, 870, 1000);
-            let lines = self.read_text(&src, area, 4000, false)?;
-            parse(&lines, area, 4000, true, &self.hero_keys, strip);
+            let scale = if small_gold { 5000 } else { 4000 };
+            let lines = self.read_text(&src, area, scale, false)?;
+            parse(&lines, area, scale, true, &self.hero_keys, strip);
         }
         Ok(())
     }
