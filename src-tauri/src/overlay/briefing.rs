@@ -276,8 +276,8 @@ mod tests {
             let tall = height(&plan, w, h);
             for pos in [0, h / 3, h / 2, h * 2 / 3, h] {
                 let origin = Some(glass::Position::from_robot(w, h, w, pos));
-                let (x, base, u, _) = glass::placement(w, h, true, origin, glass::HEIGHT);
-                let (xx, y, _, above) = glass::placement(w, h, true, origin, tall);
+                let (x, base, u, _) = glass::placement(w, h, origin, glass::HEIGHT);
+                let (xx, y, _, above) = glass::placement(w, h, origin, tall);
                 let physical = (tall * u).round() as i32;
                 assert!(
                     xx == x

@@ -4,10 +4,7 @@ use super::*;
 use windows::Win32::{
     Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM},
     System::LibraryLoader::GetModuleHandleW,
-    UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, GetCapture, GetKeyState, ReleaseCapture, SetCapture, VK_LBUTTON,
-        VK_RBUTTON,
-    },
+    UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState, VK_LBUTTON, VK_RBUTTON},
 };
 
 pub(super) enum Action {
@@ -21,7 +18,8 @@ struct Press {
     robot: POINT,
     threshold: i32,
     moved: bool,
-    missing_up: Option<(Instant, POINT)>,
+    last_down: POINT,
+    missing_up: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -34,11 +32,15 @@ pub(super) struct Button {
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-        WM_LBUTTONDOWN => {
-            // Capture only our own drag. Do not activate this window or the game.
-            unsafe { SetCapture(hwnd) };
-            LRESULT(0)
-        }
+        // Never capture input from the game. The HUD thread follows its own
+        // press only, and independently checks that the same client is active.
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP => LRESULT(0),
+        // These notifications may be sent synchronously, bypassing PeekMessage.
+        // Remember cancellation on this HWND until the input loop observes it.
+        WM_CANCELMODE | WM_CAPTURECHANGED | WM_KILLFOCUS => unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 1);
+            DefWindowProcW(hwnd, msg, w, l)
+        },
         _ => unsafe { DefWindowProcW(hwnd, msg, w, l) },
     }
 }
@@ -49,10 +51,38 @@ impl Button {
     }
     pub fn cancel(&mut self) {
         self.press = None;
+    }
+    fn check_cancelled(&mut self) {
+        if !self.hwnd.0.is_null() && unsafe { GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) } != 0 {
+            unsafe { SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0) };
+            self.cancel();
+        }
+    }
+    fn hit(&self, pt: POINT) -> bool {
+        let Some((x, y, w, h)) = self.bounds else {
+            return false;
+        };
+        if !(x..x + w).contains(&pt.x) || !(y..y + h).contains(&pt.y) {
+            return false;
+        }
+        // Reject a queued press left over from another placement. Check the
+        // same physical region as Windows, only on button clicks.
         unsafe {
-            if !self.hwnd.0.is_null() && GetCapture() == self.hwnd {
-                let _ = ReleaseCapture();
+            let mut rect = RECT::default();
+            if !IsWindowVisible(self.hwnd).as_bool()
+                || GetWindowRect(self.hwnd, &mut rect).is_err()
+                || (rect.left, rect.top, rect.right, rect.bottom) != (x, y, x + w, y + h)
+            {
+                return false;
             }
+            let region = CreateRectRgn(0, 0, 0, 0);
+            if region.0.is_null() {
+                return false;
+            }
+            let hit = GetWindowRgn(self.hwnd, region) != RGN_ERROR
+                && PtInRegion(region, pt.x - x, pt.y - y).as_bool();
+            let _ = DeleteObject(region.into());
+            hit
         }
     }
     pub fn handle(&mut self, msg: &MSG) -> Option<Action> {
@@ -60,10 +90,14 @@ impl Button {
         if msg.hwnd != self.hwnd {
             return None;
         }
+        if self.pressed() || msg.message == WM_LBUTTONDOWN {
+            self.check_cancelled();
+        }
         match msg.message {
-            WM_LBUTTONDOWN => {
+            WM_LBUTTONDOWN if self.hit(msg.pt) => {
                 self.press = Some(Press {
                     start: msg.pt,
+                    last_down: msg.pt,
                     robot: POINT {
                         x: x + width / 2,
                         y: y + height / 2,
@@ -73,15 +107,18 @@ impl Button {
                     missing_up: None,
                 });
             }
-            WM_MOUSEMOVE => {
-                if msg.wParam.0 & 1 != 0 {
-                    self.press.as_mut()?.missing_up = None;
-                }
-                return self.motion(msg.pt, false);
+            WM_MOUSEMOVE if msg.wParam.0 & 1 != 0 => {
+                return self.track(msg.pt, true, Instant::now());
             }
-            WM_LBUTTONUP => return self.motion(msg.pt, true),
-            WM_RBUTTONDOWN if !self.pressed() => return Some(Action::Reset),
-            WM_CANCELMODE | WM_CAPTURECHANGED => self.cancel(),
+            WM_LBUTTONUP => {
+                if !self.press.as_ref()?.moved && !self.hit(msg.pt) {
+                    self.cancel();
+                    return None;
+                }
+                return self.motion(msg.pt, true);
+            }
+            WM_RBUTTONDOWN if !self.pressed() && self.hit(msg.pt) => return Some(Action::Reset),
+            WM_CANCELMODE | WM_CAPTURECHANGED | WM_KILLFOCUS => self.cancel(),
             _ => {}
         }
         None
@@ -89,7 +126,8 @@ impl Button {
     // A non-activating window cannot rely on mouse capture outside its bounds.
     // Follow only a press that began on this robot, while the game is foreground.
     pub fn follow(&mut self, cursor: Option<POINT>) -> Option<Action> {
-        self.press.as_ref()?;
+        self.check_cancelled();
+        let press = self.press.as_ref()?;
         let Some(pt) = cursor else {
             self.cancel();
             return None;
@@ -104,7 +142,12 @@ impl Button {
             // reports zero. Respect the queued button state while still over
             // our own control, including a stationary hold before dragging.
             GetAsyncKeyState(primary.0 as i32) < 0
-                || (GetCapture() == self.hwnd
+                || (!press.moved
+                    && pt
+                        .x
+                        .abs_diff(press.start.x)
+                        .max(pt.y.abs_diff(press.start.y))
+                        < press.threshold as u32
                     && GetKeyState(VK_LBUTTON.0 as i32) < 0
                     && WindowFromPoint(pt) == self.hwnd)
         };
@@ -114,12 +157,21 @@ impl Button {
         let press = self.press.as_mut()?;
         if down {
             press.missing_up = None;
+            press.last_down = pt;
             return self.motion(pt, false);
         }
-        // A single async poll can disagree with a queued button-down. Give the
-        // native up message priority, and freeze at the first possible release.
-        let (since, end) = *press.missing_up.get_or_insert((now, pt));
-        self.motion(end, now.duration_since(since) >= Duration::from_millis(40))
+        // A delayed poll can see the cursor back over the game after release.
+        // Freeze at the last *held* point. Only a native up can toggle the HUD.
+        let since = *press.missing_up.get_or_insert(now);
+        let released = now.duration_since(since) >= Duration::from_millis(40);
+        if !press.moved {
+            if released {
+                self.cancel();
+            }
+            return None;
+        }
+        let end = press.last_down;
+        self.motion(end, released)
     }
     fn motion(&mut self, pt: POINT, released: bool) -> Option<Action> {
         let press = self.press.as_mut()?;
@@ -151,7 +203,7 @@ impl Button {
     }
     pub fn place(&mut self, owner: HWND, a: Anchor) -> anyhow::Result<()> {
         let u = a.width as f32 / glass::WIDTH;
-        // Include the grip and chevron, ending at the vertical divider.
+        // The outer box stays centred on the robot in both layouts.
         let width = (52. * u).round() as i32;
         let height = (92. * u).round() as i32;
         let center = a.robot();
@@ -195,8 +247,27 @@ impl Button {
                 .bounds
                 .is_none_or(|(_, _, w, h)| (w, h) != (width, height))
             {
-                let curve = (30. * u).round() as i32;
-                let region = CreateRoundRectRgn(0, 0, width + 1, height + 1, curve, curve);
+                // Trace the six-dot grip, 38×42 robot and chevron. The blank
+                // space below the arrow and beside the grip belongs to the game.
+                let shape = [
+                    (-12., -41.),
+                    (12., -41.),
+                    (12., -25.),
+                    (20., -22.),
+                    (20., 18.),
+                    (12., 21.),
+                    (12., 28.),
+                    (-12., 28.),
+                    (-12., 21.),
+                    (-20., 18.),
+                    (-20., -22.),
+                    (-12., -25.),
+                ]
+                .map(|(dx, dy)| POINT {
+                    x: width / 2 + (dx * u).round() as i32,
+                    y: height / 2 + (dy * u).round() as i32,
+                });
+                let region = CreatePolygonRgn(&shape, WINDING);
                 if region.0.is_null() || SetWindowRgn(self.hwnd, Some(region), false) == 0 {
                     let _ = DeleteObject(region.into());
                     anyhow::bail!("教练按钮定位失败");
@@ -236,18 +307,193 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_missed_poll_does_not_toggle_and_release_outside_keeps_the_drag() {
-        let mut handle = Button {
+    fn native_window_routing_returns_to_the_client_after_move_or_hide() -> anyhow::Result<()> {
+        // Ask Windows which HWND would receive a click. The only windows
+        // involved are a dummy client and our own off-screen controls.
+        struct Client(HWND);
+        impl Drop for Client {
+            fn drop(&mut self) {
+                unsafe {
+                    let _ = DestroyWindow(self.0);
+                }
+            }
+        }
+        let origin = POINT {
+            x: -18371,
+            y: -23712,
+        };
+        let (w, h) = (2560, 1440);
+        let client = unsafe {
+            let client = Client(CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                w!("BUTTON"),
+                w!(""),
+                WS_POPUP,
+                origin.x,
+                origin.y,
+                w,
+                h,
+                None,
+                None,
+                None,
+                None,
+            )?);
+            SetWindowPos(
+                client.0,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE,
+            )?;
+            client
+        };
+        let mut hud = Windows::default();
+        let mut view = View {
+            width: w as usize,
+            height: h as usize,
+            ..Default::default()
+        };
+        view.plan.heading = "本回合".into();
+        let at = |p| unsafe { WindowFromPoint(p) };
+        let mut previous = None;
+        for position in [None, Some(glass::Position::from_robot(w, h, 512, 1320))] {
+            view.position = position;
+            for detailed in [false, true] {
+                view.detailed = detailed;
+                hud.at(&view, origin, w, h)?;
+                let robot = hud.anchor.unwrap().robot();
+                let point = |x, y| POINT {
+                    x: robot.x + x,
+                    y: robot.y + y,
+                };
+                assert_eq!(at(robot), hud.button.hwnd);
+                assert_eq!(at(point(0, -30)), hud.button.hwnd);
+                for (x, y) in [(21, 0), (16, -29), (0, 31), (70, 0), (168, 0)] {
+                    assert_eq!(at(point(x, y)), client.0, "blocked offset ({x}, {y})");
+                }
+                if let Some(old) = previous.filter(|old| *old != robot) {
+                    assert_eq!(at(old), client.0, "old button still intercepts clicks");
+                }
+                previous = Some(robot);
+            }
+        }
+        hud.hide();
+        assert_eq!(at(previous.unwrap()), client.0);
+        Ok(())
+    }
+
+    #[test]
+    fn native_hit_area_follows_the_handle_only_and_survives_shop_loss() -> anyhow::Result<()> {
+        use windows::Win32::UI::Input::KeyboardAndMouse::GetCapture;
+
+        let origin = POINT {
+            x: -30000,
+            y: -30000,
+        };
+        let mut hud = Windows::default();
+        let mut view = View::default();
+        view.plan.heading = "本回合".into();
+        let saved = glass::Position::from_robot(2560, 1440, 1950, 1320);
+        for (w, h) in [
+            (640, 360),
+            (1280, 720),
+            (1694, 953),
+            (2560, 1440),
+            (3840, 2160),
+        ] {
+            view.width = w as usize;
+            view.height = h as usize;
+            for position in [None, Some(saved)] {
+                view.position = position;
+                let mut expected = None;
+                for (pc, detailed) in [(true, false), (false, false), (true, true), (false, true)] {
+                    view.strip.pc = pc;
+                    view.detailed = detailed;
+                    view.text_size = wing::TextSize::from_percent(if pc { 78 } else { 100 });
+                    hud.at(&view, origin, w, h)?;
+                    let a = hud.anchor.unwrap();
+                    let robot = a.robot();
+                    assert_eq!(*expected.get_or_insert(robot), robot);
+                    if w == 2560 && position.is_none() {
+                        assert_eq!((a.x - origin.x, a.y - origin.y), (1648, 29));
+                    }
+                    assert!(a.x >= origin.x && a.x + a.width <= origin.x + w);
+                    assert!(a.y >= origin.y && a.y + a.height <= origin.y + h);
+                    let u = a.width as f32 / glass::WIDTH;
+                    let point = |x: f32, y: f32| POINT {
+                        x: robot.x + (x * u).round() as i32,
+                        y: robot.y + (y * u).round() as i32,
+                    };
+                    for (x, y) in [(-6., -35.), (6., -30.), (0., 0.), (0., 21.)] {
+                        assert!(hud.button.hit(point(x, y)), "{w}×{h} {x},{y}");
+                    }
+                    let hwnd = hud.button.hwnd;
+                    for (x, y) in [(18., -33.), (-22., 0.), (0., 33.), (25., 0.), (117., 0.)] {
+                        let pt = point(x, y);
+                        assert!(!hud.button.hit(pt), "{w}×{h} {x},{y}");
+                        for message in [WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN] {
+                            assert!(hud
+                                .button
+                                .handle(&MSG {
+                                    hwnd,
+                                    message,
+                                    pt,
+                                    ..Default::default()
+                                })
+                                .is_none());
+                            assert!(!hud.button.pressed());
+                        }
+                    }
+                    unsafe {
+                        let capture = GetCapture();
+                        SendMessageW(hwnd, WM_LBUTTONDOWN, None, None);
+                        assert_eq!(GetCapture(), capture);
+                    }
+                    let event = |message| MSG {
+                        hwnd,
+                        message,
+                        pt: robot,
+                        ..Default::default()
+                    };
+                    hud.button.handle(&event(WM_LBUTTONDOWN));
+                    assert!(hud.button.pressed());
+                    unsafe { SendMessageW(hwnd, WM_CANCELMODE, None, None) };
+                    assert!(hud.button.handle(&event(WM_LBUTTONUP)).is_none());
+                    assert!(!hud.button.pressed());
+                    hud.button.handle(&event(WM_LBUTTONDOWN));
+                    assert!(hud.button.pressed());
+                    hud.hide();
+                    assert!(!hud.button.pressed() && !hud.button.hit(robot));
+                    hud.at(&view, origin, w, h)?;
+                    assert!(hud.button.handle(&event(WM_LBUTTONUP)).is_none());
+                    assert_eq!(hud.anchor.unwrap().robot(), robot);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn held(start: POINT) -> Button {
+        Button {
             hwnd: HWND::default(),
             bounds: Some((-123, 30, 46, 81)),
-            press: None,
-        };
+            press: Some(Press {
+                start,
+                robot: POINT { x: -100, y: 70 },
+                threshold: 3,
+                moved: false,
+                last_down: start,
+                missing_up: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_missed_poll_does_not_toggle_and_release_outside_keeps_the_drag() {
         let pt = POINT { x: -97, y: 42 };
-        handle.handle(&MSG {
-            message: WM_LBUTTONDOWN,
-            pt,
-            ..Default::default()
-        });
+        let mut handle = held(pt);
         let now = Instant::now();
         assert!(handle.track(pt, false, now).is_none());
         assert!(handle.pressed());
@@ -270,10 +516,46 @@ mod tests {
         assert!(matches!(
             handle.track(far, false, now + Duration::from_millis(108)),
             Some(Action::Drag {
-                robot: POINT { x: 200, y: 120 },
+                robot: POINT { x: 100, y: 120 },
                 released: true
             })
         ));
         assert!(!handle.pressed());
+    }
+
+    #[test]
+    fn losing_a_press_cannot_toggle_or_move_the_robot_on_return() {
+        let start = POINT { x: -100, y: 70 };
+        let outside = POINT { x: 1600, y: 800 };
+        let now = Instant::now();
+        let mut button = held(start);
+        assert!(button
+            .handle(&MSG {
+                message: WM_MOUSEMOVE,
+                pt: outside,
+                ..Default::default()
+            })
+            .is_none());
+        assert!(button.track(outside, false, now).is_none());
+        assert!(button
+            .track(outside, false, now + Duration::from_millis(50))
+            .is_none());
+        assert!(!button.pressed());
+        for cause in [WM_CANCELMODE, WM_CAPTURECHANGED, WM_KILLFOCUS] {
+            let mut button = held(start);
+            assert!(button.track(outside, true, now).is_some());
+            button.handle(&MSG {
+                message: cause,
+                ..Default::default()
+            });
+            assert!(!button.pressed());
+            assert!(button
+                .handle(&MSG {
+                    message: WM_LBUTTONUP,
+                    pt: start,
+                    ..Default::default()
+                })
+                .is_none());
+        }
     }
 }

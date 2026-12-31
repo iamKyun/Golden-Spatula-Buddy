@@ -175,6 +175,7 @@ impl View {
 struct State {
     serial: u64,
     publication: u64,
+    focus_epoch: u64,
     view: View,
     board: Option<tactics::Board>,
     anchors: Vec<(String, i32, i32)>,
@@ -183,6 +184,12 @@ struct State {
     fast: bool,
 }
 impl State {
+    fn can_show(&self, view: &View) -> bool {
+        self.enabled
+            && self.view.same_surface(view)
+            && self.until.is_some_and(|t| t > Instant::now())
+    }
+
     fn invalidate(&mut self) {
         self.until = None;
         self.board = None;
@@ -192,13 +199,16 @@ impl State {
         self.view.frost = None;
     }
 
-    fn lost_surface(&mut self, serial: u64, publication: u64, view: &View) {
+    fn lost_surface(&mut self, serial: u64, publication: u64, view: &View) -> bool {
         // A fresh worker read can arrive while Windows checks the foreground.
         // Identical boards can reuse the serial, but never the publication.
         if self.serial == serial && self.publication == publication && self.view.same_surface(view)
         {
+            self.focus_epoch = self.focus_epoch.wrapping_add(1);
             self.invalidate();
+            return true;
         }
+        false
     }
 }
 #[derive(Default)]
@@ -230,7 +240,7 @@ impl Hub {
                 } else if hud.art.focused {
                     16
                 } else if hud.visible() {
-                    48
+                    24
                 } else {
                     900
                 };
@@ -265,7 +275,22 @@ impl Hub {
                             && prev.same_surface(v)
                             && Windows::screen_origin(v).is_ok_and(|pt| (pt.x, pt.y) == (*x, *y))
                     }) {
-                        if let Some(action) = hud.button.follow(cursor).or(input) {
+                        // Never replay a queued drag preview after a cancelled
+                        // press or a failed cursor read.
+                        let action = if hud.button.pressed() {
+                            hud.button.follow(cursor)
+                        } else {
+                            input.filter(|action| {
+                                !matches!(
+                                    action,
+                                    control::Action::Drag {
+                                        released: false,
+                                        ..
+                                    }
+                                )
+                            })
+                        };
+                        if let Some(action) = action {
                             preview = s.view.interact(action, *x, *y);
                         }
                     } else {
@@ -294,16 +319,32 @@ impl Hub {
                                 || old.strip.ids != v.strip.ids
                                 || old.combat != v.combat
                         });
+                        let mut report = changed;
                         let ok = match hud.present(&v, cursor) {
-                            Ok(true) => true,
+                            Ok(true) => {
+                                // The next publication already signalled a repaint.
+                                // A new shop on this same surface should not tear
+                                // down the button, abort a drag or log stale marks.
+                                let current = state.lock().unwrap();
+                                report &= current.serial == serial;
+                                current.can_show(&v)
+                            }
                             Ok(false) => {
-                                state.lock().unwrap().lost_surface(serial, publication, &v);
+                                if state.lock().unwrap().lost_surface(serial, publication, &v) {
+                                    // The overlay sees focus changes much sooner than a
+                                    // slow full-board read. Wake it even if focus is back.
+                                    let shared = app.state::<crate::StateRef>();
+                                    if shared.live.load(std::sync::atomic::Ordering::SeqCst) {
+                                        crate::post(&app, "suspended", "");
+                                        let _ = shared.tx.send(crate::worker::Task::RefreshOverlay);
+                                    }
+                                }
                                 false
                             }
                             // A temporary paint failure should not discard a valid decision.
                             Err(_) => false,
                         };
-                        if ok && changed {
+                        if ok && report {
                             let shared = app.state::<crate::StateRef>();
                             if shared.log.enabled() {
                                 shared.log.event(serial, "hud", display_log(&v));
@@ -344,9 +385,8 @@ impl Hub {
         let mut s = self.state.lock().unwrap();
         let enabled = v["enabled"] == true;
         let resumed = enabled && !s.enabled;
-        if resumed {
-            s.serial = s.serial.wrapping_add(1);
-            s.view.plan = Plan::default();
+        if enabled != s.enabled {
+            s.invalidate();
         }
         s.enabled = enabled;
         if let Some(detailed) = v["detailed"].as_bool() {
@@ -362,30 +402,26 @@ impl Hub {
             s.view.set_position(value);
         }
         s.fast = v["fast"] != false;
-        if !s.enabled {
-            s.view.frost = None;
-            s.until = None;
-        }
         self.signal();
         resumed
     }
-    pub fn sample(&self, pixels: &crate::capture::Pixels, pc: bool) -> Option<Frost> {
+    pub fn sample(&self, pixels: &crate::capture::Pixels) -> Option<Frost> {
         let s = self.state.lock().unwrap();
         let position = s.enabled.then_some(s.view.position)?;
         let height = s.view.panel_height();
         drop(s);
-        Some(Frost::sample(pixels, pc, position, height))
+        Some(Frost::sample(pixels, position, height))
     }
     pub fn fast(&self) -> bool {
         let s = self.state.lock().unwrap();
         s.enabled && s.fast
     }
+    pub fn focus_epoch(&self) -> u64 {
+        self.state.lock().unwrap().focus_epoch
+    }
     pub fn reset(&self) {
         self.state.lock().unwrap().invalidate();
         self.signal();
-    }
-    pub fn hide(&self) {
-        self.reset();
     }
     // The WebView can be throttled under a fullscreen game. Until its first
     // plan arrives, the native strip can show facts from a valid board alone.
@@ -668,6 +704,7 @@ impl Hub {
         s.view.plan = plan;
         self.signal();
     }
+    #[cfg(any(test, feature = "smoke"))]
     pub fn publish(
         &self,
         game: (isize, u32),
@@ -676,8 +713,22 @@ impl Hub {
         combat: bool,
         ttl: u64,
     ) -> u64 {
-        let viewport = size.into();
+        self.publish_current(self.focus_epoch(), game, size.into(), strip, combat, ttl)
+            .expect("test publication has a stable foreground")
+    }
+    pub fn publish_current(
+        &self,
+        focus: u64,
+        game: (isize, u32),
+        viewport: Viewport,
+        strip: Strip,
+        combat: bool,
+        ttl: u64,
+    ) -> Option<u64> {
         let mut s = self.state.lock().unwrap();
+        if s.focus_epoch != focus {
+            return None;
+        }
         s.publication = s.publication.wrapping_add(1);
         // A fresh strip cannot validate a board after a gap in capture. Retire
         // the entire decision before waking the painter, even for the same shop.
@@ -720,7 +771,7 @@ impl Hub {
             .enabled
             .then(|| Instant::now() + Duration::from_millis(ttl));
         self.signal();
-        s.serial
+        Some(s.serial)
     }
 }
 
@@ -861,7 +912,6 @@ pub(crate) fn tactics_preview(
                 stride: board.width() as usize * 4,
                 bgra: false,
             },
-            true,
             sample.position,
             sample.panel_height(),
         ));
@@ -1329,20 +1379,10 @@ impl Windows {
     }
     fn screen_origin(v: &View) -> anyhow::Result<POINT> {
         let game = HWND(v.hwnd as _);
-        let mut pid = 0;
         let mut pos = POINT::default();
-        let mut client = RECT::default();
+        let client = crate::capture::foreground_client(game, v.pid)
+            .ok_or_else(|| anyhow::anyhow!("非前台对局"))?;
         unsafe {
-            GetWindowThreadProcessId(game, Some(&mut pid));
-            anyhow::ensure!(
-                pid != 0
-                    && pid == v.pid
-                    && GetForegroundWindow() == game
-                    && !IsIconic(game).as_bool()
-                    && IsWindowVisible(game).as_bool(),
-                "非前台对局"
-            );
-            GetClientRect(game, &mut client)?;
             ClientToScreen(game, &mut pos).ok()?;
         }
         v.content_origin(pos, client.right, client.bottom)
@@ -1354,7 +1394,8 @@ impl Windows {
             return Ok(false);
         };
         self.at_pointer(v, origin, v.width as i32, v.height as i32, cursor)?;
-        Ok(true)
+        // Loading icons and drawing a detailed plate can span an Alt+Tab.
+        Ok(unsafe { GetForegroundWindow() == HWND(v.hwnd as _) })
     }
     #[cfg(any(test, feature = "smoke"))]
     fn at(&mut self, v: &View, pos: POINT, w: i32, h: i32) -> anyhow::Result<()> {
@@ -1373,7 +1414,7 @@ impl Windows {
             "等待新尺寸"
         );
         let height = v.panel_height();
-        let (x, y, scale, above) = glass::placement(w, h, v.strip.pc, v.position, height);
+        let (x, y, scale, above) = glass::placement(w, h, v.position, height);
         // Mouse focus is visual only. The caption remains click-through.
         let focused = self.button.pressed()
             || cursor.is_some_and(|pt| {
@@ -1447,7 +1488,6 @@ impl Windows {
             || !prior.is_some_and(|old| {
                 old.detailed == v.detailed
                     && old.text_size == v.text_size
-                    && old.strip.pc == v.strip.pc
                     && (old.strip.gold == v.strip.gold
                         || !matches!(v.plan.tactics.pace, Some(tactics::Pace::Bank { .. })))
                     && old.plan.title == v.plan.title
@@ -1657,7 +1697,7 @@ pub fn smoke(
         false,
         2500,
     );
-    let serial = hub.prime(serial, &frame, Some(Frost::from_image(&b, f.strip.pc)));
+    let serial = hub.prime(serial, &frame, Some(Frost::from_image(&b)));
     hub.targets(&json!({"serial":serial,"title":"五杀摇滚","heading":"已锁定 · 五杀摇滚","round":"4-2","season":19,
         "ai":"先留钱，不刷新","markName":"斯维因","mark":{"kind":"position","id":"3563","row":3,"col":2},
         "hints":[{"x":261,"y":762,"label":"上场","key":true}],
@@ -1759,7 +1799,10 @@ pub fn smoke(
             .all(|y| {
                 PtInRegion(region, robot_center.x - button_box.left, y - button_box.top).as_bool()
             })
-            && !PtInRegion(region, 0, 0).as_bool();
+            && !PtInRegion(region, 0, 0).as_bool()
+            && !PtInRegion(region, 23, 71).as_bool()
+            && !PtInRegion(region, 39, 11).as_bool()
+            && !PtInRegion(region, 44, 40).as_bool();
         let _ = DeleteObject(region.into());
         robot_only
             && SendMessageW(button, WM_MOUSEACTIVATE, None, None).0 == MA_NOACTIVATE as isize
@@ -1771,7 +1814,17 @@ pub fn smoke(
             && button_box.top == robot_center.y - 40
             && button_box.bottom == robot_center.y + 41
             && (before != game
-                || (WindowFromPoint(robot_center) == button && WindowFromPoint(grip) == button))
+                || (WindowFromPoint(robot_center) == button
+                    && WindowFromPoint(grip) == button
+                    && [(0, 31), (16, -29), (21, 0), (168, 0)]
+                        .into_iter()
+                        .all(|(dx, dy)| {
+                            let under = WindowFromPoint(POINT {
+                                x: robot_center.x + dx,
+                                y: robot_center.y + dy,
+                            });
+                            under == game || IsChild(game, under).as_bool()
+                        })))
     };
     // Pass coordinates to our own input handler, never to the game or OS.
     let text = POINT {
@@ -1788,6 +1841,7 @@ pub fn smoke(
         hwnd: button,
         message,
         pt,
+        wParam: windows::Win32::Foundation::WPARAM(usize::from(message == WM_MOUSEMOVE)),
         ..Default::default()
     };
     bars.button.handle(&event(WM_LBUTTONDOWN, grip));
@@ -1849,7 +1903,7 @@ pub(crate) fn preview_pc(
         combat: frame.combat,
         ..Default::default()
     };
-    v.frost = Some(Frost::from_image(&img, frame.strip.pc));
+    v.frost = Some(Frost::from_image(&img));
     v.plan.round = frame.round.clone().unwrap_or_default();
     // Synthetic coaching target, actual PC shop IDs, gold and physical slots.
     v.plan.season = 19;
@@ -1926,6 +1980,7 @@ mod tests {
         hud.configure(&serde_json::json!({"enabled":true,"detailed":true}));
         let publish = || hud.publish((1, 2), (1366, 768), Strip::default(), false, 2500);
         let serial = publish();
+        let before_focus = hud.focus_epoch();
         let plan = serde_json::json!({"serial":serial,"heading":"五杀摇滚","ai":"拿下凯尔",
             "hints":[{"x":261,"y":762,"label":"上场"}]});
         hud.targets(&plan);
@@ -1937,19 +1992,32 @@ mod tests {
         {
             let mut s = hud.state.lock().unwrap();
             let publication = s.publication;
-            s.lost_surface(serial, old, &view);
-            s.lost_surface(serial.wrapping_sub(1), publication, &view);
+            assert!(!s.lost_surface(serial, old, &view));
+            assert!(!s.lost_surface(serial.wrapping_sub(1), publication, &view));
             let shifted = View {
                 hwnd: 3,
                 ..view.clone()
             };
-            s.lost_surface(serial, publication, &shifted);
+            assert!(!s.lost_surface(serial, publication, &shifted));
             assert_eq!(s.view.plan.ai, "拿下凯尔");
-            s.lost_surface(serial, publication, &view);
+            assert_eq!(s.focus_epoch, before_focus);
+            assert!(s.lost_surface(serial, publication, &view));
+            assert_ne!(s.focus_epoch, before_focus);
             assert!(s.until.is_none() && s.board.is_none() && s.anchors.is_empty());
             assert_eq!(s.view.plan, Plan::default());
             assert!(s.view.detailed);
         }
+        assert!(hud
+            .publish_current(
+                before_focus,
+                (1, 2),
+                (1366, 768).into(),
+                Strip::default(),
+                false,
+                2500
+            )
+            .is_none());
+        assert!(hud.state.lock().unwrap().until.is_none());
         let fresh = publish();
         assert_ne!(serial, fresh);
         hud.targets(&plan);
@@ -1965,6 +2033,20 @@ mod tests {
         let s = hud.state.lock().unwrap();
         assert_eq!(s.view.plan.heading, "2-5");
         assert!(s.view.plan.ai.is_empty() && s.view.plan.hints.is_empty());
+    }
+
+    #[test]
+    fn normal_shop_updates_keep_the_control_surface_but_a_pause_removes_it() {
+        let hud = Hub::default();
+        hud.configure(&serde_json::json!({"enabled":true}));
+        let mut strip = Strip::default();
+        let prior = hud.publish((1, 2), (1920, 1080), strip.clone(), false, 2000);
+        let view = hud.state.lock().unwrap().view.clone();
+        strip.ids[1] = Some("4558".into());
+        assert_ne!(hud.publish((1, 2), (1920, 1080), strip, false, 2000), prior);
+        assert!(hud.state.lock().unwrap().can_show(&view));
+        hud.reset();
+        assert!(!hud.state.lock().unwrap().can_show(&view));
     }
 
     #[test]
@@ -2358,6 +2440,7 @@ mod tests {
         let msg = |message, dx, dy| MSG {
             hwnd,
             message,
+            wParam: windows::Win32::Foundation::WPARAM(usize::from(message == WM_MOUSEMOVE)),
             pt: POINT {
                 x: start.x + 42 + dx,
                 y: start.y + 41 + dy,
@@ -2410,6 +2493,17 @@ mod tests {
                 );
             }
         }
+        // The original screen point no longer belongs to the handle.
+        windows.button.handle(&msg(WM_LBUTTONDOWN, 0, 0));
+        assert!(!windows.button.pressed());
+        let current = windows.anchor.unwrap().robot();
+        let msg = |message, dx, dy| MSG {
+            pt: POINT {
+                x: current.x + dx,
+                y: current.y + dy,
+            },
+            ..msg(message, 0, 0)
+        };
         windows.button.handle(&msg(WM_LBUTTONDOWN, 0, 0));
         assert!(matches!(
             windows.button.handle(&msg(WM_LBUTTONUP, 2, 1)),
@@ -2452,6 +2546,7 @@ mod tests {
         let click = |message| MSG {
             hwnd: robot,
             message,
+            pt: expanded.robot(),
             ..Default::default()
         };
         assert!(windows.button.handle(&click(WM_LBUTTONUP)).is_none());
@@ -3062,6 +3157,12 @@ mod tests {
         assert!(!hud.configure(&on));
         assert_eq!(hud.state.lock().unwrap().view.plan.step, "先买凯尔");
         assert!(!hud.configure(&serde_json::json!({"enabled":false,"fast":false})));
+        hud.targets(&old);
+        {
+            let s = hud.state.lock().unwrap();
+            assert!(s.until.is_none() && s.board.is_none() && s.anchors.is_empty());
+            assert_eq!(s.view.plan, Plan::default());
+        }
         publish();
         assert!(hud.state.lock().unwrap().until.is_none());
         assert!(hud.configure(&on));
@@ -3183,7 +3284,7 @@ mod tests {
                 ..Default::default()
             };
             v.strip.pc = true;
-            v.frost = Some(Frost::sample(&pixels, true, None, glass::HEIGHT));
+            v.frost = Some(Frost::sample(&pixels, None, glass::HEIGHT));
             v.strip.gold = Some(if source == "pc-public-0" { 7 } else { 22 });
             v.plan.round = "2-5".into();
             v.plan.heading = "史密奇 · 凑齐羁绊".into();

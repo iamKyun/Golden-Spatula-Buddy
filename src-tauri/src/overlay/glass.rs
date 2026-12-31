@@ -64,23 +64,21 @@ impl Position {
     }
 }
 
-fn geometry(width: i32, height: i32, pc: bool, position: Option<Position>) -> (i32, i32, f32) {
+fn geometry(width: i32, height: i32, position: Option<Position>) -> (i32, i32, f32) {
     let (dx, dy, u) = travel(width, height);
     if let Some(p) = position {
         let offset =
             |n: u16, range: i32| (n as f64 * range as f64 / u16::MAX as f64).round() as i32;
         return (offset(p.x, dx), offset(p.y, dy), u);
     }
-    let (w, h) = (width - dx, height - dy);
-    if pc && width * 22 / 100 >= w {
-        (
-            width * 1648 / 2560,
-            (height * 29 / 1440).max(height * 52 / 1000 - h / 2),
-            u,
-        )
-    } else {
-        (width * 831 / 1000 - w, height * 87 / 1000, u)
-    }
+    // The shop layout is a per-frame observation. Its rail and wallet can
+    // disappear in combat or behind a menu without moving the game window.
+    let h = height - dy;
+    (
+        (width * 1648 / 2560).min(dx),
+        (height * 29 / 1440).max(height * 52 / 1000 - h / 2).min(dy),
+        u,
+    )
 }
 
 // Both the painted glass and its blurred background use the same footprint.
@@ -88,11 +86,10 @@ fn geometry(width: i32, height: i32, pc: bool, position: Option<Position>) -> (i
 pub(super) fn placement(
     width: i32,
     height: i32,
-    pc: bool,
     position: Option<Position>,
     panel_height: f32,
 ) -> (i32, i32, f32, bool) {
-    let (left, top, u) = geometry(width, height, pc, position);
+    let (left, top, u) = geometry(width, height, position);
     let full = (panel_height * u).round() as i32;
     let above = panel_height > HEIGHT && top + full > height;
     let y = if above {
@@ -112,7 +109,7 @@ pub(crate) struct Frost {
 
 impl Frost {
     #[cfg(any(test, feature = "smoke"))]
-    pub(super) fn from_image(img: &image::RgbaImage, pc: bool) -> Self {
+    pub(super) fn from_image(img: &image::RgbaImage) -> Self {
         let width = img.width() as usize;
         Self::sample(
             &Pixels {
@@ -122,14 +119,12 @@ impl Frost {
                 stride: width * 4,
                 bgra: false,
             },
-            pc,
             None,
             HEIGHT,
         )
     }
-    pub(super) fn sample(src: &Pixels, pc: bool, position: Option<Position>, height: f32) -> Self {
-        let (left, top, u, _) =
-            placement(src.width as i32, src.height as i32, pc, position, height);
+    pub(super) fn sample(src: &Pixels, position: Option<Position>, height: f32) -> Self {
+        let (left, top, u, _) = placement(src.width as i32, src.height as i32, position, height);
         let rows = (height / 8.).round() as u32;
         let color = image::RgbImage::from_fn(COLS as u32, rows, |i, j| {
             let mut rgb = [0u16; 3];
@@ -252,20 +247,20 @@ mod tests {
     #[test]
     fn sample_is_local_to_the_hud_and_blurs_game_pixels() {
         let mut img = image::RgbaImage::from_pixel(1280, 720, image::Rgba([15, 15, 15, 255]));
-        let dark = Frost::from_image(&img, true);
-        let (left, top, u) = geometry(1280, 720, true, None);
+        let dark = Frost::from_image(&img);
+        let (left, top, u) = geometry(1280, 720, None);
         for y in 0..720 {
             for x in 0..left as u32 {
                 img.put_pixel(x, y, image::Rgba([247, 90, 25, 255]));
             }
         }
-        assert_eq!(dark, Frost::from_image(&img, true));
+        assert_eq!(dark, Frost::from_image(&img));
         for y in top..top + (HEIGHT * u).ceil() as i32 {
             for x in left..left + (WIDTH * u / 2.).ceil() as i32 {
                 img.put_pixel(x as u32, y as u32, image::Rgba([255, 186, 118, 255]));
             }
         }
-        let sample = Frost::from_image(&img, true);
+        let sample = Frost::from_image(&img);
         let middle = sample.at(WIDTH / 2., HEIGHT / 2.);
         assert!(middle[0] > middle[2] && middle[0] > 50. && middle[0] < 200.);
         let frame = plate(u, Some(&sample), HEIGHT, false).unwrap();
@@ -286,7 +281,6 @@ mod tests {
                 stride: 1280 * 4,
                 bgra: true,
             },
-            true,
             None,
             HEIGHT,
         );

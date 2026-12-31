@@ -51,6 +51,24 @@ fn is_game_title(title: &str) -> bool {
     title.starts_with("金铲铲之战") || title.eq_ignore_ascii_case("jkchess_hd")
 }
 
+// Window handles can be recycled. Only the exact visible game client can
+// authorize live reads or receive an overlay, never the launcher or a popup.
+pub(crate) fn foreground_client(hwnd: HWND, pid: u32) -> Option<RECT> {
+    let mut actual = 0;
+    let mut rect = RECT::default();
+    unsafe {
+        if hwnd.0.is_null() || pid == 0 || GetForegroundWindow() != hwnd {
+            return None;
+        }
+        GetWindowThreadProcessId(hwnd, Some(&mut actual));
+        if actual != pid || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            return None;
+        }
+        GetClientRect(hwnd, &mut rect).ok()?;
+    }
+    (rect.right > 0 && rect.bottom > 0).then_some(rect)
+}
+
 struct Candidate {
     hwnd: HWND,
     pids: Vec<u32>,
@@ -133,12 +151,31 @@ impl Drop for Capture {
     }
 }
 impl Capture {
+    fn same_window(&self) -> bool {
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(self.window, Some(&mut pid));
+            pid == self.pid && IsWindowVisible(self.window).as_bool()
+        }
+    }
+
+    pub fn background(&self) -> bool {
+        self.same_window() && !self.foreground()
+    }
+
+    // Keep the game HWND and PID stable across a pool restart. Only frames
+    // delivered by the newly opened session may resume a live game.
+    pub fn restart(slot: &mut Option<Self>, interval: u64) -> Result<&Self> {
+        let old = slot.take().context("等待游戏窗口")?;
+        let (window, pid) = (old.window, old.pid);
+        drop(old);
+        let fresh = Self::open(window, interval)?;
+        ensure!(fresh.pid == pid, "游戏进程已切换，正在重新识别");
+        Ok(slot.insert(fresh))
+    }
+
     pub fn refresh(slot: &mut Option<Self>, interval: u64) -> Result<&Self> {
-        let existing = slot.as_ref().filter(|s| unsafe {
-            let mut pid = 0;
-            GetWindowThreadProcessId(s.window, Some(&mut pid));
-            pid == s.pid && IsWindowVisible(s.window).as_bool()
-        });
+        let existing = slot.as_ref().filter(|s| s.same_window());
         let hwnd = if let Some(active) = existing {
             ensure!(
                 !unsafe { IsIconic(active.window) }.as_bool(),
@@ -258,7 +295,13 @@ impl Capture {
         (self.window.0 as isize, self.pid)
     }
     pub fn foreground(&self) -> bool {
-        unsafe { GetForegroundWindow() == self.window && !IsIconic(self.window).as_bool() }
+        foreground_client(self.window, self.pid).is_some()
+    }
+    pub fn foreground_at(&self, area: Viewport) -> bool {
+        foreground_client(self.window, self.pid).is_some_and(|rect| {
+            (rect.right as usize, rect.bottom as usize) == area.client
+                && self.item.Size().ok() == Some(self.size)
+        })
     }
     // Never wait on a static game frame. A layout change requires a full read.
     pub fn shop<T>(

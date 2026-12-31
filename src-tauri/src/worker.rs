@@ -354,10 +354,17 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
         }
         let mut selection = None;
         let mut suspended = false;
+        let focus = state.hud.focus_epoch();
         let mut serial = 0;
         let mut rolling = false;
-        let result = (|| -> Result<Option<Frame>> {
+        let mut result = (|| -> Result<Option<Frame>> {
             let fast = live && state.hud.fast();
+            // A minimized but still existing game is a focus change, not a
+            // capture failure. Preserve its reader (including replay state).
+            if live && capture.as_ref().is_some_and(Capture::background) {
+                suspended = true;
+                return Ok(None);
+            }
             let c = Capture::refresh(
                 &mut capture,
                 if pace.away {
@@ -368,30 +375,37 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                     interval
                 },
             )?;
-            if live && !c.foreground() {
-                state.log.gap("background");
+            let game = c.target();
+            if live && (!c.foreground() || pace.focus_epoch != focus) {
                 suspended = true;
-                delay = 550;
-                if !pace.away {
-                    if let Some(r) = &mut reader {
-                        r.archive.reset();
-                    }
-                    post(app, "suspended", "");
-                }
-                pace = Schedule {
-                    away: true,
-                    ..Default::default()
-                };
-                state.hud.reset();
                 return Ok(None);
             }
-            let game = c.target();
             if pace.game.is_some_and(|old| old != game) {
                 target = None;
                 reader = None;
                 state.hud.reset();
-                pace = Schedule::default();
+                pace = Schedule {
+                    game: Some(game),
+                    focus_epoch: focus,
+                    ..Default::default()
+                };
+                if live {
+                    suspended = true;
+                    return Ok(None);
+                }
             }
+            if live && !pace.settled(game, Instant::now()) {
+                delay = RESUME_MS;
+                return Ok(None);
+            }
+            if live && pace.away {
+                let fresh = Capture::restart(&mut capture, interval)?;
+                if !fresh.foreground() || fresh.target() != game {
+                    suspended = true;
+                    return Ok(None);
+                }
+            }
+            let c = capture.as_ref().context("等待游戏窗口")?;
             if reader.is_none() {
                 let db = state.lib.read().unwrap().clone();
                 reader = Some(Reader::new(&db, &state.dir.join("img"))?);
@@ -404,6 +418,13 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 || pace.full.is_none_or(|at| begin >= at);
             if !full {
                 let probe = c.shop(pace.area, |px| r.probe(&px, pace.strip.pc))?;
+                if epoch != state.epoch.load(Ordering::SeqCst) {
+                    return Ok(None);
+                }
+                if !c.foreground() || focus != state.hud.focus_epoch() {
+                    suspended = true;
+                    return Ok(None);
+                }
                 if matches!(probe, Read::Resized) {
                     // The window may be unchanged while the content switches
                     // between a native layout and centered black margins.
@@ -418,8 +439,8 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                     return Ok(None);
                 }
                 if let Read::Frame(strip) = probe {
-                    if !c.foreground() || epoch != state.epoch.load(Ordering::SeqCst) {
-                        state.hud.hide();
+                    if !c.foreground_at(pace.area) {
+                        suspended = true;
                         return Ok(None);
                     }
                     pace.probed = Some(begin);
@@ -446,9 +467,17 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                     let remaining = pace.full.map_or(0, |at| {
                         at.saturating_duration_since(Instant::now()).as_millis() as u64
                     });
-                    let seq = state
-                        .hud
-                        .publish(game, pace.area, strip, false, remaining + 650);
+                    let Some(seq) = state.hud.publish_current(
+                        focus,
+                        game,
+                        pace.area,
+                        strip,
+                        false,
+                        remaining + 650,
+                    ) else {
+                        suspended = true;
+                        return Ok(None);
+                    };
                     if changed && epoch == state.epoch.load(Ordering::SeqCst) {
                         state
                             .log
@@ -485,19 +514,15 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                     && !frame.replay
                     && frame.season_mismatch.is_none()
                     && frame.lineup_page.is_none())
-                .then(|| state.hud.sample(&pixels, frame.strip.pc))
+                .then(|| state.hud.sample(&pixels))
                 .flatten();
                 Ok((frame, frost, area))
             })?;
             if epoch != state.epoch.load(Ordering::SeqCst) {
                 return Ok(None);
             }
-            if live && !c.foreground() {
-                state.hud.hide();
-                delay = 120;
-                pace.away = true;
-                state.log.gap("background");
-                post(app, "suspended", "");
+            if live && (!c.foreground_at(area) || focus != state.hud.focus_epoch()) {
+                suspended = true;
                 return Ok(None);
             }
             if let Some(record) = r.archive.take() {
@@ -522,6 +547,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 pace.stabilize_level(&mut frame, begin);
             }
             pace.away = false;
+            pace.returned = None;
             pace.dirty = false;
             pace.probed = None;
             pace.size = (frame.width, frame.height);
@@ -560,7 +586,8 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                     .is_some_and(|u| u > begin + Duration::from_millis(950));
             pace.strip = frame.strip.clone();
             if show {
-                serial = state.hud.publish(
+                let Some(seq) = state.hud.publish_current(
+                    focus,
                     game,
                     pace.area,
                     frame.strip.clone(),
@@ -570,8 +597,11 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                     } else {
                         delay + 600
                     },
-                );
-                serial = state.hud.prime(serial, &frame, frost);
+                ) else {
+                    suspended = true;
+                    return Ok(None);
+                };
+                serial = state.hud.prime(seq, &frame, frost);
             } else if live
                 && target.is_some()
                 && (frame.lineup_page.is_some() || frame.matched)
@@ -580,7 +610,8 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 // Give the drawer its own epoch. It can carry only the scan status,
                 // never the last buy action, board labels or shop fingerprints.
                 state.hud.reset();
-                serial = state.hud.publish(
+                let Some(seq) = state.hud.publish_current(
+                    focus,
                     game,
                     pace.area,
                     Strip {
@@ -589,12 +620,45 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                     },
                     false,
                     delay + 650,
-                );
+                ) else {
+                    suspended = true;
+                    return Ok(None);
+                };
+                serial = seq;
             } else {
                 state.hud.reset();
             }
             Ok(Some(frame))
         })();
+        if live
+            && epoch == state.epoch.load(Ordering::SeqCst)
+            && (suspended
+                || focus != state.hud.focus_epoch()
+                || (result.is_ok() && capture.as_ref().is_some_and(|c| !c.foreground())))
+        {
+            // Handle loss before capture, during a quick probe and during OCR
+            // identically. No queued shop, level or pending archive crosses it.
+            let current_focus = state.hud.focus_epoch();
+            let already_notified = pace.focus_epoch != current_focus;
+            if pace.suspend(current_focus) {
+                state.hud.reset();
+                state.log.gap("background");
+                if !already_notified {
+                    post(app, "suspended", "");
+                }
+                if let Some(r) = &mut reader {
+                    r.archive.reset();
+                    r.reset_fast_cache();
+                }
+            }
+            suspended = true;
+            result = Ok(None);
+            delay = if capture.as_ref().is_some_and(Capture::foreground) {
+                25
+            } else {
+                200
+            };
+        }
         if epoch == state.epoch.load(Ordering::SeqCst) {
             match &result {
                 _ if !live => last_match = None,
@@ -677,6 +741,16 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 }
             }
             match result {
+                Ok(Some(_))
+                    if live
+                        && (focus != state.hud.focus_epoch()
+                            || capture.as_ref().is_none_or(|c| !c.foreground())) =>
+                {
+                    // A late OCR/log completion must not undo the suspension
+                    // already sent by the foreground watcher.
+                    state.hud.reset();
+                    next = Some(Instant::now());
+                }
                 Ok(Some(frame)) => post(
                     app,
                     "frame",
@@ -694,6 +768,8 @@ struct Schedule {
     ready: bool,
     probed: Option<Instant>,
     away: bool,
+    focus_epoch: u64,
+    returned: Option<Instant>,
     dirty: bool,
     full: Option<Instant>,
     burst: Option<Instant>,
@@ -709,13 +785,39 @@ struct LevelRead {
     level: u16,
     confirmed: bool,
 }
+const RESUME_MS: u64 = 120;
 impl Schedule {
+    fn suspend(&mut self, focus: u64) -> bool {
+        let first = !self.away;
+        *self = Self {
+            game: self.game,
+            focus_epoch: focus,
+            away: true,
+            ..Default::default()
+        };
+        first
+    }
+
+    fn settled(&mut self, game: (isize, u32), now: Instant) -> bool {
+        if !self.away {
+            return true;
+        }
+        if self.game != Some(game) {
+            self.game = Some(game);
+            self.returned = None;
+        }
+        let since = *self.returned.get_or_insert(now);
+        now.saturating_duration_since(since) >= Duration::from_millis(RESUME_MS)
+    }
+
     // A missing name after rescaling is not evidence of a shop refresh.
     // Preserve the process identity and foreground state for the next frame.
     fn reset_layout(&mut self) {
         *self = Self {
             game: self.game,
             away: self.away,
+            focus_epoch: self.focus_epoch,
+            returned: self.returned,
             ..Default::default()
         };
     }
@@ -812,6 +914,38 @@ fn removed_one(a: &Strip, b: &Strip) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn switching_away_cancels_bursts_and_requires_stable_foreground_before_reading() {
+        let now = Instant::now();
+        let game = (10, 12);
+        let mut pace = Schedule {
+            game: Some(game),
+            ready: true,
+            dirty: true,
+            area: (1366, 768).into(),
+            full: Some(now),
+            burst: Some(now),
+            probed: Some(now),
+            ..Default::default()
+        };
+        pace.strip.ids[1] = Some("4558".into());
+        assert!(pace.suspend(1));
+        assert_eq!(pace.game, Some(game));
+        assert!(pace.away && !pace.ready && !pace.dirty);
+        assert!(pace.burst.is_none() && pace.full.is_none() && pace.probed.is_none());
+        assert_eq!(pace.strip, Strip::default());
+        assert!(!pace.settled(game, now));
+        let wait = Duration::from_millis(RESUME_MS);
+        assert!(!pace.settled(game, now + wait / 2));
+        assert!(!pace.suspend(2), "do not re-post suspended on each poll");
+        assert!(!pace.settled(game, now + wait));
+        assert!(!pace.settled((10, 13), now + wait * 2));
+        assert!(pace.settled((10, 13), now + wait * 3));
+        pace.reset_layout();
+        assert_eq!(pace.focus_epoch, 2);
+        assert!(pace.away && pace.settled((10, 13), now + wait * 3));
+    }
+
     #[test]
     fn changing_layout_does_not_count_as_a_roll_or_confirm_an_unlock() {
         let now = Instant::now();
