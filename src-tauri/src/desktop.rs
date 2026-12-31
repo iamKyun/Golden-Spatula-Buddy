@@ -395,7 +395,10 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
     Ok(())
 }
 #[tauri::command]
-fn clipboard_code(app: AppHandle) -> Option<String> {
+fn clipboard_code(app: AppHandle, window: tauri::WebviewWindow) -> Option<String> {
+    if window.label() != "main" {
+        return None;
+    }
     let state = app.state::<StateRef>();
     let db = state.lib.read().ok()?.clone();
     #[cfg(not(feature = "smoke"))]
@@ -422,7 +425,14 @@ fn clipboard_code(app: AppHandle) -> Option<String> {
 }
 
 #[tauri::command]
-pub fn dispatch(app: AppHandle, msg: Value) -> std::result::Result<(), String> {
+pub fn dispatch(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    msg: Value,
+) -> std::result::Result<(), String> {
+    if window.label() != "main" {
+        return Err("仅限主窗口操作".into());
+    }
     route(app, msg).map_err(|e| e.to_string())
 }
 pub fn run(base: PathBuf) {
@@ -457,7 +467,11 @@ pub fn run(base: PathBuf) {
         }))
         .manage(state.clone())
         .manage(crate::app_update::Updates::new(&base))
-        .invoke_handler(tauri::generate_handler![dispatch, clipboard_code])
+        .invoke_handler(tauri::generate_handler![
+            dispatch,
+            clipboard_code,
+            crate::roster_transfer::read_rosters
+        ])
         .register_uri_scheme_protocol("portrait", move |_, req| {
             let key = req.uri().path().trim_start_matches('/');
             let response = tauri::http::Response::builder()

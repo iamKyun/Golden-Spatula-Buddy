@@ -57,10 +57,11 @@ rustc --version
 
 ### 视觉增强包更新测试
 
-普通 `-CheckOnly` 覆盖名单变化、修订号比较、损坏下载、解压失败和对局暂缓。以下两项单独运行，使用 `.work/sync-test/library.json` 与临时安装目录。第一项还需将已发布的 S19 ZIP 放入 `.work/download-v110/`，验证安装、升级、故障恢复、复用和换季。第二项直接访问 GitHub，验证当前名单对应的正式附件及二次检查，无需运行桌面程序。桌面冒烟测试仅模拟更新消息。
+普通 `-CheckOnly` 覆盖名单变化、修订号比较、损坏下载、解压失败和对局暂缓。以下三项单独运行，使用 `.work/sync-test/library.json` 与临时安装目录。第一项还需将第一版 S19 ZIP 放入 `.work/download-v110/`。第二项还需第二版 ZIP、匹配清单及 PC 商店和回放样本，验证两个新增模型实际推理、从旧版升级、故障恢复、手动包共存、复用与名单变化。可设置 `BUDDY_VISION_TEST_DIR` 指向包含第二版 ZIP 与 `index.json` 的目录，默认使用 `dist/` 与内嵌清单。`BUDDY_VISION_TEST_LIBRARY` 指向赛季库目录。第三项访问 GitHub，验证当前名单对应的正式附件及二次检查。桌面冒烟测试用模拟更新消息核对设置页能力列表。
 
 ```powershell
 cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update::tests::install_real_archive -- --ignored --nocapture
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update::tests::install_v2_archive -- --ignored --exact --nocapture
 cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update::tests::online_install -- --ignored --nocapture
 ```
 
@@ -127,6 +128,8 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 **AI 置顶与浮层字体**　`-CheckOnly` 检查两款字体的实际选用、缺字回退、空文本和缓存命中，并在 720p、1080p、1440p 和 2160p 下核对换人、动态任务缺口、读数来源和长标题。`overlay::wing::tests` 用临时图标检查头像裁切、缩放、缓存命中与赛季隔离。`node tests/coach.cjs` 检查上场目标、换人和商店动作对应的头像。`-Smoke` 同时检查 `board.hud.fonts`、`miniFonts` 和 `dockFonts`。更换字体时更新 [字体目录](../ui/fonts/)、原生字体名称、CSS 和 [分发声明](../tools/notices.cjs)。
 
 有上述素材时，`cargo test --release --locked --manifest-path src-tauri/Cargo.toml preview_hud_2k -- --ignored` 在屏幕外创建原生分层窗口，在 `.work/` 生成 `hud-preview-sim.png` 和 `hud-preview-board_ingame.png`。`bench::more::season_boundary` 将模拟的 S19 棋盘换成 S16 羁绊，再遮挡羁绊并恢复原图，检查隔离与自动恢复。
+
+**跨目录迁移**　`node tests/roster-transfer.cjs` 使用合成记录验证三阶段手改、空装备、未定主 C、删除标记、重复 ID、赛季和存储异常。原生测试检查目录边界、LevelDB 白名单、文件占用与读取结果。桌面测试的 `rosterTransfer` 复核手改棋盘、收藏置顶和本局锁定。安装向导人工验收时，新装到空目录，选择已退出的旧便携版目录，启动后核对导入数量、重启去重、源目录不变。请使用隔离测试资料。
 
 **我的阵容**　普通测试覆盖异季、重复候选、混合界面、说明文字过滤和切源重置。`-Smoke` 使用合成的 `lineupSaved` 事件，核对阶段合并、暗色站位、编辑保护、删除、锁定及教练上下文隔离。桌面测试使用独立配置，避免触碰玩家资料。
 

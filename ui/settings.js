@@ -499,7 +499,7 @@ const Settings=(()=>{
     if(section==='knowledge'){Notebook.paint();Coach.showKnowledge();}
     $('.settingsBody').scrollTop=0;
   }
-  function vision({set,phase,detail,percent}){
+  function vision({set,phase,detail,percent,format,identity,augments}){
     if(!db||db.set!==set)return;
     const row=$('#visionRow'),bar=$('#visionProgress'),button=$('#syncVision');
     const downloading=phase==='downloading'&&Number.isFinite(percent);
@@ -507,6 +507,10 @@ const Settings=(()=>{
     bar.hidden=!downloading;
     if(downloading)bar.value=percent;
     $('#visionStatus').textContent='S'+set+' · '+detail+(downloading?' '+bar.value+'%':'');
+    const features=$('#visionFeatures');
+    const verified=phase==='ready'&&(format===1||format===2);
+    features.hidden=!verified;
+    features.textContent=verified?['棋子定位','商店卡名','中文补读',augments&&'已选强化图标',identity&&'部分弈子身份'].filter(Boolean).join(' · '):'';
     button.disabled=['checking','downloading','installing','deferred'].includes(phase);
     Actions.set(button,'refresh',phase==='error'?'重试更新视觉增强包':'检查视觉增强包更新');
   }

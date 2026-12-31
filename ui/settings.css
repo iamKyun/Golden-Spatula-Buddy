@@ -34,7 +34,7 @@ label.prefRow {cursor:pointer}
 .prefRow select {min-width:106px;font-weight:400}
 .settingsBody .prefRow button[data-glyph] {width:37px;min-width:37px}
 .prefRow>span small {display:block;margin-top:3px}
-#visionRow>span,#appUpdateRow .prefRow>span {flex:1;min-width:0;overflow-wrap:anywhere}
+#transferRow>span,#visionRow>span,#appUpdateRow .prefRow>span {flex:1;min-width:0;overflow-wrap:anywhere}
 #appUpdateRow {margin-bottom:16px}
 #appUpdateRow .prefRow {flex-wrap:wrap;gap:10px 16px}
 #appUpdateRow .prefRow>span {flex-basis:min(240px,100%)}

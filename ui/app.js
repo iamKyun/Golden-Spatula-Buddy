@@ -426,6 +426,7 @@ document.addEventListener('click',e=>{
   if(!db&&!['sync','settings','tab','source','close','hud'].includes(action))return;
   switch(action){
     case 'rosterStage':Roster.showStage(+id);break;
+    case 'importRosters':RosterTransfer.start();break;
     case 'mainToggle':Mains.change(id,'toggle');break;
     case 'mainFix':Mains.change(id,'fix');break;
     case 'mainMove':Mains.move(id,Number(el.dataset.dir));break;
@@ -597,6 +598,7 @@ function receive(msg){
       render(true);Settings.refreshData();
       if(!started){
         started=true;
+        RosterTransfer.start(true);
         if(native&&!live&&!source){
           send('autoStart');
         }

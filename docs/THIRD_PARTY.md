@@ -24,6 +24,7 @@
 | 棋子定位 | [Carey8175 的金铲铲 S13 标注集](https://huggingface.co/datasets/Carey8175/spatula_s13_yolo_detection) 的数据卡标注 Apache-2.0。游戏画面及素材仍归各权利方所有 |
 | 模型微调 | [Ultralytics YOLO11](https://docs.ultralytics.com/models/yolo11/) 和 [基础权重](https://github.com/ultralytics/assets/releases/tag/v8.4.0)。微调后的定位权重按 [AGPL-3.0](https://www.ultralytics.com/license) 提供，附可编辑参数、训练脚本和对应版本框架源码 |
 | 卡名分类 | [DataJ](https://www.dataj.cc/comp) 的赛季名单和本机 Windows 中文字体。本机合成训练字图，原创卡名模型按 MIT 提供 |
+| 已选强化与弈子身份 | 本项目从零训练的分类器和对应的可编辑参数按 MIT 提供。强化图标来自 DataJ 与[腾讯官方图鉴](https://jcc.qq.com/ingame/#/view-buff-mode19s20-l3)，弈子身份训练使用公开 PC 录像的局部弱标注。图标、视频、画面、标注和原始检查点不随包分发，原始资料归各权利方所有。详见[包内说明](../tools/vision/PACK.md) |
 | 文本识别 | [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 的 PP-OCRv4 中文识别权重，取自 [RapidOCR 的 ONNX 包](https://pypi.org/project/rapidocr-onnxruntime/1.4.4/)，按 [Apache-2.0](https://github.com/RapidAI/RapidOCR/blob/main/python/MODEL_LICENSES.md) 提供 |
 | 推理 | [ONNX Runtime](https://github.com/microsoft/onnxruntime/tree/v1.22.1) 的 Windows x64 CPU DLL，附上游许可。Rust 端使用 [ort](https://github.com/pykeio/ort) 动态加载 |
 | 跟踪思路 | [ByteTrack](https://github.com/FoundationVision/ByteTrack) 的高低分两步关联。Rust 实现使用位置预测和双向唯一外观匹配，不依赖上游跟踪器 |

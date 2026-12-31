@@ -267,6 +267,16 @@
     check.visionRetry=!q('#syncVision').disabled&&name(q('#syncVision')).includes('重试');
     model('ready','第 1 版 · 已安装');
     check.visionReady=q('#visionProgress').hidden&&!q('#syncVision').disabled&&q('#visionStatus').textContent.includes('已安装')&&q('#lookup').value==='凯尔';
+    const features=q('#visionFeatures');
+    const readyPack=(format,set=db.set)=>receive({type:'visionUpdate',data:{set,phase:'ready',detail:'已安装',format,identity:format===2,augments:format===2}});
+    readyPack(2);
+    const verified=!features.hidden&&features.textContent.includes('已选强化图标')&&features.textContent.includes('部分弈子身份');
+    readyPack(1);
+    readyPack(2,db.set+1);
+    const older=!features.hidden&&features.textContent.includes('商店卡名')&&!features.textContent.includes('弈子身份')&&!features.textContent.includes('强化图标');
+    model('checking','正在检查');
+    check.visionClassifiers=verified&&older&&features.hidden&&!q('#importRosters').disabled;
+    readyPack(2);
     audit();check.lookups=all('#lookupHits .sourceRow').length;await snap('knowledge');
     // Keep this sequence synchronous. Only the local update fixture may receive
     // commands while exercising download, release, folder and installation buttons.
@@ -1389,6 +1399,14 @@
     const removePlan=()=>q('.rosterRow[data-id=mine-regression] [data-do=deleteRoster]').click();
     removePlan();removePlan();Roster.load();
     check.rosterNoRestore=Roster.count===1&&!Roster.find('mine-regression');
+    const migrated={...structuredClone(built.archive),id:'mine-transfer-test',pinned:true,favorite:true};
+    const oldLock=boardNow().lock,copyResult=Roster.merge([migrated,built.archive,
+      {...migrated,id:'mine-regression'},{...migrated,id:'mine-wrong-season',set:db.set+1}]);
+    Roster.load();
+    const savedCopy=Roster.find(migrated.id)?.archive;
+    check.rosterTransfer=copyResult.added.length===1&&copyResult.skipped===2&&copyResult.invalid===1&&
+      savedCopy?.pinned&&savedCopy?.favorite&&JSON.stringify(savedCopy.boards)===JSON.stringify(built.archive.boards)&&
+      !Roster.merge([migrated]).added.length&&Roster.count===2&&boardNow().lock===oldLock&&!Roster.find('mine-regression');
     Roster.prepare(null);localStorage.removeItem(rosterPinKey);
     if(rosterBackup===null)localStorage.removeItem(rosterKey);else localStorage.setItem(rosterKey,rosterBackup);
     Roster.load();mode='all';showTab('live');Guide.open('imported');

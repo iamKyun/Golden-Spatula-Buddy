@@ -51,7 +51,7 @@ assert.equal(smoke.kayleStats[0],live.heroStats['4558'].top4Rate.toFixed(2)+'%')
 for(const name of ['versionGear','pickHero','jumpBuild','wideGuideFits'])assert.equal(smoke[name],true,name);
 assert.ok(live.heroes.every(h=>live.heroStats[h.id]?.recommendedEquips.some(e=>live.items.some(i=>i.id===e.equipId))));
 assert.equal(smoke.singleGlass,true);
-for(const field of ['unified','prefRestored','draft','discarded','syncPending','visionDownload','visionDeferred','visionRetry','visionReady','restoreLibrary','tooltip','smallTooltip','staySettings','saveUI','focusTip','confirmReset','liveIcon']){
+for(const field of ['unified','prefRestored','draft','discarded','syncPending','visionDownload','visionDeferred','visionRetry','visionReady','visionClassifiers','restoreLibrary','tooltip','smallTooltip','staySettings','saveUI','focusTip','confirmReset','liveIcon']){
   assert.equal(smoke[field],true,field);
 }
 for(const field of ['appUpdateLocal','appUpdateCheck','appUpdateLatest','appUpdateMissing','appUpdateAvailable',
@@ -202,7 +202,7 @@ if(smoke.initial[0]>=1032&&smoke.initial[1]===815)assert.ok(smoke.visibleRows>=2
 assert.deepEqual(smoke.initial,smoke.expanded.slice(0,2));
 assert.ok(smoke.sharedLineup.width>=800);
 for(const k of ['myRosters','rosterPanel','rosterEdit','rosterBoard','scanTarget','markerTurn','rosterLocked'])assert.ok(smoke[k].width>=800,k);
-for(const k of ['rosterReject','rosterSave','rosterList','rosterGuide','rosterBoardFits','rosterEditSaved','rosterTarget','editLocked','applyEdited','copyRoster','datajList','rosterRemove','rosterPin','rosterCreate','formationEditor','formationSplit','rosterUnpin','rosterNoRestore'])assert.equal(smoke[k],true,k);
+for(const k of ['rosterReject','rosterSave','rosterList','rosterGuide','rosterBoardFits','rosterEditSaved','rosterTarget','editLocked','applyEdited','copyRoster','datajList','rosterRemove','rosterPin','rosterCreate','formationEditor','formationSplit','rosterUnpin','rosterNoRestore','rosterTransfer'])assert.equal(smoke[k],true,k);
 for(const k of ['targetSmall','targetUnpinned','targetArmed','targetWait','targetFold',
   'targetApplied','targetFollows','targetQuest','targetPending','targetCompleted','targetAgain','targetOverride','targetTimeout','targetDirect','targetPaused'])assert.equal(smoke[k],true,k);
 assert.equal(smoke.board.width,2560);assert.equal(smoke.board.height,1440);

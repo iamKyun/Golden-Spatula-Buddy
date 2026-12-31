@@ -82,6 +82,7 @@ try {
   New-Item -ItemType Directory -Path $install | Out-Null
   Invoke-BuddySetup $setup "/S /D=$install"
   $info=Get-ItemProperty -LiteralPath $entry
+  if ($info.PSObject.Properties['RosterSource']) {throw 'Silent install selected a roster source'}
   if ($info.InstallLocation -ne $install -or $info.DisplayVersion -ne $version -or
       $info.DisplayName -ne '金铲铲搭子' -or $info.DisplayIcon -ne ('"'+$exe+'",0') -or
       $info.UninstallString -ne ('"'+$uninstall+'"') -or $info.StartShortcut -ne 1 -or
@@ -98,7 +99,8 @@ try {
     $actual=Get-FileHash -LiteralPath (Join-Path $install $relative)
     if ($actual.Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {throw "Mismatch: $relative"}
   }
-  $sentinels='profile/coach.json','webview/sample.txt','data/library.json','models/augments/custom.txt','notes.txt'
+  $sentinels='profile/coach.json','profile/roster-import.json','profile/roster-imports.json',
+    'webview/sample.txt','data/library.json','models/augments/custom.txt','notes.txt'
   foreach ($name in $sentinels) {
     $file=Join-Path $install $name
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
@@ -120,8 +122,12 @@ try {
   Invoke-BuddySetup $setup "/S /D=$case\elsewhere" 4
   Invoke-BuddySetup $uninstall "/S _?=$case\portable" 6
   if ((Test-Path -LiteralPath "$case/elsewhere") -or !(Test-Path -LiteralPath "$case/portable/GoldenSpatulaBuddy.exe")) {throw 'Wrong target accepted'}
+  # A repair must not discard a user-selected folder awaiting first launch.
+  $pending=Join-Path $case 'portable'
+  Set-ItemProperty -LiteralPath $entry -Name RosterSource -Value $pending
   Invoke-BuddySetup $setup "/S /D=$install"
   Invoke-BuddySetup $setup '/S'
+  if ((Get-ItemProperty -LiteralPath $entry).RosterSource -ne $pending) {throw 'Lost pending roster source on repair'}
   if ((Get-ItemProperty -LiteralPath $entry).InstallLocation -ne $install) {throw 'Lost custom installation path'}
   if (!(Test-Path -LiteralPath $exe) -or !(Test-Path -LiteralPath $uninstall)) {throw 'Upgrade failed'}
   Invoke-BuddySetup $uninstall "/S"
@@ -137,6 +143,7 @@ try {
   if ((Get-Content -LiteralPath "$install/LICENSE" -Raw) -ne 'new user file') {throw 'Overwrote new user file'}
   Remove-Item -LiteralPath "$install/LICENSE"
   Invoke-BuddySetup $setup "/S /D=$install"
+  if ((Get-ItemProperty -LiteralPath $entry).PSObject.Properties['RosterSource']) {throw 'Reinstall restored a stale roster source'}
   if (!(Test-Path -LiteralPath $start)) {throw 'Reinstall did not restore the shortcut'}
   $link=(New-Object -ComObject WScript.Shell).CreateShortcut($start)
   $link.TargetPath="$case\portable\GoldenSpatulaBuddy.exe"

@@ -28,6 +28,7 @@
 <script src="season.js" defer></script>
 <script src="timeline.js" defer></script>
 <script src="lineup.js" defer></script>
+<script src="roster-transfer.js" defer></script>
 <script src="roster.js" defer></script>
 <script src="mains.js" defer></script>
 <script src="notebook.js" defer></script>
@@ -350,8 +351,13 @@
           <span>阵容数据<small id="dataStatus"></small></span>
           <button id="sync" class="outline" data-do="sync" data-glyph="refresh" aria-label="更新阵容数据和知识库"></button>
         </div>
+        <div class="prefRow" id="transferRow">
+          <span>导入旧版自定义阵容<small id="transferStatus" role="status">选择原程序目录。只补入本赛季缺少的阵容，保留手改棋盘和出装。</small></span>
+          <button id="importRosters" class="outline" data-do="importRosters" data-glyph="folder" aria-label="选择旧版搭子目录并导入本赛季阵容" disabled></button>
+        </div>
         <div class="prefRow" id="visionRow">
           <span>视觉增强包<small id="visionStatus" role="status">等待赛季数据</small>
+            <small id="visionFeatures" hidden></small>
             <progress id="visionProgress" max="100" aria-label="视觉增强包下载进度" hidden></progress>
           </span>
           <button id="syncVision" class="outline" data-do="syncVision" data-glyph="refresh" aria-label="检查视觉增强包更新" disabled></button>

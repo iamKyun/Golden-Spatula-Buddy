@@ -157,6 +157,25 @@ const Roster=(()=>{
       localStorage.setItem(marker,'yes');
     }catch{toast('本机阵容导入未完成，已有记录保留');}
   }
+  function merge(incoming){
+    if(unreadable||key!=='buddyGameRosters1:'+db.set)throw Error('本机阵容表无法读取，已保留原数据');
+    const plan=RosterTransfer.plan(incoming,records,{
+      season:db.set,cards:heroes,items,topics,readStage,teamFor,
+      removed:id=>localStorage.getItem(key+':import:'+id)!==null
+    });
+    if(!plan.added.length)return plan;
+    const rows=[...records,...plan.added];
+    try{
+      // Recheck the destination after the asynchronous folder read. Never
+      // replace data changed by another writer, even with an empty list.
+      const current=JSON.parse(localStorage.getItem(key)??'[]');
+      if(JSON.stringify(current)!==JSON.stringify(records))throw Error();
+      localStorage.setItem(key,JSON.stringify(rows));
+    }catch{throw Error('本机记录有变化或空间不足，未导入，请重试');}
+    refresh(rows);
+    Notebook.invalidate();
+    return plan;
+  }
   const find=id=>teams.find(c=>c.compId===id);
   // Only a saved record ID can identify an edit destination. An unrelated
   // import or a deleted snapshot may be saved as a new local record.
@@ -169,7 +188,10 @@ const Roster=(()=>{
       rows.unshift(row);
     }
     if(rows.length>200&&!remove){toast('本赛季已收录 200 套，请先整理自定义阵容');return false;}
-    try{localStorage.setItem(key,JSON.stringify(rows));}
+    try{
+      if(remove)localStorage.setItem(key+':import:'+row.id,'deleted');
+      localStorage.setItem(key,JSON.stringify(rows));
+    }
     catch{toast('本机存储空间不足，阵容未保存');return false;}
     refresh(rows);
     Notebook.invalidate();
@@ -310,7 +332,8 @@ const Roster=(()=>{
     if(!rows.length){
       const hint=unreadable?'读取失败，已保留本机数据':query?'试试弈子名或运营关键词':
         !$('#autoArchive').checked?'在设置里开启自动收录阵容':!live?'开启实时识别后，在游戏里打开阵容详情':'在游戏里打开阵容详情，停留几秒即可自动收录';
-      return '<div class="blank"><h2>'+(query?'未找到阵容':'自定义阵容')+'</h2>'+hint+'</div>';
+      return '<div class="blank"><h2>'+(query?'未找到阵容':'自定义阵容')+'</h2>'+hint+
+        (query||unreadable?'':'<p>用过便携版？选择原程序目录导入 '+action('importRosters','folder','导入旧版自定义阵容','','text')+'</p>')+'</div>';
     }
     return '<div class="rosterTable">'+rows.map(c=>{
       const a=c.archive,n=Object.keys(a.notes).length;
@@ -746,7 +769,7 @@ const Roster=(()=>{
     pick('notes');validate();$('#rosterInfo').textContent=plan.keep?'已更新运营，棋盘不变':'三阶段已摆好，切换棋盘核对后保存';
     return true;
   }
-  return {init,sync,load,prepare,snapshot,applyPlan,all:()=>teams.slice(),firstPinned,flags,receive,observation,target,find,source,search,html,notes,positions,showStage,handle,get count(){return teams.length;}};
+  return {init,sync,load,prepare,merge,snapshot,applyPlan,all:()=>teams.slice(),firstPinned,flags,receive,observation,target,find,source,search,html,notes,positions,showStage,handle,get count(){return teams.length;}};
 })();
 
 // One player action authorizes one change. Ordinary collection events can

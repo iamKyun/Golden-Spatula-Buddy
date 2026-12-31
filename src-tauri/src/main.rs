@@ -12,6 +12,8 @@ mod diagnostics;
 mod knowledge;
 mod overlay;
 mod reader;
+mod roster_reader;
+mod roster_transfer;
 mod smeech;
 #[cfg(feature = "smoke")]
 mod smoke;
