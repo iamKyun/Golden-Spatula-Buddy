@@ -1,4 +1,5 @@
-use crate::{data::list, knowledge};
+use super::formation::{Layout, CELLS, NAMES};
+use crate::{board_mark::BoardMark, data::list, knowledge, smeech};
 use anyhow::{ensure, Context, Result};
 use rig_agent::tool::{DynamicTool, ToolOutput};
 use rig_core::message::ToolName;
@@ -9,6 +10,9 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
+mod recovery;
+mod tempo;
+mod traits;
 
 #[derive(Deserialize)]
 struct Candidate {
@@ -42,22 +46,82 @@ struct Change {
     star: u8,
 }
 
+#[derive(Deserialize)]
+struct Timing {
+    id: String,
+    max: u16,
+    keep: u16,
+    level: bool,
+    #[serde(default)]
+    saving: Option<u16>,
+    #[serde(default)]
+    hold: bool,
+    #[serde(default)]
+    rush: bool,
+    #[serde(default)]
+    stabilize: bool,
+    #[serde(default)]
+    fill: String,
+    #[serde(default)]
+    fill_formation: Option<Layout>,
+    #[serde(default)]
+    checkpoint: Option<tempo::Checkpoint>,
+}
+
+#[derive(Deserialize)]
+struct TraitPlan {
+    goal: String,
+    tracked: bool,
+    board: Vec<String>,
+}
+
+struct Projection<'a> {
+    before: BTreeMap<&'a str, u8>,
+    after: BTreeMap<&'a str, u8>,
+    bench: Vec<&'a str>,
+    missing: Vec<&'a str>,
+    removed: Vec<&'a str>,
+    progress: Option<(u8, u8)>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Adapt {
+    target: u8,
+    focus: String,
+    seek: String,
+    front: String,
+    support: String,
+    gear: Vec<String>,
+    seen: u16,
+    contested: bool,
+}
+
 // Deliberately exclude image crops, vectors, nicknames, window and profile data.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct Board {
     version: String,
     round: String,
+    seconds_left: Option<u8>,
     gold: Option<u16>,
     level: Option<u8>,
     hp: Option<u16>,
     xp: Option<[u16; 2]>,
     units: Vec<String>,
     pieces: Vec<(String, bool, Option<u8>)>,
+    field_count: Option<usize>,
+    bench_count: Option<usize>,
+    protected_ids: Vec<String>,
     shop: Vec<String>,
     traits: BTreeMap<String, u8>,
     items: Vec<String>,
     augments: Vec<String>,
+    investment_group: bool,
+    streak: Option<i16>,
+    streak_manual: bool,
+    scouts: Vec<tempo::Scout>,
+    prior_turns: Vec<tempo::Prior>,
     choices: Vec<String>,
     confirmed: Vec<String>,
     readings: Vec<Mission>,
@@ -65,13 +129,24 @@ struct Board {
     lock: String,
     lineup: Vec<String>,
     smeech: Vec<String>,
+    trait_plan: Option<TraitPlan>,
+    sequence: Vec<(String, Option<String>)>,
     deployment: Option<(String, Option<String>)>,
+    recovery: Option<recovery::Recovery>,
+    marks: Vec<BoardMark>,
+    occupied: Vec<(u8, u8)>,
+    pressure_side: i8,
+    timing: Option<Timing>,
     swap: String,
     buyable: Vec<String>,
+    transition: Vec<String>,
+    formation: Option<Layout>,
     goal: String,
     candidates: Vec<Candidate>,
     local: String,
     tactics: String,
+    strategies: Vec<String>,
+    adapt: Option<Adapt>,
     history: Vec<Turn>,
     events: Vec<Change>,
 }
@@ -83,7 +158,7 @@ impl Board {
             return Ok(None);
         }
         ensure!(
-            (2..=12).contains(&self.lineup.len())
+            (1..=CELLS).contains(&self.lineup.len())
                 && self.candidates.first().is_some_and(|c| c.id == self.lock),
             "请核对自选阵容"
         );
@@ -103,6 +178,7 @@ impl Board {
 }
 struct Snapshot {
     imported: Option<Value>,
+    official: super::official::Catalog,
     dir: PathBuf,
     db: Arc<Value>,
     b: Board,
@@ -129,11 +205,16 @@ impl Snapshot {
         text(&self.by_id("heroes", id)["name"])
     }
     fn shop_card(&self, name: &str) -> Option<&Value> {
-        self.b
+        let mut matches = self
+            .b
             .shop
             .iter()
             .map(|id| self.by_id("heroes", id))
-            .find(|h| !name.is_empty() && h["name"] == name)
+            .filter(|h| !name.is_empty() && h["name"] == name);
+        let card = matches.next()?;
+        matches
+            .all(|other| other["id"] == card["id"])
+            .then_some(card)
     }
     fn target_comp(&self) -> &Value {
         let id = if self.b.lock.is_empty() {
@@ -182,11 +263,299 @@ impl Snapshot {
     fn smeech_active(&self) -> bool {
         !self.b.smeech.is_empty()
     }
+    fn nine_goal(&self) -> bool {
+        let Some(plan) = &self.b.trait_plan else {
+            return false;
+        };
+        let hero = self.by_id("heroes", "7552");
+        plan.goal == "7552"
+            && self.db["set"] == 19
+            && hero["name"] == "史密奇"
+            && text(&hero["unlock"]).starts_with("9级起;激活9个及以上的非单人羁绊")
+            && (plan.tracked
+                || self.smeech_active()
+                || list(&self.target_comp()["heroes"]).iter().any(|u| {
+                    u["heroId"] == "7552" && u["heroType"].as_u64().unwrap_or_default() == 0
+                }))
+    }
+    fn solving(&self) -> bool {
+        self.nine_goal()
+            && self.b.level.is_some_and(|n| (9..=10).contains(&n))
+            && !self.available("7552")
+    }
+    fn waiting_for_nine(&self) -> bool {
+        self.mission("7552")
+            .is_some_and(|m| !m.stale && m.row.current == Some(9))
+            || list(&self.db["traits"])
+                .iter()
+                .filter(|t| {
+                    let tiers = text(&t["numList"]);
+                    let min = tiers.split('|').next().and_then(|n| n.parse::<u8>().ok());
+                    min.is_some_and(|n| {
+                        n > 0
+                            && (n > 1 || tiers.contains('|'))
+                            && self.b.traits.get(text(&t["name"])).is_some_and(|v| *v >= n)
+                    })
+                })
+                .take(9)
+                .count()
+                == 9
+    }
+    fn verified_field(&self) -> Option<BTreeMap<&str, u8>> {
+        let b = &self.b;
+        let mut field = BTreeMap::new();
+        for (id, _, star) in b.pieces.iter().filter(|p| !p.1) {
+            let n @ 1..=3 = (*star)? else { return None };
+            if !b.units.contains(id)
+                || self.name(id).is_empty()
+                || self.exclusive(id)
+                || field.insert(id.as_str(), n).is_some()
+            {
+                return None;
+            }
+        }
+        (!field.is_empty()
+            && field.len() <= usize::from(b.level?)
+            && b.field_count.is_none_or(|n| n == field.len()))
+        .then_some(field)
+    }
+    // Only IDs cross the boundary. Reconstruct the source of every candidate
+    // from the same board as the action, including the stars of K/DA members.
+    fn projection(&self) -> Option<Projection<'_>> {
+        let b = &self.b;
+        let plan = b.trait_plan.as_ref()?;
+        let level = b.level?;
+        if self.db["set"] != 19
+            || !(1..=10).contains(&level)
+            || plan.board.is_empty()
+            || b.choices.iter().any(|x| !x.is_empty())
+            || b.pieces.iter().filter(|p| p.1).count() > 9
+        {
+            return None;
+        }
+        let goal = &plan.goal;
+        let rule = text(&self.by_id("heroes", goal)["unlock"]);
+        let by_stars = rule.contains("独特星级总数");
+        let nine = goal == "7552";
+        if !goal.is_empty()
+            && (!self.pending(goal)
+                || self.exclusive(goal)
+                || nine && (!self.nine_goal() || self.waiting_for_nine())
+                || !nine && !(by_stars || rule.contains("个不同的")))
+        {
+            return None;
+        }
+        let minimum = rule
+            .split_once("级起;")
+            .and_then(|(s, _)| s.parse::<u8>().ok())
+            .unwrap_or(1);
+        let capacity = usize::from(level.max(minimum).min(10));
+        let field = self.verified_field()?;
+        if plan.board.len() < field.len() || plan.board.len() > capacity {
+            return None;
+        }
+        let mut trial = BTreeMap::new();
+        let mut missing = Vec::new();
+        let mut bench = Vec::new();
+        for id in &plan.board {
+            if id == goal
+                || self.name(id).is_empty()
+                || self.exclusive(id)
+                || trial.contains_key(id.as_str())
+            {
+                return None;
+            }
+            let star = if let Some(n) = field.get(id.as_str()) {
+                *n
+            } else if b.units.contains(id) {
+                let mut copies = b.pieces.iter().filter(|p| p.0 == *id);
+                let (_, true, Some(n @ 1..=3)) = copies.next()? else {
+                    return None;
+                };
+                if copies.next().is_some() {
+                    return None;
+                }
+                bench.push(id.as_str());
+                *n
+            } else {
+                if self.pending(id)
+                    || b.pieces.iter().any(|p| p.0 == *id)
+                    || self.price(id).is_none()
+                {
+                    return None;
+                }
+                missing.push(id.as_str());
+                1
+            };
+            trial.insert(id.as_str(), star);
+        }
+        if missing.len() > 2 || missing.is_empty() && bench.is_empty() {
+            return None;
+        }
+        let mut removed = Vec::new();
+        for (&id, &star) in &field {
+            if trial.contains_key(id) {
+                continue;
+            }
+            if star >= 3
+                || b.protected_ids.iter().any(|k| k == id)
+                || trial.len() != capacity
+                || b.pieces.iter().any(|p| p.1 && p.0 == id)
+                || list(&self.target_comp()["heroes"]).iter().any(|u| {
+                    u["heroId"] == id
+                        && (u["isCore"] == true
+                            || u["isCarry"] == true
+                            || u["isSubCarry"] == true
+                            || nine && matches!(id, "5564" | "5567"))
+                })
+            {
+                return None;
+            }
+            removed.push(id);
+        }
+        let before = smeech::active(&self.db, &field)?;
+        let after = smeech::active(&self.db, &trial)?;
+        let progress = if nine {
+            if before.len() >= 9 || after.len() <= before.len() {
+                return None;
+            }
+            // A card cannot be sold as the missing link when this same
+            // projection already reaches nine without it.
+            if let [id] = missing.as_slice() {
+                trial.remove(id);
+                if smeech::active(&self.db, &trial)?.len() >= 9 {
+                    return None;
+                }
+            }
+            Some((before.len() as u8, after.len() as u8))
+        } else if !goal.is_empty() {
+            let tally = |board: &BTreeMap<&str, u8>| {
+                board
+                    .iter()
+                    .filter_map(|(id, n)| {
+                        list(&self.by_id("heroes", id)["traits"])
+                            .iter()
+                            .any(|tag| rule.contains(&format!("【{}】", text(tag))))
+                            .then_some(if by_stars { *n } else { 1 })
+                    })
+                    .sum::<u8>()
+            };
+            let values = (tally(&field), tally(&trial));
+            if values.1 <= values.0 {
+                return None;
+            }
+            Some(values)
+        } else {
+            None
+        };
+        if let Some((now, _)) = progress {
+            if self.mission(goal).is_some_and(|m| {
+                !m.stale && (m.row.current != Some(u32::from(now)) || m.row.current == m.row.total)
+            }) {
+                return None;
+            }
+        }
+        Some(Projection {
+            before,
+            after,
+            bench,
+            missing,
+            removed,
+            progress,
+        })
+    }
+    fn trait_facts(&self) -> Option<Value> {
+        let plan = self.b.trait_plan.as_ref()?;
+        let Some(p) = self.projection() else {
+            if !self.solving() {
+                return None;
+            }
+            let current = self
+                .verified_field()
+                .and_then(|field| smeech::active(&self.db, &field));
+            let panel = self
+                .mission("7552")
+                .filter(|m| !m.stale)
+                .and_then(|m| m.row.current);
+            return Some(
+                json!({"任务":"史密奇","条件":self.by_id("heroes","7552")["unlock"],
+                "场上估计":current,"当前任务栏":panel,
+                "限制":"本轮没有核对通过的补羁绊路径，先保留场上阵容。满进度等结算，不要按参考名单拆阵或买挂件。"}),
+            );
+        };
+        let names = |ids: &[&str]| ids.iter().map(|id| self.name(id)).collect::<Vec<_>>();
+        let (seen, unseen): (Vec<_>, Vec<_>) = p
+            .missing
+            .into_iter()
+            .partition(|id| self.b.shop.iter().any(|s| s == id));
+        let changes = |a: &BTreeMap<&str, u8>, b: &BTreeMap<&str, u8>| {
+            a.iter()
+                .filter(|(k, n)| b.get(*k).is_none_or(|old| old < n))
+                .map(|(k, n)| format!("{n}{k}"))
+                .collect::<Vec<_>>()
+        };
+        Some(
+            json!({"任务":self.name(&plan.goal),"条件":self.by_id("heroes",&plan.goal)["unlock"],
+            "场上估计":p.before,"试算新增或升档":changes(&p.after,&p.before),"试算失去或降档前":changes(&p.before,&p.after),
+            "任务估算_当前和试算":p.progress,"备战席":names(&p.bench),"试算换下":names(&p.removed),
+            "商店未持有":names(&seen),"尚未见牌":names(&unseen),
+            "限制":"只解释补什么羁绊。不能直接照试算买牌或换人。仅使用可拿名单和已核对换人，满进度等结算。"}),
+        )
+    }
+    fn remix(&self) -> bool {
+        self.imported.is_some()
+            && self.b.lineup.len() == 8
+            && smeech::matches(&self.db, &self.b.lineup, &self.b.smeech)
+    }
+    fn remix_recruit(&self, id: &str) -> bool {
+        let b = &self.b;
+        let Some(level) = b.level else { return false };
+        if self.available("7552") {
+            return id == "7552" && !b.units.iter().any(|s| s == id)
+                || b.lineup.iter().any(|s| s == id)
+                || level == 10
+                    && b.shop.iter().any(|k| k == id)
+                    && !b.units.iter().any(|k| k == id)
+                    && b.pieces.iter().filter(|p| p.1).count() < 9
+                    && smeech::flex(&self.db, &b.pieces, &b.units, id, 1);
+        }
+        if level >= 9
+            && self
+                .mission("7552")
+                .is_some_and(|m| !m.stale && m.row.current == Some(9))
+        {
+            return false;
+        }
+        let staging = level >= 9
+            || level >= 7
+                && b.round
+                    .split('-')
+                    .next()
+                    .and_then(|s| s.parse::<u8>().ok())
+                    .is_some_and(|stage| stage >= 4);
+        if smeech::member(&smeech::CORE, id) {
+            return staging;
+        }
+        if level < 3
+            || b.units.iter().any(|s| s == id) && !(level <= 8 && self.merge_star(id) == Some(2))
+        {
+            return false;
+        }
+        if smeech::member(&smeech::SEA, id) {
+            return level <= 8;
+        }
+        smeech::member(&smeech::TEMP, id)
+            && (staging
+                || matches!(id, "1550" | "2550" | "2555" | "1562" | "2558")
+                || id == "3552" && level >= 6
+                || id == "3554" && level >= 7
+                || id == "2553" && level >= 8)
+    }
     // A deploy action is an advisory for one observed pair. It cannot
     // manufacture a card, select a shop slot, sell a unit, or change the lock.
     fn deployment(&self) -> Option<String> {
         let b = &self.b;
-        if !self.smeech_active() || b.choices.iter().any(|s| !s.is_empty()) {
+        if b.choices.iter().any(|s| !s.is_empty()) {
             return None;
         }
         let (add, remove) = b.deployment.as_ref()?;
@@ -203,6 +572,84 @@ impl Snapshot {
             .then_some((*star)?)
         };
         let add_star = held(add, true)?;
+        if b.recovery.is_some() {
+            return self.return_move(add_star);
+        }
+        if self.solving() {
+            let p = self.projection()?;
+            if b.sequence.first() != b.deployment.as_ref()
+                || !p.missing.is_empty()
+                || p.after.len() < 9
+                || p.bench.len() != b.sequence.len()
+            {
+                return None;
+            }
+            return smeech::checked_move(
+                &self.db,
+                level,
+                false,
+                &b.pieces,
+                &b.units,
+                &b.sequence,
+                Some(&b.trait_plan.as_ref()?.board),
+            );
+        }
+        if !self.smeech_active() {
+            let team = list(&self.target_comp()["heroes"]);
+            let member = |id: &str| {
+                team.iter()
+                    .find(|u| u["heroId"] == id && u["heroType"].as_u64().unwrap_or(0) == 0)
+            };
+            let field = b.pieces.iter().filter(|p| !p.1).count();
+            let target = member(add).is_some();
+            if field == 0
+                || field > usize::from(level)
+                || add_star > 3
+                || self.exclusive(add)
+                || (!target && !self.transition_member(add))
+                || b.pieces.iter().any(|p| !p.1 && !matches!(p.2, Some(1..=3)))
+            {
+                return None;
+            }
+            if let Some(out) = remove {
+                let star = held(out, false)?;
+                if field != usize::from(level)
+                    || star > 2
+                    || star > add_star
+                    || member(out).is_some_and(|u| {
+                        !target
+                            || u["isCarry"] == true
+                            || u["isCore"] == true
+                            || u["isSubCarry"] == true
+                    })
+                {
+                    return None;
+                }
+                return Some(format!("下{}，上{}", self.name(out), self.name(add)));
+            }
+            return (field < usize::from(level)).then(|| format!("有空位上{}", self.name(add)));
+        }
+        if self.remix() {
+            if b.sequence.first() != b.deployment.as_ref()
+                || b.sequence.len() > 10
+                || !ready
+                    && level >= 9
+                    && self
+                        .mission("7552")
+                        .is_some_and(|m| !m.stale && m.row.current == Some(9))
+            {
+                return None;
+            }
+            return smeech::checked_move(
+                &self.db,
+                level,
+                ready,
+                &b.pieces,
+                &b.units,
+                &b.sequence,
+                None,
+            );
+        }
         if ready {
             if add != "7552" && !b.lineup.contains(add) {
                 return None;
@@ -258,21 +705,23 @@ impl Snapshot {
         ];
         let b = &self.b;
         let h = self.by_id("heroes", "7552");
-        if self.imported.is_none()
-            || self.db["set"] != 19
-            || h["name"] != "史密奇"
-            || !text(&h["unlock"]).starts_with("9级起;激活9个及以上的非单人羁绊")
-            || b.lineup.len() != 9
-            || !b.lineup.iter().all(|id| CORE.contains(&id.as_str()))
-            || b.smeech.len() != 9
-            || !SETUP
-                .iter()
-                .zip(&b.smeech)
-                .all(|((key, name), id)| id == key && self.name(id) == *name)
-            || !matches!(
-                b.smeech[8].as_str(),
-                "3558" | "2553" | "1553" | "1559" | "1557" | "1561" | "3561"
-            )
+        let remix = self.remix();
+        if !remix
+            && (self.imported.is_none()
+                || self.db["set"] != 19
+                || h["name"] != "史密奇"
+                || !text(&h["unlock"]).starts_with("9级起;激活9个及以上的非单人羁绊")
+                || b.lineup.len() != 9
+                || !b.lineup.iter().all(|id| CORE.contains(&id.as_str()))
+                || b.smeech.len() != 9
+                || !SETUP
+                    .iter()
+                    .zip(&b.smeech)
+                    .all(|((key, name), id)| id == key && self.name(id) == *name)
+                || !matches!(
+                    b.smeech[8].as_str(),
+                    "3558" | "2553" | "1553" | "1559" | "1557" | "1561" | "3561"
+                ))
         {
             return None;
         }
@@ -310,6 +759,11 @@ impl Snapshot {
             .mission("7552")
             .filter(|m| !m.seen && !m.stale)
             .map(|m| json!([m.row.current, m.row.total]));
+        if self.solving() {
+            return Some(json!({"任务":"史密奇","条件":h["unlock"],"费用":h["price"],
+                "当前任务栏":panel,"已确认可用":false,"已核对换人":self.deployment(),
+                "步骤":"以本局羁绊试算为准，先用备战席，换一次后重新核对。凑齐后等结算，确认解锁再换回成型牌。"}));
+        }
         let step = if self.available("7552") {
             "确认可用，停止留临时挂件，换回目标，预留买牌钱"
         } else if b.level.is_none_or(|l| l < 9) {
@@ -317,6 +771,26 @@ impl Snapshot {
         } else {
             "核对9个非单人羁绊，同场打一轮等结算。任务栏优先，未确认前不搜史密奇、不拆任务牌"
         };
+        if remix {
+            let opener = if b.units.iter().any(|id| id == "2551") {
+                "已持有艾希，核对上场和装备，配芸阿娜开海之歌与离子火花。"
+            } else if b.shop.iter().any(|id| id == "2551") {
+                "艾希已解锁，本轮商店有牌，核对预算和备战席再拿。"
+            } else if self.available("2551") {
+                "艾希已解锁，持有情况未确认。按当前来牌过渡，无需再做艾希任务。"
+            } else {
+                "芸阿娜先接输出装，雷克顿或塔里克带两件装备核对艾希任务。艾希到手开海之歌与离子火花。"
+            };
+            return Some(
+                json!({"任务":"史密奇","条件":h["unlock"],"费用":h["price"],"临时九人":group,
+                "凑齐后预计羁绊":traits,"当前任务栏":panel,"已确认可用":self.available("7552"),"步骤":step,
+                "已核对换人":self.deployment(),
+                "过渡":format!("{opener}保血过渡到四阶段。只留可合星和本套需要的牌，不追三星。"),
+                "换阵":"九级按实际位置试算够九个非单人羁绊的最少换人。解锁阵只作参考，优先用手牌。只执行已核对的第一对，读盘后重算，满进度等结算。确认解锁后史密奇配八张体系牌，十级保留这九人，在实际来牌中比较星级、新开羁绊和羁绊升档。未买到不算持有。",
+                "成型搭配":"加里奥与史密奇开爵士乐，努努和威朗普与加里奥开主唱，蒙多医生与蕾欧娜开经纪人。优先保住两星前排和接装人。",
+                "装备":"艾希过渡可用已有的海妖之怒、水银，伊莉丝托管石像鬼石板甲或冕卫。鬼索先给艾希或芸阿娜，能卸装时转崔斯特，无尽转泽丽。"}),
+            );
+        }
         Some(
             json!({"任务":"史密奇","条件":h["unlock"],"费用":h["price"],"临时九人":group,
             "凑齐后预计羁绊":traits,"当前任务栏":panel,"已确认可用":self.available("7552"),"步骤":step,
@@ -424,6 +898,160 @@ impl Snapshot {
             "其他可见任务":extra,
             "目标":c["name"],"解锁任务":goals,"羁绊":rules,"已选棱彩任务":tour(&self.b.augments),"候选未选":tour(&self.b.choices)})
     }
+    fn marker_options(&self) -> Vec<BoardMark> {
+        let b = &self.b;
+        if b.round.is_empty()
+            || b.choices.iter().any(|id| !id.is_empty())
+            || !b.swap.is_empty()
+            || b.marks.len() > 16
+        {
+            return vec![];
+        }
+        let deployed = |id: &str| {
+            let mut locations = b.pieces.iter().filter(|p| p.0 == id);
+            matches!(locations.next(), Some((_, false, Some(1..=3))))
+                && locations.next().is_none()
+                && b.units.iter().any(|u| u == id)
+                && !b
+                    .deployment
+                    .as_ref()
+                    .is_some_and(|(_, off)| off.as_deref() == Some(id))
+        };
+        b.marks
+            .iter()
+            .filter(|m| {
+                if self.name(m.id()).is_empty()
+                    || b.recovery.is_some() && !matches!(m, BoardMark::Deploy { .. })
+                {
+                    return false;
+                }
+                match m {
+                    BoardMark::Position { id, row, col } => {
+                        deployed(id)
+                            && ((*row, *col) == (0, 0) || BoardMark::cell(*row, *col).is_some())
+                            && (list(&self.target_comp()["heroes"]).iter().any(|h| {
+                                h["heroId"] == *id
+                                    && h["heroType"].as_u64().unwrap_or_default() == 0
+                            }) || self.b.formation.as_ref().is_some_and(|f| {
+                                f.slots.iter().any(|p| {
+                                    p.0 == *id && p.1 == *row && (p.2 == *col || 8 - p.2 == *col)
+                                })
+                            }))
+                    }
+                    BoardMark::Equip { id, item } => {
+                        deployed(id)
+                            && b.items.contains(item)
+                            && !text(&self.by_id("items", item)["name"]).is_empty()
+                    }
+                    BoardMark::Deploy { id, off } => {
+                        b.deployment.as_ref().is_some_and(|(add, remove)| {
+                            add == id && remove.as_deref().unwrap_or("") == off
+                        }) && self.deployment().is_some()
+                    }
+                    BoardMark::Shop { id } => self.shop_targets().any(|k| k == id),
+                }
+            })
+            .cloned()
+            .collect()
+    }
+    fn marker_facts(&self) -> Value {
+        let options: Vec<_> = self
+            .marker_options()
+            .into_iter()
+            .map(|m| {
+                let hero = self.name(m.id());
+                match &m {
+                    BoardMark::Position { row, col, .. } => {
+                        json!({"kind":"position","hero":hero,"参考排":row,"参考列":col})
+                    }
+                    BoardMark::Equip { item, .. } => {
+                        json!({"kind":"equip","hero":hero,"item":self.by_id("items",item)["name"]})
+                    }
+                    BoardMark::Deploy { off, .. } => {
+                        let back = self.b.recovery.is_some() || self.smeech_active() && self.available("7552");
+                        json!({"kind":"deploy","hero":hero,"换下":self.name(off),"工具":"mark_board",
+                            "阶段":if back {"解锁后换回"} else if self.solving() {"临时上场"} else {"上场"}})
+                    }
+                    BoardMark::Shop { id } => {
+                        let mut option = json!({"kind":"shop","hero":hero,"工具":"mark_shop"});
+                        if let Some(p) = self.projection().filter(|p| self.solving() && p.after.len() >= 9
+                            && p.missing == [id.as_str()] && p.bench.is_empty() && p.removed.len() == 1) {
+                            option["买后换下"] = json!(self.name(p.removed[0]));
+                        }
+                        option
+                    }
+                }
+            })
+            .collect();
+        if options.is_empty() {
+            return Value::Null;
+        }
+        let side = match self.b.pressure_side {
+            -1 => "左",
+            1 => "右",
+            _ => "未知",
+        };
+        let occupied: Vec<_> = self
+            .b
+            .occupied
+            .iter()
+            .filter(|(r, c)| BoardMark::cell(*r, *c).is_some())
+            .take(28)
+            .collect();
+        json!({"近期侦察主力偏侧":side,"估计已占格_排列":occupied,"可选":options})
+    }
+    fn marker(&self, args: Value) -> Result<BoardMark> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Request {
+            kind: String,
+            hero: String,
+            row: Option<u8>,
+            col: Option<u8>,
+            item: Option<String>,
+        }
+        let a: Request = serde_json::from_value(args).context("标记参数无效")?;
+        let options = self.marker_options();
+        let reserved = |id: &str, r, c| {
+            self.b.occupied.contains(&(r, c))
+                || options.iter().any(|m| match m {
+                    BoardMark::Position {
+                        id: other,
+                        row,
+                        col,
+                    } => other != id && (*row, *col) == (r, c),
+                    _ => false,
+                })
+        };
+        let mut matched = options
+            .iter()
+            .filter(|m| self.name(m.id()) == a.hero)
+            .filter_map(
+                |m| match (m, a.kind.as_str(), a.row, a.col, a.item.as_deref()) {
+                    (BoardMark::Position { id, row, .. }, "position", Some(r), Some(c), None) => {
+                        BoardMark::cell(r, c)?;
+                        if (*row != 0 && *row != r) || reserved(id, r, c) {
+                            return None;
+                        }
+                        Some(BoardMark::Position {
+                            id: id.clone(),
+                            row: r,
+                            col: c,
+                        })
+                    }
+                    (BoardMark::Equip { item, .. }, "equip", None, None, Some(name)) => {
+                        (self.by_id("items", item)["name"] == name).then(|| m.clone())
+                    }
+                    (BoardMark::Deploy { .. }, "deploy", None, None, None) => Some(m.clone()),
+                    _ => None,
+                },
+            );
+        let result = matched
+            .next()
+            .context("只可选本轮已核对的弈子、出装、换人或空余参考格")?;
+        ensure!(matched.all(|m| m == result), "标记目标有歧义");
+        Ok(result)
+    }
     fn state(&self) -> Value {
         let b = &self.b;
         let shop: Vec<_> = b
@@ -457,12 +1085,13 @@ impl Snapshot {
             .iter()
             .filter_map(|id| self.by_id("items", id)["name"].as_str())
             .collect();
-        let targets: Vec<_> = b
-            .shop
-            .iter()
-            .filter(|id| self.recruit(id))
-            .map(|id| self.name(id))
-            .collect();
+        let targets: Vec<_> = self.shop_targets().map(|id| self.name(id)).collect();
+        let comparisons: Vec<_> = self.shop_targets().filter_map(|id| {
+            let gold = b.gold?;
+            let left = gold.checked_sub(self.price(id)?)?;
+            Some(json!({"弈子":self.name(id),"买后":left,"少息":self.funds().interest(gold)-self.funds().interest(left),
+                "可合星":self.merge_star(id),"保留预算升级还差":self.level_cost().map(|cost|self.level_threshold(gold,cost).saturating_sub(left))}))
+        }).collect();
         let chosen: Vec<_> = b
             .augments
             .iter()
@@ -478,15 +1107,15 @@ impl Snapshot {
             })
             .collect();
         let locked = self.by_id("comps", &b.lock);
-        let goal: Vec<_> = list(&locked["heroes"])
+        let goal: Vec<_> = list(&self.target_comp()["heroes"])
             .iter()
             .filter(|h| h["heroType"].as_u64().unwrap_or_default() == 0)
             .filter_map(|h| h["heroName"].as_str())
-            .take(12)
+            .take(CELLS)
             .collect();
-        json!({"史密奇专项":self.smeech_plan(),"版本":b.version,"回合":clip(&b.round,10),"等级":b.level,"金币":b.gold,"血量":b.hp,"经验":b.xp,
-            "赛季机制":self.season(),"持有":held,"已确认位置":pieces,"羁绊":traits,"商店和费用":shop,"阵容与过渡可拿":targets,"装备":items,"已选强化":chosen,
-            "三选一":offers,"锁定":locked["name"],"目标弈子":goal,"偏好":clip(&b.goal,10),"本地建议":clip(&b.local,220),"换人装备与追牌参考":clip(&b.tactics,245)})
+        json!({"本阶段棋盘":self.formation_facts(),"棋盘标记":self.marker_facts(),"羁绊试算":self.trait_facts(),"史密奇专项":self.smeech_plan(),"已核对换人":self.deployment(),"版本":b.version,"回合":clip(&b.round,10),"备战剩余秒数":b.seconds_left.filter(|s|*s<=90),"等级":b.level,"金币":b.gold,"血量":b.hp,"经验":b.xp,
+            "局势":self.tempo_facts(),"图鉴核对":self.catalog_facts(),"赛季机制":self.season(),"持有":held,"已确认位置":pieces,"羁绊":traits,"商店和费用":shop,"阵容与过渡可拿":targets,"装备":items,"已选强化":chosen,
+            "各单买一张试算":comparisons,"三选一":offers,"锁定":locked["name"],"目标弈子":goal,"偏好":clip(&b.goal,10),"本地建议":clip(&b.local,220),"换人装备与追牌参考":clip(&b.tactics,245)})
     }
     // Start from the same version-specific fit as the UI, then compare alternate objectives.
     fn rank(&self, goal: &str) -> Value {
@@ -494,9 +1123,9 @@ impl Snapshot {
             let c=self.by_id("comps",&r.id);
             let name=c["name"].as_str()?;
             let units:Vec<_>=list(&c["heroes"]).iter().filter(|h|h["heroType"].as_u64().unwrap_or(0)==0).collect();
-            let core=units.iter().find(|h|h["isCarry"]==true).map(|h|text(&h["heroName"]));
+            let core=knowledge::routes::lead(c).map(|h|text(&h["heroName"]));
             let matched=units.iter().filter(|h|self.b.units.iter().any(|id| h["heroId"]==*id)).count();
-            let buys:Vec<_>=units.iter().filter(|h|self.b.shop.iter().any(|id|h["heroId"]==*id))
+            let buys:Vec<_>=units.iter().filter(|h|self.b.shop.iter().any(|id|h["heroId"]==*id && self.affordable(id) && self.recruit(id)))
                 .map(|h|text(&h["heroName"])).collect();
             let pending=units.iter().filter(|h|self.pending(text(&h["heroId"]))).map(|h|text(&h["heroName"])).collect::<Vec<_>>();
             let bonus=match goal {
@@ -513,21 +1142,306 @@ impl Snapshot {
         Value::Array(rows.into_iter().take(3).map(|(_, v)| v).collect())
     }
     fn reserve(&self, gold: u16) -> u16 {
-        (gold / 10 * 10).min(if self.b.hp.is_some_and(|hp| hp <= 35) {
-            10
+        self.funds()
+            .floor(gold, self.b.hp.is_some_and(|hp| hp <= 35))
+    }
+    fn price(&self, id: &str) -> Option<u16> {
+        self.by_id("heroes", id)["price"]
+            .as_u64()
+            .filter(|p| (1..=99).contains(p))
+            .map(|p| p as u16)
+    }
+    fn affordable(&self, id: &str) -> bool {
+        self.b
+            .gold
+            .zip(self.price(id))
+            .is_some_and(|(g, p)| self.funds().spend(g, p))
+    }
+    // Order by the local plan. A duplicate shelf card is another option for
+    // the same purchase, never another owned copy.
+    fn shop_targets(&self) -> impl Iterator<Item = &str> {
+        self.b
+            .buyable
+            .iter()
+            .enumerate()
+            .filter_map(|(i, id)| {
+                (self.b.shop.contains(id)
+                    && !self.b.buyable[..i].contains(id)
+                    && self.recruit(id)
+                    && self.affordable(id))
+                .then_some(id.as_str())
+            })
+            .take(5)
+    }
+    fn merge_star(&self, id: &str) -> Option<u8> {
+        if !self.b.units.iter().any(|v| v == id) {
+            return None;
+        }
+        let (mut singles, mut pairs) = (0, 0);
+        for (_, _, star) in self.b.pieces.iter().filter(|p| p.0 == id) {
+            match star {
+                Some(1) => singles += 1,
+                Some(2) => pairs += 1,
+                _ => return None,
+            }
+        }
+        match (singles, pairs) {
+            (2, 2) => Some(3),
+            (2, 0..=1) => Some(2),
+            _ => None,
+        }
+    }
+    fn priority_price(&self) -> Option<u16> {
+        let carry = Self::carry_id(self.target_comp());
+        self.shop_targets()
+            .filter(|id| {
+                Some(*id) == carry
+                    || self.b.formation.as_ref().and_then(|f| f.carry.as_deref()) == Some(*id)
+                    || self.merge_star(id).is_some()
+            })
+            .filter_map(|id| self.price(id))
+            .max()
+    }
+    // The local plan can narrow the spend window, never raise the cash limit.
+    fn roll_plan(&self, gold: u16) -> Option<(u16, u16)> {
+        let carry = Self::carry_id(self.target_comp())?;
+        let mut price = self.price(carry)?;
+        let mut limit = u16::MAX;
+        let mut floor = self.reserve(gold);
+        if let Some(t) = &self.b.timing {
+            let target = list(&self.target_comp()["heroes"])
+                .iter()
+                .any(|u| u["heroId"] == t.id && u["heroType"].as_u64().unwrap_or(0) == 0);
+            if t.max == 0
+                || t.hold
+                || t.rush
+                || t.level
+                || !target
+                || self.pending(&t.id)
+                || self.exclusive(&t.id)
+                || self.b.shop.contains(&t.id)
+                || self.pending(carry)
+            {
+                return Some((0, 0));
+            }
+            price = price.max(self.price(&t.id)?);
+            if t.stabilize {
+                if !self.danger()
+                    || self.merge_star(&t.id) != Some(2)
+                    || self
+                        .b
+                        .level
+                        .is_none_or(|l| u16::from(l) < self.price(&t.id).unwrap_or(99) + 2)
+                {
+                    return Some((0, 0));
+                }
+                floor = self.funds().pressure_floor(gold);
+            }
+            limit = t
+                .max
+                .min(if t.stabilize || self.b.hp.is_some_and(|h| h <= 35) {
+                    3
+                } else {
+                    5
+                });
+        }
+        let keep = (floor + price).max(self.b.timing.as_ref().map_or(0, |t| t.keep));
+        let max = if self.priority_price().is_some()
+            || self.solving()
+            || self.smeech_active() && !self.available("7552")
+        {
+            0
         } else {
-            50
+            limit.min(gold.saturating_sub(keep) / 2)
+        };
+        Some((max, keep))
+    }
+    fn can_level(&self) -> bool {
+        self.b.timing.as_ref().is_none_or(|t| {
+            t.level
+                && !t.hold
+                && (!t.rush || self.rush_allowed())
+                && t.max == 0
+                && self
+                    .b
+                    .gold
+                    .zip(self.level_cost())
+                    .is_some_and(|(g, cost)| g >= self.level_threshold(g, cost))
         })
+    }
+    fn level_threshold(&self, gold: u16, cost: u16) -> u16 {
+        if self.remix()
+            && !self.available("7552")
+            && self.b.level == Some(8)
+            && self.b.hp.is_some_and(|hp| hp > 35)
+            && self
+                .b
+                .round
+                .split('-')
+                .next()
+                .and_then(|s| s.parse::<u8>().ok())
+                .is_some_and(|s| s >= 4)
+        {
+            return cost
+                + self
+                    .funds()
+                    .protect
+                    .max(smeech::reserve(|id| self.b.units.iter().any(|k| k == id)));
+        }
+        if self.rush_allowed() {
+            return cost + self.funds().pressure_floor(gold);
+        }
+        self.funds()
+            .threshold(gold, cost, self.b.hp.is_some_and(|h| h <= 35))
     }
     fn level_cost(&self) -> Option<u16> {
         let [now, end] = self.b.xp?;
-        let diff = end.checked_sub(now)?;
-        (diff > 0 && end <= 200).then(|| diff.div_ceil(4) * 4)
+        self.funds().level_cost(now, end)
+    }
+    fn saving_target(&self) -> Option<u16> {
+        let b = &self.b;
+        let timing = b.timing.as_ref()?;
+        let at = timing.saving?;
+        let level = b.level?;
+        if !(1..=9).contains(&level)
+            || !(level + 1..=10).contains(&b.adapt.as_ref()?.target)
+            || timing.level
+            || timing.max != 0
+            || !timing.id.is_empty()
+            || b.deployment.is_some()
+            || b.choices.iter().any(|id| !id.is_empty())
+            || self.solving()
+            || self.smeech_active() && !self.available("7552")
+            || self.shop_targets().next().is_some()
+        {
+            return None;
+        }
+        self.funds()
+            .saving(b.gold?, self.level_cost()?, b.hp.is_some_and(|h| h <= 35))
+            .filter(|n| *n == at)
+    }
+    // Only the selected build at this exact level can extend the shopping list.
+    // Re-read the roster and sample count from this version of the library.
+    // A personal board is a plan for this population, not a DataJ sample
+    // or an observation. Require exact IDs, coordinates, and eligibility.
+    fn validate_formation(&self) -> Result<()> {
+        let b = &self.b;
+        let Some(ref layout) = b.formation else {
+            return Ok(());
+        };
+        layout.validate(&self.db, false)?;
+        let level = b.level.context("请核对当前人口")?;
+        ensure!(
+            self.imported.is_some()
+                && level <= 10
+                && layout.level <= level
+                && !layout.slots.is_empty()
+                && layout.slots.len() <= usize::from(level)
+                && layout.slots.len() == b.transition.len()
+                && layout
+                    .slots
+                    .iter()
+                    .zip(&b.transition)
+                    .all(|(p, id)| p.0 == *id
+                        && !self.pending(id)
+                        && !self.exclusive(id)
+                        && (layout.index != 2 || b.lineup.contains(id))),
+            "阶段站位与当前局势不符"
+        );
+        Ok(())
+    }
+
+    fn formation_facts(&self) -> Option<Value> {
+        let f = self.b.formation.as_ref()?;
+        let target = f
+            .slots
+            .iter()
+            .map(|(id, row, col, star, items)| {
+                let gear = items
+                    .iter()
+                    .map(|i| &self.by_id("items", i)["name"])
+                    .collect::<Vec<_>>();
+                json!([self.name(id), row, col, star, gear])
+            })
+            .collect::<Vec<_>>();
+        Some(
+            json!({"阶段":NAMES[f.index],"启用等级":f.level,"主C":f.carry.as_ref().map(|id|self.name(id)),
+            "规划_弈子排列目标星级装备":target,"性质":"玩家编排，仅作目标，实战以核对结果为准"}),
+        )
+    }
+
+    fn transition_member(&self, id: &str) -> bool {
+        self.b.transition.iter().any(|s| s == id)
+            && (self.b.formation.is_some() || self.transition().is_some())
+    }
+
+    fn transition(&self) -> Option<&Value> {
+        let b = &self.b;
+        let level = b.level?;
+        if self.smeech_active()
+            || b.transition.is_empty()
+            || b.transition.len() > usize::from(level)
+        {
+            return None;
+        }
+        let stage = list(&self.target_comp()["steps"])
+            .iter()
+            .find(|s| s["peopleNum"] == level)?;
+        list(&stage["builds"]).iter().find(|build| {
+            let units = list(&build["heroes"]);
+            build["sampleCount"].as_u64().is_some_and(|n| n > 0)
+                && units.len() == b.transition.len()
+                && units
+                    .iter()
+                    .zip(&b.transition)
+                    .enumerate()
+                    .all(|(i, (u, id))| {
+                        u["heroType"].as_u64().unwrap_or(0) == 0
+                            && u["heroBaseId"] == *id
+                            && !b.transition[..i].contains(id)
+                            && !self.name(id).is_empty()
+                            && !self.exclusive(id)
+                            && !self.pending(id)
+                    })
+        })
+    }
+    fn bench_full(&self) -> bool {
+        let b = &self.b;
+        b.bench_count
+            .unwrap_or_default()
+            .max(b.pieces.iter().filter(|p| p.1).count())
+            >= 9
     }
     fn recruit(&self, id: &str) -> bool {
         let b = &self.b;
-        if !b.buyable.iter().any(|v| v == id) || self.exclusive(id) {
+        let full = self.bench_full();
+        if !b.buyable.iter().any(|v| v == id)
+            || self.exclusive(id)
+            || full && self.merge_star(id).is_none()
+        {
             return false;
+        }
+        if self.solving() {
+            if self.waiting_for_nine() || !b.sequence.is_empty() || !b.shop.iter().any(|v| v == id)
+            {
+                return false;
+            }
+            if list(&self.target_comp()["heroes"])
+                .iter()
+                .any(|u| u["heroId"] == id && u["heroType"].as_u64().unwrap_or_default() == 0)
+            {
+                return true;
+            }
+            // A single visible purchase must finish the projected group.
+            // Two-card possibilities and a missing bench slot are watch-only.
+            return !full
+                && self.affordable(id)
+                && self
+                    .projection()
+                    .is_some_and(|p| p.missing == [id] && p.after.len() >= 9);
+        }
+        if self.remix() {
+            return self.remix_recruit(id);
         }
         if self.smeech_active() {
             // A proposed ninth-slot substitute alone cannot justify banking a card on stage 2.
@@ -557,21 +1471,22 @@ impl Snapshot {
                 return true;
             }
         }
-        let c = self.target_comp();
-        list(&c["heroes"]).iter().any(|u| u["heroId"] == id)
-            || list(&c["steps"]).iter().any(|s| {
-                b.level.is_some()
-                    && s["peopleNum"].as_u64() == b.level.map(u64::from)
-                    && list(&s["builds"])
-                        .iter()
-                        .any(|build| list(&build["heroes"]).iter().any(|u| u["heroBaseId"] == id))
-            })
+        list(&self.target_comp()["heroes"])
+            .iter()
+            .any(|u| u["heroId"] == id && u["heroType"].as_u64().unwrap_or(0) == 0)
+            || (self.transition_member(id)
+                && (!b.units.iter().any(|v| v == id)
+                    || b.formation.as_ref().is_some_and(|f| {
+                        f.slots.iter().any(|p| {
+                            p.0 == id
+                                && self
+                                    .merge_star(id)
+                                    .is_some_and(|star| star <= if p.3 == 0 { 2 } else { p.3 })
+                        })
+                    })))
     }
     fn carry_id(c: &Value) -> Option<&str> {
-        list(&c["heroes"])
-            .iter()
-            .find(|h| h["isCarry"] == true)
-            .and_then(|h| h["heroId"].as_str())
+        knowledge::routes::lead(c).and_then(|h| h["heroId"].as_str())
     }
     // A locked direction can be questioned only for the specific alternative
     // evaluated on this board. No agent action writes the player's selection.
@@ -613,16 +1528,92 @@ impl Snapshot {
         }
         comp["name"].as_str()
     }
+    // Rebuild names from this season, never accept guide text or a lineup title.
+    // The observed opponent count is approximate and cannot authorize a spend.
+    fn adaptation(&self) -> Option<Value> {
+        let b = &self.b;
+        let plan = b.adapt.as_ref()?;
+        let c = self.target_comp();
+        let member = |id: &str| {
+            list(&c["heroes"])
+                .iter()
+                .any(|h| h["heroId"] == id && h["heroType"].as_u64().unwrap_or(0) == 0)
+        };
+        let as_name = |id: &str| {
+            (!id.is_empty() && member(id))
+                .then(|| self.name(id))
+                .filter(|s| !s.is_empty())
+        };
+        let seek = as_name(&plan.seek)
+            .filter(|_| !self.pending(&plan.seek) && !self.exclusive(&plan.seek));
+        let chase = as_name(&plan.focus).filter(|_| {
+            list(&c["heroes"])
+                .iter()
+                .any(|h| h["heroId"] == plan.focus && h["heroStarNum"] == 3)
+                && !self.pending(&plan.focus)
+                && !self.exclusive(&plan.focus)
+        });
+        let mut inventory = b.items.clone();
+        let gear = plan
+            .gear
+            .iter()
+            .take(3)
+            .filter_map(|id| {
+                if seek.is_none()
+                    || !list(&c["equips"])
+                        .iter()
+                        .any(|e| e["heroId"] == plan.seek && e["equipId"] == *id)
+                {
+                    return None;
+                }
+                let item = self.by_id("items", id);
+                let name = item["name"].as_str()?;
+                if let Some(i) = inventory.iter().position(|k| k == id) {
+                    inventory.remove(i);
+                } else {
+                    let mut pool = inventory.clone();
+                    for key in ["synthesis1", "synthesis2"] {
+                        let part = item[key].as_str().filter(|v| !v.is_empty() && *v != "0")?;
+                        let i = pool.iter().position(|p| p == part)?;
+                        pool.remove(i);
+                    }
+                    inventory = pool;
+                }
+                Some(name)
+            })
+            .collect::<Vec<_>>();
+        let copies = seek.and_then(|_| {
+            let mut cards = b.pieces.iter().filter(|p| p.0 == plan.seek).peekable();
+            if cards.peek().is_none() || !b.units.contains(&plan.seek) {
+                return None;
+            }
+            cards
+                .try_fold(0u16, |n, p| {
+                    Some(
+                        n + match p.2? {
+                            1 => 1,
+                            2 => 3,
+                            3 => 9,
+                            _ => return None,
+                        },
+                    )
+                })
+                .filter(|n| *n <= 9)
+        });
+        Some(
+            json!({"目标人口":(4..=10).contains(&plan.target).then_some(plan.target),
+            "优先追三":chase,"前排":as_name(&plan.front),"副核":as_name(&plan.support),
+            "优先补强":seek,"核对持有张数":copies,"目标适配的已有或可合装备":gear,
+            "近期对手持有估计":seek.filter(|_|plan.seen>0).map(|_|plan.seen.min(99)),
+            "目标有竞争":seek.map(|_|plan.contested)}),
+        )
+    }
     fn rounds(&self) -> Value {
         let b = &self.b;
         let c = self.target_comp();
-        let carry = list(&c["heroes"]).iter().find(|h| h["isCarry"] == true);
+        let carry = knowledge::routes::lead(c);
         let id = carry.map(|h| text(&h["heroId"])).unwrap_or_default();
         let gate = !id.is_empty() && self.pending(id);
-        let price = self.by_id("heroes", id)["price"]
-            .as_u64()
-            .filter(|&p| (1..=99).contains(&p))
-            .map(|p| p as u16);
         let rivals = b
             .candidates
             .iter()
@@ -643,15 +1634,18 @@ impl Snapshot {
         } else {
             None
         };
-        let history: Vec<_> = b
+        let mut history: Vec<_> = b
             .history
             .iter()
             .rev()
-            .take(2)
-            .rev()
-            .filter(|t| t.round != b.round)
-            .map(|t| json!({"阶段":clip(&t.round,6),"等级":t.level,"金币":t.gold,"血量":t.hp}))
+            .filter(|t| {
+                tempo::elapsed(&b.round, &t.round).is_some_and(|age| (1..=7).contains(&age))
+                    && (1..=11).contains(&t.level)
+            })
+            .take(3)
+            .map(|t| json!({"阶段":t.round,"等级":t.level,"金币":t.gold.filter(|g|*g<=999),"血量":t.hp.filter(|hp|*hp<=100)}))
             .collect();
+        history.reverse();
         let changes: Vec<_> = b
             .events
             .iter()
@@ -666,30 +1660,53 @@ impl Snapshot {
                 Some(json!([action, self.name(&e.id), e.star.min(3)]))
             })
             .collect();
-        let falling = b
-            .history
-            .last()
-            .and_then(|v| v.hp)
-            .zip(b.hp)
-            .is_some_and(|(old, hp)| old >= hp.saturating_add(12));
-        let quest = self.smeech_active() && !self.available("7552");
+        let rules = knowledge::strategy::matched(&b.strategies);
+        let rolls = b.gold.and_then(|g| self.roll_plan(g)).map(|p| p.0);
+        let burst=b.timing.as_ref().and_then(|t|{
+            let max=rolls.filter(|n| *n>0)?;
+            Some(json!({"找":self.name(&t.id),"最多次数":max,"停手金币":b.gold?-max*2,
+                "来牌可合星":self.merge_star(&t.id),"提前停手":"本店出现目标即停，先核实购买和星级"}))
+        });
+        let quest = self.solving() || self.smeech_active() && !self.available("7552");
+        let priority = self.priority_price().is_some();
+        let saving = self.saving_target();
         let now = if b.choices.iter().any(|id| !id.is_empty()) {
             "先选强化"
+        } else if b.gold.is_some_and(|g| self.funds().protect > g) {
+            "先攒够投资的 80 金，优先用场上和备战席补强，保留任务牌"
         } else if quest {
             "优先按史密奇专项核对上场阵容，解锁后再换回目标"
+        } else if priority {
+            "本店有可拿的主力或合星牌，先比较单买和留钱，暂不刷新"
+        } else if saving.is_some() {
+            "先存到下一档利息，留意当前过渡牌，不刷新，经验或商店变化后重算"
         } else if gate {
             "完成解锁前不要搜主力"
-        } else if b.hp.is_some_and(|h| h <= 35) || falling {
-            "先补两星稳血"
+        } else if burst.is_some() {
+            "按本轮搜牌上限执行，来牌先停"
+        } else if b.hp.is_some_and(|h| h <= 35) {
+            "先用现有牌补两星稳场"
+        } else if b.timing.as_ref().is_some_and(|t| t.level) && self.can_level() {
+            "可升一级，确认新人口后再补位"
         } else {
-            "保利息，留买牌钱"
+            "先核对场上和备战席能否补强，等条件到位"
         };
-        let rolls = b
-            .gold
-            .zip(price)
-            .map(|(g, p)| g.saturating_sub(self.reserve(g) + p) / 2);
-        json!({"已观测回合":history,"本轮变动":changes,"当前":now,"下轮复核":{
-            "主力":self.name(id),"任务未确认":gate,"估算升级费用":self.level_cost(),"保留主力费用后可刷新":if gate || quest{Some(0)}else{rolls},
+        let stage = self.transition().map(|build| {
+            let names = b
+                .transition
+                .iter()
+                .map(|id| self.name(id))
+                .collect::<Vec<_>>();
+            let need = b
+                .transition
+                .iter()
+                .filter(|id| !b.units.contains(id))
+                .map(|id| self.name(id))
+                .collect::<Vec<_>>();
+            json!({"等级":b.level,"样本数":build["sampleCount"],"过渡名单":names,"未见持有":need})
+        });
+        json!({"本阵容运营":self.adaptation(),"教练策略":rules,"运营参考":knowledge::guides::select(&self.db,c,&b.strategies),"本轮搜牌":burst,"当前人口样本":stage,"已观测回合":history,"本轮变动":changes,"当前":now,"本轮存钱目标":saving,"下轮复核":{
+            "主力":self.name(id),"任务未确认":gate,"估算升级费用":self.level_cost(),"保留主力费用后可刷新":if gate || quest || priority{Some(0)}else{rolls},
             "同行压力":rivals},"再下一轮":if rivals>=2{"同行仍多则两星停搜，复核备选"}else{"主力两星后再考虑升人口"},
             "未锁定时备选":pivot,"锁定后可建议转向":self.switch_option(),"限制":"预算只按当前金币推算，每轮重新核实，不能预支收入"})
     }
@@ -712,35 +1729,78 @@ impl Snapshot {
         let Some(left) = gold.checked_sub(price) else {
             return json!({"错误":"金币不足"});
         };
+        if price > 0 && left < self.funds().protect {
+            return json!({"错误":"买后低于投资保留线","保留":self.funds().protect,"买后":left});
+        }
         let floor = self.reserve(gold);
-        json!({"买入":buy,"花费":price,"剩余":left,"常规利息":(left/10).min(5),"建议保留":floor,
-          "保留预算后最多刷新次数":left.saturating_sub(floor)/2,"升下一级预计费用":self.level_cost(),
-          "估算规则":"每次刷新2金，4金买4经验，特殊效果另计"})
+        let level_cost = self.level_cost();
+        let priority = self.priority_price();
+        let rolls = self
+            .roll_plan(gold)
+            .map(|(max, keep)| max.min(left.saturating_sub(keep) / 2));
+        let stop = rolls.filter(|n| *n > 0).map(|n| left - n * 2);
+        let saving = buy.is_empty().then(|| self.saving_target()).flatten();
+        let threshold = level_cost
+            .filter(|_| saving.is_none())
+            .map(|cost| self.level_threshold(gold, cost));
+        json!({"买入":buy,"花费":price,"剩余":left,"按上限刷新后停手金币":stop,"常规利息":self.funds().interest(left),"建议保留":floor,
+          "本店优先牌预留":priority,"保留预算后最多刷新次数":rolls,
+          "本轮可升级":self.b.timing.as_ref().map(|_| self.can_level() && buy.is_empty()),
+          "刷新目标":self.b.timing.as_ref().filter(|_| rolls.is_some_and(|n| n>0)).map(|t| self.name(&t.id)),"升下一级预计费用":level_cost,
+          "本轮存钱目标":saving,"升级目标金币":threshold,
+          "升完保留建议金币还差":threshold.map(|at|at.saturating_sub(left)),
+          "升级后余额":level_cost.and_then(|cost| left.checked_sub(cost)),
+          "估算规则":format!("付费刷新每次2金，{}金买{}经验，当前免费次数未确认", self.funds().xp_price,self.funds().xp_per_buy)})
     }
     fn lookup(&self, query: &str) -> Value {
-        let default = self
-            .b
-            .candidates
-            .first()
-            .map(|c| text(&self.by_id("comps", &c.id)["name"]))
-            .unwrap_or("");
-        let term = clip(
-            if query.trim().is_empty() {
-                default
-            } else {
-                query.trim()
-            },
-            32,
-        );
-        if term.is_empty() {
-            return json!([]);
+        let version = &self.b.version;
+        let c = self.target_comp();
+        let id = text(&c["compId"]);
+        let implicit = query.trim().is_empty();
+        if !implicit {
+            if let Some(entry) = self.catalog_lookup(query.trim()) {
+                return json!([entry]);
+            }
         }
-        let Ok(found) = knowledge::search(&self.dir, &self.b.version, &term) else {
+        let hero = if self.imported.is_some() {
+            Self::carry_id(c).map(|id| self.name(id))
+        } else {
+            None
+        };
+        let result = if !implicit {
+            knowledge::search(&self.dir, version, &clip(query.trim(), 32))
+        } else if let Some(name) = hero {
+            knowledge::search(&self.dir, version, name)
+        } else if !id.is_empty() {
+            knowledge::for_comp(&self.dir, version, id)
+        } else {
             return json!([]);
         };
-        Value::Array(list(&found).iter().take(2).map(|row|json!({
-            "来源":row["source"],"标题":clip(text(&row["title"]),44),"摘要":clip(text(&row["body"]),140)
-        })).collect())
+        let Ok(found) = result else { return json!([]) };
+        Value::Array(
+            list(&found)
+                .iter()
+                .filter(|row| {
+                    if row["source"] == knowledge::guides::SOURCE {
+                        return false;
+                    }
+                    !implicit
+                        || hero.is_none_or(|name| row["source"] == "弈子" && row["title"] == name)
+                })
+                .take(if implicit { 3 } else { 2 })
+                .map(|row| {
+                    let limit = if row["source"] == knowledge::routes::SOURCE {
+                        320
+                    } else {
+                        140
+                    };
+                    json!({
+                        "来源":row["source"],"版本":version,"日期":row["date"],
+                        "标题":clip(text(&row["title"]),44),"摘要":clip(text(&row["body"]),limit)
+                    })
+                })
+                .collect(),
+        )
     }
     fn validate(&self, args: Value) -> Result<String> {
         #[derive(Deserialize)]
@@ -759,12 +1819,28 @@ impl Snapshot {
                 && !reason.contains(['\n', '\r', '{', '}', '<', '>']),
             "建议说明格式有误"
         );
+        let plain = reason.trim_end_matches(['。', '！', '!', '.', '…', ' ']);
+        ensure!(
+            !reason.contains("等赢")
+                && !matches!(
+                    plain,
+                    "看情况" | "等来牌" | "先稳血" | "先存钱" | "等解锁后再搜主力"
+                ),
+            "建议说明需要具体运营动作"
+        );
         let target = a.target.as_deref().unwrap_or_default().trim();
+        ensure!(
+            if a.action == "roll" {
+                a.amount.is_some()
+            } else {
+                a.amount.is_none() || a.action == "buy" && a.amount == Some(1)
+            },
+            "请只为刷新指定次数"
+        );
         let count = a.amount.unwrap_or(1);
         let b = &self.b;
         ensure!(
-            b.choices.iter().all(|id| id.is_empty())
-                || matches!(a.action.as_str(), "augment" | "hold"),
+            b.choices.iter().all(|id| id.is_empty()) || a.action == "augment",
             "先处理强化选项"
         );
         let title = match a.action.as_str() {
@@ -777,20 +1853,21 @@ impl Snapshot {
             }
             "buy" => {
                 let card = self.shop_card(target).context("商店里没有这张牌")?;
+                ensure!(self.recruit(text(&card["id"])), "不在本局补牌或过渡目标内");
+                let cost = self.price(text(&card["id"])).context("费用未知")?;
                 ensure!(
-                    b.lock.is_empty() || self.recruit(text(&card["id"])),
-                    "不在本局补牌或过渡目标内"
-                );
-                let cost = card["price"].as_u64().context("费用未知")?;
-                ensure!(
-                    count == 1 && b.gold.is_some_and(|gold| u64::from(gold) >= cost),
+                    count == 1 && b.gold.is_some_and(|gold| self.funds().spend(gold, cost)),
                     "买牌数量或预算不符"
                 );
                 format!("拿下{target} · {cost} 金")
             }
             "roll" => {
                 ensure!(
-                    !self.smeech_active() || self.available("7552"),
+                    self.priority_price().is_none(),
+                    "本店有可拿的主力或合星牌，先别刷新"
+                );
+                ensure!(
+                    !self.solving() && (!self.smeech_active() || self.available("7552")),
                     "史密奇任务未确认，先留牌核对羁绊"
                 );
                 for u in list(&self.target_comp()["heroes"]) {
@@ -809,20 +1886,32 @@ impl Snapshot {
                     }
                 }
                 let gold = b.gold.context("金币未知")?;
+                let (max, left) = self.roll_plan(gold).context("刷新目标或费用未知")?;
                 ensure!(
-                    target.is_empty() && count > 0 && count <= (gold - self.reserve(gold)) / 2,
+                    target.is_empty() && count > 0 && count <= max,
                     "刷新超出预算"
                 );
-                format!("最多刷新 {count} 次 · 留 {} 金", self.reserve(gold))
+                if let Some(t) = &b.timing {
+                    format!(
+                        "最多 D {count} 次找{} · {} 金停",
+                        self.name(&t.id),
+                        gold - count * 2
+                    )
+                } else {
+                    format!("最多刷新 {count} 次 · 留 {left} 金")
+                }
             }
             "level" => {
                 let lvl = b.level.context("等级未知")?;
                 let cost = self.level_cost().context("无法确认升级费用")?;
+                let keep = self.priority_price().unwrap_or(0);
                 ensure!(
                     (1..10).contains(&lvl)
+                        && self.can_level()
                         && count == 1
                         && target.is_empty()
-                        && b.gold.is_some_and(|gold| gold >= cost),
+                        && b.gold
+                            .is_some_and(|gold| self.funds().spend(gold, cost + keep)),
                     "升级条件不符"
                 );
                 format!("升到 {} 级 · 约 {cost} 金", lvl + 1)
@@ -862,13 +1951,42 @@ impl Snapshot {
             }
             _ => anyhow::bail!("未知动作"),
         };
+        // Keep the hold and its explanation consistent even above the reserve
+        // when a full upgrade would still dip below it.
+        let wallet = self.funds();
+        if a.action == "hold" && wallet.protect > 0 {
+            let reserve = wallet.protect;
+            let Some(gold) = b.gold.filter(|g| *g >= reserve) else {
+                return Ok(format!(
+                    "{title}\n投资先攒到 {reserve} 金，优先用现有牌补强，结算后复核余额。"
+                ));
+            };
+            if let Some(cost) = self.level_cost().filter(|&cost| !wallet.spend(gold, cost)) {
+                let gap = reserve + cost - gold;
+                return Ok(format!(
+                    "{title}\n升级要 {cost} 金，守住投资的 {reserve} 金还差 {gap} 金，等经验变化后重算。"
+                ));
+            }
+        }
         Ok(format!("{title}\n{reason}"))
     }
 }
 
+// A model may suggest when to recheck changed evidence, never initiate a
+// background request or postpone an urgent event. Only publish validated actions.
+#[derive(serde::Serialize)]
+pub(super) struct Review {
+    action: String,
+    after: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    marker: Option<&'static str>,
+}
+
 #[derive(Default, Clone)]
 pub(super) struct Trace {
+    review: Arc<Mutex<Option<Review>>>,
     names: Arc<Mutex<Vec<&'static str>>>,
+    approved_mark: Arc<Mutex<Option<BoardMark>>>,
     progress: Option<Arc<dyn Fn(&'static str, Value) + Send + Sync>>,
 }
 impl Trace {
@@ -882,6 +2000,12 @@ impl Trace {
         if let Some(send) = &self.progress {
             send(stage, details)
         }
+    }
+    pub fn take_review(&self) -> Option<Review> {
+        self.review.lock().unwrap().take()
+    }
+    pub fn take_mark(&self) -> Option<BoardMark> {
+        self.approved_mark.lock().unwrap().take()
     }
     pub fn names(&self) -> Vec<&'static str> {
         self.names.lock().unwrap().clone()
@@ -912,6 +2036,9 @@ fn tool(
             let result = if trace.record(name) {
                 let result = call(args);
                 // Report only the local result of a real calculation, never raw model arguments.
+                if name == "compare_tempo" && result["守息"].is_object() {
+                    trace.notify("tempo",json!({"next":result["当前局势"]["下个节点"]["回合"],"keep":result["当前局势"]["投资"]["保留金币"]}));
+                }
                 if name == "economy_plan" && result["花费"].as_u64().is_some_and(|n| n > 0) {
                     trace.notify("purchase",json!({"name":result["买入"],"cost":result["花费"],"left":result["剩余"],"interest":result["常规利息"]}));
                 }
@@ -924,13 +2051,30 @@ fn tool(
     ))
 }
 
+#[derive(Default)]
+enum Proposal {
+    #[default]
+    None,
+    Rejected,
+    Candidate(BoardMark),
+}
+
 pub(super) struct Tools {
     pub read: DynamicTool,
     pub rank: DynamicTool,
     pub money: DynamicTool,
+    pub tempo: DynamicTool,
     pub route: DynamicTool,
     pub guide: DynamicTool,
+    pub traits: DynamicTool,
+    pub swap: DynamicTool,
+    pub unlock: DynamicTool,
     pub check: DynamicTool,
+    pub mark: DynamicTool,
+    pub shop: DynamicTool,
+    pending: Arc<Mutex<Proposal>>,
+    snapshot: Arc<Snapshot>,
+    trace: Trace,
 }
 impl Tools {
     pub fn new(dir: PathBuf, db: Arc<Value>, input: Value, trace: &Trace) -> Result<Self> {
@@ -942,6 +2086,7 @@ impl Tools {
         );
         let imported = b.imported(&db)?;
         let snapshot = Snapshot {
+            official: super::official::Catalog::load(&dir, &db),
             dir,
             db,
             b,
@@ -951,6 +2096,7 @@ impl Tools {
             !snapshot.smeech_active() || snapshot.smeech_plan().is_some(),
             "请核对史密奇解锁方案"
         );
+        snapshot.validate_formation()?;
         let state = Arc::new(snapshot);
         let s = state.clone();
         let rank = tool(
@@ -969,10 +2115,18 @@ impl Tools {
             move |a| s.economy(text(&a["buy"])),
         )?;
         let s = state.clone();
+        let tempo = tool(
+            trace,
+            "compare_tempo",
+            "比较守息、升一级和限次搜对子，核对上轮计划与场面，选填 buy 模拟当前可买的一张目标牌，不能预支收入。",
+            json!({"type":"object","properties":{"buy":{"type":"string","maxLength":32}},"additionalProperties":false}),
+            move |a| s.compare_tempo(text(&a["buy"])),
+        )?;
+        let s = state.clone();
         let route = tool(
             trace,
             "plan_rounds",
-            "按前两轮实测、血量、同行和主力解锁重算本轮行动、下轮预算与停搜条件。",
+            "按近期实测、血量、同行和主力解锁重算本轮行动、下轮预算与停搜条件。",
             json!({"type":"object","properties":{},"additionalProperties":false}),
             move |_| s.rounds(),
         )?;
@@ -980,15 +2134,30 @@ impl Tools {
         let guide = tool(
             trace,
             "lookup_guide",
-            "按当前版本查询阵容、弈子解锁、羁绊机制、装备或棱彩巡演强化。",
+            "按当前版本查阵容、弈子解锁、羁绊、装备、强化或教练策略，例如低血稳场、升人口、停手。",
             json!({"type":"object","properties":{"query":{"type":"string","maxLength":32}},"additionalProperties":false}),
             move |a| s.lookup(text(&a["query"])),
         )?;
         let s = state.clone();
+        let traits=tool(trace,"compare_traits",
+            "比较备战席和本店来牌的单张补羁绊效果，列出新增、失去及升降档。可填 trait 指定羁绊全名。只作试算。",
+            json!({"type":"object","properties":{"trait":{"type":"string","maxLength":32}},"additionalProperties":false}),
+            move |a|s.compare_traits(a))?;
+        let s = state.clone();
+        let swap=tool(trace,"check_swap",
+            "按弈子全名试算单次换人和任务进度。hero 是备战席或本店来牌，满员时 off 是拟换下的弈子。商店牌仅作预览，不授权换人。",
+            json!({"type":"object","required":["hero"],"properties":{"hero":{"type":"string","maxLength":32},"off":{"type":"string","maxLength":32}},"additionalProperties":false}),
+            move |a|s.check_swap(a))?;
+        let s = state.clone();
+        let unlock=tool(trace,"unlock_routes",
+            "按备战席一步可达、本店能补、仍须等牌比较任务，列出换入、换下、进度和代价。可填 hero 指定目标全名。满进度未确认时仍须等结算。",
+            json!({"type":"object","properties":{"hero":{"type":"string","maxLength":32}},"additionalProperties":false}),
+            move |a|s.unlock_routes(a))?;
+        let s = state.clone();
         let check = tool(
             trace,
             "validate_action",
-            "核对动作、实际来牌、预算、锁定和候选强化。",
+            "核对动作、实际来牌、预留主力费用后的刷新预算、锁定和候选强化。",
             json!({"type":"object","required":["action","reason"],"additionalProperties":false,"properties":{
                 "action":{"type":"string","enum":["buy","roll","level","hold","pivot","augment","deploy"]},
                 "target":{"type":["string","null"]},"amount":{"type":["integer","null"]},"reason":{"type":"string","maxLength":130}}}),
@@ -997,9 +2166,51 @@ impl Tools {
                 Err(e) => json!({"valid":false,"error":e.to_string()}),
             },
         )?;
+        let pending = Arc::new(Mutex::new(Proposal::None));
+        let proposal = pending.clone();
+        let s = state.clone();
+        let mark = tool(
+            trace,
+            "mark_board",
+            "标一组棋盘或备战席动作。只选棋盘标记中的完整弈子名。deploy 只填上场弈子，自动关联场上换下者，解锁后换回同样使用。position 填 row 和 col，equip 填装备全名 item。最终动作校验通过后显示。",
+            json!({"type":"object","required":["kind","hero"],"additionalProperties":false,"properties":{
+                "kind":{"type":"string","enum":["position","equip","deploy"]},
+                "hero":{"type":"string","maxLength":32},"row":{"type":"integer","minimum":1,"maximum":4},
+                "col":{"type":"integer","minimum":1,"maximum":7},"item":{"type":"string","maxLength":40}}}),
+            move |args| {
+                let mut value = proposal.lock().unwrap();
+                *value = Proposal::Rejected;
+                match s.marker(args) {
+                    Ok(m) => {
+                        let hero = s.name(m.id());
+                        *value = Proposal::Candidate(m);
+                        json!({"valid":true,"待标记":hero,"状态":"最终动作一致后显示"})
+                    }
+                    Err(e) => json!({"valid":false,"error":e.to_string()}),
+                }
+            },
+        )?;
+        let proposal = pending.clone();
+        let s = state.clone();
+        let shop=tool(trace,"mark_shop",
+            "在本轮商店标出要买的牌，只填 shop 候选的弈子原名。最终 buy 同一张牌时才显示。可一步完成任务时联动标出买后换下者，买到后另行核对备战席。",
+            json!({"type":"object","required":["hero"],"properties":{"hero":{"type":"string","maxLength":32}},"additionalProperties":false}),
+            move |a|{
+                let mut value=proposal.lock().unwrap();
+                *value=Proposal::Rejected;
+                let hero=text(&a["hero"]);
+                if a.as_object().is_none_or(|o|o.len()!=1)||hero.is_empty(){return json!({"valid":false,"error":"只填目标弈子全名"});}
+                let mut options=s.marker_options().into_iter().filter(|m|matches!(m,BoardMark::Shop{..})&&s.name(m.id())==hero);
+                let Some(m)=options.next() else{return json!({"valid":false,"error":"当前商店没有可标记的这张牌"});};
+                if !options.all(|other|other==m){return json!({"valid":false,"error":"商店名称有歧义"});}
+                *value=Proposal::Candidate(m);
+                json!({"valid":true,"待标记":hero,"状态":"最终选择购买这张牌后显示"})
+            })?;
         // Bundle local observations into the same turn, including the rolling plan.
         let (r, m, k, p) = (rank.clone(), money.clone(), guide.clone(), route.clone());
+        let report = trace.clone();
         let trace = trace.clone();
+        let snapshot = state.clone();
         let read = DynamicTool::new(
             ToolName::new("read_state")?,
             "读取棋盘，同时获取推荐、预算和当季运营资料。",
@@ -1039,10 +2250,70 @@ impl Tools {
             read,
             rank,
             money,
+            tempo,
             route,
             guide,
+            traits,
+            swap,
+            unlock,
             check,
+            mark,
+            shop,
+            pending,
+            snapshot,
+            trace: report,
         })
+    }
+    fn take_proposal(&self) -> Proposal {
+        std::mem::take(&mut *self.pending.lock().unwrap())
+    }
+
+    // A provider can return a final action immediately. Dispatch exactly
+    // the same local Rig tool in that case, without another model turn.
+    // Never repair a refused or conflicting explicit proposal.
+    async fn link_action(&self, action: &str, target: &str) -> Proposal {
+        if !matches!(action, "buy" | "deploy") || self.snapshot.b.marks.is_empty() {
+            return Proposal::None;
+        }
+        for option in self.snapshot.marker_options() {
+            let hero = self.snapshot.name(option.id());
+            let result = match option {
+                BoardMark::Shop { .. } if action == "buy" && target == hero => {
+                    self.shop.run(json!({"hero":hero})).await
+                }
+                BoardMark::Deploy { .. } if action == "deploy" => {
+                    self.mark.run(json!({"kind":"deploy","hero":hero})).await
+                }
+                _ => continue,
+            };
+            let linked = self.take_proposal();
+            return if result.is_ok() {
+                linked
+            } else {
+                Proposal::Rejected
+            };
+        }
+        Proposal::None
+    }
+
+    pub(super) fn compare_before_deciding(&self) -> bool {
+        let s = &self.snapshot;
+        let b = &s.b;
+        if b.seconds_left.is_some_and(|n| n <= 8)
+            || b.deployment.is_some()
+            || b.choices.iter().any(|id| !id.is_empty())
+            || b.gold.is_none()
+            || b.level.is_none()
+        {
+            return false;
+        }
+        let Some(t) = &b.timing else { return false };
+        t.stabilize
+            || t.rush
+            || (t.checkpoint.is_some() && !t.fill.is_empty())
+            || (s.funds().protect > 0 && b.gold.is_some_and(|n| n >= s.funds().protect))
+            || (s.danger() && (t.max > 0 || t.level))
+            || s.has_due_plan()
     }
     pub async fn finish(&self, answer: &str) -> Result<String> {
         let raw = answer
@@ -1051,12 +2322,47 @@ impl Tools {
             .trim_start_matches("```json")
             .trim_matches('`')
             .trim();
-        let args = serde_json::from_str(raw).context("模型未返回规范动作，沿用本地建议")?;
+        // Tool calls stage a suggestion only. A rejected, cancelled or
+        // conflicting final decision must never publish a board annotation.
+        self.trace.take_mark();
+        self.trace.take_review();
+        let proposed = self.take_proposal();
+        let mut args: Value =
+            serde_json::from_str(raw).context("模型未返回规范动作，沿用本地建议")?;
+        let after = args
+            .as_object_mut()
+            .and_then(|o| o.remove("reviewAfter"))
+            .and_then(|v| v.as_u64())
+            .filter(|n| *n <= 30)
+            .map(|n| n as u8);
+        let action = text(&args["action"]).to_owned();
+        let target = text(&args["target"]).trim().to_owned();
         let checked = self.check.run(args).await?;
         let response = checked.as_json().context("动作校验失败")?;
-        response["text"]
+        let message = response["text"]
             .as_str()
             .map(str::to_owned)
-            .context("动作与当前棋盘不符，沿用本地建议")
+            .context("动作与当前棋盘不符，沿用本地建议")?;
+        let (proposal, source) = match proposed {
+            Proposal::None => (self.link_action(&action, &target).await, "linked"),
+            other => (other, "model"),
+        };
+        let mark = match proposal {
+            Proposal::Candidate(m) => (match &m {
+                BoardMark::Deploy { .. } => action == "deploy",
+                BoardMark::Shop { id } => action == "buy" && self.snapshot.name(id) == target,
+                _ => action == "hold",
+            })
+            .then_some(m),
+            _ => None,
+        };
+        let marker = mark.as_ref().map(|_| source);
+        *self.trace.review.lock().unwrap() = Some(Review {
+            action,
+            after,
+            marker,
+        });
+        *self.trace.approved_mark.lock().unwrap() = mark;
+        Ok(message)
     }
 }

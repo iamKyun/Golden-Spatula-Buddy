@@ -2,19 +2,20 @@
 mod appearance;
 #[cfg(test)]
 mod bench;
+mod board_mark;
 mod capture;
 mod coach;
 mod data;
 mod desktop;
+mod diagnostics;
 mod knowledge;
 mod overlay;
-mod panel;
 mod reader;
 mod smeech;
-mod synergy;
 #[cfg(feature = "smoke")]
 mod smoke;
 mod symbols;
+mod synergy;
 mod vision_update;
 mod voice;
 mod worker;
@@ -33,9 +34,9 @@ struct Shared {
     busy: AtomicBool,
     playing: AtomicBool,
     model_checks: mpsc::SyncSender<()>,
-    layout: panel::Layout,
     hud: overlay::Hub,
     voice: voice::Voice,
+    log: diagnostics::Log,
 }
 type StateRef = Arc<Shared>;
 

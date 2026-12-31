@@ -24,19 +24,23 @@ struct Config {
     base: String,
     model: String,
     token: Vec<u8>,
+    #[serde(flatten)]
+    reasoning: reasoning::Settings,
+    // Legacy files store this flag alongside the endpoint. New files keep
+    // the single live-analysis switch on the profile collection.
+    #[serde(skip_serializing)]
     enabled: bool,
-    seconds: u64,
 }
 struct Flight {
     id: u64,
+    test: bool,
     cancel: Option<futures::channel::oneshot::Sender<()>>,
 }
 static FLIGHT: Mutex<Option<Flight>> = Mutex::new(None);
-static RATE: Mutex<Option<Instant>> = Mutex::new(None);
 
 fn cancel(request: Option<u64>) {
     if let Some(current) = FLIGHT.lock().unwrap().as_mut() {
-        if request.is_none_or(|id| id == current.id) {
+        if request.is_none_or(|id| !current.test && id == current.id) {
             if let Some(tx) = current.cancel.take() {
                 let _ = tx.send(());
             }
@@ -108,22 +112,22 @@ fn endpoint(base: &str) -> Result<Url> {
 fn settings(root: &Path) -> PathBuf {
     root.parent().unwrap_or(root).join("profile/coach.json")
 }
-fn load(root: &Path) -> Config {
-    std::fs::read(settings(root))
-        .ok()
-        .and_then(|d| serde_json::from_slice(&d).ok())
-        .unwrap_or_else(|| Config {
-            seconds: 12,
-            ..Default::default()
-        })
-}
-fn save(root: &Path, c: &Config) -> Result<()> {
-    let file = settings(root);
-    std::fs::create_dir_all(file.parent().unwrap())?;
-    data::atomic(&file, &serde_json::to_vec(c)?)
-}
+mod builder;
+mod formation;
+mod models;
+mod profiles;
+mod reasoning;
+mod search;
+use profiles::Profiles;
+static CONFIG_LOCK: Mutex<()> = Mutex::new(());
+
 fn public(c: &Config) -> Value {
-    json!({"base":c.base,"model":c.model,"hasKey":!c.token.is_empty(),"enabled":c.enabled,"seconds":c.seconds})
+    let mut form =
+        json!({"base":c.base,"model":c.model,"hasKey":!c.token.is_empty(),"enabled":c.enabled});
+    if let (Some(out), Value::Object(fields)) = (form.as_object_mut(), json!(c.reasoning)) {
+        out.extend(fields);
+    }
+    form
 }
 fn from_msg(old: &Config, msg: &Value) -> Result<Config> {
     let base = msg["base"]
@@ -134,9 +138,12 @@ fn from_msg(old: &Config, msg: &Value) -> Result<Config> {
         .to_string();
     let model = msg["model"].as_str().unwrap_or("").trim().to_string();
     let key = msg["key"].as_str().unwrap_or("").trim();
+    ensure!(!base.is_empty(), "请先填写接口 URL");
     ensure!(
-        base.len() <= 500 && model.len() <= 150 && !model.is_empty() && key.len() <= 4096,
-        "请填写接口地址与模型名"
+        base.len() <= 500
+            && key.len() <= 4096
+            && (msg["type"] == "listCoachModels" || models::valid_id(&model)),
+        "请填写有效的 URL 和模型 ID"
     );
     endpoint(&base)?;
     let keep = base == old.base && !msg["clearKey"].as_bool().unwrap_or(false);
@@ -146,80 +153,98 @@ fn from_msg(old: &Config, msg: &Value) -> Result<Config> {
         protect(key.as_bytes(), true)?
     };
     let enabled = msg["enabled"].as_bool().unwrap_or(false);
-    let seconds = msg["seconds"].as_u64().unwrap_or(12).clamp(5, 90);
+    let same = keep && old.model == model && key.is_empty();
+    let reasoning = reasoning::Settings::from_form(same.then_some(&old.reasoning), msg)?;
     Ok(Config {
         base,
         model,
         token,
+        reasoning,
         enabled,
-        seconds,
     })
 }
 mod agent;
+pub(crate) mod economy;
 #[cfg(any(test, feature = "smoke"))]
 pub(crate) mod mock;
+mod official;
 mod tools;
 
 pub fn dispatch(app: &tauri::AppHandle, dir: &Path, msg: &Value) -> Result<()> {
     let mode = msg["type"].as_str().unwrap_or("");
     let id = msg["request"].as_u64().unwrap_or(0);
+    if mode == "cancelBuilder" {
+        builder::cancel(Some(id));
+        return Ok(());
+    }
+    if mode == "strategySource" {
+        return builder::open(app, msg["url"].as_str().unwrap_or_default());
+    }
     if mode == "cancelCoach" {
         cancel(Some(id));
         return Ok(());
     }
-    if matches!(mode, "disableCoach" | "saveCoach" | "resetCoach") {
-        cancel(None);
-    }
-    let mut c = load(dir);
-    match mode {
+    // Serialize the read/modify/write with request registration. A stale
+    // form must not apply its key to a newly selected profile.
+    let _guard = CONFIG_LOCK.lock().unwrap();
+    let mut profiles = Profiles::load(dir)?;
+    let c = match mode {
         "config" => {
-            post(app, "coachConfig", public(&c));
+            post(app, "coachConfig", profiles.public());
             return Ok(());
         }
-        "saveCoach" | "testCoach" => {
-            c = from_msg(&c, msg)?;
-            if mode == "saveCoach" {
-                save(dir, &c)?;
-                post(app, "coachConfig", public(&c));
-                return Ok(());
-            }
-        }
-        "disableCoach" => {
-            c.enabled = false;
-            save(dir, &c)?;
-            post(app, "coachConfig", public(&c));
+        "saveCoach" | "selectCoach" | "disableCoach" | "resetCoach" => {
+            profiles.update(mode, msg)?;
+            profiles.persist(dir)?;
+            builder::cancel(None);
+            cancel(None);
+            let mut view = profiles.public();
+            view["change"] = json!(mode);
+            post(app, "coachConfig", view);
             return Ok(());
         }
-        "resetCoach" => {
-            let path = settings(dir);
-            if path.is_file() {
-                std::fs::remove_file(path)?;
-            }
-            post(app, "coachConfig", public(&load(dir)));
+        "listCoachModels" => {
+            let config = profiles.form(msg)?;
+            models::request(app.clone(), config, id);
             return Ok(());
+        }
+        "testCoach" => profiles.form(msg)?,
+        "buildRoster" | "searchRoster" => {
+            profiles.check_active(msg)?;
+            let db = app.state::<crate::StateRef>().lib.read().unwrap().clone();
+            return builder::start(
+                app.clone(),
+                profiles.current(),
+                db,
+                msg,
+                id,
+                mode == "searchRoster",
+            );
         }
         "ask" => {
+            profiles.check_active(msg)?;
+            let c = profiles.current();
             ensure!(c.enabled, "请先启用实时 AI");
+            c
         }
         _ => anyhow::bail!("未知教练操作"),
-    }
+    };
     let test = mode == "testCoach";
     let mut busy = FLIGHT.lock().unwrap();
     ensure!(busy.is_none(), "上次分析尚未结束");
-    if !test && msg["auto"] == true {
-        let mut rate = RATE.lock().unwrap();
-        ensure!(
-            rate.is_none_or(|t| t.elapsed().as_millis() + 100 >= c.seconds as u128 * 1000),
-            "等待下次分析间隔"
-        );
-        *rate = Some(Instant::now());
-    }
     let (tx, rx) = futures::channel::oneshot::channel();
     *busy = Some(Flight {
         id,
+        test,
         cancel: Some(tx),
     });
     drop(busy);
+    let log_serial = msg["serial"].as_u64();
+    let game = if !test && msg["auto"] == true {
+        app.state::<crate::StateRef>().log.ask(log_serial, id)
+    } else {
+        None
+    };
     let input = msg["context"].clone();
     // This bounds one Rig tool conversation. There is no match-wide quota.
     const MAX_REQUESTS_PER_ANALYSIS: usize = 3;
@@ -253,10 +278,24 @@ pub fn dispatch(app: &tauri::AppHandle, dir: &Path, msg: &Value) -> Result<()> {
             &mut meter,
         );
         *FLIGHT.lock().unwrap() = None;
-        let mut data = json!({"request":id,"test":test,"ms":begin.elapsed().as_millis(),"calls":meter.used(),"tools":meter.trace.names(),"managed":meter.managed});
+        let mut data = json!({"request":id,"test":test,"ms":begin.elapsed().as_millis(),"calls":meter.used(),"tools":meter.trace.names(),"managed":meter.managed,"reasoningFallback":meter.reasoning_fallback,"reasoningSent":meter.reasoning_sent});
         match response {
-            Ok(text) => data["text"] = text.into(),
+            Ok(text) => {
+                data["text"] = text.into();
+                if let Some(review) = meter.trace.take_review() {
+                    data["review"] = json!(review);
+                }
+                if let Some(mark) = meter.trace.take_mark() {
+                    data["mark"] = json!(mark);
+                }
+            }
             Err(e) => data["error"] = e.to_string().into(),
+        }
+        if let Some(game) = game {
+            client
+                .state::<crate::StateRef>()
+                .log
+                .reply(game, log_serial, &data);
         }
         post(&client, "coachReply", data);
     });

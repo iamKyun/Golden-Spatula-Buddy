@@ -1,5 +1,5 @@
 use crate::{
-    data, low_priority, panel,
+    data, low_priority,
     worker::{self, Task},
     Shared, StateRef,
 };
@@ -9,7 +9,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc, Arc, Mutex, RwLock,
+        mpsc, Arc, RwLock,
     },
     thread,
     time::Duration,
@@ -19,24 +19,26 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 pub fn post(app: &AppHandle, kind: &str, data: impl serde::Serialize) {
     let _ = app.emit_to("main", "buddy-message", json!({"type":kind,"data":data}));
 }
-// Optional player-owned lineup. No profile enumeration, URLs or tool calls.
-fn roster_import(dir: &std::path::Path) -> Option<Value> {
+// Only read the two optional, local import files. Never enumerate the profile.
+fn roster_import(dir: &std::path::Path, file_name: &str) -> Option<Value> {
     use std::io::Read;
-    let file =
-        std::fs::File::open(dir.parent()?.join("profile").join("roster-import.json")).ok()?;
+    let file = std::fs::File::open(dir.parent()?.join("profile").join(file_name)).ok()?;
     let mut bytes = Vec::new();
     file.take(32_769).read_to_end(&mut bytes).ok()?;
     if bytes.len() > 32_768 {
         return None;
     }
     let row: Value = serde_json::from_slice(&bytes).ok()?;
-    (row["schema"] == 1 && row["units"].is_array()).then_some(row)
+    Some(row)
 }
 fn read(app: &AppHandle, mode: &str) {
     let state = app.state::<StateRef>();
-    let live = mode == "start" || (mode == "once" && state.live.load(Ordering::SeqCst));
+    let live = mode == "start";
     let epoch = state.epoch.fetch_add(1, Ordering::SeqCst) + 1;
     let old = state.live.swap(live, Ordering::SeqCst);
+    if !live {
+        state.log.gap("paused");
+    }
     if old != live {
         post(app, "live", live);
     }
@@ -58,14 +60,7 @@ fn sync(app: AppHandle) {
         let old = state.lib.read().unwrap().clone();
         match data::sync(&state.dir, &old, |s| post(&app, "progress", s)) {
             Ok(db) => {
-                let n = data::list(&db["comps"])
-                    .iter()
-                    .filter(|c| data::code(c).is_some())
-                    .count();
-                let note = format!(
-                    "已更新至 {} · {n} 套有码阵容",
-                    db["version"].as_str().unwrap_or("")
-                );
+                let note = data::sync_summary(&old, &db);
                 let db = Arc::new(db);
                 *state.lib.write().unwrap() = db.clone();
                 let _ = state.tx.send(Task::Library);
@@ -132,8 +127,16 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
     match kind {
         "ready" => {
             post(&app, "appVersion", env!("CARGO_PKG_VERSION"));
-            if let Some(row) = roster_import(&state.dir) {
-                post(&app, "rosterImport", row);
+            post(&app, "diagnostics", state.log.enabled());
+            let mut rows: Vec<_> = roster_import(&state.dir, "roster-import.json")
+                .into_iter()
+                .collect();
+            if let Some(Value::Array(batch)) = roster_import(&state.dir, "roster-imports.json") {
+                rows.extend(batch.into_iter().take(16));
+            }
+            rows.retain(|r| r["schema"] == 1 && r["units"].is_array());
+            if !rows.is_empty() {
+                post(&app, "rosterImport", rows);
             }
             let lib = state.lib.read().unwrap().clone();
             if !lib.is_null() {
@@ -162,8 +165,11 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
         "syncVision" => {
             let _ = state.model_checks.try_send(());
         }
-        "config" | "saveCoach" | "testCoach" | "disableCoach" | "resetCoach" | "ask"
-        | "cancelCoach" => crate::coach::dispatch(&app, &state.dir, &msg)?,
+        "config" | "saveCoach" | "selectCoach" | "listCoachModels" | "testCoach"
+        | "disableCoach" | "resetCoach" | "ask" | "cancelCoach" | "buildRoster"
+        | "searchRoster" | "cancelBuilder" | "strategySource" => {
+            crate::coach::dispatch(&app, &state.dir, &msg)?
+        }
         "lookup" => {
             let db = state.lib.read().unwrap().clone();
             let q = msg["query"]
@@ -203,20 +209,41 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
         }
         "autoStart" => {
             if !cfg!(feature = "smoke")
-                && std::env::args_os().nth(1).is_none()
+                && std::env::args_os().nth(1).as_deref()
+                    != Some(std::ffi::OsStr::new("--preview-stdin"))
                 && !state.live.load(Ordering::SeqCst)
                 && state.epoch.load(Ordering::SeqCst) == 0
             {
                 read(&app, "start");
             }
         }
-        "start" | "stop" | "once" => read(&app, kind),
+        "start" | "stop" => read(&app, kind),
+        "diagnostics" => {
+            if let Some(enabled) = msg["enabled"].as_bool() {
+                let result = state.log.configure(enabled);
+                post(&app, "diagnostics", state.log.enabled());
+                result.context("无法保存实战日志设置")?;
+            }
+        }
+        "openLogs" => {
+            let dir = state.log.directory();
+            std::fs::create_dir_all(&dir).context("无法打开本机日志目录")?;
+            std::process::Command::new("explorer.exe")
+                .arg(dir)
+                .spawn()?;
+        }
+        "matchPlan" if state.live.load(Ordering::SeqCst) => state.log.advice(&msg),
+        "matchPlan" => {}
+        "matchOutcome" => state.log.outcome(&msg),
         "overlay" => {
             if state.hud.configure(&msg) && state.live.load(Ordering::SeqCst) {
                 let _ = state.tx.send(Task::RefreshOverlay);
             }
         }
-        "targets" => state.hud.targets(&msg),
+        "targets" => {
+            let db = state.lib.read().unwrap().clone();
+            state.hud.apply_targets(&msg, &db);
+        }
         "voice" => {
             let line = msg["line"].as_str().unwrap_or_default();
             if line.is_empty() {
@@ -226,6 +253,7 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
             }
         }
         "clearSession" => {
+            state.log.end("clear", None);
             state.hud.reset();
             let _ = state.tx.send(Task::Library);
             if state.live.load(Ordering::SeqCst) {
@@ -313,9 +341,6 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                 .arg(link)
                 .spawn()?;
         }
-        "mini" | "dock" | "dockOpen" | "fold" | "expand" | "toggle" | "drag" => {
-            panel::switch(&app, kind)?
-        }
         #[cfg(feature = "smoke")]
         "smoke" => crate::smoke::report(&app, &msg)?,
         #[cfg(feature = "smoke")]
@@ -338,16 +363,6 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                 let _ = window.eval(format!("document.body.dataset.minimized='{minimized}'"));
             });
         }
-        #[cfg(feature = "smoke")]
-        "smokeAnchor" => panel::follow(
-            &app,
-            (msg["show"] == true).then_some(panel::Anchor {
-                x: 1648,
-                y: 29,
-                width: 480,
-                height: 114,
-            }),
-        ),
         #[cfg(feature = "smoke")]
         "smokeResize" => {
             let w = app.get_webview_window("main").unwrap();
@@ -409,8 +424,8 @@ pub fn run(base: PathBuf) {
         dir: cache,
         tx,
         lib: RwLock::new(Arc::new(db)),
-        layout: Mutex::default(),
         hud: crate::overlay::Hub::default(),
+        log: crate::diagnostics::Log::new(&base),
         voice: crate::voice::Voice::default(),
         epoch: AtomicU64::new(0),
         live: AtomicBool::new(false),
@@ -422,7 +437,11 @@ pub fn run(base: PathBuf) {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             let app2 = app.clone();
             let _ = app.run_on_main_thread(move || {
-                let _ = panel::switch(&app2, "expand");
+                if let Some(win) = app2.get_webview_window("main") {
+                    let _ = win.unminimize();
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
             });
         }))
         .manage(state.clone())

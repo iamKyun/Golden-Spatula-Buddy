@@ -12,6 +12,7 @@ use tauri::{AppHandle, Manager};
 use windows::Win32::{
     Foundation::HWND,
     System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED},
+    UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE},
 };
 
 pub fn mock_server(app: &AppHandle) -> Result<()> {
@@ -19,9 +20,49 @@ pub fn mock_server(app: &AppHandle) -> Result<()> {
     use std::net::TcpListener;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
+    // A separate loopback endpoint tests loading a different model and its
+    // own encrypted key. The regular analysis endpoint must stay keyless.
+    let probe = TcpListener::bind("127.0.0.1:0")?;
+    let probe_port = probe.local_addr()?.port();
+    thread::spawn(move || {
+        // Discovery works before the draft has a model, and again with
+        // the saved key after switching profiles. No chat content is sent.
+        for delay in [0, 0, 550] {
+            let Ok((socket, _)) = probe.accept() else {
+                return;
+            };
+            if mock::model_list(&socket, Some("Bearer smoke-only")).is_err() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(delay));
+            let _ = mock::respond(
+                &socket,
+                200,
+                &json!({"data":[{"id":"local-alt","supported_reasoning_efforts":["low","medium","high"]},{"id":"local-mini","supported_parameters":["enable_thinking"]},{"id":"local-alt"},{"id":""},{"id":"deep/fast:7b"}]}),
+            );
+        }
+        for attempt in 0..2 {
+            let Ok((socket, _)) = probe.accept() else {
+                return;
+            };
+            let Ok(payload) = mock::request_with_auth(&socket, Some("Bearer smoke-only")) else {
+                return;
+            };
+            if payload["model"] == "local-alt"
+                && payload["messages"].to_string().contains("连接测试")
+            {
+                if attempt == 1 {
+                    thread::sleep(Duration::from_millis(600));
+                }
+                let body = json!({"id":"chatcmpl-probe","object":"chat.completion","created":1,"model":"local-alt",
+                "choices":[{"index":0,"message":{"role":"assistant","content":"连接正常"},"finish_reason":"stop"}]});
+                let _ = mock::respond(&socket, 200, &body);
+            }
+        }
+    });
     let handle = app.clone();
     thread::spawn(move || {
-        for (i, connection) in listener.incoming().take(5).enumerate() {
+        for (i, connection) in listener.incoming().take(10).enumerate() {
             let Ok(socket) = connection else { break };
             let Ok(payload) = mock::request(&socket) else {
                 break;
@@ -36,57 +77,110 @@ pub fn mock_server(app: &AppHandle) -> Result<()> {
                     .map(|m| m["content"].to_string())
                     .unwrap_or_default()
             };
+            let facts = payload["messages"].to_string();
             let check = match i {
-                0 | 3 => {
-                    has("read_state")
-                        && !payload["messages"].to_string().contains("凯尔")
-                        && payload["tool_choice"] == "required"
-                }
-                1 => {
-                    has("economy_plan")
+                0 | 2 => {
+                    !has("read_state")
+                        && has("economy_plan")
                         && has("plan_rounds")
-                        && result("state").contains("三回合规划")
+                        && has("compare_tempo")
                         && has("validate_action")
+                        && has("mark_board")
+                        && has("compare_traits")
+                        && has("unlock_routes")
+                        && has("check_swap")
+                        && has("mark_shop")
                         && has("lookup_guide")
                         && has("rank_comps")
-                        && result("state").contains("凯尔")
-                        && result("state").contains("知识库")
-                        && result("state").contains("4-2")
+                        && facts.contains("凯尔")
+                        && facts.contains("三回合规划")
+                        && facts.contains("教练策略")
+                        && facts.contains("本阵容运营")
+                        && facts.contains("优先补强")
+                        && facts.contains("取舍与停手")
+                        && facts.contains("知识库")
+                        && facts.contains(if i == 0 { "4-2" } else { "4-3" })
+                        && payload["tool_choice"] != "required"
                 }
-                2 => {
-                    payload["tool_choice"] == "none"
-                        && result("cost").contains("剩余")
+                1 => {
+                    result("cost").contains("剩余")
                         && result("cost").contains("48")
+                        && result("tempo").contains("有限刷新")
                         && result("check").contains("valid")
+                        && result("mark").contains("待标记")
+                        && result("routes").contains("本轮任务")
+                        && !result("traits").is_empty()
+                        && !result("swap").is_empty()
                         && result("alt").contains("阵容")
                 }
-                // The second analysis gets its own full tool budget, even after three calls.
-                4 => {
-                    result("state").contains("4-3")
-                        && has("economy_plan")
-                        && has("validate_action")
-                        && payload["tool_choice"] != "none"
+                3 => {
+                    has("mark_shop")
+                        && facts.contains("买后换下")
+                        && facts.contains("永恩")
+                        && facts.contains("吉格斯")
+                }
+                4 | 6 | 9 => {
+                    result("link").contains("待标记")
+                        && result("link").contains(if i == 9 { "吉格斯" } else { "永恩" })
+                }
+                5 => has("mark_board") && facts.contains("下吉格斯，上永恩"),
+                7 => facts.contains("史密奇") && !facts.contains("下永恩，上吉格斯"),
+                8 => {
+                    has("mark_board")
+                        && facts.contains("解锁后换回")
+                        && facts.contains("下永恩，上吉格斯")
+                        && !facts.contains("\"recovery\"")
+                        && !facts.contains("\"before\"")
                 }
                 _ => false,
             };
             let _ = handle.get_webview_window("main").unwrap().eval(format!(
                 "window.__calls={};window.__clean=(window.__clean!==false && {});(window.__steps??=[]).push({});",i+1,check,check));
-            thread::sleep(Duration::from_millis(if i == 1 { 850 } else { 80 }));
+            thread::sleep(Duration::from_millis(if i == 0 { 850 } else { 80 }));
             let call = |id: &str, name: &str, args: Value| json!({"type":"function","id":id,"function":{"name":name,"arguments":args.to_string()}});
             let message = match i {
-                0 | 3 => {
-                    json!({"role":"assistant","content":null,"tool_calls":[call("state","read_state",json!({}))]})
-                }
-                1 => json!({"role":"assistant","content":null,"tool_calls":[
+                0 => json!({"role":"assistant","content":null,"tool_calls":[
+                    call("tempo","compare_tempo",json!({})),
                     call("cost","economy_plan",json!({"buy":"凯尔"})),
+                    call("traits","compare_traits",json!({"trait":"五杀乐队"})),
+                    call("routes","unlock_routes",json!({})),
+                    call("swap","check_swap",json!({"hero":"凯尔","off":"斯维因"})),
+                    call("mark","mark_board",json!({"kind":"position","hero":"斯维因","row":3,"col":2})),
                     call("alt","rank_comps",json!({"goal":"uncontested"})),
-                    call("check","validate_action",json!({"action":"hold","reason":"先存钱"}))
+                    call("check","validate_action",json!({"action":"hold","reason":"留50金吃利息"}))
                 ]}),
-                2 => {
-                    json!({"role":"assistant","content":json!({"action":"hold","reason":"先稳住利息，等主力来牌再调整。"}).to_string()})
+                1 => {
+                    json!({"role":"assistant","content":json!({"action":"hold","reason":"斯维因移到左侧补防，先留钱等凯尔。","reviewAfter":20}).to_string()})
+                }
+                3 | 5 | 8 => {
+                    let mark = match i {
+                        3 => call("link", "mark_shop", json!({"hero":"永恩"})),
+                        5 => call("link", "mark_board", json!({"kind":"deploy","hero":"永恩"})),
+                        _ => call(
+                            "link",
+                            "mark_board",
+                            json!({"kind":"deploy","hero":"吉格斯"}),
+                        ),
+                    };
+                    json!({"role":"assistant","content":null,"tool_calls":[mark]})
+                }
+                4 | 6 | 7 | 9 => {
+                    let action = match i {
+                        4 => {
+                            json!({"action":"buy","target":"永恩","reason":"永恩可补心之钢，拿到手后再核对换人"})
+                        }
+                        6 => {
+                            json!({"action":"deploy","reason":"用永恩补心之钢，吉格斯先留在备战席"})
+                        }
+                        7 => json!({"action":"hold","reason":"羁绊已达标，等任务结算再换回"}),
+                        _ => {
+                            json!({"action":"deploy","reason":"确认史密奇解锁，换回备战席的吉格斯"})
+                        }
+                    };
+                    json!({"role":"assistant","content":action.to_string()})
                 }
                 _ => {
-                    json!({"role":"assistant","content":json!({"action":"buy","target":"凯尔","amount":1,"reason":"凯尔是当前阵容主力。买完剩 48 金，先别刷新。"}).to_string()})
+                    json!({"role":"assistant","content":json!({"action":"buy","target":"凯尔","amount":1,"reason":"主力优先，掉一档利息也拿。买后停刷。","reviewAfter":0}).to_string()})
                 }
             };
             let finish = if message["tool_calls"].is_array() {
@@ -99,9 +193,9 @@ pub fn mock_server(app: &AppHandle) -> Result<()> {
             let _ = mock::respond(&socket, 200, &body);
         }
     });
-    app.get_webview_window("main")
-        .unwrap()
-        .eval(format!("window.__port={port}"))?;
+    app.get_webview_window("main").unwrap().eval(format!(
+        "window.__port={port};window.__probePort={probe_port}"
+    ))?;
     Ok(())
 }
 
@@ -157,6 +251,29 @@ pub fn ready(app: &AppHandle) {
 pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
     let state = app.state::<StateRef>();
     let dir = state.dir.parent().unwrap().to_owned();
+    if let Some(plan) = msg.get("tempo") {
+        return crate::overlay::tempo_preview(
+            &dir.join("data/img"),
+            &dir.join("hud-tempo.png"),
+            plan,
+        );
+    }
+    if let Some(plans) = msg.get("linked") {
+        crate::overlay::linked_preview(
+            &dir.join("data/img"),
+            &dir.join("hud-linked.png"),
+            crate::data::list(plans),
+        )?;
+        return Ok(());
+    }
+    if let Some(plan) = msg.get("diagnostic") {
+        let sample = crate::diagnostics::Log::sample(plan).context("invalid diagnostic event")?;
+        fs::write(
+            dir.join("diagnostic-sample.json"),
+            serde_json::to_vec(&sample)?,
+        )?;
+        return Ok(());
+    }
     if let Some(data) = msg.get("finish") {
         fs::write(dir.join("smoke.json"), serde_json::to_vec_pretty(data)?)?;
         app.exit(0);
@@ -166,18 +283,18 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
     if !matches!(
         stage.as_str(),
         "main"
-            | "palette"
+            | "preferences"
             | "preferencesSmall"
             | "buttons"
             | "help"
             | "pick"
-            | "settingsDark"
-            | "jade"
-            | "violet"
-            | "ocean"
+            | "settingsExpanded"
+            | "glassGuide"
+            | "glassList"
+            | "glassOverview"
             | "detail"
             | "champion"
-            | "championLight"
+            | "championMatch"
             | "guideSmall"
             | "match"
             | "matchHex"
@@ -187,6 +304,9 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
             | "rosterBoard"
             | "scanTarget"
             | "rosterEdit"
+            | "mainPool"
+            | "notebook"
+            | "studio"
             | "matchPick"
             | "matchPivot"
             | "decisions"
@@ -194,29 +314,48 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
             | "review"
             | "buildGuide"
             | "wideGuide"
-            | "mini"
             | "board"
             | "restored"
             | "coach"
-            | "dockFold"
-            | "dock"
             | "timeline"
-            | "night"
+            | "transition"
+            | "tactics"
+            | "glassMatch"
+            | "markerTurn"
+            | "rosterLocked"
             | "loading"
             | "waiting"
             | "narrow"
             | "preview"
             | "gear"
             | "settings"
+            | "profiles"
+            | "modelPicker"
             | "hex"
             | "vision"
             | "rivals"
+            | "seaBridge"
+            | "traitOptions"
+            | "traitLookup"
+            | "traitNearbyCard"
+            | "traitNarrow"
+            | "traitBench"
             | "knowledge"
     ) {
         return Ok(());
     }
     let app = app.clone();
-    let handle = app.get_webview_window("main").unwrap().hwnd()?.0 as usize;
+    let window = app.get_webview_window("main").context("test window")?;
+    let hwnd = window.hwnd()?;
+    // A minimized test window has a 144 × 19 client rect and no capture surface.
+    // Restore only this harness window without activating it. The explicit
+    // minimize/restore assertions run separately, before requesting a snapshot.
+    if window.is_minimized()? {
+        unsafe {
+            let _ = ShowWindow(HWND(hwnd.0), SW_SHOWNOACTIVATE);
+        }
+    }
+    let handle = hwnd.0 as usize;
     thread::spawn(move || {
         let go = || -> Result<Value> {
             unsafe {
@@ -238,7 +377,9 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
                 );
                 img
             } else {
-                let c = Capture::open(HWND(handle as _), 1000)?;
+                // The smoke harness needs one frame after a resize or window mode change.
+                // Keep the frame interval well below the first-frame timeout.
+                let c = Capture::open(HWND(handle as _), 120)?;
                 let b = c.read(|p: Pixels| {
                     let mut img = image::RgbaImage::new(p.width as u32, p.height as u32);
                     for (y, row) in img.rows_mut().enumerate() {
@@ -294,7 +435,18 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
                     drop(quick);
                 }
                 post(&app, "frame", json!({"source":"file","frame":f}));
+                let plans = crate::overlay::tactics_preview(
+                    &dir.join("data/img"),
+                    &dir.join("hud-plans.png"),
+                    &b,
+                    &dir.join("hud-focus.png"),
+                )?;
                 info["hud"] = crate::overlay::smoke(handle, &f, b, &dir)?;
+                info["hud"]["plans"] = json!(plans);
+                info["hud"]["missions"] = json!(crate::overlay::mission_preview(
+                    &dir.join("data/img"),
+                    &dir.join("hud-missions.png")
+                )?);
                 info["frame"] = json!(f);
             }
             Ok(info)

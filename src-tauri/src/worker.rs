@@ -167,12 +167,14 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
         };
         let (epoch, force) = match task {
             Task::ScanTarget(request) => {
+                pace.level = None;
                 target = (request != 0 && state.live.load(Ordering::SeqCst))
                     .then(|| (request, Instant::now() + Duration::from_secs(30)));
                 if let Some(r) = &mut reader {
                     r.archive.reset();
                 }
                 if target.is_some() && next.is_some() {
+                    pace.probed = None;
                     state.hud.reset();
                     pace.full = None;
                     next = Some(Instant::now());
@@ -270,7 +272,12 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                         Ok(frame) => post(
                             app,
                             "rival",
-                            json!({"traits":frame.traits,"units":frame.units}),
+                            json!({"traits":frame.traits,"units":frame.units,"round":frame.round,
+                                "fromPaste":paste,
+                                "pieces":frame.pieces.iter().map(|p|json!({
+                                    "name":p.name,"slot":p.slot,"x":p.x,"y":p.y,
+                                    "confidence":p.confidence,"star":p.star
+                                })).collect::<Vec<_>>()}),
                         ),
                         Err(e) => post(app, "rival", json!({"error":e.to_string()})),
                     }
@@ -300,6 +307,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                         pace = Schedule::default();
                         state.hud.reset();
                         state.live.store(false, Ordering::SeqCst);
+                        state.log.gap("preview");
                         last_match = None;
                         state.playing.store(false, Ordering::Relaxed);
                         capture = None;
@@ -349,6 +357,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 },
             )?;
             if live && !c.foreground() {
+                state.log.gap("background");
                 suspended = true;
                 delay = 550;
                 if !pace.away {
@@ -387,7 +396,12 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                         state.hud.hide();
                         return Ok(None);
                     }
+                    pace.probed = Some(begin);
+                    let changed = pace.strip.ids != strip.ids || pace.strip.gold != strip.gold;
                     if pace.strip != strip {
+                        if pace.strip.gold != strip.gold {
+                            pace.level = None;
+                        }
                         r.observe_roll(&strip);
                         if !pace.dirty {
                             post(app, "shopDirty", "");
@@ -406,9 +420,14 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                     let remaining = pace.full.map_or(0, |at| {
                         at.saturating_duration_since(Instant::now()).as_millis() as u64
                     });
-                    state
+                    let seq = state
                         .hud
                         .publish(game, pace.size, strip, false, remaining + 650);
+                    if changed && epoch == state.epoch.load(Ordering::SeqCst) {
+                        state
+                            .log
+                            .shop(&pace.strip, seq, begin.elapsed().as_millis());
+                    }
                 }
                 delay = pace.poll(Instant::now());
                 return Ok(None);
@@ -416,8 +435,25 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             let picking = target.is_some();
             let db = (live && (picking || archive_enabled && !pace.ready))
                 .then(|| state.lib.read().unwrap().clone());
-            let frame =
-                c.read(|pixels| r.scan_game(pixels, force || pace.away, db.as_deref(), picking))?;
+            let (mut frame, frost) = c.read(|pixels| {
+                let frame = r.scan_game(
+                    crate::capture::Pixels { ..pixels },
+                    force || pace.away,
+                    db.as_deref(),
+                    picking,
+                )?;
+                let frost = (live
+                    && !picking
+                    && frame.matched
+                    && !frame.scout
+                    && !frame.finished
+                    && !frame.replay
+                    && frame.season_mismatch.is_none()
+                    && frame.lineup_page.is_none())
+                .then(|| state.hud.sample(&pixels, frame.strip.pc))
+                .flatten();
+                Ok((frame, frost))
+            })?;
             if epoch != state.epoch.load(Ordering::SeqCst) {
                 return Ok(None);
             }
@@ -425,6 +461,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 state.hud.hide();
                 delay = 120;
                 pace.away = true;
+                state.log.gap("background");
                 post(app, "suspended", "");
                 return Ok(None);
             }
@@ -440,8 +477,18 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             if r.archive.pending() {
                 delay = delay.min(650);
             }
+            if fast && !picking && !force && !pace.away {
+                pace.verify_shop(&mut frame, begin);
+            }
+            if !live || picking || force || pace.away || pace.size != (frame.width, frame.height) {
+                pace.level = None;
+            }
+            if live && !picking {
+                pace.stabilize_level(&mut frame, begin);
+            }
             pace.away = false;
             pace.dirty = false;
+            pace.probed = None;
             pace.size = (frame.width, frame.height);
             pace.game = Some(game);
             if frame.finished || frame.replay || frame.season_mismatch.is_some() {
@@ -488,7 +535,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                         delay + 600
                     },
                 );
-                state.hud.prime(serial, &frame);
+                serial = state.hud.prime(serial, &frame, frost);
             } else if live
                 && target.is_some()
                 && (frame.lineup_page.is_some() || frame.matched)
@@ -555,6 +602,44 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 .max(Instant::now() + Duration::from_millis(if delay < 800 { 18 } else { 125 }))
         });
         if epoch == state.epoch.load(Ordering::SeqCst) {
+            if live && state.log.enabled() {
+                let before = state.log.active();
+                match &result {
+                    Ok(Some(f)) if target.is_none() => state.log.frame(
+                        f,
+                        serial,
+                        begin.elapsed().as_millis(),
+                        rolling,
+                        &state.lib.read().unwrap(),
+                    ),
+                    Ok(Some(_)) => state.log.gap("lineup"),
+                    Err(e) if e.to_string() == "等待金铲铲 PC 版启动" => {
+                        state.log.end("game_exit", None)
+                    }
+                    Err(_) => state.log.gap("capture_failed"),
+                    Ok(None) => {}
+                }
+                let active = state.log.active();
+                if before != active {
+                    post(
+                        app,
+                        "matchLogStatus",
+                        if active {
+                            "记录中 · 仅存本机，保留最近 10 局"
+                        } else {
+                            "已开启 · 等待下一局"
+                        },
+                    );
+                }
+                if state.log.failed() {
+                    post(app, "matchLogStatus", "写入受限 · 请检查空间与目录权限");
+                    post(
+                        app,
+                        "toast",
+                        "实战日志写入受限，请检查目录权限、空间和单局大小",
+                    );
+                }
+            }
             match result {
                 Ok(Some(frame)) => post(
                     app,
@@ -569,7 +654,9 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
 }
 #[derive(Default)]
 struct Schedule {
+    level: Option<LevelRead>,
     ready: bool,
+    probed: Option<Instant>,
     away: bool,
     dirty: bool,
     full: Option<Instant>,
@@ -578,7 +665,83 @@ struct Schedule {
     size: (usize, usize),
     game: Option<(isize, u32)>,
 }
+struct LevelRead {
+    at: Instant,
+    round: String,
+    gold: u16,
+    level: u16,
+    confirmed: bool,
+}
 impl Schedule {
+    // A transient unreadable level is not a new level. Never infer it from
+    // board size, transfer XP or extend the lifetime on a borrowed reading.
+    fn stabilize_level(&mut self, frame: &mut Frame, now: Instant) {
+        let prior = self.level.take();
+        if !frame.matched
+            || !frame.pc
+            || frame.scout
+            || frame.replay
+            || frame.finished
+            || frame.draft
+            || frame.lineup_page.is_some()
+            || frame.season_mismatch.is_some()
+            || !frame.choices.is_empty()
+        {
+            return;
+        }
+        let e = &mut frame.economy;
+        let (Some(round), Some(gold)) = (frame.round.as_deref(), e.gold) else {
+            return;
+        };
+        let recent = prior.filter(|r| {
+            r.round == round && now.saturating_duration_since(r.at) <= Duration::from_secs(9)
+        });
+        if let Some(level) = e.level.filter(|_| !e.level_held) {
+            self.level = Some(LevelRead {
+                at: now,
+                round: round.to_owned(),
+                gold,
+                level,
+                confirmed: recent.is_some_and(|r| r.level == level && r.gold == gold),
+            });
+        } else if let Some(last) =
+            recent.filter(|r| r.confirmed && r.gold == gold && e.xp.is_none())
+        {
+            e.level = Some(last.level);
+            e.level_held = true;
+            self.level = Some(last);
+        }
+    }
+    // The prep shop may last less than one full read interval. Pair the latest
+    // foreground probe with the current full read, never two cached fast reads.
+    fn verify_shop(&self, frame: &mut Frame, now: Instant) {
+        if !self.ready
+            || !frame.matched
+            || frame.combat
+            || frame.draft
+            || frame.scout
+            || frame.replay
+            || frame.finished
+            || frame.lineup_page.is_some()
+            || frame.season_mismatch.is_some()
+            || !frame.choices.is_empty()
+            || self.size != (frame.width, frame.height)
+            || self.strip.pc != frame.strip.pc
+            || self.strip.rail != frame.strip.rail
+            || !self
+                .probed
+                .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(900))
+        {
+            return;
+        }
+        for (old, current) in self.strip.ids.iter().zip(&frame.strip.ids) {
+            if let Some(id) = current.as_ref().filter(|_| old == current) {
+                if frame.shop.contains(id) && !frame.verified_shop.contains(id) {
+                    frame.verified_shop.push(id.clone());
+                }
+            }
+        }
+    }
     fn poll(&self, now: Instant) -> u64 {
         if self.burst.is_some_and(|t| t > now) {
             65
@@ -603,6 +766,120 @@ fn removed_one(a: &Strip, b: &Strip) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pc_level_survives_only_a_short_same_round_gap() {
+        let start = Instant::now();
+        let mut frame = Frame {
+            matched: true,
+            pc: true,
+            round: Some("4-6".into()),
+            ..Default::default()
+        };
+        frame.economy.gold = Some(58);
+        let mut read = frame.clone();
+        read.economy.level = Some(9);
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let confirm = || {
+            let mut pace = Schedule::default();
+            pace.stabilize_level(&mut read.clone(), at(0));
+            pace.stabilize_level(&mut read.clone(), at(2));
+            pace
+        };
+        let mut pace = confirm();
+        for sec in [5, 7, 9, 12] {
+            let mut missing = frame.clone();
+            pace.stabilize_level(&mut missing, at(sec));
+            assert_eq!(missing.economy.level, (sec < 12).then_some(9));
+            assert_eq!(missing.economy.level_held, sec < 12);
+            assert!(missing.economy.xp.is_none());
+        }
+        for i in 0..10 {
+            let mut pace = confirm();
+            let mut bad = frame.clone();
+            match i {
+                0 => bad.round = Some("4-7".into()),
+                1 => bad.economy.gold = Some(54),
+                2 => bad.scout = true,
+                3 => bad.replay = true,
+                4 => bad.finished = true,
+                5 => bad.choices.push("1".into()),
+                6 => bad.economy.xp = Some([4, 68]),
+                7 => bad.economy.gold = None,
+                8 => bad.pc = false,
+                _ => bad.matched = false,
+            }
+            pace.stabilize_level(&mut bad, at(3));
+            assert_eq!(bad.economy.level, None);
+            let mut missing = frame.clone();
+            pace.stabilize_level(&mut missing, at(4));
+            assert_eq!(missing.economy.level, None);
+        }
+        let mut pace = confirm();
+        let mut newer = frame.clone();
+        newer.economy.level = Some(10);
+        pace.stabilize_level(&mut newer, at(3));
+        assert_eq!(newer.economy.level, Some(10));
+        assert!(!newer.economy.level_held);
+        pace.stabilize_level(&mut frame, at(4));
+        assert_eq!(frame.economy.level, None);
+    }
+    #[test]
+    fn quick_shop_needs_a_fresh_full_read_in_the_same_slot() {
+        let now = Instant::now();
+        let mut frame = Frame {
+            matched: true,
+            width: 2560,
+            height: 1440,
+            shop: vec!["2551".into()],
+            ..Default::default()
+        };
+        frame.strip.ids[4] = Some("2551".into());
+        let mut pace = Schedule {
+            ready: true,
+            size: (2560, 1440),
+            probed: Some(now),
+            strip: frame.strip.clone(),
+            ..Default::default()
+        };
+        for mut bad in [
+            Frame {
+                scout: true,
+                ..frame.clone()
+            },
+            Frame {
+                replay: true,
+                ..frame.clone()
+            },
+            Frame {
+                lineup_page: Some("read"),
+                ..frame.clone()
+            },
+            Frame {
+                shop: vec![],
+                ..frame.clone()
+            },
+            Frame {
+                choices: vec!["123".into()],
+                ..frame.clone()
+            },
+            Frame {
+                season_mismatch: Some(16),
+                ..frame.clone()
+            },
+        ] {
+            pace.verify_shop(&mut bad, now);
+            assert!(bad.verified_shop.is_empty());
+        }
+        pace.verify_shop(&mut frame, now + Duration::from_secs(2));
+        assert!(frame.verified_shop.is_empty());
+        pace.strip.ids.swap(1, 4);
+        pace.verify_shop(&mut frame, now);
+        assert!(frame.verified_shop.is_empty());
+        pace.strip.ids.swap(1, 4);
+        pace.verify_shop(&mut frame, now + Duration::from_millis(800));
+        assert_eq!(frame.verified_shop, ["2551"]);
+        assert!(frame.units.is_empty());
+    }
     #[test]
     fn burst_expires_and_holes_are_not_rerolls() {
         let t = Instant::now();

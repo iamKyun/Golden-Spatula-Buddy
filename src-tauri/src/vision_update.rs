@@ -538,11 +538,11 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let (model_checks, _) = mpsc::sync_channel(1);
         let state = crate::Shared {
+            log: crate::diagnostics::Log::new(dir),
             dir: dir.join("data"),
             lib: db.into(),
             tx,
             model_checks,
-            layout: Default::default(),
             voice: Default::default(),
             hud: Default::default(),
             epoch: Default::default(),

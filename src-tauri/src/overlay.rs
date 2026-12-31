@@ -1,4 +1,4 @@
-//! Read-only, non-activating native HUD. No webview, hooks, mouse or keyboard events.
+//! Read-only, non-activating coach. Only the robot receives clicks on its own surface.
 use crate::reader::shop::{center, Strip};
 use serde_json::Value;
 use std::{
@@ -8,6 +8,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use tauri::Manager;
 use windows::{
     core::w,
     Win32::{
@@ -31,18 +32,39 @@ struct Hint {
     y: i32,
     label: String,
     key: bool,
+    cue: Option<BoardCue>,
+}
+#[derive(Clone, PartialEq, Debug)]
+enum BoardCue {
+    Position,
+    Equip(String),
+    AfterBuy,
+    AfterLevel,
+    Deploy,
+}
+#[derive(Default, Clone, PartialEq, Debug)]
+struct Brief {
+    phase: String,
+    why: String,
+    next: String,
 }
 #[derive(Default, Clone, PartialEq, Debug)]
 struct Plan {
+    brief: Brief,
     hints: Vec<Hint>,
+    board_mark: Option<crate::board_mark::BoardMark>,
     title: String,
     heading: String,
-    traits: Option<u8>,
-    from_task: bool,
+    progress: Option<mission::Progress>,
+    cue: Option<mission::Cue>,
     season: u16,
     focus: Focus,
+    tactics: tactics::Tactics,
+    funds: crate::coach::economy::Funds,
+    next_fill: Option<tactics::NextFill>,
     transfer: bool,
     watch: String,
+    watch_ids: Vec<String>,
     round: String,
     step: String,
     ai: String,
@@ -56,13 +78,57 @@ struct View {
     height: usize,
     strip: Strip,
     combat: bool,
-    theme: String,
+    frost: Option<Frost>,
+    position: Option<glass::Position>,
+    detailed: bool,
+    text_size: wing::TextSize,
     plan: Plan,
+}
+impl View {
+    fn set_detailed(&mut self, detailed: bool) {
+        if self.detailed != detailed {
+            self.detailed = detailed;
+            self.frost = None;
+        }
+    }
+    fn set_position(&mut self, position: Option<glass::Position>) {
+        if self.position != position {
+            self.position = position;
+            self.frost = None;
+        }
+    }
+    // Return a transient position during a drag. Only a release commits it.
+    fn interact(
+        &mut self,
+        action: control::Action,
+        left: i32,
+        top: i32,
+    ) -> Option<glass::Position> {
+        match action {
+            control::Action::Toggle => self.set_detailed(!self.detailed),
+            control::Action::Reset => self.set_position(None),
+            control::Action::Drag { robot, released } => {
+                let position = glass::Position::from_robot(
+                    self.width as i32,
+                    self.height as i32,
+                    robot.x - left,
+                    robot.y - top,
+                );
+                if !released {
+                    return Some(position);
+                }
+                self.set_position(Some(position));
+            }
+        }
+        None
+    }
 }
 #[derive(Default)]
 struct State {
     serial: u64,
     view: View,
+    board: Option<tactics::Board>,
+    anchors: Vec<(String, i32, i32)>,
     until: Option<Instant>,
     enabled: bool,
     fast: bool,
@@ -90,33 +156,105 @@ impl Hub {
         std::thread::spawn(move || {
             crate::low_priority();
             let mut hud = Windows::with_icons(dir);
-            let mut anchor = None;
             loop {
-                let delay = if hud.visible() { 48 } else { 900 };
+                let delay = if hud.button.pressed() {
+                    8
+                } else if hud.art.focused {
+                    16
+                } else if hud.visible() {
+                    48
+                } else {
+                    900
+                };
                 if let Err(RecvTimeoutError::Disconnected) =
                     rx.recv_timeout(Duration::from_millis(delay))
                 {
                     break;
                 }
+                let mut input = None;
                 unsafe {
                     let mut m = MSG::default();
                     while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                        if let Some(action) = hud.button.handle(&m) {
+                            input = Some(action);
+                        }
                         let _ = DispatchMessageW(&m);
                     }
                 }
-                let s = state.lock().unwrap();
-                let view = (s.enabled && s.until.is_some_and(|u| u > Instant::now()))
-                    .then(|| s.view.clone());
-                drop(s);
-                if !view
-                    .filter(|v| !v.plan.title.is_empty() || !v.plan.heading.is_empty())
-                    .is_some_and(|v| hud.present(&v).is_ok())
-                {
-                    hud.hide();
+                let mut cursor = POINT::default();
+                let cursor = (hud.visible() && unsafe { GetCursorPos(&mut cursor) }.is_ok())
+                    .then_some(cursor);
+                let mut s = state.lock().unwrap();
+                let serial = s.serial;
+                let active = s.enabled && s.until.is_some_and(|u| u > Instant::now());
+                let (detailed, position) = (s.view.detailed, s.view.position);
+                let mut preview = None;
+                if hud.button.pressed() || input.is_some() {
+                    let v = &s.view;
+                    if let Some((_, x, y)) = hud.last.as_ref().filter(|(prev, ..)| {
+                        active
+                            && prev.hwnd == v.hwnd
+                            && prev.pid == v.pid
+                            && prev.width == v.width
+                            && prev.height == v.height
+                            && unsafe { GetForegroundWindow() } == HWND(v.hwnd as _)
+                    }) {
+                        if let Some(action) = hud.button.follow(cursor).or(input) {
+                            preview = s.view.interact(action, *x, *y);
+                        }
+                    } else {
+                        hud.button.cancel();
+                    }
                 }
-                if anchor != hud.anchor {
-                    anchor = hud.anchor;
-                    crate::panel::follow(&app, anchor);
+                let mut view = active.then(|| s.view.clone());
+                drop(s);
+                if let Some(v) = view.as_mut() {
+                    if v.detailed != detailed {
+                        crate::post(&app, "coachDetailed", v.detailed);
+                    }
+                    if v.position != position {
+                        crate::post(&app, "coachPosition", v.position);
+                    }
+                    if let Some(p) = preview {
+                        v.position = Some(p);
+                    }
+                }
+                let visible = hud.visible();
+                let shown = view
+                    .filter(|v| !v.plan.title.is_empty() || !v.plan.heading.is_empty())
+                    .is_some_and(|v| {
+                        let changed = hud.last.as_ref().is_none_or(|(old, _, _)| {
+                            old.plan != v.plan
+                                || old.strip.ids != v.strip.ids
+                                || old.combat != v.combat
+                        });
+                        let ok = hud.present(&v, cursor).is_ok();
+                        if ok && changed {
+                            let shared = app.state::<crate::StateRef>();
+                            if shared.log.enabled() {
+                                shared.log.event(serial, "hud", display_log(&v));
+                            }
+                        }
+                        ok
+                    });
+                if !shown {
+                    if visible {
+                        app.state::<crate::StateRef>().log.event(
+                            serial,
+                            "hud",
+                            serde_json::json!({"shown":false}),
+                        );
+                    }
+                    hud.hide();
+                } else if let Some(pt) = cursor.filter(|_| {
+                    hud.art.focused && !hud.button.pressed() && !hud.art.spots.is_empty()
+                }) {
+                    let state = app.state::<crate::StateRef>();
+                    if hud.hover_at(pt, &state.lib.read().unwrap()).is_err() {
+                        hud.clear_tip();
+                    }
+                } else {
+                    hud.clear_tip();
                 }
             }
         });
@@ -137,13 +275,32 @@ impl Hub {
             s.view.plan = Plan::default();
         }
         s.enabled = enabled;
+        if let Some(detailed) = v["detailed"].as_bool() {
+            s.view.set_detailed(detailed);
+        }
+        if let Some(size) = v["textSize"].as_u64() {
+            s.view.text_size = wing::TextSize::from_percent(size);
+        }
+        if let Some(value) = v
+            .get("position")
+            .and_then(|p| serde_json::from_value(p.clone()).ok())
+        {
+            s.view.set_position(value);
+        }
         s.fast = v["fast"] != false;
-        s.view.theme = short(&v["theme"], 12);
         if !s.enabled {
+            s.view.frost = None;
             s.until = None;
         }
         self.signal();
         resumed
+    }
+    pub fn sample(&self, pixels: &crate::capture::Pixels, pc: bool) -> Option<Frost> {
+        let s = self.state.lock().unwrap();
+        let position = s.enabled.then_some(s.view.position)?;
+        let detailed = s.view.detailed;
+        drop(s);
+        Some(Frost::sample(pixels, pc, position, detailed))
     }
     pub fn fast(&self) -> bool {
         let s = self.state.lock().unwrap();
@@ -152,30 +309,80 @@ impl Hub {
     pub fn reset(&self) {
         let mut s = self.state.lock().unwrap();
         s.until = None;
+        s.board = None;
+        s.anchors.clear();
         s.serial = s.serial.wrapping_add(1);
         s.view.plan = Plan::default();
+        s.view.frost = None;
         self.signal();
     }
     pub fn hide(&self) {
-        self.state.lock().unwrap().until = None;
-        self.signal();
+        self.reset();
     }
     // The WebView can be throttled under a fullscreen game. Until its first
     // plan arrives, the native strip can show facts from a valid board alone.
-    pub fn prime(&self, serial: u64, frame: &crate::reader::Frame) {
+    pub fn prime(&self, serial: u64, frame: &crate::reader::Frame, frost: Option<Frost>) -> u64 {
         if !frame.matched
             || frame.replay
             || frame.scout
             || frame.finished
-            || frame.draft
             || frame.lineup_page.is_some()
             || frame.season_mismatch.is_some()
         {
-            return;
+            let mut s = self.state.lock().unwrap();
+            if s.serial == serial && s.view.plan.next_fill.is_some() {
+                s.serial = s.serial.wrapping_add(1);
+                s.view.plan.clear_actions();
+                s.anchors.clear();
+                s.board = None;
+                self.signal();
+                return s.serial;
+            }
+            return serial;
         }
         let mut s = self.state.lock().unwrap();
-        if !s.enabled || s.serial != serial || !s.view.plan.title.is_empty() {
-            return;
+        if !s.enabled || s.serial != serial {
+            return serial;
+        }
+        let frost = frost.filter(|sample| {
+            sample.position == s.view.position && sample.detailed == s.view.detailed
+        });
+        if s.view.frost != frost {
+            s.view.frost = frost;
+            self.signal();
+        }
+        // A changed board can have the exact same shop. Invalidate old
+        // arrows before the WebView has even had time to plan the new frame.
+        let board = tactics::Board::read(frame);
+        if s.board.as_ref().is_some_and(|old| *old != board) {
+            s.serial = s.serial.wrapping_add(1);
+            s.view.plan.clear_board();
+            self.signal();
+        }
+        // Current blood bar anchors stay local. Ignore sub-cell jitter,
+        // but expire a pending pointer when either end changes location.
+        let anchors = tactics::anchors(frame);
+        let moved = s.anchors.len() != anchors.len()
+            || s.anchors
+                .iter()
+                .zip(&anchors)
+                .any(|((a, x, y), (b, u, v))| a != b || x.abs_diff(*u) > 24 || y.abs_diff(*v) > 24);
+        if moved {
+            if s.board.as_ref() == Some(&board) {
+                s.serial = s.serial.wrapping_add(1);
+                if s.view.plan.next_fill.is_some() {
+                    s.view.plan.clear_actions();
+                } else {
+                    s.view.plan.hints.clear();
+                    s.view.plan.board_mark = None;
+                }
+                self.signal();
+            }
+            s.anchors = anchors;
+        }
+        s.board = Some(board);
+        if !s.view.plan.title.is_empty() || frame.draft {
+            return s.serial;
         }
         let plan = &mut s.view.plan;
         let stage =
@@ -197,8 +404,13 @@ impl Hub {
             "正在核对棋盘".into()
         };
         self.signal();
+        s.serial
     }
-    pub fn targets(&self, v: &Value) {
+    #[cfg(any(test, feature = "smoke"))]
+    fn targets(&self, v: &Value) {
+        self.apply_targets(v, &Value::Null);
+    }
+    pub fn apply_targets(&self, v: &Value, db: &Value) {
         let mut s = self.state.lock().unwrap();
         if v["serial"].as_u64() != Some(s.serial) {
             return;
@@ -210,12 +422,22 @@ impl Hub {
                 .unwrap_or_default()
                 .to_owned()
         };
+        let brief = &v["brief"];
         let mut plan = Plan {
-            from_task: v["fromTask"] == true,
+            brief: Brief {
+                phase: short(&brief["phase"], 14),
+                why: short(&brief["why"], 96),
+                next: short(&brief["next"], 96),
+            },
+            progress: None,
+            cue: None,
             season: v["season"]
                 .as_u64()
                 .filter(|n| (1..=999).contains(n))
                 .unwrap_or_default() as u16,
+            tactics: tactics::Tactics::default(),
+            funds: crate::coach::economy::Funds::from_message(db, v),
+            next_fill: None,
             focus: Focus {
                 portrait: icon("portrait"),
                 trait_icon: icon("traitIcon"),
@@ -224,14 +446,12 @@ impl Hub {
             title: short(&v["title"], 26),
             heading: short(&v["heading"], 32),
             transfer: v["transfer"] == true,
-            traits: v["traitCount"]
-                .as_u64()
-                .filter(|n| *n <= 9)
-                .map(|n| n as u8),
             watch: short(&v["watch"], 32),
+            watch_ids: Vec::new(),
             round: short(&v["round"], 8),
             step: short(&v["step"], 38),
             ai: short(&v["ai"], 38),
+            board_mark: None,
             hints: crate::data::list(&v["hints"])
                 .iter()
                 .take(19)
@@ -247,6 +467,7 @@ impl Hub {
                         y: y as i32,
                         label,
                         key: m["key"] == true,
+                        cue: None,
                     })
                 })
                 .collect(),
@@ -267,13 +488,111 @@ impl Hub {
                 .collect(),
         };
         if !s.view.combat {
+            if let Some(board) = s.board.as_ref().filter(|b| b.bench.len() >= 9) {
+                for t in &mut plan.targets {
+                    t.recruit &= board.can_buy(&t.id);
+                }
+            }
+            for id in crate::data::list(&v["watchIds"])
+                .iter()
+                .take(3)
+                .filter_map(Value::as_str)
+            {
+                if plan.targets.iter().any(|t| t.id == id)
+                    && !plan.watch_ids.iter().any(|prior| prior == id)
+                {
+                    plan.watch_ids.push(id.to_owned());
+                }
+            }
+            if v["rolling"] != true && v["hud"].is_object() {
+                if let Some(checked) = s.board.as_ref().and_then(|board| {
+                    plan.next_fill = board.next_fill(&plan, &v["nextFill"], db);
+                    tactics::Tactics::checked(&v["hud"], board, &s.view.strip, &plan)
+                }) {
+                    plan.tactics = checked;
+                } else if v["shopHero"].is_null() {
+                    plan.clear_actions();
+                }
+            }
             if v["rolling"] == true {
+                plan.clear_actions();
                 plan.show_offer(None, &s.view.strip);
             } else if let Some(id) = v["shopHero"].as_str() {
                 // An offer can only refer to a card still on this exact strip.
                 plan.step.clear();
                 plan.ai.clear();
                 plan.show_offer(Some(id), &s.view.strip);
+                if !plan.focus.offer.as_ref().is_some_and(|o| o.buy) {
+                    plan.brief = Brief::default();
+                }
+            }
+            if v["rolling"] != true {
+                if let Some(board) = &s.board {
+                    mission::apply(db, board, &s.view.strip, &mut plan, v);
+                } else if !v["unlock"].is_null() {
+                    plan.clear_actions();
+                }
+            }
+        }
+        // Match a single approved shop intention against the live strip.
+        // Model output carries no pixel coordinates or card indices.
+        if let Some(crate::board_mark::BoardMark::Shop { id }) =
+            crate::board_mark::BoardMark::checked(&v["mark"])
+        {
+            if let Some(board) = s.board.as_ref().filter(|b| {
+                !b.choices
+                    && b.round.as_deref() == Some(&plan.round)
+                    && !s.view.combat
+                    && v["rolling"] != true
+                    && b.can_buy(&id)
+                    && !plan.round.is_empty()
+                    && plan.focus.portrait == id
+                    && plan.focus.offer.as_ref().is_some_and(|o| o.buy)
+                    && plan.targets.iter().any(|t| {
+                        t.id == id
+                            && t.recruit
+                            && crate::synergy::hero(db, &id).is_some_and(|h| {
+                                h["price"] == t.price
+                                    && h["name"].as_str().is_some_and(|name| {
+                                        v["ai"] == format!("拿下{name} · {} 金", t.price)
+                                    })
+                            })
+                    })
+                    && db["set"] == plan.season
+            }) {
+                plan.hints.clear();
+                plan.tactics = Default::default();
+                if let Some(mission::Cue::Draw { after: Some(off) }) = &plan.cue {
+                    if let Some(hint) = board.after_buy(&s.anchors, off) {
+                        plan.hints.push(hint);
+                    }
+                }
+                plan.board_mark = Some(crate::board_mark::BoardMark::Shop { id });
+            }
+        }
+        if !s.view.combat
+            && !plan.ai.is_empty()
+            && v["rolling"] != true
+            && v["shopHero"].as_str().is_none()
+        {
+            if let Some(board) = &s.board {
+                board.annotate(
+                    &mut plan,
+                    &s.anchors,
+                    &v["mark"],
+                    short(&v["markName"], 12),
+                    db,
+                );
+            }
+        }
+        if !s.view.combat
+            && v["fieldMarks"] != false
+            && v["rolling"] != true
+            && !v["mark"].is_object()
+            && v["shopHero"].as_str().is_none()
+        {
+            if let Some(board) = &s.board {
+                board.preview_fill(&mut plan, &s.anchors);
             }
         }
         s.view.plan = plan;
@@ -288,20 +607,34 @@ impl Hub {
         ttl: u64,
     ) -> u64 {
         let mut s = self.state.lock().unwrap();
-        if (s.view.hwnd, s.view.pid) != game || (s.view.width, s.view.height) != size {
+        let stale_fill =
+            s.view.plan.next_fill.is_some() && s.until.is_some_and(|t| t <= Instant::now());
+        if (s.view.hwnd, s.view.pid) != game || (s.view.width, s.view.height) != size || stale_fill
+        {
             s.serial = s.serial.wrapping_add(1);
             s.view.plan = Plan::default();
+            s.view.frost = None;
+            s.board = None;
+            s.anchors.clear();
         } else if s.view.strip != strip || s.view.combat != combat {
             s.serial = s.serial.wrapping_add(1);
             // Keep the objective and names. Re-evaluate the new shop from scratch.
             // In particular, a sale or buy from the last frame is no longer safe.
-            s.view.plan.ai.clear();
-            s.view.plan.step.clear();
-            s.view.plan.transfer = false;
-            s.view.plan.focus = Focus::default();
-            s.view.plan.hints.clear();
+            let plan = &mut s.view.plan;
+            if plan.cue.is_some() && plan.progress.is_none() {
+                plan.heading = "核对阵容中".into();
+            }
+            plan.clear_actions();
+            if let Some(m) = plan.progress.as_mut() {
+                if !m.refresh(&strip) {
+                    plan.heading = format!("{} · 核对任务中", m.name);
+                    plan.progress = None;
+                }
+            }
             if s.view.combat != combat {
+                s.view.plan.progress = None;
                 s.view.plan.watch.clear();
+                s.view.plan.watch_ids.clear();
             } else if !combat && !s.view.plan.heading.is_empty() {
                 // Fast scans only read the current slots. Do not revive a previous action.
                 s.view.plan.show_offer(None, &strip);
@@ -322,8 +655,318 @@ impl Hub {
     }
 }
 
+#[cfg(any(feature = "smoke", test))]
+pub(crate) fn tactics_preview(
+    dir: &std::path::Path,
+    file: &std::path::Path,
+    board: &image::RgbaImage,
+    comparison: &std::path::Path,
+) -> anyhow::Result<usize> {
+    use serde_json::json;
+    let mut hud = Windows::with_icons(dir.to_owned());
+    let db = crate::data::load(dir.parent().unwrap())
+        .ok_or_else(|| anyhow::anyhow!("浮层测试缺少赛季资料"))?;
+    let scale = glass::scale(2560, 22);
+    let px = |value: f32| (value * scale).round() as u32;
+    let (width, short, tall) = (px(glass::WIDTH), px(glass::HEIGHT), px(glass::DETAIL));
+    let mut out =
+        image::RgbaImage::from_pixel(width, 4 * short + tall + 42, image::Rgba([25, 25, 26, 255]));
+    let mut v = View::default();
+    v.plan.heading = "已锁定 · 五杀摇滚".into();
+    v.width = 2560;
+    v.height = 1440;
+    v.strip.pc = true;
+    v.plan.season = 19;
+    let samples = [
+        json!({"change":{"off":"1554","add":"4569","slot":3},"gear":[{"item":"2010","to":"4558","mode":"give"},{"item":"2028","to":"4569","mode":"after"}],"pace":{"kind":"roll","id":"4558","max":4,"keep":54,"star":2}}),
+        json!({"gear":[{"item":"2010","to":"4558","mode":"loan"},{"item":"2028","to":"4569","mode":"save"}],"pace":{"kind":"level","level":8,"at":74,"now":false,"fill":"","seek":"4558","when":8}}),
+        json!({"pace":{"kind":"level","level":8,"at":74,"now":true,"fill":"4569","seek":"4558","when":8}}),
+    ];
+    let mut drawn = 0;
+    for (i, raw) in samples.iter().enumerate() {
+        v.plan.tactics = serde_json::from_value(raw.clone())?;
+        hud.at(
+            &v,
+            POINT {
+                x: -30000,
+                y: -30000,
+            },
+            2560,
+            1440,
+        )?;
+        let a = hud.anchor.unwrap();
+        let frame = hud.top.pixels.as_ref().unwrap().clone();
+        let expected: &[&str] = match i {
+            0 => &["1554", "4569", "4558", "4569", "4558"],
+            1 => &["4558", "4569", "4558"],
+            _ => &["4569", "4558"],
+        };
+        anyhow::ensure!(hud.art.spots.len() == expected.len(), "动作头像数量不符");
+        for (j, id) in expected.iter().enumerate() {
+            let spot = &hud.art.spots[j];
+            anyhow::ensure!(spot.id == *id, "动作头像顺序不符");
+            hud.hover_at(
+                POINT {
+                    x: a.x + spot.x,
+                    y: a.y + spot.y,
+                },
+                &db,
+            )?;
+            anyhow::ensure!(hud.hovered == Some(j), "悬停未命中");
+            if i == 0 && j == 1 {
+                let mut rect = RECT::default();
+                unsafe { GetWindowRect(hud.tip.hwnd, &mut rect)? };
+                let flags = unsafe { GetWindowLongW(hud.tip.hwnd, GWL_EXSTYLE) } as u32;
+                let pass = (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_LAYERED).0;
+                anyhow::ensure!(flags & pass == pass, "名称提示拦截输入");
+                image::imageops::overlay(
+                    &mut out,
+                    hud.tip.pixels.as_ref().unwrap(),
+                    (rect.left - a.x) as i64,
+                    (rect.top - a.y) as i64,
+                );
+            }
+        }
+        hud.hover_at(a.robot(), &db)?;
+        anyhow::ensure!(
+            hud.hovered.is_none() && !unsafe { IsWindowVisible(hud.tip.hwnd) }.as_bool(),
+            "悬停未撤回"
+        );
+        // Check both rows of the rendered frame, including the action text.
+        let lit = |y: u32| {
+            frame
+                .enumerate_pixels()
+                .filter(|(x, row, p)| {
+                    (px(80.)..px(434.)).contains(x)
+                        && row.abs_diff(y) < 11
+                        && p[3] > 200
+                        && p[1] > 160
+                })
+                .count()
+        };
+        if lit(px(37.)) > 80 && lit(px(83.)) > 80 {
+            drawn += 1;
+        }
+        image::imageops::overlay(
+            &mut out,
+            &frame,
+            0,
+            i as i64 * short as i64 + if i > 0 { 42 } else { 0 },
+        );
+    }
+    let origin = POINT {
+        x: -30000,
+        y: -30000,
+    };
+    let first_hwnd = hud.top.hwnd;
+    v.plan.tactics = serde_json::from_value(samples[0].clone())?;
+    v.detailed = true;
+    v.plan.round = "4-2".into();
+    let carry = crate::data::list(&db["heroes"])
+        .iter()
+        .find(|h| h["id"] == "4558")
+        .and_then(|h| h["name"].as_str())
+        .unwrap_or("主力");
+    v.plan.step = format!("最多 D 4 次找{carry}，剩 54 金或两星停");
+    v.plan.brief = Brief {
+        phase: "AI 已复核".into(),
+        why: format!("{carry}差一张两星，前排可以撑住这一轮。"),
+        next: "主力两星后存钱升 9，再补羁绊。".into(),
+    };
+    let robot = hud.anchor.map(Anchor::robot);
+    {
+        let mut sample = v.clone();
+        sample.position = Some(glass::Position::from_robot(2560, 1440, 840, 434));
+        sample.frost = Some(Frost::sample(
+            &crate::capture::Pixels {
+                data: board.as_raw(),
+                width: board.width() as usize,
+                height: board.height() as usize,
+                stride: board.width() as usize * 4,
+                bgra: false,
+            },
+            true,
+            sample.position,
+            true,
+        ));
+        hud.at(&sample, origin, 2560, 1440)?;
+        let a = hud.anchor.unwrap();
+        let pad = 16;
+        let w = width + 2 * pad;
+        let h = tall + 2 * pad;
+        let scene = image::imageops::crop_imm(
+            board,
+            (a.x - origin.x) as u32 - pad,
+            (a.y - origin.y) as u32 - pad,
+            w,
+            h,
+        );
+        let mut pair = image::RgbaImage::new(2 * w, h);
+        for (i, pt) in [None, Some(a.robot())].into_iter().enumerate() {
+            hud.at_pointer(&sample, origin, 2560, 1440, pt)?;
+            anyhow::ensure!(hud.art.focused == pt.is_some(), "详细浮层悬停状态错误");
+            let left = i as i64 * w as i64;
+            image::imageops::overlay(&mut pair, &*scene, left, 0);
+            image::imageops::overlay(
+                &mut pair,
+                hud.top.pixels.as_ref().unwrap(),
+                left + pad as i64,
+                pad as i64,
+            );
+        }
+        pair.save(comparison)?;
+    }
+    hud.at_pointer(&v, origin, 2560, 1440, robot)?;
+    let detailed = hud.top.pixels.as_ref().unwrap();
+    anyhow::ensure!(
+        detailed.dimensions() == (width, tall)
+            && hud.top.hwnd == first_hwnd
+            && hud.art.spots.len() == 5
+            && hud.art.spots[4].id == "4558"
+            && (hud.art.spots[4].y - px(83.) as i32).abs() < 2
+            && detailed
+                .enumerate_pixels()
+                .any(|(x, y, color)| x > 100 && y > px(250.) && color[1] > 175),
+        "详细模式应保留换人、装备、D 牌目标与停手线，并显示本轮判断"
+    );
+    image::imageops::overlay(&mut out, detailed, 0, (3 * short + 42) as i64);
+    v.detailed = false;
+    v.plan.brief = Brief::default();
+    v.plan.tactics = Default::default();
+    v.plan.heading = "海之歌过渡".into();
+    v.plan.step = "存钱升 7，先不 D".into();
+    v.plan.watch_ids = vec!["2551".into(), "1562".into(), "1550".into()];
+    hud.at(&v, origin, 2560, 1440)?;
+    let waiting = hud.top.pixels.as_ref().unwrap();
+    anyhow::ensure!(
+        waiting.dimensions() == (width, short)
+            && hud.top.hwnd == first_hwnd
+            && hud
+                .art
+                .spots
+                .iter()
+                .map(|s| &s.id)
+                .eq(v.plan.watch_ids.iter()),
+        "关注牌与行动牌混淆"
+    );
+    image::imageops::overlay(&mut out, waiting, 0, (3 * short + 42 + tall) as i64);
+    v.plan.watch_ids.clear();
+    v.plan.step.clear();
+    // Hit areas and the gap between avatar rows follow the actual scale.
+    for (w, h) in [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)] {
+        v.width = w;
+        v.height = h;
+        let u = glass::scale(w as i32, (h as i32 / 63).clamp(13, 32));
+        let origin = POINT {
+            x: -30000,
+            y: -30000,
+        };
+        v.plan.tactics = serde_json::from_value(samples[0].clone())?;
+        hud.at(&v, origin, w as i32, h as i32)?;
+        let spots = &hud.art.spots;
+        anyhow::ensure!(spots.len() == 5, "缩放后动作丢失");
+        let (first, last) = (&spots[0], &spots[4]);
+        let air = last.y - first.y - first.radius - last.radius;
+        anyhow::ensure!(
+            air as f32 >= 14. * u - 2. && spots[1].x - first.x >= (60. * u) as i32,
+            "头像排列过密"
+        );
+        let right = hud.anchor.unwrap().width;
+        anyhow::ensure!(
+            spots
+                .iter()
+                .all(|s| s.x + s.radius < right - (23. * u) as i32),
+            "头像超出内容区"
+        );
+        let a = hud.anchor.unwrap();
+        hud.hover_at(
+            POINT {
+                x: a.x + first.x,
+                y: a.y + first.y,
+            },
+            &db,
+        )?;
+        anyhow::ensure!(hud.hovered == Some(0), "换人头像未命中");
+        // Adjacent items worn by the same hero share the receiver. A loan
+        // still needs its own direction and cannot be merged into a gift.
+        v.plan.tactics = serde_json::from_value(json!({"gear":[
+          {"item":"2010","to":"4558","mode":"give"},
+          {"item":"2028","to":"4558","mode":"give"},
+          {"item":"2010","to":"4558","mode":"loan"}
+        ]}))?;
+        hud.at(&v, origin, w as i32, h as i32)?;
+        anyhow::ensure!(
+            hud.hovered.is_none()
+                && hud.art.spots.len() == 2
+                && hud.art.spots[0].x >= (183. * u) as i32
+                && hud.art.spots[1].x > hud.art.spots[0].x,
+            "同人装备分组或悬停清理错误"
+        );
+    }
+    // Shop targets and different client sizes must use the actual drawn rect,
+    // even when the client origin is on a monitor left of the primary screen.
+    v.plan.tactics = Default::default();
+    v.strip.ids[0] = Some("4558".into());
+    v.strip.gold = Some(8);
+    v.plan.targets.push(Target {
+        id: "4558".into(),
+        name: "凯尔".into(),
+        price: 4,
+        recruit: true,
+        priority: true,
+    });
+    v.plan.show_offer(Some("4558"), &v.strip);
+    for (w, h) in [(1280, 720), (1920, 1080), (3840, 2160)] {
+        v.width = w;
+        v.height = h;
+        hud.at(
+            &v,
+            POINT {
+                x: -30000,
+                y: -30000,
+            },
+            w as i32,
+            h as i32,
+        )?;
+        let a = hud.anchor.unwrap();
+        anyhow::ensure!(
+            hud.art.spots.len() == 1 && hud.art.spots[0].id == "4558",
+            "来牌头像不符"
+        );
+        let spot = &hud.art.spots[0];
+        let point = POINT {
+            x: a.x + spot.x,
+            y: a.y + spot.y,
+        };
+        hud.hover_at(point, &db)?;
+        anyhow::ensure!(hud.hovered == Some(0), "缩放后未命中");
+        hud.hover_at(point, &json!({"set":18}))?;
+        anyhow::ensure!(hud.hovered.is_none(), "错季仍显示名称");
+        hud.hover_at(point, &db)?;
+        hud.hide();
+        anyhow::ensure!(
+            hud.hovered.is_none()
+                && hud.art.spots.is_empty()
+                && !unsafe { IsWindowVisible(hud.tip.hwnd) }.as_bool(),
+            "隐藏时残留名称"
+        );
+    }
+    out.save(file)?;
+    Ok(drawn)
+}
 mod canvas;
+mod control;
+mod glass;
+mod mission;
+#[cfg(any(test, feature = "smoke"))]
+mod mission_checks;
+pub(crate) use glass::Frost;
+#[cfg(feature = "smoke")]
+pub(crate) use mission_checks::preview as mission_preview;
+#[cfg(feature = "smoke")]
+pub(crate) use mission_checks::{linked_preview, tempo_preview};
 mod paint;
+mod tactics;
 mod wing;
 use canvas::{label, Canvas, Face, Ink};
 use paint::{paint_hint, paint_shop};
@@ -350,20 +993,13 @@ fn shop_top(v: &View, h: i32, f: i32) -> i32 {
 }
 
 const MINT: Ink = 0x75efdb;
-fn accent(theme: &str) -> Ink {
-    match theme {
-        "jade" => 0x96f6b4,
-        "violet" => 0xdfb4ff,
-        "ocean" => 0x8ed9ff,
-        _ => 0xffd078,
-    }
-}
+const PRIORITY: Ink = 0xffd078;
 #[derive(Debug, PartialEq, Eq)]
 struct Mark {
     center: usize,
-    note: String,
     color: Ink,
     priority: bool,
+    selected: bool,
 }
 // The five bits are physical shop positions, including gaps and duplicates.
 #[derive(Default, Clone, PartialEq, Debug)]
@@ -376,18 +1012,51 @@ struct Focus {
 #[derive(Clone, PartialEq, Debug)]
 struct Offer {
     slots: u8,
-    note: String,
     buy: bool,
 }
 
 impl Plan {
+    fn clear_board(&mut self) {
+        if self.progress.is_some() || self.cue.is_some() {
+            self.watch.clear();
+            self.watch_ids.clear();
+            self.targets.clear();
+            self.heading = "核对局势中".into();
+            self.progress = None;
+        }
+        self.clear_actions();
+    }
+    fn clear_actions(&mut self) {
+        if self.progress.is_some() || self.cue.is_some() {
+            // Fast strips know neither the new bench nor the task result.
+            // A fresh full plan can authorize a purchase on this board.
+            for t in &mut self.targets {
+                t.recruit = false;
+            }
+        }
+        self.cue = None;
+        self.brief = Brief::default();
+        self.step.clear();
+        self.ai.clear();
+        self.focus = Focus::default();
+        self.tactics = tactics::Tactics::default();
+        self.next_fill = None;
+        self.transfer = false;
+        self.hints.clear();
+        self.board_mark = None;
+    }
     fn show_offer(&mut self, id: Option<&str>, strip: &Strip) {
         let Some(t) = self
             .targets
             .iter()
             .filter(|t| !t.name.is_empty() && id.is_none_or(|i| i == t.id))
             .filter(|t| strip.ids.iter().any(|slot| slot.as_ref() == Some(&t.id)))
-            .min_by_key(|t| (strip.gold.is_some_and(|g| g < t.price), !t.priority))
+            .min_by_key(|t| {
+                (
+                    strip.gold.is_some_and(|g| !self.funds.spend(g, t.price)),
+                    !t.priority,
+                )
+            })
         else {
             return;
         };
@@ -397,14 +1066,13 @@ impl Plan {
                 slots |= 1 << i;
             }
         }
-        let (note, buy) = match strip.gold {
-            None => (format!("{}费 · 核对金币", t.price), false),
-            Some(g) if g < t.price => (format!("差 {} 金", t.price - g), false),
-            Some(g) if (g / 10).min(5) > ((g - t.price) / 10).min(5) => {
-                (format!("{}金 · 掉息", t.price), false)
-            }
-            _ => (format!("{} 金", t.price), t.recruit),
-        };
+        // Budget remains a safety check, never a shop annotation. A rapid
+        // read alone cannot authorize a purchase across an interest breakpoint.
+        let buy = t.recruit
+            && strip.gold.is_some_and(|g| {
+                self.funds.spend(g, t.price)
+                    && (id.is_some() || self.funds.interest(g) == self.funds.interest(g - t.price))
+            });
         self.step = if buy {
             format!("拿{}", t.name)
         } else {
@@ -413,13 +1081,40 @@ impl Plan {
         self.focus = Focus {
             portrait: t.id.clone(),
             trait_icon: String::new(),
-            offer: Some(Offer { slots, note, buy }),
+            offer: Some(Offer { slots, buy }),
         };
         self.ai.clear();
         self.transfer = false;
     }
 }
 
+// Record only the accepted, presented action. The heading can contain a
+// private roster title, so it is deliberately excluded.
+fn display_log(v: &View) -> Value {
+    let p = &v.plan;
+    let mut at = Vec::new();
+    if !v.combat {
+        for (i, key) in v.strip.ids.iter().enumerate() {
+            if let Some(t) = p.targets.iter().find(|t| Some(&t.id) == key.as_ref()) {
+                at.push(serde_json::json!({"slot":i+1,"id":t.id,"priority":t.priority,"recruit":t.recruit}));
+            }
+        }
+    }
+    let action = [&p.ai, &p.step, &p.watch]
+        .into_iter()
+        .find(|v| !v.is_empty())
+        .map(|t| crate::diagnostics::clean(t));
+    let after = match &p.cue {
+        Some(mission::Cue::Draw { after })
+            if p.hints.iter().any(|h| h.cue == Some(BoardCue::AfterBuy)) =>
+        {
+            after.as_deref()
+        }
+        _ => None,
+    };
+    serde_json::json!({"shown":true,"ai":!p.ai.is_empty()||p.board_mark.is_some(),"action":action,"tactics":p.tactics,"afterBuy":after,
+        "marked":at,"boardMark":p.board_mark,"progress":p.progress.as_ref().map(|m|m.value),"panel":p.progress.as_ref().is_some_and(|m|m.panel),"offer":p.focus.offer.as_ref().map(|o|serde_json::json!({"buy":o.buy,"mask":o.slots}))})
+}
 fn marks(v: &View) -> Vec<Mark> {
     if v.combat {
         return vec![];
@@ -430,36 +1125,45 @@ fn marks(v: &View) -> Vec<Mark> {
         .enumerate()
         .filter_map(|(i, k)| {
             let t = v.plan.targets.iter().find(|t| Some(&t.id) == k.as_ref())?;
-            let (note, color) = match v.strip.gold {
-                Some(g) if g < t.price => (format!("差{}金", t.price - g), 0xd0dce3),
-                Some(g) if (g / 10).min(5) > ((g - t.price) / 10).min(5) => {
-                    ("掉息".into(), 0xffb275)
-                }
-                Some(_) => (
-                    String::new(),
-                    if t.priority { accent(&v.theme) } else { MINT },
-                ),
-                None => (format!("{}费", t.price), 0xd0dce3),
-            };
             Some(Mark {
                 center: v
                     .strip
                     .rail
                     .map_or_else(|| center(v.strip.pc, i), |r| r.centers[i]),
-                note,
-                color,
+                color: if t.priority { PRIORITY } else { MINT },
                 priority: t.priority,
+                selected: matches!(&v.plan.board_mark,Some(crate::board_mark::BoardMark::Shop{id}) if id==&t.id),
             })
         })
         .collect()
 }
+// Physical bounds shared by the robot's hit area and hero tooltips.
+#[derive(Clone, Copy)]
+struct Anchor {
+    robot_y: i32,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+impl Anchor {
+    fn robot(self) -> POINT {
+        POINT {
+            x: self.x + (glass::BOT_X * self.width as f32 / glass::WIDTH).round() as i32,
+            y: self.y + self.robot_y,
+        }
+    }
+}
 #[derive(Default)]
 struct Windows {
     art: wing::Art,
+    button: control::Button,
     top: Layer,
     shop: Layer,
     field: Layer,
-    anchor: Option<crate::panel::Anchor>,
+    tip: Layer,
+    hovered: Option<usize>,
+    anchor: Option<Anchor>,
     last: Option<(View, i32, i32)>,
 }
 impl Windows {
@@ -472,14 +1176,81 @@ impl Windows {
     fn visible(&self) -> bool {
         self.last.is_some()
     }
+    fn clear_tip(&mut self) {
+        if self.hovered.take().is_some() {
+            self.tip.hide();
+        }
+    }
+    fn hover_at(&mut self, pt: POINT, db: &Value) -> anyhow::Result<()> {
+        let Some(a) = self.anchor else {
+            self.clear_tip();
+            return Ok(());
+        };
+        let Some((v, left, top)) = self.last.as_ref() else {
+            self.clear_tip();
+            return Ok(());
+        };
+        let hit = self
+            .art
+            .spots
+            .iter()
+            .position(|s| s.contains(pt.x - a.x, pt.y - a.y));
+        if hit.is_none() || db["set"] != v.plan.season {
+            self.clear_tip();
+            return Ok(());
+        }
+        if self.hovered == hit {
+            return Ok(());
+        }
+        let spot = &self.art.spots[hit.unwrap()];
+        let name = crate::data::list(&db["heroes"])
+            .iter()
+            .find(|h| h["id"] == spot.id)
+            .map(|h| short(&h["name"], 32))
+            .unwrap_or_default();
+        if name.trim().is_empty() {
+            self.clear_tip();
+            return Ok(());
+        }
+        let u = a.width as f32 / glass::WIDTH;
+        let run = label(
+            &name,
+            (17. * u).max(13.),
+            Face::Action,
+            v.width as f32 * 0.42,
+        );
+        let w = (run.width() + 24. * u).ceil() as i32;
+        let h = (31. * u).ceil().max(24.) as i32;
+        let x = (a.x + spot.x - w / 2).clamp(*left, left + v.width as i32 - w);
+        let y = if a.y + a.height + h <= top + v.height as i32 {
+            a.y + a.height
+        } else {
+            a.y - h
+        };
+        self.tip.update(x, y, w, h, |c| {
+            let mid = h as f32 / 2.;
+            c.pill(
+                [1., mid, w as f32 - 2., mid - 1.],
+                [0x404043, 0x1d1d1f],
+                [0xc5c5c8, 0x747478],
+                u,
+            );
+            c.write(&run, (w as f32 - run.width()) / 2., mid, 0xf9f9fb);
+        })?;
+        self.hovered = hit;
+        Ok(())
+    }
     fn hide(&mut self) {
+        self.art.reset_panel();
+        self.clear_tip();
+        self.button.hide();
         self.top.hide();
         self.shop.hide();
         self.field.hide();
         self.anchor = None;
         self.last = None;
     }
-    fn present(&mut self, v: &View) -> anyhow::Result<()> {
+    fn present(&mut self, v: &View, cursor: Option<POINT>) -> anyhow::Result<()> {
         let game = HWND(v.hwnd as _);
         let mut pid = 0;
         let mut pos = POINT::default();
@@ -497,17 +1268,36 @@ impl Windows {
             GetClientRect(game, &mut client)?;
             ClientToScreen(game, &mut pos).ok()?;
         }
-        self.at(v, pos, client.right, client.bottom)
+        self.at_pointer(v, pos, client.right, client.bottom, cursor)
     }
+    #[cfg(any(test, feature = "smoke"))]
     fn at(&mut self, v: &View, pos: POINT, w: i32, h: i32) -> anyhow::Result<()> {
+        self.at_pointer(v, pos, w, h, None)
+    }
+    fn at_pointer(
+        &mut self,
+        v: &View,
+        pos: POINT,
+        w: i32,
+        h: i32,
+        cursor: Option<POINT>,
+    ) -> anyhow::Result<()> {
         anyhow::ensure!(
             w >= 640 && h >= 360 && w as usize == v.width && h as usize == v.height,
             "等待新尺寸"
         );
-        if self
-            .last
-            .as_ref()
-            .is_some_and(|(old, x, y)| old == v && *x == pos.x && *y == pos.y)
+        let (x, y, scale, above) = glass::placement(w, h, v.strip.pc, v.position, v.detailed);
+        // Mouse focus is visual only. The caption remains click-through.
+        let focused = self.button.pressed()
+            || cursor.is_some_and(|pt| {
+                glass::contains(pt.x - pos.x - x, pt.y - pos.y - y, scale, v.detailed)
+            });
+        let focus_changed = self.art.focused != focused;
+        if !focus_changed
+            && self
+                .last
+                .as_ref()
+                .is_some_and(|(old, x, y)| old == v && *x == pos.x && *y == pos.y)
         {
             return Ok(());
         }
@@ -521,7 +1311,6 @@ impl Windows {
                     && *y == pos.y
                     && old.width == v.width
                     && old.height == v.height
-                    && old.theme == v.theme
                     && old.combat == v.combat
             })
             .map(|(old, ..)| old);
@@ -535,7 +1324,12 @@ impl Windows {
                 let x = w * hint.x / 1000;
                 let y = h * hint.y / 1000;
                 left = left.min(x - 3 * f);
-                top = top.min(y - f);
+                let above = if hint.cue == Some(BoardCue::Position) {
+                    3 * f
+                } else {
+                    f
+                };
+                top = top.min(y - above);
                 right = right.max(x + 3 * f);
                 bottom = bottom.max(y + f);
             }
@@ -548,54 +1342,104 @@ impl Windows {
                     for hint in &v.plan.hints {
                         let x = w * hint.x / 1000 - left;
                         let y = h * hint.y / 1000 - top;
-                        paint_hint(canvas, x as f32, y as f32, f as f32, w, hint, &v.theme);
+                        let icon = if let Some(BoardCue::Equip(item)) = &hint.cue {
+                            self.art.icon(v.plan.season, 'i', item, f as f32 / 21.)
+                        } else {
+                            None
+                        };
+                        paint_hint(
+                            canvas,
+                            x as f32,
+                            y as f32,
+                            f as f32,
+                            w,
+                            hint,
+                            icon.as_deref(),
+                        );
                     }
                 },
             )?;
         }
-        if !prior.is_some_and(|old| {
-            old.strip.pc == v.strip.pc
-                && (v.strip.pc || old.plan.round == v.plan.round)
-                && old.plan.heading == v.plan.heading
-                && old.plan.traits == v.plan.traits
-                && old.plan.from_task == v.plan.from_task
-                && old.plan.season == v.plan.season
-                && old.plan.focus == v.plan.focus
-                && old.plan.transfer == v.plan.transfer
-                && old.plan.watch == v.plan.watch
-                && old.plan.ai == v.plan.ai
-                && old.plan.step == v.plan.step
-        }) {
+        let repaint = focus_changed
+            || !prior.is_some_and(|old| {
+                old.detailed == v.detailed
+                    && old.text_size == v.text_size
+                    && old.strip.pc == v.strip.pc
+                    && (old.strip.gold == v.strip.gold
+                        || !matches!(v.plan.tactics.pace, Some(tactics::Pace::Bank { .. })))
+                    && old.plan.title == v.plan.title
+                    && old.plan.round == v.plan.round
+                    && old.plan.heading == v.plan.heading
+                    && (!v.detailed || old.plan.brief == v.plan.brief)
+                    && old.plan.progress == v.plan.progress
+                    && old.plan.cue == v.plan.cue
+                    && old.plan.board_mark == v.plan.board_mark
+                    && old.frost == v.frost
+                    && old.plan.season == v.plan.season
+                    && old.plan.focus == v.plan.focus
+                    && old.plan.tactics == v.plan.tactics
+                    && old.plan.next_fill == v.plan.next_fill
+                    && old.plan.transfer == v.plan.transfer
+                    && old.plan.watch == v.plan.watch
+                    && old.plan.watch_ids == v.plan.watch_ids
+                    && old.plan.ai == v.plan.ai
+                    && old.plan.step == v.plan.step
+            });
+        if repaint || prior.is_some_and(|old| old.position != v.position) {
+            self.tip.hide();
+            self.hovered = None;
             if let Some(caption) = Caption::new(v, w, f) {
-                // Sit alongside the native PC stage rail, clear of the
-                // announcement banner below and the controls on the right.
-                let (x, y) = if v.strip.pc && w * 22 / 100 >= caption.width {
-                    (
-                        w * 1648 / 2560,
-                        (h * 29 / 1440).max(h * 52 / 1000 - caption.height / 2),
-                    )
+                self.art.focused = focused;
+                let compact = (glass::HEIGHT * scale).round() as i32;
+                let robot_y = compact / 2 + if above { caption.height - compact } else { 0 };
+                if repaint || self.anchor.is_none_or(|a| a.robot_y != robot_y) {
+                    self.top.update(
+                        pos.x + x,
+                        pos.y + y,
+                        caption.width,
+                        caption.height,
+                        |canvas| caption.paint(canvas, v, &mut self.art, above),
+                    )?;
                 } else {
-                    (w * 831 / 1000 - caption.width, h * 87 / 1000)
-                };
-                self.top.update(
-                    pos.x + x,
-                    pos.y + y,
-                    caption.width,
-                    caption.height,
-                    |canvas| caption.paint(canvas, v, &mut self.art),
-                )?;
-                self.anchor = (!v.plan.heading.trim().is_empty()).then_some(crate::panel::Anchor {
+                    // Move the existing pixels. Shop markers and the board stay put.
+                    unsafe {
+                        SetWindowPos(
+                            self.top.hwnd,
+                            None,
+                            pos.x + x,
+                            pos.y + y,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        )?;
+                    }
+                }
+                let anchor = Anchor {
+                    robot_y,
                     x: pos.x + x,
                     y: pos.y + y,
                     width: caption.width,
                     height: caption.height,
-                });
+                };
+                // A control failure must not take the actual advice down with it.
+                if self.button.place(self.top.hwnd, anchor).is_err() {
+                    self.button.hide();
+                }
+                self.anchor = Some(anchor);
             } else {
+                self.art.focused = false;
+                self.art.spots.clear();
+                self.button.hide();
                 self.anchor = None;
                 self.top.hide();
             }
         }
-        if !prior.is_some_and(|old| old.strip == v.strip && old.plan.targets == v.plan.targets) {
+        if !prior.is_some_and(|old| {
+            old.strip == v.strip
+                && old.plan.targets == v.plan.targets
+                && old.plan.board_mark == v.plan.board_mark
+                && old.combat == v.combat
+        }) {
             let list = marks(v);
             if list.is_empty() {
                 self.shop.hide();
@@ -702,7 +1546,7 @@ impl Layer {
 }
 // Only the smoke fixture and the in-process drawing surfaces are saved.
 // We never request a screen DC capture or simulate any input.
-#[cfg(feature = "smoke")]
+#[cfg(any(test, feature = "smoke"))]
 pub fn smoke(
     hwnd: usize,
     f: &crate::reader::Frame,
@@ -710,52 +1554,32 @@ pub fn smoke(
     dir: &std::path::Path,
 ) -> anyhow::Result<Value> {
     let mut bars = Windows::default();
-    let plan = Plan {
-        title: "五杀摇滚".into(),
-        heading: "已锁定 · 五杀摇滚".into(),
-        traits: None,
-        from_task: false,
-        season: 19,
-        focus: Focus::default(),
-        transfer: false,
-        watch: String::new(),
-        round: "4-2".into(),
-        hints: vec![
-            Hint {
-                x: 378,
-                y: 420,
-                label: "凯尔".into(),
-                key: true,
-            },
-            Hint {
-                x: 261,
-                y: 762,
-                label: "上场".into(),
-                key: true,
-            },
-        ],
-        step: "先补两星前排  ·  升一级约 24 金".into(),
-        ai: String::new(),
-        targets: [("4558", 4), ("2557", 2)]
-            .map(|(id, price)| Target {
-                recruit: false,
-                name: String::new(),
-                id: id.into(),
-                price,
-                priority: id == "4558",
-            })
-            .into(),
-    };
-    let v = View {
-        hwnd: hwnd as isize,
-        pid: std::process::id(),
-        width: f.width,
-        height: f.height,
-        strip: f.strip.clone(),
-        combat: false,
-        theme: "amber".into(),
-        plan,
-    };
+    // Same confirmed unit and proposal as the loopback tool turn. Exercise
+    // the actual WebView -> Hub checks instead of pre-drawing a label.
+    use serde_json::json;
+    let hub = Hub::default();
+    hub.configure(&json!({"enabled":true}));
+    let mut frame = f.clone();
+    let first = frame
+        .pieces
+        .first_mut()
+        .ok_or_else(|| anyhow::anyhow!("测试棋盘缺少场上弈子"))?;
+    first.name = Some("3563".into());
+    first.confidence = 97;
+    frame.units = vec!["3563".into()];
+    let serial = hub.publish(
+        (hwnd as isize, std::process::id()),
+        (f.width, f.height),
+        f.strip.clone(),
+        false,
+        2500,
+    );
+    let serial = hub.prime(serial, &frame, Some(Frost::from_image(&b, f.strip.pc)));
+    hub.targets(&json!({"serial":serial,"title":"五杀摇滚","heading":"已锁定 · 五杀摇滚","round":"4-2","season":19,
+        "ai":"先留钱，不刷新","markName":"斯维因","mark":{"kind":"position","id":"3563","row":3,"col":2},
+        "hints":[{"x":261,"y":762,"label":"上场","key":true}],
+        "targets":[{"id":"4558","price":4,"priority":true},{"id":"2557","price":2}]}));
+    let v = hub.state.lock().unwrap().view.clone();
     let mut origin = POINT::default();
     let game = HWND(hwnd as _);
     let before = unsafe { GetForegroundWindow() };
@@ -763,7 +1587,7 @@ pub fn smoke(
         ClientToScreen(game, &mut origin).ok()?;
     }
     if before == game {
-        bars.present(&v)?;
+        bars.present(&v, None)?;
     } else {
         // Headless or unfocused test runner. Exercise the same native windows
         // offscreen without putting anything over another application.
@@ -775,6 +1599,7 @@ pub fn smoke(
     }
     let mut pass = true;
     let mut aligned = false;
+    let mut marked_pixel = false;
     let mut hits = 0;
     for layer in [&bars.top, &bars.shop, &bars.field] {
         let mut rect = RECT::default();
@@ -800,6 +1625,14 @@ pub fn smoke(
             .pixels
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("浮层没有绘制"))?;
+        if layer.hwnd == bars.field.hwnd {
+            // Centre of row 3, column 2, relative to the 2K client area.
+            let x = (f.width * 360 / 1000) as i32 - (rect.left - origin.x);
+            let y = (f.height * 556 / 1000) as i32 - (rect.top - origin.y);
+            marked_pixel = image
+                .get_pixel_checked(x as u32, y as u32)
+                .is_some_and(|p| p[3] > 160 && p[1] > 200);
+        }
         image::imageops::overlay(
             &mut b,
             image,
@@ -810,41 +1643,110 @@ pub fn smoke(
     let plate = bars.top.pixels.as_ref().unwrap();
     let blended = plate.pixels().any(|px| (8..245).contains(&px.0[3]));
     let caption = plate.dimensions();
-    let wings = [0, caption.0 - 1]
+    let glass = [0, caption.0 - 1]
         .into_iter()
         .all(|x| plate.get_pixel(x, 0)[3] == 0 && plate.get_pixel(x, caption.1 - 1)[3] == 0)
-        && [15, 61, 131, 410]
+        && [15, 65, 131, 331, 386]
             .into_iter()
-            .all(|x| plate.get_pixel(x, if x == 15 { 30 } else { 57 })[3] > 200);
+            .all(|x| (150..=165).contains(&plate.get_pixel(x, 53)[3]));
     let robot = plate
         .enumerate_pixels()
         .filter(|(x, y, p)| {
-            (85..101).contains(x) && (20..28).contains(y) && p[1] > 215 && p[2] > 215 && p[3] > 200
+            (24..44).contains(x) && (42..63).contains(y) && p[1] > 215 && p[2] > 215 && p[3] > 200
         })
         .count();
-    let emblem = plate
-        .enumerate_pixels()
-        .filter(|(x, y, p)| {
-            (17..105).contains(x)
-                && y.abs_diff(caption.1 / 2) < 18
-                && p[0] > 200
-                && p[1] > 130
-                && p[2] < 180
-                && p[3] > 200
-        })
-        .count();
+    let compact = caption == (401, 106) && bars.art.spots.is_empty();
+    let idle = plate.get_pixel(200, 53)[3];
     let shop_height = bars.shop.pixels.as_ref().unwrap().height();
+    let button = bars.button.handle_for_test();
+    let mut button_box = RECT::default();
+    let a = bars.anchor.unwrap();
+    let robot_center = a.robot();
+    let grip = POINT {
+        x: robot_center.x,
+        y: robot_center.y - 30,
+    };
+    let toggle = unsafe {
+        GetWindowRect(button, &mut button_box)?;
+        let region = CreateRectRgn(0, 0, 0, 0);
+        let _ = GetWindowRgn(button, region);
+        let robot_only = [grip.y, robot_center.y, robot_center.y + 20]
+            .into_iter()
+            .all(|y| {
+                PtInRegion(region, robot_center.x - button_box.left, y - button_box.top).as_bool()
+            })
+            && !PtInRegion(region, 0, 0).as_bool();
+        let _ = DeleteObject(region.into());
+        robot_only
+            && SendMessageW(button, WM_MOUSEACTIVATE, None, None).0 == MA_NOACTIVATE as isize
+            && IsWindowVisible(button).as_bool()
+            && GetWindow(button, GW_OWNER)? == bars.top.hwnd
+            && (GetWindowLongW(button, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE.0) != 0
+            && button_box.left == robot_center.x - 23
+            && button_box.right == robot_center.x + 23
+            && button_box.top == robot_center.y - 40
+            && button_box.bottom == robot_center.y + 41
+            && (before != game
+                || (WindowFromPoint(robot_center) == button && WindowFromPoint(grip) == button))
+    };
+    // Pass coordinates to our own input handler, never to the game or OS.
+    let text = POINT {
+        x: a.x + 200,
+        y: a.y + 72,
+    };
+    bars.at_pointer(&v, origin, 2560, 1440, Some(text))?;
+    let focused = bars.top.pixels.as_ref().unwrap().get_pixel(200, 53)[3];
+    bars.at_pointer(&v, origin, 2560, 1440, Some(origin))?;
+    let faded = bars.top.pixels.as_ref().unwrap().get_pixel(200, 53)[3];
+    let event = |message, pt| MSG {
+        hwnd: button,
+        message,
+        pt,
+        ..Default::default()
+    };
+    bars.button.handle(&event(WM_LBUTTONDOWN, grip));
+    let target = POINT {
+        x: grip.x - 330,
+        y: grip.y + 160,
+    };
+    let mut committed = v.clone();
+    let mut preview = v.clone();
+    let drag = bars
+        .button
+        .handle(&event(WM_MOUSEMOVE, target))
+        .ok_or_else(|| anyhow::anyhow!("拖动未开始"))?;
+    preview.position = committed.interact(drag, origin.x, origin.y);
+    bars.at_pointer(&preview, origin, 2560, 1440, Some(origin))?;
+    let moving = bars.art.focused && committed.position.is_none() && bars.button.pressed();
+    let up = bars
+        .button
+        .handle(&event(WM_LBUTTONUP, target))
+        .ok_or_else(|| anyhow::anyhow!("拖动未结束"))?;
+    committed.interact(up, origin.x, origin.y);
+    bars.at(&committed, origin, 2560, 1440)?;
+    let mut moved = RECT::default();
+    unsafe { GetWindowRect(button, &mut moved)? };
+    let dragged = moving
+        && !bars.button.pressed()
+        && !bars.art.focused
+        && committed.position.is_some()
+        && committed.position == preview.position
+        && committed.detailed == v.detailed
+        && moved.left == button_box.left - 330
+        && moved.top == button_box.top + 160
+        && bars.anchor.unwrap().x == a.x - 330;
     let same = before == unsafe { GetForegroundWindow() };
     bars.hide();
     let hidden = unsafe {
-        !IsWindowVisible(bars.top.hwnd).as_bool()
+        !IsWindowVisible(button).as_bool()
+            && !IsWindowVisible(bars.top.hwnd).as_bool()
             && !IsWindowVisible(bars.shop.hwnd).as_bool()
             && !IsWindowVisible(bars.field.hwnd).as_bool()
     };
     b.save(dir.join("hud.png"))?;
     Ok(
-        serde_json::json!({"fonts":canvas::available(),"aligned":aligned,"mousePass":pass,"noActivate":same,"hidden":hidden,"blended":blended,"wings":wings,"robot":robot,"emblem":emblem,"caption":caption,"shopHeight":shop_height,
-      "foreground":before==game,"hitTest":hits,"centers":marks(&v).iter().map(|v|v.center).collect::<Vec<_>>()}),
+        serde_json::json!({"mark":display_log(&v)["boardMark"],"markPixel":marked_pixel,"fonts":canvas::available(),"aligned":aligned,"mousePass":pass,"toggle":toggle,"noActivate":same,"hidden":hidden,"blended":blended,"glass":glass,"robot":robot,"compact":compact,"caption":caption,"shopHeight":shop_height,
+      "dragged":dragged,"alpha":[idle, focused, faded],"foreground":before==game,"hitTest":hits,"centers":marks(&v).iter().map(|v|v.center).collect::<Vec<_>>()}),
     )
 }
 
@@ -861,6 +1763,7 @@ pub(crate) fn preview_pc(
         combat: frame.combat,
         ..Default::default()
     };
+    v.frost = Some(Frost::from_image(&img, frame.strip.pc));
     v.plan.round = frame.round.clone().unwrap_or_default();
     // Synthetic coaching target, actual PC shop IDs, gold and physical slots.
     v.plan.season = 19;
@@ -874,6 +1777,7 @@ pub(crate) fn preview_pc(
                 y: (i32::from(piece.y) + 109).min(763),
                 label: "上场".into(),
                 key: true,
+                cue: None,
             });
         }
         for (id, name, price, priority) in [
@@ -913,7 +1817,7 @@ pub(crate) fn preview_pc(
             assert!(rect.bottom - origin.y <= v.strip.rail.unwrap().top);
         } else if layer.hwnd == hud.top.hwnd && frame.width == 2560 && frame.height == 1440 {
             assert_eq!((rect.left - origin.x, rect.top - origin.y), (1648, 29));
-            assert_eq!((rect.right - rect.left, rect.bottom - rect.top), (480, 114));
+            assert_eq!((rect.right - rect.left, rect.bottom - rect.top), (401, 106));
         }
         image::imageops::overlay(
             &mut img,
@@ -931,6 +1835,56 @@ pub(crate) fn preview_pc(
 mod tests {
     use super::*;
     #[test]
+    fn native_grip_moves_both_windows_and_restores_opacity() -> anyhow::Result<()> {
+        // Same native controls as the desktop check, with no live game required.
+        let mut client = Layer::default();
+        client.update(-30000, -30000, 8, 8, |_| {})?;
+        let mut frame = crate::reader::Frame {
+            matched: true,
+            width: 2560,
+            height: 1440,
+            pieces: vec![crate::reader::pieces::Piece {
+                x: 382,
+                y: 411,
+                slot: None,
+                star: 1,
+                preview: String::new(),
+                feature: vec![],
+                name: None,
+                confidence: 97,
+                recovered: false,
+            }],
+            ..Default::default()
+        };
+        frame.strip.pc = true;
+        frame.strip.ids[1] = Some("4558".into());
+        frame.strip.ids[2] = Some("2557".into());
+        let dir = tempfile::tempdir()?;
+        let result = smoke(
+            client.hwnd.0 as usize,
+            &frame,
+            image::RgbaImage::new(2560, 1440),
+            dir.path(),
+        )?;
+        for check in [
+            "dragged",
+            "toggle",
+            "glass",
+            "mousePass",
+            "hidden",
+            "compact",
+        ] {
+            assert_eq!(result[check], true, "{result}");
+        }
+        assert!(result["robot"].as_u64().unwrap() >= 12, "{result}");
+        let alpha = &result["alpha"];
+        assert!((150..=165).contains(&alpha[0].as_u64().unwrap()));
+        assert_eq!(alpha[1], 255);
+        assert_eq!(alpha[2], alpha[0]);
+        Ok(())
+    }
+
+    #[test]
     fn old_plan_cannot_restore_an_expired_recommendation() {
         let hud = Hub::default();
         hud.configure(&serde_json::json!({"enabled":true,"fast":true}));
@@ -938,18 +1892,234 @@ mod tests {
         strip.ids[0] = Some("4558".into());
         let serial = hud.publish((1, 2), (2560, 1440), strip.clone(), false, 600);
         let old = serde_json::json!({"serial":serial,"title":"五杀摇滚","ai":"拿下凯尔",
+            "brief":{"phase":"AI 已复核","why":"凯尔可以合星","next":"买后核对星级"},
             "targets":[{"id":"4558","name":"凯尔","price":4}]});
         hud.targets(&old);
         assert_eq!(hud.state.lock().unwrap().view.plan.ai, "拿下凯尔");
+        assert_eq!(
+            hud.state.lock().unwrap().view.plan.brief.why,
+            "凯尔可以合星"
+        );
         strip.ids[0] = None;
         hud.publish((1, 2), (2560, 1440), strip, false, 600);
         hud.targets(&old);
         assert!(hud.state.lock().unwrap().view.plan.ai.is_empty());
+        assert_eq!(hud.state.lock().unwrap().view.plan.brief, Brief::default());
         hud.reset();
         hud.targets(&old);
         assert!(hud.state.lock().unwrap().view.plan.title.is_empty());
         hud.configure(&serde_json::json!({"enabled":false}));
         assert!(!hud.fast());
+    }
+    #[test]
+    fn hover_follows_the_plate_without_changing_the_plan() -> anyhow::Result<()> {
+        let mut hud = Windows::default();
+        let origin = POINT {
+            x: -30000,
+            y: -30000,
+        };
+        let mut v = View::default();
+        v.strip.pc = true;
+        v.plan.heading = "海之歌过渡".into();
+        v.plan.step = "攒钱升 7".into();
+        for (w, h) in [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)] {
+            v.width = w as usize;
+            v.height = h as usize;
+            for detailed in [false, true] {
+                v.detailed = detailed;
+                for position in [None, Some(glass::Position::from_robot(w, h, w, h))] {
+                    v.position = position;
+                    hud.at(&v, origin, w, h)?;
+                    let a = hud.anchor.unwrap();
+                    let idle = hud.top.pixels.as_ref().unwrap().clone();
+                    let handle = hud.top.hwnd;
+                    let gap = (a.width as u32 / 2, a.robot_y as u32);
+                    assert!((150..=165).contains(&idle.get_pixel(gap.0, gap.1)[3]));
+                    for cursor in [
+                        a.robot(),
+                        POINT {
+                            x: a.x + a.width / 2,
+                            y: a.y + a.height / 2,
+                        },
+                    ] {
+                        hud.at_pointer(&v, origin, w, h, Some(cursor))?;
+                        assert!(hud.art.focused);
+                        assert_eq!(hud.top.hwnd, handle);
+                        assert_eq!(
+                            hud.top.pixels.as_ref().unwrap().get_pixel(gap.0, gap.1)[3],
+                            255
+                        );
+                        assert_eq!(hud.last.as_ref().unwrap().0, v);
+                    }
+                    hud.at_pointer(
+                        &v,
+                        origin,
+                        w,
+                        h,
+                        Some(POINT {
+                            x: a.x + 1,
+                            y: a.y + 1,
+                        }),
+                    )?;
+                    assert!(!hud.art.focused);
+                    assert_eq!(hud.top.pixels.as_ref().unwrap(), &idle);
+                }
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    fn drag_saves_on_release_and_stays_in_the_client() -> anyhow::Result<()> {
+        let mut v = View {
+            width: 2560,
+            height: 1440,
+            detailed: true,
+            ..Default::default()
+        };
+        v.strip.pc = true;
+        v.plan.heading = "海之歌过渡".into();
+        v.plan.step = "攒钱升 7".into();
+        let mut windows = Windows::default();
+        let pos = POINT {
+            x: -30000,
+            y: -30000,
+        };
+        windows.at(&v, pos, 2560, 1440)?;
+        let start = windows.anchor.unwrap();
+        let hwnd = windows.button.handle_for_test();
+        let msg = |message, dx, dy| MSG {
+            hwnd,
+            message,
+            pt: POINT {
+                x: start.x + 42 + dx,
+                y: start.y + 41 + dy,
+            },
+            ..Default::default()
+        };
+        windows.button.handle(&msg(WM_LBUTTONDOWN, 0, 0));
+        let action = windows
+            .button
+            .handle(&msg(WM_MOUSEMOVE, -500, 300))
+            .unwrap();
+        let mut dragging = v.clone();
+        dragging.position = v.interact(action, pos.x, pos.y);
+        assert!(v.position.is_none());
+        windows.at(&dragging, pos, 2560, 1440)?;
+        let a = windows.anchor.unwrap();
+        assert_eq!((a.x, a.y), (start.x - 500, start.y + 300));
+        let mut rect = RECT::default();
+        unsafe {
+            GetWindowRect(windows.top.hwnd, &mut rect)?;
+        }
+        assert_eq!((rect.left, rect.top), (a.x, a.y));
+        assert!(windows.button.pressed());
+        let release = windows
+            .button
+            .handle(&msg(WM_LBUTTONUP, 4000, 3000))
+            .unwrap();
+        v.interact(release, pos.x, pos.y);
+        assert!(v.detailed && v.position.is_some() && !windows.button.pressed());
+        let hub = Hub::default();
+        hub.configure(&serde_json::json!({"enabled":true,"detailed":true,"position":v.position}));
+        hub.reset();
+        assert_eq!(hub.state.lock().unwrap().view.position, v.position);
+        for (w, h) in [(2560, 1440), (1920, 1080), (1280, 720)] {
+            v.width = w;
+            v.height = h;
+            for detailed in [true, false] {
+                v.detailed = detailed;
+                windows.at(&v, pos, w as i32, h as i32)?;
+                let a = windows.anchor.unwrap();
+                assert_eq!(a.x + a.width, pos.x + w as i32);
+                assert_eq!(a.y + a.height, pos.y + h as i32);
+                assert_eq!(
+                    a.y + a.robot_y,
+                    pos.y + h as i32
+                        - ((glass::HEIGHT * glass::scale(w as i32, (h as i32 / 63).clamp(13, 32)))
+                            .round() as i32
+                            + 1)
+                            / 2
+                );
+            }
+        }
+        windows.button.handle(&msg(WM_LBUTTONDOWN, 0, 0));
+        assert!(matches!(
+            windows.button.handle(&msg(WM_LBUTTONUP, 2, 1)),
+            Some(control::Action::Toggle)
+        ));
+        windows.button.handle(&msg(WM_LBUTTONDOWN, 0, 0));
+        windows.button.handle(&msg(WM_MOUSEMOVE, 100, 0));
+        assert!(matches!(
+            windows.button.handle(&msg(WM_LBUTTONUP, 0, 0)),
+            Some(control::Action::Drag { released: true, .. })
+        ));
+        let reset = windows.button.handle(&msg(WM_RBUTTONDOWN, 0, 0)).unwrap();
+        v.interact(reset, pos.x, pos.y);
+        assert!(v.position.is_none());
+        windows.button.handle(&msg(WM_LBUTTONDOWN, 0, 0));
+        windows.hide();
+        assert!(!windows.button.pressed());
+        Ok(())
+    }
+    #[test]
+    fn mode_changes_use_the_same_plan_and_robot() -> anyhow::Result<()> {
+        let hub = Hub::default();
+        hub.configure(&serde_json::json!({"enabled":true}));
+        let serial = hub.publish((1, 2), (2560, 1440), Strip::default(), false, 1200);
+        hub.targets(&serde_json::json!({"serial":serial,"title":"阵容","heading":"海之歌过渡","step":"先攒钱",
+            "watchIds":["2551","2551","9999"],"targets":[{"id":"2551","name":"艾希","price":2,"recruit":false}]}));
+        let before = hub.state.lock().unwrap().view.clone();
+        assert_eq!(before.plan.watch_ids, ["2551"]);
+        assert!(!before.detailed);
+        let mut windows = Windows::default();
+        let origin = POINT {
+            x: -30000,
+            y: -30000,
+        };
+        windows.at(&before, origin, 2560, 1440)?;
+        let handle = windows.top.hwnd;
+        let expanded = windows.anchor.unwrap();
+        let robot = windows.button.handle_for_test();
+        assert!(!robot.0.is_null());
+        let click = |message| MSG {
+            hwnd: robot,
+            message,
+            ..Default::default()
+        };
+        assert!(windows.button.handle(&click(WM_LBUTTONUP)).is_none());
+        assert!(windows.button.handle(&click(WM_LBUTTONDOWN)).is_none());
+        assert!(matches!(
+            windows.button.handle(&click(WM_LBUTTONUP)),
+            Some(control::Action::Toggle)
+        ));
+        for detailed in [true, false, true] {
+            assert!(!hub.configure(&serde_json::json!({"enabled":true,"detailed":detailed})));
+            let state = hub.state.lock().unwrap();
+            assert_eq!(state.serial, serial);
+            assert_eq!(state.view.plan, before.plan);
+            windows.at(&state.view, origin, 2560, 1440)?;
+            let a = windows.anchor.unwrap();
+            assert_eq!(a.height, if detailed { 280 } else { 106 });
+            assert_eq!(windows.top.hwnd, handle);
+            assert_eq!(windows.button.handle_for_test(), robot);
+            assert!(windows
+                .top
+                .pixels
+                .as_ref()
+                .unwrap()
+                .enumerate_pixels()
+                .any(|(x, _, px)| x > 80 && px[1] > 160));
+            let mut bounds = RECT::default();
+            unsafe { GetWindowRect(robot, &mut bounds)? };
+            let center = bounds.top + (bounds.bottom - bounds.top) / 2;
+            assert_eq!(center, a.y + a.robot_y);
+            assert_eq!(center, expanded.y + expanded.robot_y);
+        }
+        windows.hide();
+        assert!(!unsafe { IsWindowVisible(robot) }.as_bool());
+        assert!(windows.button.handle(&click(WM_LBUTTONDOWN)).is_none());
+        assert!(windows.button.handle(&click(WM_LBUTTONUP)).is_none());
+        Ok(())
     }
     #[test]
     fn local_strip_needs_a_current_board_and_yields_to_the_coach() {
@@ -963,20 +2133,347 @@ mod tests {
         };
         f.economy.level = Some(8);
         f.economy.xp = Some([28, 68]);
-        hud.prime(serial, &f);
+        hud.prime(serial, &f, None);
         assert!(hud.state.lock().unwrap().view.plan.heading.is_empty());
         f.scout = false;
-        hud.prime(serial, &f);
+        hud.prime(serial, &f, None);
         assert_eq!(
             hud.state.lock().unwrap().view.plan.step,
             "8 级 · 升级还差 40 经验"
         );
         hud.targets(&serde_json::json!({"serial":serial,"title":"已选择","step":"攒钱升 9"}));
-        hud.prime(serial, &f);
+        hud.prime(serial, &f, None);
         assert_eq!(hud.state.lock().unwrap().view.plan.step, "攒钱升 9");
         hud.reset();
-        hud.prime(serial, &f);
+        hud.prime(serial, &f, None);
         assert!(hud.state.lock().unwrap().view.plan.heading.is_empty());
+    }
+    #[test]
+    fn board_tool_checks_cells_anchors_and_movement() -> anyhow::Result<()> {
+        use serde_json::json;
+        let hud = Hub::default();
+        hud.configure(&json!({"enabled":true}));
+        let serial = hud.publish((1, 2), (2560, 1440), Strip::default(), false, 2500);
+        let unit = |id: &str, slot: Option<usize>, x, y| crate::reader::pieces::Piece {
+            name: Some(id.into()),
+            slot,
+            x,
+            y,
+            star: 1,
+            confidence: 98,
+            preview: String::new(),
+            feature: vec![],
+            recovered: false,
+        };
+        let mut f = crate::reader::Frame {
+            matched: true,
+            round: Some("4-2".into()),
+            units: vec!["4558".into(), "4569".into()],
+            items: vec!["2010".into()],
+            pieces: vec![
+                unit("4558", None, 382, 411),
+                unit("4569", Some(0), 254, 655),
+            ],
+            ..Default::default()
+        };
+        f.economy.level = Some(1);
+        assert_eq!(hud.prime(serial, &f, None), serial);
+        let mut p = json!({"serial":serial,"round":"4-2","ai":"先留钱，不刷新","markName":"凯尔",
+            "mark":{"kind":"position","id":"4558","row":4,"col":1}});
+        let hints = || hud.state.lock().unwrap().view.plan.hints.clone();
+        hud.targets(&p);
+        assert_eq!((hints()[0].x, hints()[0].y), (319, 621));
+        let view = || hud.state.lock().unwrap().view.clone();
+        let mut windows = Windows::default();
+        let pos = POINT {
+            x: -30000,
+            y: -30000,
+        };
+        let shown = view();
+        windows.at(&shown, pos, 2560, 1440)?;
+        assert_eq!(display_log(&shown)["boardMark"], p["mark"]);
+        assert!(unsafe { IsWindowVisible(windows.field.hwnd) }.as_bool());
+        assert!(windows
+            .field
+            .pixels
+            .as_ref()
+            .unwrap()
+            .pixels()
+            .any(|px| px[3] > 160));
+        p["mark"]["row"] = json!(5);
+        hud.targets(&p);
+        assert!(hints().is_empty());
+        windows.at(&view(), pos, 2560, 1440)?;
+        assert!(!unsafe { IsWindowVisible(windows.field.hwnd) }.as_bool());
+        assert!(display_log(&view())["boardMark"].is_null());
+        p["mark"] = json!({"kind":"equip","id":"4558","item":"2010"});
+        hud.targets(&p);
+        assert!(hints().is_empty());
+        p["hud"] = json!({"gear":[{"to":"4558","mode":"give","item":"2010"}]});
+        hud.targets(&p);
+        assert_eq!(display_log(&view())["boardMark"], p["mark"]);
+        assert_eq!(hints()[0].cue, Some(BoardCue::Equip("2010".into())));
+        assert_eq!((hints()[0].x, hints()[0].y), (382, 520));
+        p["mark"] = json!({"kind":"deploy","id":"4569","off":"4558"});
+        p["hud"] = json!({"change":{"add":"4569","off":"4558","slot":1}});
+        let db = json!({"set":19,"heroes":[{"id":"4558","name":"凯尔"},{"id":"4569","name":"测试替补"}]});
+        p["season"] = json!(19);
+        p["markName"] = json!("测试替补");
+        hud.apply_targets(&p, &db);
+        assert!(hints().is_empty(), "不能给留钱动作配上换人箭头");
+        p["ai"] = json!("下凯尔，上测试替补");
+        hud.apply_targets(&p, &db);
+        assert_eq!(
+            hints().iter().map(|h| h.label.as_str()).collect::<Vec<_>>(),
+            ["换下", "上场 1"]
+        );
+        assert_eq!(display_log(&view())["boardMark"], p["mark"]);
+        f.pieces[0].x += 3;
+        assert_eq!(serial, hud.prime(serial, &f, None));
+        f.pieces[0].x += 60;
+        let next = hud.prime(serial, &f, None);
+        assert_ne!(serial, next);
+        hud.apply_targets(&p, &db);
+        assert!(hints().is_empty());
+        assert!(display_log(&view())["boardMark"].is_null());
+        p["serial"] = json!(next);
+        hud.apply_targets(&p, &db);
+        assert_eq!(hints()[0].x, 445);
+        hud.publish((1, 2), (2560, 1440), Strip::default(), true, 2500);
+        hud.apply_targets(&p, &db);
+        assert!(hints().is_empty());
+        assert!(display_log(&view())["boardMark"].is_null());
+        windows.hide();
+        Ok(())
+    }
+    #[test]
+    fn next_level_preview_is_conditional_and_expires_on_movement() -> anyhow::Result<()> {
+        use serde_json::json;
+        let hud = Hub::default();
+        hud.configure(&json!({"enabled":true}));
+        let strip = Strip {
+            gold: Some(40),
+            pc: true,
+            ..Strip::default()
+        };
+        let serial = hud.publish((1, 2), (2560, 1440), strip.clone(), false, 2500);
+        let unit = |id: &str, slot, x, y| crate::reader::pieces::Piece {
+            name: Some(id.into()),
+            slot,
+            x,
+            y,
+            star: 1,
+            confidence: 97,
+            preview: String::new(),
+            feature: vec![],
+            recovered: false,
+        };
+        let mut f = crate::reader::Frame {
+            matched: true,
+            round: Some("2-3".into()),
+            units: ["1554", "1555", "1556", "1557", "1558", "4569"]
+                .map(str::to_string)
+                .to_vec(),
+            pieces: vec![
+                unit("1554", None, 319, 512),
+                unit("1555", None, 384, 512),
+                unit("1556", None, 449, 512),
+                unit("1557", None, 514, 512),
+                unit("1558", None, 579, 512),
+                unit("4569", Some(2), 380, 655),
+            ],
+            ..Default::default()
+        };
+        f.economy.level = Some(5);
+        f.economy.xp = Some([2, 20]);
+        assert_eq!(hud.prime(serial, &f, None), serial);
+        let db = json!({"set":19,"heroes":[{"id":"4569","name":"测试替补"}]});
+        let mut p = json!({"serial":serial,"round":"2-3","season":19,"title":"过渡阵容",
+            "step":"3连胜 · 先存到50金","fieldMarks":true,
+            "hud":{"pace":{"kind":"plan","round":"2-5","level":6,"mode":"push","fill":"4569"}},
+            "nextFill":{"id":"4569","slot":3,"star":1,"level":6,"row":4,"col":6}});
+        let read = |v: &Value| {
+            hud.apply_targets(v, &db);
+            hud.state.lock().unwrap().view.clone()
+        };
+        let shown = read(&p);
+        let labels = &shown.plan.hints;
+        assert_eq!(
+            labels
+                .iter()
+                .map(|h| (h.label.as_str(), h.x, h.y))
+                .collect::<Vec<_>>(),
+            [("升 6 后上", 380, 763), ("升后补位", 644, 621)]
+        );
+        assert!(shown.plan.board_mark.is_none());
+        assert!(shown.plan.tactics.change.is_none());
+        // Exercise the missing-icon text fallback and both native DIBs.
+        let mut windows = Windows::default();
+        windows.at(
+            &shown,
+            POINT {
+                x: -30000,
+                y: -30000,
+            },
+            2560,
+            1440,
+        )?;
+        assert!(windows
+            .field
+            .pixels
+            .as_ref()
+            .unwrap()
+            .pixels()
+            .any(|p| p[3] > 160));
+        assert!(windows
+            .top
+            .pixels
+            .as_ref()
+            .unwrap()
+            .pixels()
+            .any(|p| p[3] > 160));
+        windows.hide();
+        for col in [0, 1, 8] {
+            let mut invalid = p.clone();
+            invalid["nextFill"]["col"] = json!(col);
+            let v = read(&invalid);
+            assert_eq!(v.plan.hints.len(), 1);
+            assert_eq!(v.plan.hints[0].cue, Some(BoardCue::AfterLevel));
+        }
+        for (key, value) in [
+            ("star", json!(2)),
+            ("slot", json!(1)),
+            ("level", json!(9)),
+            ("id", json!("1554")),
+        ] {
+            let mut invalid = p.clone();
+            invalid["nextFill"][key] = value;
+            let v = read(&invalid);
+            assert!(v.plan.hints.is_empty() && v.plan.tactics.pace.is_none());
+        }
+        p["fieldMarks"] = json!(false);
+        let title_only = read(&p);
+        assert!(title_only.plan.hints.is_empty() && title_only.plan.tactics.pace.is_some());
+        p["fieldMarks"] = json!(true);
+        p["ai"] = json!("先留钱，不刷新");
+        p["mark"] = json!({"kind":"position","id":"1554","row":1,"col":2});
+        p["markName"] = json!("主力");
+        let priority = read(&p);
+        assert!(priority.plan.board_mark.is_some());
+        assert_eq!(priority.plan.hints.len(), 1);
+        assert_eq!(priority.plan.hints[0].label, "主力");
+        p["mark"] = Value::Null;
+        assert_eq!(read(&p).plan.hints.len(), 2);
+        f.pieces[5].x += 58;
+        let moved = hud.prime(serial, &f, None);
+        assert_ne!(serial, moved);
+        let stale = read(&p);
+        assert!(stale.plan.hints.is_empty() && stale.plan.tactics.pace.is_none());
+        f.pieces[5].slot = Some(3);
+        p["serial"] = json!(hud.prime(moved, &f, None));
+        assert!(read(&p).plan.hints.is_empty());
+        p["nextFill"]["slot"] = json!(4);
+        assert_eq!(read(&p).plan.hints.len(), 2);
+        hud.state.lock().unwrap().until = Some(Instant::now());
+        let fresh = hud.publish((1, 2), (2560, 1440), strip.clone(), false, 2500);
+        assert!(read(&p).plan.hints.is_empty());
+        p["serial"] = json!(hud.prime(fresh, &f, None));
+        assert_eq!(read(&p).plan.hints.len(), 2);
+        f.scout = true;
+        let scout = hud.prime(p["serial"].as_u64().unwrap(), &f, None);
+        assert!(read(&p).plan.hints.is_empty());
+        f.scout = false;
+        p["serial"] = json!(hud.prime(scout, &f, None));
+        assert_eq!(read(&p).plan.hints.len(), 2);
+        let mut duplicate = f.clone();
+        duplicate.pieces.push(unit("4569", Some(4), 496, 655));
+        p["serial"] = json!(hud.prime(p["serial"].as_u64().unwrap(), &duplicate, None));
+        assert!(read(&p).plan.hints.is_empty());
+        f.pieces[0].confidence = 20;
+        p["serial"] = json!(hud.prime(p["serial"].as_u64().unwrap(), &f, None));
+        assert!(read(&p).plan.hints.is_empty());
+        f.pieces.remove(0);
+        p["serial"] = json!(hud.prime(p["serial"].as_u64().unwrap(), &f, None));
+        assert!(read(&p).plan.hints.is_empty());
+        p["serial"] = json!(hud.publish((1, 2), (2560, 1440), strip, true, 2500));
+        let fighting = read(&p);
+        assert!(fighting.plan.hints.is_empty() && fighting.plan.tactics.pace.is_none());
+        Ok(())
+    }
+    #[test]
+    fn selected_investment_protects_eighty_even_when_the_shop_changes() {
+        use serde_json::json;
+        let hud = Hub::default();
+        hud.configure(&json!({"enabled":true}));
+        let mut strip = Strip {
+            pc: true,
+            gold: Some(79),
+            ..Strip::default()
+        };
+        strip.ids[1] = Some("4558".into());
+        let publish = |s: &Strip| hud.publish((1, 2), (2560, 1440), s.clone(), false, 1200);
+        let serial = publish(&strip);
+        let mut f = crate::reader::Frame {
+            matched: true,
+            round: Some("2-3".into()),
+            ..Default::default()
+        };
+        f.economy.level = Some(5);
+        hud.prime(serial, &f, None);
+        let db = json!({"set":19,"hex":{"30009":"投资++","1713":"对冲基金"}});
+        let mut msg = json!({"serial":serial,"title":"阵容","heading":"已锁定","round":"2-3","season":19,
+            "augments":["30009"],"step":"先存到80金","hud":{"pace":{"kind":"bank","at":80}},
+            "targets":[{"id":"4558","price":4,"name":"凯尔","recruit":true}]});
+        let plan = || hud.state.lock().unwrap().view.plan.clone();
+        hud.apply_targets(&msg, &db);
+        assert!(matches!(
+            plan().tactics.pace,
+            Some(tactics::Pace::Bank { at: 80 })
+        ));
+        msg["shopHero"] = json!("4558");
+        msg["ai"] = json!("拿下凯尔 · 4 金");
+        hud.apply_targets(&msg, &db);
+        assert!(!plan().focus.offer.unwrap().buy);
+        for (gold, buy) in [(80, false), (83, false), (84, true)] {
+            strip.gold = Some(gold);
+            publish(&strip);
+            assert_eq!(plan().focus.offer.unwrap().buy, buy);
+        }
+        msg["serial"] = json!(publish(&strip));
+        msg["augments"] = json!(["1713"]);
+        hud.apply_targets(&msg, &db);
+        strip.gold = Some(81);
+        publish(&strip);
+        assert!(
+            !plan().focus.offer.unwrap().buy,
+            "对冲基金快读不能越过 80 金利息档"
+        );
+    }
+    #[test]
+    fn same_shop_board_changes_expire_arrows_and_late_replies() {
+        let hud = Hub::default();
+        hud.configure(&serde_json::json!({"enabled":true}));
+        let strip = Strip {
+            gold: Some(62),
+            ..Strip::default()
+        };
+        let serial = hud.publish((1, 2), (2560, 1440), strip, false, 2500);
+        let mut f = crate::reader::Frame {
+            matched: true,
+            ..Default::default()
+        };
+        f.economy.level = Some(8);
+        let reply = serde_json::json!({"serial":serial,"title":"当前阵容","heading":"本轮",
+            "hud":{"pace":{"kind":"roll","id":"4558","max":4,"keep":54,"star":2}},
+            "targets":[{"id":"4558","price":4,"recruit":true}]});
+        assert_eq!(hud.prime(serial, &f, None), serial);
+        hud.targets(&reply);
+        assert!(hud.state.lock().unwrap().view.plan.tactics.pace.is_some());
+        assert_eq!(hud.prime(serial, &f, None), serial);
+        f.items.push("2028".into());
+        assert_ne!(hud.prime(serial, &f, None), serial);
+        hud.targets(&reply);
+        assert!(hud.state.lock().unwrap().view.plan.tactics.pace.is_none());
     }
     #[test]
     fn fast_shop_summarizes_the_current_slot_without_reusing_old_actions() {
@@ -1000,7 +2497,6 @@ mod tests {
             plan().focus.offer.unwrap(),
             Offer {
                 slots: 4,
-                note: "差 1 金".into(),
                 buy: false
             }
         );
@@ -1017,13 +2513,12 @@ mod tests {
             plan().focus.offer.unwrap(),
             Offer {
                 slots: 12,
-                note: "3金 · 掉息".into(),
                 buy: false
             }
         );
         strip.gold = None;
         publish(&strip);
-        assert!(plan().focus.offer.unwrap().note.ends_with("核对金币"));
+        assert!(!plan().focus.offer.unwrap().buy);
         assert!(!plan().step.starts_with('拿'));
         strip.ids.fill(None);
         publish(&strip);
@@ -1061,6 +2556,18 @@ mod tests {
         hud.targets(&msg);
         assert!(plan().step.is_empty() && plan().ai.is_empty() && plan().focus.offer.is_none());
     }
+    fn test_progress(n: u32) -> mission::Progress {
+        mission::Progress {
+            id: "7552".into(),
+            name: "史密奇".into(),
+            value: n,
+            target: 9,
+            unit: "个羁绊",
+            panel: false,
+            multipart: false,
+            level: None,
+        }
+    }
     #[test]
     fn coach_plate_keeps_only_the_watch_list_across_a_shop_change() -> anyhow::Result<()> {
         let hud = Hub::default();
@@ -1072,10 +2579,11 @@ mod tests {
         strip.ids[0] = Some("3558".into());
         let serial = hud.publish((1, 2), (2560, 1440), strip.clone(), false, 2650);
         let heading = "史密奇 · 凑齐羁绊";
-        let msg = serde_json::json!({"serial":serial,"title":"卡奇丽95","heading":heading,"traitCount":8,"transfer":true,"portrait":"3558","season":19,
+        let msg = serde_json::json!({"serial":serial,"title":"卡奇丽95","heading":heading,"transfer":true,"portrait":"3558","season":19,
             "step":"上奎桑提，补心之钢","ai":"拿下奎桑提 · 3 金","watch":"留意 · 奎桑提、布隆",
             "hints":[{"x":465,"y":726,"label":"上场"}]});
         hud.targets(&msg);
+        hud.state.lock().unwrap().view.plan.progress = Some(test_progress(8));
         for refreshed in [false, true] {
             if refreshed {
                 strip.ids[0] = None;
@@ -1084,7 +2592,7 @@ mod tests {
             }
             let v = hud.state.lock().unwrap().view.clone();
             assert_eq!(v.plan.heading, heading);
-            assert_eq!(v.plan.traits, Some(8));
+            assert_eq!(v.plan.progress, Some(test_progress(8)));
             assert_eq!(v.plan.ai.is_empty(), refreshed);
             assert_eq!(v.plan.focus.portrait, if refreshed { "" } else { "3558" });
             assert_eq!(v.plan.transfer, !refreshed);
@@ -1092,9 +2600,9 @@ mod tests {
             assert_eq!(v.plan.hints.is_empty(), refreshed);
             assert!(v.plan.watch.starts_with("留意"));
             let plate = Caption::new(&v, 2560, 22).unwrap();
-            assert!(plate.width == 480 && plate.height == 114);
+            assert_eq!((plate.width, plate.height), (401, 106));
             let mut canvas = Canvas::new(plate.width, plate.height)?;
-            plate.paint(&mut canvas, &v, &mut wing::Art::default());
+            plate.paint(&mut canvas, &v, &mut wing::Art::default(), false);
         }
         hud.publish((2, 3), (2560, 1440), strip, false, 1300);
         assert!(hud.state.lock().unwrap().view.plan.heading.is_empty());
@@ -1106,34 +2614,34 @@ mod tests {
             let mut v = View::default();
             v.strip.pc = true;
             v.plan.heading = "史密奇 · 8 级 → 9 级".into();
-            v.plan.traits = Some(6);
+            v.plan.progress = Some(test_progress(6));
             v.plan.step = "下吉格斯，上梅尔".into();
             v.plan.transfer = true;
             let render = |v: &View| -> anyhow::Result<_> {
                 let cap = Caption::new(v, w, (h / 63).clamp(13, 32)).unwrap();
                 assert!(cap.width <= w * 22 / 100 && cap.height <= h / 10);
                 let mut c = Canvas::new(cap.width, cap.height)?;
-                cap.paint(&mut c, v, &mut wing::Art::default());
+                cap.paint(&mut c, v, &mut wing::Art::default(), false);
                 Ok(c.image())
             };
             let six = render(&v)?;
             assert_eq!(six.get_pixel(0, 0)[3], 0);
             assert!(six.pixels().any(|p| p.0 == [170, 247, 220, 255]));
-            v.plan.traits = Some(7);
+            v.plan.progress = Some(test_progress(7));
             let seven = render(&v)?;
-            v.plan.from_task = true;
+            v.plan.progress.as_mut().unwrap().panel = true;
             assert_ne!(seven, render(&v)?);
             assert_eq!(six.dimensions(), seven.dimensions());
             assert_ne!(six, seven);
             v.plan.heading = "史密奇 · 等结算".into();
-            v.plan.from_task = true;
-            v.plan.traits = Some(9);
+            v.plan.progress = Some(test_progress(9));
+            v.plan.progress.as_mut().unwrap().panel = true;
             v.plan.transfer = false;
             v.plan.step = "保持阵容打一轮，留 5 金".into();
             let full = render(&v)?;
             assert!(!full.pixels().any(|p| p.0 == [170, 247, 220, 255]));
             v.plan.heading = "已锁定 · 很长的自定义阵容标题用于检查截断边界".into();
-            v.plan.traits = None;
+            v.plan.progress = None;
             v.plan.ai = "下轮先上前排，核对任务栏进度和剩余金币，然后按商店实际来牌补齐羁绊".into();
             let _ = render(&v)?;
         }
@@ -1182,14 +2690,14 @@ mod tests {
                 let pending = hud.state.lock().unwrap().view.clone();
                 assert_eq!(pending.plan.title, "五杀摇滚");
                 assert!(pending.plan.ai.is_empty() && pending.plan.step.is_empty());
-                assert!(Caption::new(&pending, 2560, 22).is_none());
+                assert_eq!(Caption::new(&pending, 2560, 22).unwrap().width, 401);
             }
             hud.targets(&serde_json::json!({"serial":serial,"title":"五杀摇滚","step":"补前排","ai":"拿凯尔"}));
             let ready = hud.state.lock().unwrap().view.clone();
             let caption = Caption::new(&ready, 2560, 22).unwrap();
-            assert!(caption.width < 150 && caption.height <= 44);
+            assert_eq!((caption.width, caption.height), (401, 106));
             let mut c = Canvas::new(caption.width, caption.height)?;
-            caption.paint(&mut c, &ready, &mut wing::Art::default());
+            caption.paint(&mut c, &ready, &mut wing::Art::default(), false);
             last = serial;
         }
         Ok(())
@@ -1273,19 +2781,20 @@ mod tests {
                 ..Default::default()
             };
             v.strip.pc = true;
+            v.frost = Some(Frost::sample(&pixels, true, None, false));
             v.strip.gold = Some(if source == "pc-public-0" { 7 } else { 22 });
             v.plan.round = "2-5".into();
             v.plan.heading = "史密奇 · 凑齐羁绊".into();
             v.plan.season = 19;
             v.plan.focus.portrait = "3558".into();
             v.plan.focus.trait_icon = "85000101".into();
-            v.plan.traits = Some(8);
+            v.plan.progress = Some(test_progress(8));
             v.plan.step = "上奎桑提，补心之钢".into();
             if source == "pc-public-1" {
                 v.plan.heading = "史密奇 · 升九过渡".into();
                 v.plan.focus.portrait = "4561".into();
                 v.plan.focus.trait_icon.clear();
-                v.plan.traits = Some(6);
+                v.plan.progress = Some(test_progress(6));
                 v.plan.step = "下吉格斯，上梅尔".into();
                 v.plan.transfer = true;
             }
@@ -1319,12 +2828,148 @@ mod tests {
             // Keep the transparent HUD separate for checking subpixel edges on
             // both a full client frame and the cropped shop fixtures.
             let top = hud.top.pixels.as_ref().unwrap();
-            assert_eq!(top.dimensions(), (480, 114));
+            assert_eq!(top.dimensions(), (401, 106));
             top.save(work.join(format!("hud-{source}-wing.png")))?;
             hud.hide();
             img.save(work.join(format!("hud-{source}.png")))?;
         }
         anyhow::ensure!(found, "缺少 PC 版商店样本");
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires the local smoke season icon cache"]
+    fn preview_tactics() -> anyhow::Result<()> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        canvas::register_fonts(|name| std::fs::read(root.join("ui").join(name)).ok());
+        let count = tactics_preview(
+            &root.join(".work/smoke/data/img"),
+            &root.join(".work/temp/hud-plans.png"),
+            &image::open(root.join(".work/full-sim.png"))?.to_rgba8(),
+            &root.join(".work/temp/hud-focus.png"),
+        )?;
+        assert_eq!(count, 3);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires the local smoke season icon cache"]
+    fn preview_round_decisions() -> anyhow::Result<()> {
+        use serde_json::json;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        canvas::register_fonts(|name| std::fs::read(root.join("ui").join(name)).ok());
+        let mut art = wing::Art::new(root.join(".work/smoke/data/img"));
+        let mut v = View::default();
+        v.plan.season = 19;
+        v.plan.heading = "已锁定 · 当前阵容".into();
+        v.strip.gold = Some(67);
+        v.strip.pc = true;
+        let samples = [
+            (
+                "3 连胜 · 存到 20 金",
+                json!({"kind":"plan","round":"2-5","level":6,"mode":"push","fill":"4569"}),
+            ),
+            (
+                "保利息，存到 20 金",
+                json!({"kind":"plan","round":"2-5","level":6,"mode":"wait","fill":""}),
+            ),
+            (
+                "存到 20 金",
+                json!({"kind":"plan","round":"2-5","level":6,"mode":"check","fill":"4569"}),
+            ),
+            ("投资++ · 存到 80 金", json!({"kind":"bank","at":80})),
+            (
+                "提前升 6 级，补即战力",
+                json!({"kind":"level","level":6,"rush":true,"at":40,"now":true,"fill":"4569","seek":"","when":0}),
+            ),
+            (
+                "小 D 稳血",
+                json!({"kind":"roll","id":"4558","max":3,"keep":36,"star":2,"stabilize":true}),
+            ),
+        ];
+        let mut sheet = image::RgbaImage::from_pixel(824, 7 * 108, image::Rgba([29, 30, 45, 255]));
+        for (col, text_size) in [wing::TextSize::Compact, wing::TextSize::Original]
+            .into_iter()
+            .enumerate()
+        {
+            v.text_size = text_size;
+            for (row, (title, raw)) in samples.iter().enumerate() {
+                v.plan.step = (*title).into();
+                v.plan.tactics.pace = Some(serde_json::from_value(raw.clone())?);
+                let cap = Caption::new(&v, 2560, 22).unwrap();
+                let mut c = Canvas::new(cap.width, cap.height)?;
+                cap.paint(&mut c, &v, &mut art, false);
+                let expected = raw["fill"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .or(raw["id"].as_str());
+                assert!(art.spots.iter().map(|s| s.id.as_str()).eq(expected));
+                image::imageops::overlay(
+                    &mut sheet,
+                    &c.image(),
+                    (col * 412 + 6) as i64,
+                    (row * 108) as i64,
+                );
+            }
+        }
+        let mut c = Canvas::new(824, 108)?;
+        for (x, label, cue) in [
+            (130., "升 6 后上", BoardCue::AfterLevel),
+            (412., "升后补位", BoardCue::Position),
+            (694., "升 10 后上", BoardCue::AfterLevel),
+        ] {
+            let hint = Hint {
+                label: label.into(),
+                cue: Some(cue),
+                key: true,
+                ..Default::default()
+            };
+            paint_hint(&mut c, x, 68., 22., 2560, &hint, None);
+        }
+        image::imageops::overlay(&mut sheet, &c.image(), 0, 6 * 108);
+        sheet.save(root.join(".work/temp/hud-round-decisions.png"))?;
+        let mut details =
+            image::RgbaImage::from_pixel(824, 2 * 286, image::Rgba([29, 30, 45, 255]));
+        v.set_detailed(true);
+        v.plan.round = "2-3".into();
+        v.plan.heading = "5 级过渡 · 留意凯尔、约里克".into();
+        v.plan.brief.phase = "本地判断".into();
+        for (row, index) in [0, 3].into_iter().enumerate() {
+            v.plan.tactics.pace = Some(serde_json::from_value(samples[index].1.clone())?);
+            if row == 0 {
+                v.plan.step = "3 连胜 · 存到 50 金".into();
+                v.plan.brief.why = "3 连胜 · 已看 3 家，2 家场面更强 · 约 2 家同行".into();
+                v.plan.brief.next =
+                    "2-5 守住 20 金就升 6 补约里克，保连胜。来牌后先复核余额和备战席".into();
+            } else {
+                v.plan.step = samples[index].0.into();
+                v.plan.brief.why =
+                    "投资++ 保留 80 金 · 上轮掉 12 血 · 已看 3 家，2 家场面更强".into();
+                v.plan.brief.next = "先用现有牌补强，买牌、升级和付费刷新都留 80 金".into();
+            }
+            for (col, above) in [false, true].into_iter().enumerate() {
+                v.text_size = if above {
+                    wing::TextSize::Original
+                } else {
+                    wing::TextSize::Compact
+                };
+                let cap = Caption::new(&v, 2560, 22).unwrap();
+                let mut c = Canvas::new(cap.width, cap.height)?;
+                cap.paint(&mut c, &v, &mut art, above);
+                let image = c.image();
+                let divider = if above { 181 } else { 99 };
+                assert!(!image
+                    .enumerate_pixels()
+                    .any(|(x, y, p)| x > 70 && y.abs_diff(divider) < 4 && p[3] > 230));
+                image::imageops::overlay(
+                    &mut details,
+                    &image,
+                    (col * 412 + 6) as i64,
+                    (row * 286) as i64,
+                );
+            }
+        }
+        details.save(root.join(".work/temp/hud-round-details.png"))?;
         Ok(())
     }
 
@@ -1356,6 +3001,7 @@ mod tests {
                 y: 717,
                 label: "上场".into(),
                 key: true,
+                cue: None,
             });
             for (i, price) in [(1, if pc { 4 } else { 2 }), (2, if pc { 2 } else { 3 })] {
                 let id = i.to_string();
@@ -1389,6 +3035,9 @@ mod tests {
             assert!(unsafe { IsWindowVisible(hud.top.hwnd) }.as_bool());
             view.plan.heading.clear();
             hud.at(&view, origin, 2560, 1440)?;
+            assert!(unsafe { IsWindowVisible(hud.top.hwnd) }.as_bool());
+            view.plan.title.clear();
+            hud.at(&view, origin, 2560, 1440)?;
             assert!(!unsafe { IsWindowVisible(hud.top.hwnd) }.as_bool());
             assert!(unsafe { IsWindowVisible(hud.shop.hwnd) }.as_bool());
             hud.hide();
@@ -1398,7 +3047,7 @@ mod tests {
     }
 
     #[test]
-    fn budget_notes_are_centered_on_their_shop_slot() -> anyhow::Result<()> {
+    fn shop_markers_are_centered_and_independent_of_gold() -> anyhow::Result<()> {
         let mut v = View::default();
         v.strip.ids[1] = Some("4".into());
         v.plan.targets.push(Target {
@@ -1410,6 +3059,7 @@ mod tests {
         });
         for pc in [true, false] {
             v.strip.pc = pc;
+            let mut reference = None;
             for gold in [Some(1), Some(52), None, Some(62)] {
                 v.strip.gold = gold;
                 let list = marks(&v);
@@ -1425,6 +3075,7 @@ mod tests {
                 let (min, max) = lit.fold((first, first), |(lo, hi), x| (lo.min(x), hi.max(x)));
                 assert!(((min + max) / 2 - x).abs() <= 2);
                 assert!(max - min < 90);
+                assert_eq!(&img, reference.get_or_insert_with(|| img.clone()));
             }
         }
         Ok(())
@@ -1432,53 +3083,48 @@ mod tests {
 
     #[test]
     fn primary_badge_is_distinct_without_color() -> anyhow::Result<()> {
-        for theme in ["amber", "jade", "violet", "ocean"] {
-            for f in [13, 17, 22, 32] {
-                let mut v = View {
-                    theme: theme.into(),
-                    ..Default::default()
-                };
-                v.strip.pc = true;
-                v.plan.step = "先补前排".into();
-                v.plan.round = "4-2".into();
-                let width = Caption::new(&v, 2560, f).unwrap().width;
-                v.plan.round.clear();
-                assert_eq!(width, Caption::new(&v, 2560, f).unwrap().width);
-                v.strip.gold = Some(62);
-                v.strip.ids[2] = Some("1".into());
-                v.plan.targets.push(Target {
-                    recruit: false,
-                    name: String::new(),
-                    id: "1".into(),
-                    price: 1,
-                    priority: false,
-                });
-                let mut spans = Vec::new();
-                for priority in [false, true] {
-                    v.plan.targets[0].priority = priority;
-                    let mut c = Canvas::new(1792, shop_height(f))?;
-                    let list = marks(&v);
-                    paint_shop(&mut c, 2560, f as f32, &list);
-                    let img = c.image();
-                    let mut xs = img
-                        .enumerate_pixels()
-                        .filter(|(_, _, p)| p[3] > 180)
-                        .map(|(x, _, _)| x);
-                    let x = xs.next().unwrap();
-                    let (l, r) = xs.fold((x, x), |(a, b), x| (a.min(x), b.max(x)));
-                    spans.push(r - l);
-                    assert!(img.rows().next().unwrap().all(|p| p[3] < 125));
-                    v.strip.gold = Some(63);
-                    assert_eq!(marks(&v), list);
-                }
-                assert!(spans[1] > 2 * spans[0]);
+        for f in [13, 17, 22, 32] {
+            let mut v = View::default();
+            v.strip.pc = true;
+            v.plan.step = "先补前排".into();
+            v.plan.round = "4-2".into();
+            let width = Caption::new(&v, 2560, f).unwrap().width;
+            v.plan.round.clear();
+            assert_eq!(width, Caption::new(&v, 2560, f).unwrap().width);
+            v.strip.gold = Some(62);
+            v.strip.ids[2] = Some("1".into());
+            v.plan.targets.push(Target {
+                recruit: false,
+                name: String::new(),
+                id: "1".into(),
+                price: 1,
+                priority: false,
+            });
+            let mut spans = Vec::new();
+            for priority in [false, true] {
+                v.plan.targets[0].priority = priority;
+                let mut c = Canvas::new(1792, shop_height(f))?;
+                let list = marks(&v);
+                paint_shop(&mut c, 2560, f as f32, &list);
+                let img = c.image();
+                let mut xs = img
+                    .enumerate_pixels()
+                    .filter(|(_, _, p)| p[3] > 180)
+                    .map(|(x, _, _)| x);
+                let x = xs.next().unwrap();
+                let (l, r) = xs.fold((x, x), |(a, b), x| (a.min(x), b.max(x)));
+                spans.push(r - l);
+                assert!(img.rows().next().unwrap().all(|p| p[3] < 125));
+                v.strip.gold = Some(63);
+                assert_eq!(marks(&v), list);
             }
+            assert!(spans[1] > 2 * spans[0]);
         }
         Ok(())
     }
 
     #[test]
-    fn duplicates_interest_and_combat() {
+    fn duplicate_markers_survive_gold_changes_but_not_combat() {
         let mut v = View::default();
         v.strip.ids[1] = Some("4".into());
         v.strip.ids[4] = Some("4".into());
@@ -1491,13 +3137,12 @@ mod tests {
         });
         v.strip.gold = Some(52);
         assert_eq!(marks(&v).len(), 2);
-        assert!(marks(&v)[0].note.contains("掉息"));
-        v.strip.gold = Some(1);
-        assert!(marks(&v)[1].note.contains("差3金"));
-        v.strip.gold = None;
-        assert_eq!(marks(&v)[0].note, "4费");
-        v.strip.gold = Some(57);
-        assert!(marks(&v)[0].note.is_empty());
+        let list = marks(&v);
+        assert_ne!(list[0].center, list[1].center);
+        for gold in [Some(1), None, Some(57)] {
+            v.strip.gold = gold;
+            assert_eq!(marks(&v), list);
+        }
         v.combat = true;
         assert!(marks(&v).is_empty());
     }

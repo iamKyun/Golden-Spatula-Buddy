@@ -1,0 +1,948 @@
+//! The HUD only gets IDs and bounded decisions, never a screenshot or model prose.
+use super::{BoardCue, Hint, Plan, Strip, Target, Value};
+use crate::board_mark::BoardMark;
+use crate::coach::economy::Funds;
+use crate::{data::valid_id, reader::Frame};
+use serde::Deserialize;
+
+// A local, conditional preview. It never authorizes a deployment or a Rig mark.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct NextFill {
+    pub id: String,
+    pub level: u16,
+    slot: usize,
+    star: u8,
+    row: Option<u8>,
+    col: Option<u8>,
+    #[serde(skip)]
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Board {
+    pub(super) round: Option<String>,
+    pub(super) level: Option<u16>,
+    xp: Option<[u16; 2]>,
+    low: bool,
+    pub(super) field: Vec<(String, u8)>,
+    pub(super) bench: Vec<(String, usize, u8)>,
+    pub(super) owned: Vec<String>,
+    pub(super) missions: Vec<crate::reader::missions::Reading>,
+    pub(super) traits: std::collections::BTreeMap<String, u8>,
+    items: Vec<String>,
+    pub(super) choices: bool,
+}
+pub(super) fn anchors(frame: &Frame) -> Vec<(String, i32, i32)> {
+    let mut anchors: Vec<_> = frame
+        .pieces
+        .iter()
+        .filter_map(|p| {
+            // An unknown piece still occupies space. It may prevent a
+            // placement but cannot be the target of an item or swap.
+            let id = p
+                .name
+                .as_deref()
+                .filter(|_| p.confidence >= 82)
+                .unwrap_or_default();
+            let x = i32::from(p.x);
+            let y = i32::from(p.y) + 109;
+            ((215..=795).contains(&x) && (335..=790).contains(&y))
+                .then(|| (id.to_owned(), x, y.min(763)))
+        })
+        .collect();
+    anchors.sort_unstable();
+    anchors
+}
+
+impl Board {
+    pub fn read(f: &Frame) -> Self {
+        let mut board = Self {
+            round: f.round.clone(),
+            level: f.economy.level,
+            xp: f.economy.xp,
+            low: f.economy.hp.is_some_and(|hp| hp <= 35),
+            missions: f.missions.clone(),
+            traits: f.traits.clone(),
+            owned: f.units.clone(),
+            items: f.items.clone(),
+            choices: !f.choices.is_empty() || f.draft || f.combat,
+            ..Self::default()
+        };
+        // Ignore pixel jitter, recognition vectors and the timer. A duplicate
+        // location cannot supply either end of an arrow.
+        for p in &f.pieces {
+            let unique = f
+                .pieces
+                .iter()
+                .filter(|q| match p.slot {
+                    Some(_) => p.slot == q.slot,
+                    None => q.slot.is_none() && p.x == q.x && p.y == q.y,
+                })
+                .count()
+                == 1;
+            let id = p
+                .name
+                .as_ref()
+                .filter(|id| {
+                    unique
+                        && p.confidence >= 82
+                        && (1..=3).contains(&p.star)
+                        && f.units.contains(id)
+                        && valid_id(id)
+                })
+                .cloned()
+                .unwrap_or_default();
+            if let Some(slot) = p.slot {
+                if slot < 9 {
+                    board.bench.push((id, slot + 1, p.star));
+                }
+            } else {
+                board.field.push((id, p.star));
+            }
+        }
+        board.field.sort_unstable();
+        board.owned.sort_unstable();
+        board.bench.sort_unstable();
+        board.items.sort_unstable();
+        board
+    }
+    // Unknown slots still occupy the bench. Only two independently read
+    // one-stars can make room immediately when buying with a full bench.
+    pub(super) fn can_buy(&self, id: &str) -> bool {
+        if self.bench.len() < 9 {
+            return true;
+        }
+        let mut stars = [0; 2];
+        for n in self
+            .field
+            .iter()
+            .filter(|v| v.0 == id)
+            .map(|p| p.1)
+            .chain(self.bench.iter().filter(|v| v.0 == id).map(|p| p.2))
+        {
+            match n {
+                1 | 2 => stars[(n - 1) as usize] += 1,
+                _ => return false,
+            }
+        }
+        self.bench.len() == 9 && matches!(stars, [2, 0..=2])
+    }
+
+    fn anchor(anchors: &[(String, i32, i32)], id: &str) -> Option<(i32, i32)> {
+        let mut found = anchors.iter().filter(|p| p.0 == id);
+        let (_, x, y) = found.next()?;
+        found.next().is_none().then_some((*x, *y))
+    }
+
+    pub(super) fn after_buy(&self, anchors: &[(String, i32, i32)], id: &str) -> Option<Hint> {
+        if !self.deployed(id) || self.bench.iter().any(|p| p.0 == id) {
+            return None;
+        }
+        let (x, y) = Self::anchor(anchors, id)?;
+        Some(Hint {
+            x,
+            y,
+            label: "买后换下".into(),
+            key: true,
+            cue: Some(BoardCue::AfterBuy),
+        })
+    }
+
+    pub(super) fn next_fill(&self, plan: &Plan, raw: &Value, db: &Value) -> Option<NextFill> {
+        if !raw.is_object()
+            || self.choices
+            || self.round.as_deref() != Some(&plan.round)
+            || plan.round.is_empty()
+            || db["set"] != plan.season
+        {
+            return None;
+        }
+        let mut fill: NextFill = serde_json::from_value(raw.clone()).ok()?;
+        let level = self.level?;
+        if !(1..=9).contains(&level)
+            || fill.level != level + 1
+            || self.field.len() != usize::from(level)
+            || self
+                .field
+                .iter()
+                .any(|(id, star)| !valid_id(id) || !(1..=3).contains(star))
+            || !(1..=9).contains(&fill.slot)
+            || !(1..=3).contains(&fill.star)
+            || self.benched(&fill.id) != Some(fill.slot)
+            || !self
+                .bench
+                .iter()
+                .any(|(id, slot, star)| id == &fill.id && *slot == fill.slot && *star == fill.star)
+        {
+            return None;
+        }
+        fill.name = crate::synergy::name(db, &fill.id)?.to_owned();
+        Some(fill)
+    }
+
+    pub(super) fn preview_fill(&self, plan: &mut Plan, anchors: &[(String, i32, i32)]) {
+        let Some(next) = &plan.next_fill else { return };
+        if self.choices
+            || plan.board_mark.is_some()
+            || plan.cue.is_some()
+            || plan.transfer
+            || plan.focus.offer.is_some()
+            || plan.tactics.change.is_some()
+            || !matches!(&plan.tactics.pace,
+                Some(Pace::Plan { level, fill, .. } | Pace::Level { level, fill, .. })
+                if *level == next.level && *fill == next.id)
+        {
+            return;
+        }
+        let Some((x, y)) = Self::anchor(anchors, &next.id).filter(|(_, y)| *y >= 700) else {
+            return;
+        };
+        // All occupied field positions must be visible before an empty cell
+        // can be inferred. A missing/occupied cell still allows the bench cue.
+        let cell = next
+            .row
+            .zip(next.col)
+            .and_then(|(r, c)| BoardMark::cell(r, c))
+            .filter(|cell| self.empty_cell(anchors, *cell));
+        plan.hints.retain(|hint| {
+            let overlaps = |(u, v)| hint.x.abs_diff(u) < 52 && hint.y.abs_diff(v) < 35;
+            !overlaps((x, y)) && !cell.is_some_and(overlaps)
+        });
+        plan.hints.push(Hint {
+            x,
+            y,
+            label: format!("升 {} 后上", next.level),
+            key: true,
+            cue: Some(BoardCue::AfterLevel),
+        });
+        if let Some((x, y)) = cell {
+            plan.hints.push(Hint {
+                x,
+                y,
+                label: "升后补位".into(),
+                key: true,
+                cue: Some(BoardCue::Position),
+            });
+        }
+    }
+
+    fn empty_cell(&self, anchors: &[(String, i32, i32)], landing: (i32, i32)) -> bool {
+        let mut used = Vec::with_capacity(self.field.len());
+        for (_, x, y) in anchors.iter().filter(|p| p.2 < 700) {
+            let cell = (1..=4)
+                .flat_map(|r| (1..=7).filter_map(move |c| BoardMark::cell(r, c)))
+                .find(|(u, v)| x.abs_diff(*u) <= 24 && y.abs_diff(*v) <= 24);
+            let Some(cell) = cell else { return false };
+            if cell == landing || used.contains(&cell) {
+                return false;
+            }
+            used.push(cell);
+        }
+        used.len() == self.field.len()
+    }
+
+    pub fn annotate(
+        &self,
+        plan: &mut Plan,
+        anchors: &[(String, i32, i32)],
+        raw: &Value,
+        name: String,
+        db: &Value,
+    ) {
+        if self.choices
+            || self.round.as_deref() != Some(&plan.round)
+            || plan.round.is_empty()
+            || name.is_empty()
+            || !raw.is_object()
+        {
+            return;
+        }
+        let Some(marker) = BoardMark::checked(raw) else {
+            return;
+        };
+        if matches!(
+            &marker,
+            BoardMark::Position { .. } | BoardMark::Equip { .. }
+        ) && plan.ai != "先留钱，不刷新"
+            && !plan.ai.starts_with("留钱 · 看")
+        {
+            return;
+        }
+        let unique = |id: &str| self.deployed(id) && !self.bench.iter().any(|p| p.0 == id);
+        let anchor = |id: &str| Self::anchor(anchors, id);
+        let mut cues = Vec::new();
+        let mut add = |(x, y), label: String, cue| {
+            cues.push(Hint {
+                x,
+                y,
+                label,
+                key: true,
+                cue: Some(cue),
+            })
+        };
+        match marker.clone() {
+            BoardMark::Shop { .. } => return,
+            BoardMark::Position { id, row, col } => {
+                let Some(cell) = BoardMark::cell(row, col) else {
+                    return;
+                };
+                if !unique(&id) || plan.tactics.change.as_ref().is_some_and(|m| m.off == id) {
+                    return;
+                }
+                if anchors
+                    .iter()
+                    .any(|(_, x, y)| x.abs_diff(cell.0) <= 24 && y.abs_diff(cell.1) <= 24)
+                {
+                    return;
+                }
+                // A model placement takes the place of the local carry pointer.
+                plan.hints.retain(|hint| hint.y >= 700);
+                add(cell, name, BoardCue::Position);
+            }
+            BoardMark::Equip { id, item } => {
+                if !unique(&id)
+                    || !self.items.contains(&item)
+                    || !plan.tactics.gear.iter().any(|g| {
+                        g.to == id && g.item == item && matches!(g.mode, Mode::Give | Mode::Loan)
+                    })
+                {
+                    return;
+                }
+                let Some(at) = anchor(&id) else {
+                    return;
+                };
+                add(at, "给装".into(), BoardCue::Equip(item));
+            }
+            BoardMark::Deploy { id, off } => {
+                let Some(m) = plan.tactics.change.as_ref() else {
+                    return;
+                };
+                if db["set"] != plan.season
+                    || m.add != id
+                    || m.off != off
+                    || self.benched(&id) != Some(m.slot)
+                {
+                    return;
+                }
+                let Some(incoming) = crate::synergy::name(db, &id) else {
+                    return;
+                };
+                let outgoing = if off.is_empty() {
+                    ""
+                } else {
+                    let Some(outgoing) = crate::synergy::name(db, &off) else {
+                        return;
+                    };
+                    if self.level.map(usize::from) != Some(self.field.len()) {
+                        return;
+                    }
+                    outgoing
+                };
+                let title = if off.is_empty() {
+                    format!("有空位上{incoming}")
+                } else {
+                    format!("下{outgoing}，上{incoming}")
+                };
+                if plan.ai != title || name != incoming {
+                    return;
+                }
+                let Some(at) = anchor(&id) else {
+                    return;
+                };
+                let back = matches!(
+                    &plan.cue,
+                    Some(super::mission::Cue::Move { back: true, .. })
+                );
+                if !off.is_empty() {
+                    let Some(out) = anchor(&off).filter(|_| unique(&off)) else {
+                        return;
+                    };
+                    add(out, "换下".into(), BoardCue::Deploy);
+                }
+                let verb = if back { "换回" } else { "上场" };
+                add(at, format!("{verb} {}", m.slot), BoardCue::Deploy);
+                plan.cue = Some(super::mission::Cue::Move {
+                    add: incoming.into(),
+                    off: outgoing.into(),
+                    back,
+                });
+                plan.hints.clear();
+                plan.tactics.pace = None;
+            }
+        }
+        plan.hints.retain(|h| {
+            !cues
+                .iter()
+                .any(|p| p.x.abs_diff(h.x) < 52 && p.y.abs_diff(h.y) < 35)
+        });
+        plan.hints.extend(cues);
+        plan.board_mark = Some(marker);
+    }
+    fn deployed(&self, id: &str) -> bool {
+        valid_id(id) && self.field.iter().filter(|p| p.0 == id).count() == 1
+    }
+    pub(super) fn benched(&self, id: &str) -> Option<usize> {
+        let mut seen = self.bench.iter().filter(|p| p.0 == id);
+        let slot = seen.next()?.1;
+        (valid_id(id) && seen.next().is_none() && !self.field.iter().any(|p| p.0 == id))
+            .then_some(slot)
+    }
+}
+
+#[derive(Clone, PartialEq, Debug, Deserialize, serde::Serialize)]
+pub(super) struct Change {
+    pub add: String,
+    pub off: String,
+    pub slot: usize,
+}
+#[derive(Clone, Copy, PartialEq, Debug, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Mode {
+    Give,
+    After,
+    Loan,
+    Save,
+}
+#[derive(Clone, PartialEq, Debug, Deserialize, serde::Serialize)]
+pub(super) struct Gear {
+    pub item: String,
+    pub to: String,
+    pub mode: Mode,
+}
+#[derive(Clone, Copy, PartialEq, Debug, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Outlook {
+    Wait,
+    Push,
+    Check,
+}
+
+fn near_round(now: &str, then: &str) -> bool {
+    let ordinal = |round: &str| match round.as_bytes() {
+        [stage @ b'1'..=b'9', b'-', turn @ b'1'..=b'7'] => Some((stage - b'1') * 7 + (turn - b'1')),
+        _ => None,
+    };
+    ordinal(then)
+        .zip(ordinal(now))
+        .is_some_and(|(to, from)| (1..=3).contains(&to.saturating_sub(from)))
+}
+
+#[derive(Clone, PartialEq, Debug, Deserialize, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub(super) enum Pace {
+    Bank {
+        at: u16,
+    },
+    Plan {
+        level: u16,
+        round: String,
+        mode: Outlook,
+        fill: String,
+    },
+    Save {
+        level: u16,
+        at: u16,
+    },
+    Roll {
+        id: String,
+        max: u16,
+        keep: u16,
+        star: u8,
+        #[serde(default)]
+        stabilize: bool,
+    },
+    Level {
+        level: u16,
+        #[serde(default)]
+        remix: bool,
+        #[serde(default)]
+        rush: bool,
+        at: u16,
+        now: bool,
+        fill: String,
+        seek: String,
+        when: u16,
+    },
+    Wait {
+        id: String,
+        at: u16,
+    },
+    Later {
+        id: String,
+        level: u16,
+    },
+    Done {
+        id: String,
+    },
+    Hold,
+}
+
+#[derive(Clone, PartialEq, Default, Debug, Deserialize, serde::Serialize)]
+#[serde(default)]
+pub(super) struct Tactics {
+    pub change: Option<Change>,
+    pub gear: Vec<Gear>,
+    pub pace: Option<Pace>,
+}
+impl Tactics {
+    pub fn checked(raw: &Value, board: &Board, strip: &Strip, plan: &Plan) -> Option<Self> {
+        if board.choices || !raw.is_object() || crate::data::list(&raw["gear"]).len() > 3 {
+            return None;
+        }
+        let mut data: Self = serde_json::from_value(raw.clone()).ok()?;
+        if let Some(m) = &data.change {
+            if board.benched(&m.add) != Some(m.slot)
+                || if m.off.is_empty() {
+                    board.field.len() >= usize::from(board.level?)
+                } else {
+                    !board.deployed(&m.off) || board.bench.iter().any(|p| p.0 == m.off)
+                }
+            {
+                return None;
+            }
+        }
+        data.gear.retain(|g| {
+            valid_id(&g.item)
+                && valid_id(&g.to)
+                && data.change.as_ref().is_none_or(|m| m.off != g.to)
+                && match g.mode {
+                    Mode::Give | Mode::Loan => board.deployed(&g.to),
+                    Mode::After => data.change.as_ref().is_some_and(|m| m.add == g.to),
+                    Mode::Save => !board.deployed(&g.to),
+                }
+        });
+        data.pace = data.pace.filter(|p| {
+            (!matches!(p, Pace::Plan { .. }) || board.round.as_deref() == Some(&plan.round))
+                && p.with_budget(
+                    board,
+                    strip,
+                    &plan.targets,
+                    plan.funds,
+                    plan.next_fill.as_ref(),
+                )
+        });
+        (data != Self::default()).then_some(data)
+    }
+}
+impl Pace {
+    #[cfg(test)]
+    fn allowed(&self, b: &Board, strip: &Strip, targets: &[Target]) -> bool {
+        self.with_budget(b, strip, targets, Funds::default(), None)
+    }
+    fn with_budget(
+        &self,
+        b: &Board,
+        strip: &Strip,
+        targets: &[Target],
+        funds: Funds,
+        next_fill: Option<&NextFill>,
+    ) -> bool {
+        let Some(gold) = strip.gold else {
+            return false;
+        };
+        if funds.protect > gold {
+            return funds.protect == 80 && matches!(self, Self::Bank { at: 80 });
+        }
+        let Some(level) = b.level.filter(|l| (1..=11).contains(l)) else {
+            return false;
+        };
+        let goal = |id: &str| {
+            targets
+                .iter()
+                .find(|t| t.id == id && t.recruit && valid_id(id))
+        };
+        if strip
+            .ids
+            .iter()
+            .flatten()
+            .any(|id| goal(id).is_some_and(|t| funds.protect == 0 || funds.spend(gold, t.price)))
+        {
+            return false;
+        }
+        let matched = |id: &str| next_fill.is_some_and(|n| n.level == level + 1 && n.id == id);
+        match self {
+            Self::Bank { .. } => false,
+            Self::Plan {
+                level: next,
+                round,
+                mode,
+                fill,
+            } => {
+                *next == level + 1
+                    && *next <= 10
+                    && b.round.as_deref().is_some_and(|now| near_round(now, round))
+                    && (if *mode == Outlook::Push {
+                        matched(fill)
+                            && b.xp
+                                .and_then(|[have, end]| funds.level_cost(have, end))
+                                .is_some_and(|cost| gold >= cost + funds.pressure_floor(gold))
+                    } else {
+                        fill.is_empty() || *mode == Outlook::Check && matched(fill)
+                    })
+            }
+            Self::Save { level: current, at } => {
+                let Some(cost) = b.xp.and_then(|[have, end]| funds.level_cost(have, end)) else {
+                    return false;
+                };
+                *current == level && level < 10 && funds.saving(gold, cost, b.low) == Some(*at)
+            }
+            Self::Roll {
+                id,
+                max,
+                keep,
+                star,
+                stabilize,
+            } => {
+                let floor = if *stabilize {
+                    let ones = b.field.iter().filter(|p| p.0 == *id && p.1 == 1).count()
+                        + b.bench.iter().filter(|p| p.0 == *id && p.2 == 1).count();
+                    if ones != 2 || *star != 2 {
+                        return false;
+                    }
+                    funds.pressure_floor(gold)
+                } else {
+                    funds.floor(gold, b.low)
+                };
+                (1..=if b.low || *stabilize { 3 } else { 5 }).contains(max)
+                    && matches!(star, 0 | 2 | 3)
+                    && gold.checked_sub(2 * max) == Some(*keep)
+                    && goal(id).is_some_and(|t| *keep >= floor + t.price)
+            }
+            Self::Level {
+                level: next,
+                remix,
+                rush,
+                at,
+                now,
+                fill,
+                seek,
+                when,
+            } => {
+                let Some(cost) = b.xp.and_then(|[have, end]| funds.level_cost(have, end)) else {
+                    return false;
+                };
+                let threshold = if *rush {
+                    if *remix || !*now || !matched(fill) {
+                        return false;
+                    }
+                    cost + funds.pressure_floor(gold)
+                } else if *remix {
+                    if level != 8
+                        || b.round
+                            .as_deref()
+                            .and_then(|r| r.split('-').next()?.parse::<u8>().ok())
+                            .is_none_or(|stage| stage < 4)
+                    {
+                        return false;
+                    }
+                    cost + funds.protect.max(crate::smeech::reserve(|id| {
+                        b.field.iter().any(|p| p.0 == id) || b.bench.iter().any(|p| p.0 == id)
+                    }))
+                } else {
+                    funds.threshold(gold, cost, b.low)
+                };
+                *next == level + 1
+                    && *next <= 10
+                    && (*rush || !b.low)
+                    && (*rush || *remix || funds.saving(gold, cost, b.low).is_none())
+                    && *at == threshold
+                    && *now == (gold >= *at)
+                    && (fill.is_empty() || b.benched(fill).is_some())
+                    && (seek.is_empty() && *when == 0 || when == next && goal(seek).is_some())
+            }
+            Self::Wait { id, at } => goal(id).is_some() && gold < *at && *at <= 999,
+            Self::Later { id, level: next } => {
+                goal(id).is_some() && *next == level + 1 && *next <= 10
+            }
+            Self::Done { id } => goal(id).is_some(),
+            Self::Hold => true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn next_round_is_an_adjacent_level_and_only_a_short_look_ahead() {
+        assert!(near_round("2-3", "2-5"));
+        assert!(near_round("2-6", "3-2"));
+        for later in ["2-3", "1-7", "2-7", "2-8", "3-2", "2-05", "2-5 升级"] {
+            assert!(!near_round("2-3", later), "{later}");
+        }
+        let b = Board {
+            level: Some(5),
+            round: Some("2-3".into()),
+            ..Board::default()
+        };
+        let strip = Strip {
+            gold: Some(13),
+            ..Strip::default()
+        };
+        let p = Plan {
+            round: "2-3".into(),
+            ..Plan::default()
+        };
+        let mut v =
+            json!({"pace":{"kind":"plan","round":"2-5","level":6,"mode":"check","fill":""}});
+        let allowed = |v: &Value| Tactics::checked(v, &b, &strip, &p).is_some();
+        assert!(allowed(&v));
+        v["pace"]["level"] = json!(9);
+        assert!(!allowed(&v));
+        v["pace"]["level"] = json!(6);
+        v["pace"]["mode"] = json!("wait");
+        assert!(allowed(&v));
+        v["pace"]["mode"] = json!("push");
+        assert!(!allowed(&v));
+        v["pace"]["fill"] = json!("4569");
+        assert!(!allowed(&v), "商店目标不能冒充在手补位");
+    }
+    #[test]
+    fn investment_stays_protected_through_full_and_emergency_spending() {
+        let invest = Funds {
+            protect: 80,
+            ..Funds::default()
+        };
+        let mut b = Board {
+            level: Some(5),
+            xp: Some([2, 20]),
+            round: Some("2-3".into()),
+            field: (1..=5).map(|i| (i.to_string(), 1)).collect(),
+            bench: vec![("4569".into(), 4, 2)],
+            ..Board::default()
+        };
+        let mut p = Plan {
+            round: "2-3".into(),
+            season: 19,
+            funds: invest,
+            ..Plan::default()
+        };
+        let db = json!({"set":19,"heroes":[{"id":"4569","name":"替补"}]});
+        p.next_fill = b.next_fill(&p, &json!({"level":6,"slot":4,"star":2,"id":"4569"}), &db);
+        let allowed = |b: &Board, p: &Plan, gold, pace: Value| {
+            let strip = Strip {
+                gold: Some(gold),
+                ..Strip::default()
+            };
+            Tactics::checked(&json!({"pace":pace}), b, &strip, p).is_some()
+        };
+        let preview = json!({"kind":"plan","round":"2-5","level":6,"mode":"push","fill":"4569"});
+        assert!(!allowed(&b, &p, 99, preview.clone()));
+        assert!(allowed(&b, &p, 100, preview.clone()));
+        b.xp = None;
+        assert!(!allowed(&b, &p, 105, preview));
+        b.xp = Some([2, 20]);
+        let bank = json!({"kind":"bank","at":80});
+        assert!(allowed(&b, &p, 79, bank.clone()));
+        assert!(!allowed(&b, &p, 80, bank.clone()));
+        assert!(!allowed(&b, &p, 79, json!({"kind":"bank","at":50})));
+        let mut up =
+            json!({"kind":"level","level":6,"at":100,"now":false,"fill":"4569","seek":"","when":0});
+        assert!(!allowed(&b, &p, 79, up.clone()));
+        assert!(allowed(&b, &p, 81, up.clone()));
+        up["rush"] = json!(true);
+        assert!(!allowed(&b, &p, 81, up.clone()));
+        up["now"] = json!(true);
+        b.low = true;
+        assert!(!allowed(&b, &p, 99, up.clone()));
+        assert!(allowed(&b, &p, 100, up.clone()));
+        p.funds = Funds::default();
+        assert!(!allowed(&b, &p, 79, bank));
+        up["at"] = json!(40);
+        assert!(allowed(&b, &p, 40, up.clone()));
+        up["remix"] = json!(true);
+        assert!(!allowed(&b, &p, 40, up.clone()));
+        up["remix"] = json!(false);
+        p.next_fill = None;
+        assert!(!allowed(&b, &p, 40, up));
+        b.low = false;
+        p.funds.cap = 70;
+        assert!(allowed(
+            &b,
+            &p,
+            52,
+            json!({"kind":"save","at":60,"level":5})
+        ));
+        p.funds.cap = 100;
+        assert!(allowed(
+            &b,
+            &p,
+            88,
+            json!({"kind":"save","at":90,"level":5})
+        ));
+    }
+    #[test]
+    fn stabilize_only_pursues_a_verified_pair_and_reserves_the_purchase() {
+        let mut b = Board {
+            level: Some(6),
+            field: vec![("4569".into(), 1)],
+            bench: vec![("4569".into(), 4, 1)],
+            ..Board::default()
+        };
+        let mut p = Plan {
+            targets: vec![Target {
+                id: "4569".into(),
+                price: 4,
+                recruit: true,
+                ..Target::default()
+            }],
+            ..Plan::default()
+        };
+        let allowed = |b: &Board, p: &Plan, gold: u16, max: u16| {
+            let strip = Strip {
+                gold: Some(gold),
+                ..Strip::default()
+            };
+            let raw = json!({"pace":{"kind":"roll","id":"4569","star":2,"stabilize":true,"max":max,"keep":gold-2*max}});
+            Tactics::checked(&raw, b, &strip, p).is_some()
+        };
+        assert!(allowed(&b, &p, 30, 3));
+        assert!(!allowed(&b, &p, 29, 3));
+        assert!(!allowed(&b, &p, 40, 4));
+        p.funds.protect = 80;
+        assert!(!allowed(&b, &p, 89, 3));
+        assert!(allowed(&b, &p, 90, 3));
+        b.bench[0].2 = 2;
+        assert!(!allowed(&b, &p, 90, 3));
+        b.bench.clear();
+        assert!(!allowed(&b, &p, 90, 3));
+    }
+    #[test]
+    fn recheck_both_positions_and_each_receivers_state() {
+        let mut b = Board {
+            level: Some(8),
+            field: vec![("1554".into(), 1), ("4558".into(), 1)],
+            bench: vec![("4569".into(), 2, 1)],
+            ..Board::default()
+        };
+        let raw = json!({"change":{"off":"1554","add":"4569","slot":2},"gear":[
+            {"item":"2010","to":"4558","mode":"give"},{"item":"2028","to":"4569","mode":"after"},
+            {"item":"2028","to":"1554","mode":"give"}]});
+        let checked = |b: &Board| Tactics::checked(&raw, b, &Strip::default(), &Plan::default());
+        let t = checked(&b).unwrap();
+        assert_eq!(t.gear.len(), 2);
+        assert_eq!(t.change.unwrap().slot, 2);
+        b.bench[0].1 = 3;
+        assert!(checked(&b).is_none());
+        b.bench[0].1 = 2;
+        b.field.push(("1554".into(), 1));
+        assert!(checked(&b).is_none());
+        b.field.pop();
+        b.choices = true;
+        assert!(checked(&b).is_none());
+    }
+    #[test]
+    fn recheck_current_interest_and_only_the_next_level() {
+        let targets = [Target {
+            id: "4569".into(),
+            price: 4,
+            recruit: true,
+            ..Target::default()
+        }];
+        let mut b = Board {
+            level: Some(5),
+            xp: Some([2, 20]),
+            ..Board::default()
+        };
+        let mut strip = Strip {
+            gold: Some(0),
+            ..Strip::default()
+        };
+        let save = Pace::Save { level: 5, at: 10 };
+        let distant = Pace::Later {
+            level: 9,
+            id: "4569".into(),
+        };
+        let mut upgrade = Pace::Level {
+            level: 6,
+            remix: false,
+            rush: false,
+            at: 70,
+            now: false,
+            fill: String::new(),
+            seek: "4569".into(),
+            when: 9,
+        };
+        assert!(save.allowed(&b, &strip, &targets));
+        assert!(!distant.allowed(&b, &strip, &targets));
+        assert!(!upgrade.allowed(&b, &strip, &targets));
+        strip.ids[1] = Some("4569".into());
+        assert!(!save.allowed(&b, &strip, &targets));
+        strip.ids[1] = None;
+        for gold in 0..=55 {
+            strip.gold = Some(gold);
+            assert_eq!(save.allowed(&b, &strip, &targets), gold < 10);
+            let next = Pace::Save {
+                level: 5,
+                at: gold / 10 * 10 + 10,
+            };
+            assert_eq!(next.allowed(&b, &strip, &targets), gold < 50);
+        }
+        assert!(!upgrade.allowed(&b, &strip, &targets));
+        if let Pace::Level { when, .. } = &mut upgrade {
+            *when = 6;
+        }
+        assert!(upgrade.allowed(&b, &strip, &targets));
+        strip.gold = Some(0);
+        assert!(!upgrade.allowed(&b, &strip, &targets));
+        b.low = true;
+        assert!(!save.allowed(&b, &strip, &targets));
+        b.low = false;
+        b.xp = Some([14, 20]);
+        assert!(!save.allowed(&b, &strip, &targets));
+        b.xp = None;
+        assert!(!save.allowed(&b, &strip, &targets));
+    }
+    #[test]
+    fn no_stale_or_unaffordable_pace() {
+        let targets = [Target {
+            id: "4558".into(),
+            price: 4,
+            recruit: true,
+            ..Target::default()
+        }];
+        let mut strip = Strip {
+            gold: Some(62),
+            ..Strip::default()
+        };
+        let mut b = Board {
+            level: Some(8),
+            xp: Some([24, 48]),
+            ..Board::default()
+        };
+        let roll = Pace::Roll {
+            id: "4558".into(),
+            max: 4,
+            keep: 54,
+            star: 2,
+            stabilize: false,
+        };
+        assert!(roll.allowed(&b, &strip, &targets));
+        assert!(!roll.allowed(&b, &strip, &[]));
+        b.low = true;
+        assert!(!roll.allowed(&b, &strip, &targets));
+        b.low = false;
+        strip.ids[2] = Some("4558".into());
+        assert!(!roll.allowed(&b, &strip, &targets));
+        strip.ids[2] = None;
+        strip.gold = Some(61);
+        assert!(!roll.allowed(&b, &strip, &targets));
+        let up = Pace::Level {
+            level: 9,
+            remix: false,
+            rush: false,
+            at: 74,
+            now: false,
+            fill: String::new(),
+            seek: "4558".into(),
+            when: 9,
+        };
+        assert!(up.allowed(&b, &strip, &targets));
+        b.xp = None;
+        assert!(!up.allowed(&b, &strip, &targets));
+        strip.gold = None;
+        assert!(!roll.allowed(&b, &strip, &targets));
+    }
+}

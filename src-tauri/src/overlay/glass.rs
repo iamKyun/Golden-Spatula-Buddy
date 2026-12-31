@@ -1,0 +1,273 @@
+//! The coach uses a blurred sample from the existing game read. The HUD
+//! never captures a desktop, stores a full frame or runs a redraw timer.
+use crate::capture::Pixels;
+use std::sync::Arc;
+use tiny_skia::Pixmap;
+
+const COLS: usize = 57;
+pub(crate) const WIDTH: f32 = 456.;
+pub(crate) const HEIGHT: f32 = 120.;
+pub(super) const DETAIL: f32 = 318.;
+
+pub(super) fn panel_height(detailed: bool) -> f32 {
+    if detailed {
+        DETAIL
+    } else {
+        HEIGHT
+    }
+}
+pub(crate) const BOT_X: f32 = 39.;
+const MID_X: f32 = WIDTH / 2.;
+pub(super) const MID_Y: f32 = HEIGHT / 2.;
+const PAD_Y: f32 = 8.;
+
+pub(super) fn scale(width: i32, font: i32) -> f32 {
+    (font as f32 / 25.)
+        .min(width as f32 * 0.217 / WIDTH)
+        .max(0.54)
+}
+
+// Keep the shadow and transparent rounded corners out of the hover area.
+fn distance(x: f32, y: f32, mid_y: f32) -> f32 {
+    let radius = (mid_y - PAD_Y - 3.).min(25.);
+    let dx = (x - MID_X).abs() - (MID_X - 6. - radius);
+    let dy = (y - mid_y).abs() - (mid_y - PAD_Y - radius);
+    dx.max(0.).hypot(dy.max(0.)) + dx.max(dy).min(0.) - radius
+}
+
+pub(super) fn contains(x: i32, y: i32, u: f32, detailed: bool) -> bool {
+    distance(
+        (x as f32 + 0.5) / u,
+        (y as f32 + 0.5) / u,
+        panel_height(detailed) / 2.,
+    ) <= 0.
+}
+
+// Persist fractions of the space the compact panel can travel. Both modes
+// use this rectangle so expanding at an edge never displaces the handle.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub(super) struct Position {
+    x: u16,
+    y: u16,
+}
+
+fn travel(width: i32, height: i32) -> (i32, i32, f32) {
+    let font = (height / 63).clamp(13, 32);
+    let u = scale(width, font);
+    let w = (WIDTH * u).round() as i32;
+    let h = (HEIGHT * u).round() as i32;
+    ((width - w).max(0), (height - h).max(0), u)
+}
+
+impl Position {
+    pub(super) fn from_robot(width: i32, height: i32, x: i32, y: i32) -> Self {
+        let (dx, dy, u) = travel(width, height);
+        let fraction = |n: i32, range: i32| {
+            (n.clamp(0, range) as f64 * u16::MAX as f64 / range.max(1) as f64).round() as u16
+        };
+        let w = width - dx;
+        Self {
+            x: fraction(x - (BOT_X * w as f32 / WIDTH).round() as i32, dx),
+            y: fraction(y - (HEIGHT * u).round() as i32 / 2, dy),
+        }
+    }
+}
+
+fn geometry(width: i32, height: i32, pc: bool, position: Option<Position>) -> (i32, i32, f32) {
+    let (dx, dy, u) = travel(width, height);
+    if let Some(p) = position {
+        let offset =
+            |n: u16, range: i32| (n as f64 * range as f64 / u16::MAX as f64).round() as i32;
+        return (offset(p.x, dx), offset(p.y, dy), u);
+    }
+    let (w, h) = (width - dx, height - dy);
+    if pc && width * 22 / 100 >= w {
+        (
+            width * 1648 / 2560,
+            (height * 29 / 1440).max(height * 52 / 1000 - h / 2),
+            u,
+        )
+    } else {
+        (width * 831 / 1000 - w, height * 87 / 1000, u)
+    }
+}
+
+// Both the painted glass and its blurred background use the same footprint.
+// Keep the two action rows in place and unfold towards the available space.
+pub(super) fn placement(
+    width: i32,
+    height: i32,
+    pc: bool,
+    position: Option<Position>,
+    detailed: bool,
+) -> (i32, i32, f32, bool) {
+    let (left, top, u) = geometry(width, height, pc, position);
+    let full = (DETAIL * u).round() as i32;
+    let above = detailed && top + full > height;
+    let y = if above {
+        top + (HEIGHT * u).round() as i32 - full
+    } else {
+        top
+    };
+    (left, y, u, above)
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Frost {
+    pub(super) detailed: bool,
+    pixels: Arc<image::RgbImage>,
+    pub(super) position: Option<Position>,
+}
+
+impl Frost {
+    #[cfg(any(test, feature = "smoke"))]
+    pub(super) fn from_image(img: &image::RgbaImage, pc: bool) -> Self {
+        let width = img.width() as usize;
+        Self::sample(
+            &Pixels {
+                width,
+                height: img.height() as usize,
+                data: img.as_raw(),
+                stride: width * 4,
+                bgra: false,
+            },
+            pc,
+            None,
+            false,
+        )
+    }
+    pub(super) fn sample(
+        src: &Pixels,
+        pc: bool,
+        position: Option<Position>,
+        detailed: bool,
+    ) -> Self {
+        let (left, top, u, _) =
+            placement(src.width as i32, src.height as i32, pc, position, detailed);
+        let height = panel_height(detailed);
+        let rows = (height / 8.).round() as u32;
+        let color = image::RgbImage::from_fn(COLS as u32, rows, |i, j| {
+            let mut rgb = [0u16; 3];
+            for dy in [0.25, 0.75] {
+                let y = (top as f32 + (j as f32 + dy) * height * u / rows as f32) as usize;
+                for dx in [0.25, 0.75] {
+                    let x = (left as f32 + (i as f32 + dx) * WIDTH * u / COLS as f32) as usize;
+                    let offset = y.min(src.height - 1) * src.stride + 4 * x.min(src.width - 1);
+                    let p = &src.data[offset..offset + 3];
+                    for k in 0..3 {
+                        rgb[k] += p[if src.bgra { 2 - k } else { k }] as u16;
+                    }
+                }
+            }
+            image::Rgb(rgb.map(|n| (n / 4) as u8))
+        });
+        Self {
+            pixels: Arc::new(image::imageops::blur(&color, 1.4)),
+            position,
+            detailed,
+        }
+    }
+
+    // Bend the view inwards along the rim; the centre stays undistorted.
+    fn at(&self, x: f32, y: f32) -> [f32; 3] {
+        let x = (x * COLS as f32 / WIDTH - 0.5).clamp(0., (COLS - 1) as f32);
+        let rows = self.pixels.height() as f32;
+        let y = (y * rows / panel_height(self.detailed) - 0.5).clamp(0., rows - 1.);
+        let color = image::imageops::interpolate_bilinear(&*self.pixels, x, y)
+            .unwrap_or(image::Rgb([47; 3]));
+        let gray = color.0.iter().map(|n| *n as f32).sum::<f32>() / 3.;
+        color.0.map(|n| (gray * 0.45 + n as f32 * 0.55).min(202.))
+    }
+}
+
+pub(super) fn plate(u: f32, frost: Option<&Frost>, height: f32) -> Option<Pixmap> {
+    let mid_y = height / 2.;
+    let (w, h) = ((WIDTH * u).round() as u32, (height * u).round() as u32);
+    let mut pix = Pixmap::new(w, h)?;
+    for (i, px) in pix.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let x = (i as u32 % w) as f32 / u + 0.5 / u;
+        let y = (i as u32 / w) as f32 / u + 0.5 / u;
+        let depth = -distance(x, y, mid_y);
+        let coverage = (depth * u + 0.5).clamp(0., 1.);
+        let shadow = (1. - distance(x, y - 3., mid_y).max(0.) / 8.)
+            .max(0.)
+            .powi(2)
+            * 0.48;
+        if coverage == 0. {
+            px[3] = (shadow * 255.) as u8;
+            continue;
+        }
+        let rim = (1.55 - depth * u).clamp(0., 1.);
+        let bend = (1. - depth / 9.).clamp(0., 1.).powi(2);
+        let shoulder = ((x - MID_X).abs() / (MID_X - 3.)).powi(6);
+        let glint = (0.5 + (x - MID_X) * (y - mid_y) / (MID_X * mid_y * 1.4)).clamp(0., 1.);
+        let reflection = (rim * (0.36 + 0.31 * glint + 0.21 * shoulder)
+            + bend * (0.045 + shoulder * 0.27))
+            .min(0.95);
+        let scene = frost.map_or([47.; 3], |f| {
+            f.at(
+                x - (x - MID_X) * bend * shoulder * 0.1,
+                y - (y - mid_y) * bend * 0.52,
+            )
+        });
+        let shine = (1. - (y - PAD_Y) / (height - 2. * PAD_Y)).clamp(0., 1.);
+        let material = 9. + 19. * shine + 6. * shine.powi(7) + 4. * (1. - shine).powi(6);
+        // Cache the opaque material. Only the background is faded at rest.
+        let a = coverage;
+        for k in 0..3 {
+            let base = material + scene[2 - k] * (0.29 + 0.10 * bend);
+            px[k] = ((base * (1. - reflection) + 255. * reflection) * a).round() as u8;
+        }
+        px[3] = ((a + shadow * (1. - coverage)) * 255.).round() as u8;
+    }
+    Some(pix)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sample_is_local_to_the_hud_and_blurs_game_pixels() {
+        let mut img = image::RgbaImage::from_pixel(1280, 720, image::Rgba([15, 15, 15, 255]));
+        let dark = Frost::from_image(&img, true);
+        let (left, top, u) = geometry(1280, 720, true, None);
+        for y in 0..720 {
+            for x in 0..left as u32 {
+                img.put_pixel(x, y, image::Rgba([247, 90, 25, 255]));
+            }
+        }
+        assert_eq!(dark, Frost::from_image(&img, true));
+        for y in top..top + (HEIGHT * u).ceil() as i32 {
+            for x in left..left + (WIDTH * u / 2.).ceil() as i32 {
+                img.put_pixel(x as u32, y as u32, image::Rgba([255, 186, 118, 255]));
+            }
+        }
+        let sample = Frost::from_image(&img, true);
+        let middle = sample.at(WIDTH / 2., HEIGHT / 2.);
+        assert!(middle[0] > middle[2] && middle[0] > 50. && middle[0] < 200.);
+        let frame = plate(u, Some(&sample), HEIGHT).unwrap();
+        let black = plate(u, Some(&dark), HEIGHT).unwrap();
+        let at = |p: &Pixmap, x: f32, y: f32| p.pixel((x * u) as u32, (y * u) as u32).unwrap();
+        assert_eq!(at(&frame, 0., 0.).alpha(), 0);
+        assert!(at(&frame, 90., 55.).red() > at(&black, 90., 55.).red());
+        assert_eq!(at(&frame, 350., 55.), at(&black, 350., 55.));
+        // Windows capture has BGRA order. Test preview images are RGBA.
+        for px in img.pixels_mut() {
+            px.0.swap(0, 2);
+        }
+        let native = Frost::sample(
+            &Pixels {
+                data: img.as_raw(),
+                width: 1280,
+                height: 720,
+                stride: 1280 * 4,
+                bgra: true,
+            },
+            true,
+            None,
+            false,
+        );
+        assert_eq!(sample, native);
+    }
+}

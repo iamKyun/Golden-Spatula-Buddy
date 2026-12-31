@@ -1,7 +1,32 @@
-//! Static gold ornament and cached local icons. Only the HUD thread owns this cache.
+//! Translucent coach panel and local icons. Only the HUD thread owns this cache.
 use super::*;
 use std::{collections::VecDeque, io::Read, path::PathBuf, rc::Rc};
 use tiny_skia::{IntSize, Pixmap};
+
+// Font size is independent of the plate, artwork and physical hit regions.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(super) enum TextSize {
+    Small,
+    #[default]
+    Compact,
+    Original,
+}
+impl TextSize {
+    pub fn from_percent(n: u64) -> Self {
+        match n {
+            78 => Self::Small,
+            100 => Self::Original,
+            _ => Self::Compact,
+        }
+    }
+    fn factor(self) -> f32 {
+        match self {
+            Self::Small => 0.78,
+            Self::Compact => 0.86,
+            Self::Original => 1.,
+        }
+    }
+}
 
 const GOLD: Ink = 0xffdf9a;
 const WHITE: Ink = 0xfffbed;
@@ -21,10 +46,9 @@ fn bitmap(mut image: image::RgbaImage, w: u32, h: u32) -> Option<Pixmap> {
 }
 
 struct Skin {
-    wing: Pixmap,
+    scale: f32,
     robot: Pixmap,
     coin: Pixmap,
-    spatula: Pixmap,
 }
 
 impl Skin {
@@ -38,10 +62,9 @@ impl Skin {
             bitmap(img, px(w), px(h))
         };
         Some(Self {
-            wing: decode(include_bytes!("../../assets/overlay/wing.png"))?,
+            scale: u,
             robot: decode(include_bytes!("../../../ui/coach-bot.png"))?,
             coin: decode(include_bytes!("../../assets/overlay/coin.png"))?,
-            spatula: decode(include_bytes!("../../assets/overlay/spatula.png"))?,
         })
     }
 }
@@ -52,11 +75,28 @@ struct Icon {
     pixels: Option<Rc<Pixmap>>,
     read_at: Instant,
 }
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Spot {
+    pub x: i32,
+    pub y: i32,
+    pub radius: i32,
+    pub id: String,
+}
+impl Spot {
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        let (dx, dy) = (x.abs_diff(self.x), y.abs_diff(self.y));
+        let r = self.radius as u32;
+        dx <= r && dy <= r && dx * dx + dy * dy <= r * r
+    }
+}
 #[derive(Default)]
 pub(super) struct Art {
     dir: PathBuf,
     icons: VecDeque<Icon>,
     skin: Option<Skin>,
+    panel: Option<(Option<Frost>, Pixmap)>,
+    pub focused: bool,
+    pub spots: Vec<Spot>,
 }
 impl Art {
     pub fn new(dir: PathBuf) -> Self {
@@ -65,17 +105,32 @@ impl Art {
             ..Default::default()
         }
     }
+    pub fn reset_panel(&mut self) {
+        self.panel = None;
+        self.focused = false;
+        self.spots.clear();
+    }
     fn skin(&mut self, u: f32) -> Option<&Skin> {
-        if self
-            .skin
-            .as_ref()
-            .is_none_or(|s| s.wing.width() != (480. * u).round() as u32)
-        {
+        if self.skin.as_ref().is_none_or(|s| s.scale != u) {
+            self.panel = None;
             self.skin = Skin::at(u);
         }
         self.skin.as_ref()
     }
-    fn icon(&mut self, season: u16, kind: char, id: &str, u: f32) -> Option<Rc<Pixmap>> {
+    fn draw_panel(&mut self, c: &mut Canvas, v: &View, u: f32) {
+        if self
+            .panel
+            .as_ref()
+            .is_none_or(|(f, pixels)| f != &v.frost || pixels.height() != c.h as u32)
+        {
+            let height = glass::panel_height(v.detailed);
+            self.panel = glass::plate(u, v.frost.as_ref(), height).map(|p| (v.frost.clone(), p));
+        }
+        if let Some((_, p)) = &self.panel {
+            c.blit_alpha(p, 0., 0., if self.focused { 1. } else { 0.62 });
+        }
+    }
+    pub(super) fn icon(&mut self, season: u16, kind: char, id: &str, u: f32) -> Option<Rc<Pixmap>> {
         if self.dir.as_os_str().is_empty()
             || !(1..=999).contains(&season)
             || !crate::data::valid_id(id)
@@ -83,7 +138,12 @@ impl Art {
             return None;
         }
         let key = format!("{season}-{kind}{id}.png");
-        let size = (if kind == 'h' { 77. } else { 22. } * u).round() as u32;
+        let size = (match kind {
+            'h' => 31.,
+            'i' => 27.,
+            _ => 22.,
+        } * u)
+            .round() as u32;
         if let Some(hit) = self.icons.iter().find(|i| {
             i.key == key
                 && i.size == size
@@ -91,7 +151,7 @@ impl Art {
         }) {
             return hit.pixels.clone();
         }
-        let pixels = self.read_icon(&key, size, kind == 'h').map(Rc::new);
+        let pixels = self.read_icon(&key, size, kind).map(Rc::new);
         if self.icons.len() >= 32 {
             self.icons.pop_front();
         }
@@ -103,7 +163,7 @@ impl Art {
         });
         pixels
     }
-    fn read_icon(&self, key: &str, size: u32, portrait: bool) -> Option<Pixmap> {
+    fn read_icon(&self, key: &str, size: u32, kind: char) -> Option<Pixmap> {
         let mut bytes = Vec::new();
         std::fs::File::open(self.dir.join(key))
             .ok()?
@@ -120,18 +180,23 @@ impl Art {
             .ok()?
             .into_rgba8();
         for (x, y, p) in image.enumerate_pixels_mut() {
-            if portrait {
+            if kind == 'h' {
                 let dx = (x as f32 + 0.5) / w as f32 - 0.5;
                 let dy = (y as f32 + 0.5) / h as f32 - 0.5;
-                let coverage = ((36. / 77. - dx.hypot(dy)) * size as f32 + 0.5).clamp(0., 1.);
+                let coverage = ((14.5 / 31. - dx.hypot(dy)) * size as f32 + 0.5).clamp(0., 1.);
                 p[3] = (p[3] as f32 * coverage).round() as u8;
-            } else {
+            } else if kind == 't' {
                 p.0[..3].copy_from_slice(&[130, 249, 229]);
             }
         }
         bitmap(image, size, size)
     }
 }
+
+// Logical coordinates before scaling. Keep space around both portrait rows.
+const LEFT: f32 = 80.;
+const RIGHT: f32 = glass::WIDTH - 26.;
+const DIAL: f32 = glass::WIDTH - 55.;
 
 pub(super) struct Caption<'a> {
     line: &'a str,
@@ -142,134 +207,204 @@ pub(super) struct Caption<'a> {
 
 impl<'a> Caption<'a> {
     pub fn new(v: &'a View, w: i32, f: i32) -> Option<Self> {
-        let stacked = !v.plan.heading.trim().is_empty();
-        let line = [&v.plan.ai, &v.plan.step, &v.plan.watch]
+        let p = &v.plan;
+        let line = [&p.ai, &p.step, &p.watch]
             .into_iter()
             .map(|s| s.trim())
             .find(|s| !s.is_empty())
-            .or_else(|| stacked.then_some("核对本轮局势…"))?;
-        let u = f as f32 / 22.;
-        let (scale, width, height) = if stacked {
-            let u = u.min(w as f32 * 0.217 / 480.).max(0.54);
-            (u, (480. * u).round() as i32, (114. * u).round() as i32)
-        } else {
-            let run = label(line, 22. * u, Face::Action, 450. * u);
-            let stage = Self::stage(v, u);
-            (
-                u,
-                (run.width() + stage.width() + if stage.width() > 0. { 58. * u } else { 36. * u })
-                    .ceil() as i32,
-                2 * f,
-            )
-        };
+            .or_else(|| {
+                (!p.heading.is_empty() || !p.title.is_empty()).then_some("核对本轮局势…")
+            })?;
+        let scale = glass::scale(w, f);
         Some(Self {
             line,
             scale,
-            width,
-            height,
+            width: (glass::WIDTH * scale).round() as i32,
+            height: ((glass::panel_height(v.detailed)) * scale).round() as i32,
         })
     }
-    fn stage(v: &View, u: f32) -> Rc<canvas::Run> {
-        if v.strip.pc {
-            Rc::default()
-        } else {
-            label(&v.plan.round, 19. * u, Face::Body, 71. * u)
-        }
-    }
-    pub fn paint(&self, c: &mut Canvas, v: &View, art: &mut Art) {
+    pub fn paint(&self, c: &mut Canvas, v: &View, art: &mut Art, above: bool) {
+        art.spots.clear();
         let p = &v.plan;
         let u = self.scale;
-        if p.heading.trim().is_empty() {
-            let mid = self.height as f32 / 2.;
-            c.pill(
-                [2., mid, self.width as f32 - 4., mid - 2.],
-                [0x173447, 0x091420],
-                [GOLD, 0x925e27],
-                u,
-            );
-            let stage = Self::stage(v, u);
-            c.write(&stage, 18. * u, mid, accent(&v.theme));
-            let x = if stage.width() > 0. {
-                stage.width() + 40. * u
-            } else {
-                18. * u
-            };
-            c.write(
-                &label(self.line, 22. * u, Face::Action, 450. * u),
-                x,
-                mid,
-                WHITE,
-            );
-            return;
+        let font = u * v.text_size.factor();
+        let mid = if above {
+            glass::DETAIL - glass::MID_Y
+        } else {
+            glass::MID_Y
+        };
+        let top_y = mid - 23.;
+        let bottom_y = mid + 23.;
+        art.skin(u);
+        art.draw_panel(c, v, u);
+        if v.detailed {
+            briefing(c, p, self.line, u, font, above);
         }
-
-        let hero = art.icon(p.season, 'h', &p.focus.portrait, u);
-        let trait_icon = art.icon(p.season, 't', &p.focus.trait_icon, u);
-        let Some(skin) = art.skin(u) else { return };
-        c.blit(&skin.wing, 0., 0.);
-        let portrait = hero.as_deref().unwrap_or(&skin.spatula);
-        c.blit(
-            portrait,
-            61. * u - portrait.width() as f32 / 2.,
-            57. * u - portrait.height() as f32 / 2.,
+        if let Some(skin) = &art.skin {
+            c.blit(&skin.robot, (glass::BOT_X - 19.) * u, (mid - 23.) * u);
+        }
+        // A small grip marks the robot column as draggable in both modes.
+        for dx in [-6., 0., 6.] {
+            for dy in [-35., -30.] {
+                let x = (glass::BOT_X + dx) * u;
+                let y = (mid + dy) * u;
+                let r = (1.35 * u).max(0.9);
+                c.poly(
+                    &[
+                        (x - r, y - r),
+                        (x + r, y - r),
+                        (x + r, y + r),
+                        (x - r, y + r),
+                    ],
+                    0xe1effa,
+                    if art.focused { 205 } else { 130 },
+                );
+            }
+        }
+        // The chevron and the hit target follow the same physical robot.
+        let direction = if v.detailed && !above { -1. } else { 1. };
+        let chevron = [
+            (-6., -1.),
+            (-4.5, -2.5),
+            (0., 0.5),
+            (4.5, -2.5),
+            (6., -1.),
+            (0., 3.5),
+        ]
+        .map(|(x, y)| ((glass::BOT_X + x) * u, (mid + 19. + y * direction) * u));
+        c.poly(&chevron, 0x7ac6ff, 255);
+        let half = 32.;
+        c.poly(
+            &[
+                (63. * u, (mid - half) * u),
+                (64. * u, (mid - half) * u),
+                (64. * u, (mid + half) * u),
+                (63. * u, (mid + half) * u),
+            ],
+            0xffffff,
+            50,
         );
-        c.blit(&skin.robot, 74. * u, u);
-
         let offer = p.focus.offer.as_ref();
-        let source = if p.from_task { "任务" } else { "估计" };
-        let dial = offer.is_some() || p.traits.is_some();
-        let right = if dial { 344. } else { 405. };
-        let heading = match (offer, p.traits) {
-            (Some(_), Some(n)) => {
-                let task = p.heading.split('·').next().unwrap_or_default().trim();
-                format!("{task} · {source} {n}/9")
-            }
-            _ => p.heading.clone(),
+        let right = if offer.is_some() { DIAL - 48. } else { RIGHT };
+        let heading = match &p.progress {
+            Some(m) => m.heading(),
+            _ if !p.heading.trim().is_empty() => p.heading.clone(),
+            _ if !p.title.trim().is_empty() => p.title.clone(),
+            _ if !p.round.is_empty() => p.round.clone(),
+            _ => "AI 教练".into(),
         };
-        let title = fit(&heading, 17., (right - 147.) * u, u);
-        let ink = match v.theme.as_str() {
-            "jade" | "violet" | "ocean" => accent(&v.theme),
-            _ => 0xf6d89c,
-        };
-        c.write(&title, 147. * u, 38. * u, ink);
-        let end = if dial { 335. } else { 388. };
-        let x = 157. * u + title.width();
-        if x + 9. * u < end * u {
-            c.poly(
-                &[
-                    (x, 37.5 * u),
-                    (end * u, 37.5 * u),
-                    (end * u, 38.5 * u),
-                    (x, 38.5 * u),
-                ],
-                GOLD,
-                126,
+        if let (Some(mission::Cue::Move { add, off, .. }), Some(m)) = (&p.cue, &p.tactics.change) {
+            let slot = format!("备战席 {}", m.slot);
+            let badge = fit(&slot, 16., 88. * u, font);
+            let title = fit(
+                &heading,
+                18.,
+                (RIGHT - LEFT - 14.) * u - badge.width(),
+                font,
             );
-            diamond(c, end * u, 38. * u, 3. * u, 0xffecb3);
-        }
-        let budget = (right - 121.) * u;
-        let y = 69. * u;
-        if let Some(deal) = offer {
-            shop_dial(c, deal.slots, u);
-            let note = fit(&deal.note, if deal.buy { 21. } else { 17. }, 120. * u, u);
-            let gap = if deal.buy { 47. * u } else { 10. * u };
-            let name = fit(self.line, 29., budget - note.width() - gap, u);
-            bold(c, &name, 121. * u, y, WHITE, u);
-            let x = 121. * u + name.width();
-            if deal.buy {
-                c.blit(&skin.coin, x + 16. * u, 56. * u);
-            }
+            c.write(&title, LEFT * u, (top_y + 3.) * u, WHITE);
             c.write(
-                &note,
-                x + gap,
-                y,
-                if deal.buy { 0xffe693 } else { 0xffc2a6 },
+                &badge,
+                RIGHT * u - badge.width(),
+                (top_y + 3.) * u,
+                if p.board_mark.is_some() { AQUA } else { GOLD },
             );
+            let mut row = Row {
+                c,
+                x: LEFT,
+                y: bottom_y,
+                end: RIGHT,
+                u,
+                font,
+            };
+            row.transfer(p, art, m, off, add);
             return;
         }
-        if let Some(n) = p.traits {
-            progress(c, n, source, u);
+        let budget = (right - LEFT) * u;
+        let pace = p.tactics.pace.as_ref().filter(|_| offer.is_none());
+        if let Some(deal) = offer {
+            shop_dial(c, deal.slots, mid, u, font);
         }
+        // The two action rows are identical in both modes.
+        let outline = matches!(
+            pace,
+            Some(tactics::Pace::Plan { .. } | tactics::Pace::Bank { .. })
+        ) && p.tactics.change.is_none()
+            && p.progress.is_none()
+            && (!p.ai.is_empty() || !p.step.is_empty());
+        let moves = !outline
+            && Row {
+                c,
+                x: LEFT,
+                y: if pace.is_some() || offer.is_some() {
+                    top_y
+                } else {
+                    bottom_y
+                },
+                end: right,
+                u,
+                font,
+            }
+            .moves(p, art);
+        let mut row = Row {
+            c,
+            x: LEFT,
+            y: bottom_y,
+            end: right,
+            u,
+            font,
+        };
+        let watch_only = !p.watch.is_empty() && self.line == p.watch;
+        if !moves || pace.is_none() && offer.is_none() {
+            let mut top = Row {
+                c: row.c,
+                x: LEFT,
+                y: top_y,
+                end: right,
+                u,
+                font,
+            };
+            let glance = p.progress.is_none()
+                && !moves
+                && offer.is_none()
+                && (pace.is_none() || matches!(pace, Some(tactics::Pace::Save { .. })))
+                && !watch_only
+                && !v.combat
+                && !p.transfer
+                && !p.step.is_empty()
+                && (p.ai.is_empty() || matches!(pace, Some(tactics::Pace::Save { .. })));
+            if !glance || !top.watch(p, art) {
+                let title = if outline {
+                    fit(self.line, 18., budget, font)
+                } else {
+                    fit(&heading, 17., budget, font)
+                };
+                top.c.write(
+                    &title,
+                    LEFT * u,
+                    (top_y + 3.) * u,
+                    if p.progress.is_some() { GOLD } else { 0xe6e6e9 },
+                );
+            }
+        }
+        if let Some(pace) = pace {
+            row.pace(pace, p, art, v.strip.gold, outline);
+            return;
+        }
+        if let Some(deal) = offer {
+            let line = if deal.buy {
+                self.line.to_owned()
+            } else {
+                format!("留意{}", self.line)
+            };
+            row.shop(p, art, deal, &line, 22.);
+            return;
+        }
+        if moves || watch_only && row.watch(p, art) {
+            return;
+        }
+        let y = (row.y - 1.) * u;
+        let trait_icon = art.icon(p.season, 't', &p.focus.trait_icon, u);
         // Colour an exchange only when its two IDs were checked by the planner.
         if let Some((out, into)) = self
             .line
@@ -277,10 +412,10 @@ impl<'a> Caption<'a> {
             .filter(|(a, b)| p.transfer && a.starts_with('下') && b.starts_with('上'))
         {
             let space = budget - 42. * u;
-            let left = fit(out, 23., space * 0.52, u);
-            let right = fit(into, 29., space - left.width(), u);
-            c.write(&left, 121. * u, y, 0xffc2a6);
-            let x = 121. * u + left.width();
+            let left = fit(out, 23., space * 0.52, font);
+            let right = fit(into, 29., space - left.width(), font);
+            c.write(&left, LEFT * u, y, 0xffc2a6);
+            let x = LEFT * u + left.width();
             let pt = |a: f32, b: f32| (x + a * u, y + b * u);
             c.poly(
                 &[
@@ -292,22 +427,610 @@ impl<'a> Caption<'a> {
                     pt(25., 1.),
                     pt(11., 1.),
                 ],
-                GOLD,
-                255,
+                0xf4f4f6,
+                245,
             );
             bold(c, &right, x + 42. * u, y, AQUA, u);
         } else if let (Some(icon), Some((verb, name))) = (trait_icon, self.line.split_once("，补"))
         {
-            let suffix = fit(name, 20., budget * 0.40, u);
-            let run = fit(verb, 29., budget - suffix.width() - 43. * u, u);
-            bold(c, &run, 121. * u, y, WHITE, u);
-            let x = 121. * u + run.width();
-            c.blit(&icon, x + 15. * u, 58. * u);
+            let suffix = fit(name, 20., budget * 0.40, font);
+            let run = fit(verb, 29., budget - suffix.width() - 43. * u, font);
+            bold(c, &run, LEFT * u, y, WHITE, u);
+            let x = LEFT * u + run.width();
+            c.blit(&icon, x + 15. * u, y - 11. * u);
             c.write(&suffix, x + 43. * u, y, 0x9effee);
         } else {
-            let action = fit(self.line, 29., budget, u);
+            let action = fit(self.line, 24., budget, font);
             let tint = if p.ai.is_empty() { WHITE } else { 0xe2fffc };
-            bold(c, &action, 121. * u, y, tint, u);
+            bold(c, &action, LEFT * u, y, tint, u);
+        }
+    }
+}
+
+// Coordinates are relative to the glass panel. The cursor advances by
+// measured glyph widths, so the gold stop always precedes optional details.
+const ARROW: f32 = 30.;
+const ITEM_GAP: f32 = 6.;
+struct Loadout<'a> {
+    gear: &'a tactics::Gear,
+    face: Rc<Pixmap>,
+    items: Vec<Rc<Pixmap>>,
+    mode: Option<Rc<canvas::Run>>,
+}
+impl Loadout<'_> {
+    fn width(&self, u: f32) -> f32 {
+        let mode = self
+            .mode
+            .as_ref()
+            .map_or(0., |label| label.width() / u + 8.);
+        mode + self.items.len() as f32 * (27. + ITEM_GAP) - ITEM_GAP + ARROW + 31.
+    }
+}
+struct Row<'a> {
+    c: &'a mut Canvas,
+    x: f32,
+    y: f32,
+    end: f32,
+    u: f32,
+    font: f32,
+}
+impl Row<'_> {
+    fn word(&mut self, s: &str, px: f32, ink: Ink) {
+        let run = label(
+            s,
+            px * self.font,
+            Face::Action,
+            (self.end - self.x).max(0.) * self.u,
+        );
+        self.c.write(&run, self.x * self.u, self.y * self.u, ink);
+        self.x += run.width() / self.u + 5.;
+    }
+    fn image(&mut self, img: &Pixmap, size: f32) {
+        self.c.blit(
+            img,
+            (self.x + size / 2.) * self.u - img.width() as f32 / 2.,
+            self.y * self.u - img.height() as f32 / 2.,
+        );
+        self.x += size;
+    }
+    fn arrow(&mut self) {
+        let start = self.x + (ARROW - 16.) / 2.;
+        let pts = [
+            (0., -1.),
+            (12., -1.),
+            (8., -5.),
+            (9.5, -6.5),
+            (16., 0.),
+            (9.5, 6.5),
+            (8., 5.),
+            (12., 1.),
+            (0., 1.),
+        ]
+        .map(|(x, y)| ((start + x) * self.u, (self.y + y) * self.u));
+        self.c.poly(&pts, 0xf4f4f6, 215);
+        self.x += ARROW;
+    }
+    fn divide(&mut self, gap: f32) {
+        self.x += (gap - 1.) / 2.;
+        let x = self.x * self.u;
+        let y = self.y * self.u;
+        self.c.poly(
+            &[
+                (x, y - 9. * self.u),
+                (x + self.u, y - 9. * self.u),
+                (x + self.u, y + 9. * self.u),
+                (x, y + 9. * self.u),
+            ],
+            0xf1f1f1,
+            106,
+        );
+        self.x += (gap + 1.) / 2.;
+    }
+    fn face(&mut self, art: &mut Art, id: &str, img: &Pixmap, tint: Ink, badge: Option<bool>) {
+        let u = self.u;
+        art.spots.push(Spot {
+            x: ((self.x + 15.5) * u).round() as i32,
+            y: (self.y * u).round() as i32,
+            radius: (16. * u).round() as i32,
+            id: id.into(),
+        });
+        self.c.pill(
+            [self.x * u, self.y * u, 31. * u, 15.5 * u],
+            [0x161618; 2],
+            [tint; 2],
+            1.5 * u,
+        );
+        self.image(img, 31.);
+        if let Some(plus) = badge {
+            let x = (self.x - 5.) * u;
+            let y = (self.y + 9.) * u;
+            self.c.pill(
+                [x - 6. * u, y, 12. * u, 6. * u],
+                [tint; 2],
+                [0x101f30; 2],
+                u,
+            );
+            for (w, h) in [(3.5, 1.), (1., 3.5)]
+                .into_iter()
+                .take(1 + usize::from(plus))
+            {
+                let (a, b) = (w * u, h * u);
+                self.c.poly(
+                    &[
+                        (x - a, y - b),
+                        (x + a, y - b),
+                        (x + a, y + b),
+                        (x - a, y + b),
+                    ],
+                    0x132132,
+                    255,
+                );
+            }
+        }
+    }
+    // These are verified watch targets, not offers or units on the board.
+    fn watch(&mut self, p: &Plan, art: &mut Art) -> bool {
+        if p.watch_ids.is_empty() {
+            return false;
+        }
+        let Some(faces) = p
+            .watch_ids
+            .iter()
+            .map(|id| art.icon(p.season, 'h', id, self.u))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        if let Some(tactics::Pace::Save { level, .. }) = &p.tactics.pace {
+            self.word(&format!("{level} 级过渡"), 17., WHITE);
+            self.divide(24.);
+        }
+        self.word("留意", 17., 0xd1d3db);
+        for (id, img) in p.watch_ids.iter().zip(faces) {
+            self.x += 10.;
+            self.face(art, id, &img, 0xc2c8d3, None);
+        }
+        true
+    }
+    fn shop(&mut self, p: &Plan, art: &mut Art, offer: &Offer, line: &str, px: f32) {
+        let id = &p.focus.portrait;
+        let tint = if offer.buy { AQUA } else { WHITE };
+        let u = self.u;
+        if let Some(img) = art.icon(p.season, 'h', id, u) {
+            self.face(art, id, &img, if offer.buy { AQUA } else { GOLD }, None);
+            self.x += 12.;
+        }
+        let run = fit(line, px, (self.end - self.x) * u, self.font);
+        bold(self.c, &run, self.x * u, self.y * u, tint, u);
+    }
+    // Text remains explicit even when portraits are missing. Reserve space
+    // for both names and the direction before painting either end.
+    fn transfer(&mut self, p: &Plan, art: &mut Art, m: &tactics::Change, off: &str, add: &str) {
+        let a = art.icon(p.season, 'h', &m.add, self.u);
+        let z = if off.is_empty() {
+            None
+        } else {
+            art.icon(p.season, 'h', &m.off, self.u)
+        };
+        let space = self.end
+            - self.x
+            - if off.is_empty() { 0. } else { ARROW }
+            - 39. * (usize::from(a.is_some()) + usize::from(z.is_some())) as f32;
+        let total = if off.is_empty() {
+            add.chars().count() + 3
+        } else {
+            off.chars().count() + add.chars().count() + 2
+        };
+        let px = (space / (total as f32 * 1.04)).clamp(15., 22.);
+        let mut draw = |id: &str, face: Option<Rc<Pixmap>>, word: String, on: bool| {
+            let color = if on { AQUA } else { 0xffb59a };
+            if let Some(img) = face {
+                self.face(art, id, &img, color, Some(on));
+                self.x += 8.;
+            }
+            let run = fit(&word, px, (self.end - self.x) * self.u, self.font);
+            bold(
+                self.c,
+                &run,
+                self.x * self.u,
+                self.y * self.u,
+                color,
+                self.u,
+            );
+            self.x += run.width() / self.u;
+            if !on {
+                self.arrow();
+            }
+        };
+        if !off.is_empty() {
+            draw(&m.off, z, format!("下{off}"), false);
+        }
+        let verb = if off.is_empty() { "补位上" } else { "上" };
+        draw(&m.add, a, format!("{verb}{add}"), true);
+    }
+    fn moves(&mut self, p: &Plan, art: &mut Art) -> bool {
+        use tactics::Mode;
+        let scale = self.u;
+        let start = self.x;
+        if let Some(m) = &p.tactics.change {
+            let Some(on) = art.icon(p.season, 'h', &m.add, scale) else {
+                return false;
+            };
+            if !m.off.is_empty() {
+                let Some(off) = art.icon(p.season, 'h', &m.off, scale) else {
+                    return false;
+                };
+                self.face(art, &m.off, &off, 0xffad92, Some(false));
+                self.arrow();
+            } else {
+                self.word("上", 18., AQUA);
+            }
+            self.face(art, &m.add, &on, AQUA, Some(true));
+        }
+        // Keep multiple items for one recipient together. A loan and a
+        // final handoff always remain separate even if their IDs match.
+        let mut groups: Vec<Loadout<'_>> = Vec::new();
+        for g in &p.tactics.gear {
+            let Some(item) = art.icon(p.season, 'i', &g.item, scale) else {
+                continue;
+            };
+            if let Some(group) = groups
+                .iter_mut()
+                .find(|it| it.gear.to == g.to && it.gear.mode == g.mode)
+            {
+                group.items.push(item);
+                continue;
+            }
+            let Some(face) = art.icon(p.season, 'h', &g.to, scale) else {
+                continue;
+            };
+            let mode = match g.mode {
+                Mode::Loan => Some("代"),
+                Mode::Save => Some("留"),
+                Mode::After | Mode::Give => None,
+            }
+            .map(|s| label(s, 16. * self.font, Face::Action, 24. * scale));
+            groups.push(Loadout {
+                gear: g,
+                face,
+                items: vec![item],
+                mode,
+            });
+        }
+        // Reserve the entire group before drawing a divider. Overflow stays
+        // in the coach log, without squeezing the remaining arrows or icons.
+        let mut used = self.x;
+        let mut gaps = 0;
+        let mut count = 0;
+        for group in &groups {
+            let gap = usize::from(used > start);
+            let width = group.width(scale);
+            if used + width + 18. * (gaps + gap) as f32 > self.end {
+                break;
+            }
+            used += width;
+            gaps += gap;
+            count += 1;
+        }
+        let gap = ((self.end - used) / gaps.max(1) as f32).clamp(18., 36.);
+        for group in groups.iter().take(count) {
+            if self.x > start {
+                self.divide(gap);
+            }
+            if let Some(mode) = &group.mode {
+                self.c.write(mode, self.x * scale, self.y * scale, GOLD);
+                self.x += mode.width() / scale + 8.;
+            }
+            for (i, item) in group.items.iter().enumerate() {
+                if i > 0 {
+                    self.x += ITEM_GAP;
+                }
+                self.image(item, 27.);
+            }
+            self.arrow();
+            let g = group.gear;
+            self.face(
+                art,
+                &g.to,
+                &group.face,
+                if g.mode == Mode::Save { GOLD } else { AQUA },
+                (g.mode == Mode::After).then_some(true),
+            );
+        }
+        self.x > start
+    }
+    fn pace(
+        &mut self,
+        pace: &tactics::Pace,
+        p: &Plan,
+        art: &mut Art,
+        gold: Option<u16>,
+        outline: bool,
+    ) {
+        use tactics::{Outlook, Pace};
+        let hero = |row: &mut Self, art: &mut Art, id: &str| {
+            if let Some(img) = art.icon(p.season, 'h', id, row.u) {
+                row.face(art, id, &img, GOLD, None);
+                row.x += 10.;
+            } else if let Some(t) = p.targets.iter().find(|t| t.id == id) {
+                row.word(&t.name, 16., WHITE);
+            }
+        };
+        let coins = |row: &mut Self, art: &mut Art, gold: u16| {
+            if let Some(skin) = art.skin(row.u) {
+                row.image(&skin.coin, 25.);
+                row.x += 5.;
+            }
+            row.word(&gold.to_string(), 21., GOLD);
+            row.x += 5.;
+        };
+        let show_fill = |row: &mut Self, art: &mut Art, id: &str| {
+            if id.is_empty() || row.end - row.x < 60. {
+                return;
+            }
+            if let Some(face) = art.icon(p.season, 'h', id, row.u) {
+                row.word("补", 17., AQUA);
+                row.face(art, id, &face, AQUA, Some(true));
+            } else if let Some(name) = p
+                .next_fill
+                .as_ref()
+                .filter(|n| n.id == id)
+                .map(|n| &n.name)
+                .or_else(|| p.targets.iter().find(|t| t.id == id).map(|t| &t.name))
+            {
+                row.word(&format!("补{name}"), 17., AQUA);
+            }
+        };
+        match pace {
+            Pace::Bank { at } => {
+                if let Some(current) = gold.filter(|g| outline && g < at) {
+                    self.word("还差", 18., WHITE);
+                    coins(self, art, at - current);
+                } else {
+                    self.word("投资存到", 18., WHITE);
+                    coins(self, art, *at);
+                }
+                self.divide(29.);
+                self.word("先不花钱", 19., AQUA);
+            }
+            Pace::Plan {
+                level,
+                round,
+                mode,
+                fill,
+            } => {
+                self.word(round, 20., GOLD);
+                self.x += 7.;
+                let action = match mode {
+                    Outlook::Wait => "暂缓升",
+                    Outlook::Push => "升",
+                    Outlook::Check => "复核升",
+                };
+                self.word(&format!("{action} {level}"), 19., WHITE);
+                if !fill.is_empty() {
+                    self.divide(29.);
+                    if *mode != Outlook::Push {
+                        self.word("升后", 17., AQUA);
+                    }
+                    show_fill(self, art, fill);
+                } else if !p.watch_ids.is_empty()
+                    && self.end - self.x >= 62. + 42. * p.watch_ids.len() as f32
+                {
+                    self.x += 16.;
+                    self.watch(p, art);
+                }
+            }
+            Pace::Save { at, .. } => {
+                self.word("存到", 18., WHITE);
+                coins(self, art, *at);
+                self.divide(29.);
+                self.word("先不 D", 20., AQUA);
+            }
+            Pace::Roll {
+                id,
+                max,
+                keep,
+                star,
+                stabilize,
+            } => {
+                self.word(if *stabilize { "小 D" } else { "D" }, 22., AQUA);
+                self.x += 5.;
+                hero(self, art, id);
+                self.word(&format!("×{max}"), 20., WHITE);
+                self.divide(29.);
+                coins(self, art, *keep);
+                if self.end - self.x >= 80. {
+                    self.word("或", 16., 0xcacbd0);
+                    self.x += 3.;
+                    self.word(
+                        &if *star == 0 {
+                            "来牌停".into()
+                        } else {
+                            format!("{star}★停")
+                        },
+                        17.,
+                        AQUA,
+                    );
+                } else {
+                    self.word("停", 19., WHITE);
+                }
+            }
+            Pace::Level {
+                level,
+                remix: _,
+                rush,
+                at,
+                now,
+                fill,
+                seek,
+                when,
+            } => {
+                if !*now && p.funds.protect > 0 {
+                    self.word("守住", 18., WHITE);
+                    coins(self, art, p.funds.protect);
+                    self.divide(29.);
+                    self.word(&format!("暂缓升 {level}"), 19., AQUA);
+                    return;
+                }
+                if *now {
+                    self.word(if *rush { "提前" } else { "现在" }, 19., AQUA);
+                } else {
+                    self.word("攒到", 17., WHITE);
+                    coins(self, art, *at);
+                }
+                self.word(&format!("升 {level}"), 20., GOLD);
+                self.x += 4.;
+                show_fill(self, art, fill);
+                if !seek.is_empty() && when == level {
+                    let text = label("再看", 17. * self.font, Face::Action, 82. * self.u);
+                    let width = 29. + text.width() / self.u + 9. + 31.;
+                    if self.end - self.x >= width {
+                        self.divide(29.);
+                        self.c.write(&text, self.x * self.u, self.y * self.u, WHITE);
+                        self.x += text.width() / self.u + 9.;
+                        hero(self, art, seek);
+                    }
+                }
+            }
+            Pace::Wait { id, at } => {
+                self.word("攒到", 18., WHITE);
+                coins(self, art, *at);
+                self.word("再 D", 20., AQUA);
+                hero(self, art, id);
+            }
+            Pace::Later { id, level } => {
+                self.word(&format!("{level} 级再看"), 21., AQUA);
+                hero(self, art, id);
+            }
+            Pace::Done { id } => {
+                self.word("这轮停 D", 21., GOLD);
+                hero(self, art, id);
+            }
+            Pace::Hold if p.funds.protect > 0 => {
+                self.word("守住", 18., WHITE);
+                coins(self, art, p.funds.protect);
+                self.divide(29.);
+                self.word("先不 D", 19., AQUA);
+            }
+            Pace::Hold => self.word("先留钱，不 D", 21., AQUA),
+        }
+    }
+}
+
+// Prefer a clause boundary when the text needs a second line. Leave the
+// complete explanation in the timeline and never shrink the action icons.
+fn two_lines(text: &str) -> (&str, &str) {
+    let mut width = 0.;
+    let mut split = 0;
+    for (i, ch) in text.char_indices() {
+        width += if ch.is_ascii() { 0.56 } else { 1. };
+        if width > 20.5 {
+            return text.split_at(if split == 0 { i } else { split });
+        }
+        if width >= 12. && "，。；、 ·".contains(ch) {
+            split = i + ch.len_utf8();
+        }
+    }
+    (text, "")
+}
+
+fn briefing(c: &mut Canvas, p: &Plan, action: &str, u: f32, font: f32, above: bool) {
+    let top = if above { 8. } else { glass::HEIGHT - 8. };
+    let edge = (if above {
+        glass::DETAIL - glass::HEIGHT + 8.
+    } else {
+        top
+    }) * u;
+    c.poly(
+        &[
+            (26. * u, edge),
+            (430. * u, edge),
+            (430. * u, edge + u),
+            (26. * u, edge + u),
+        ],
+        0xffffff,
+        46,
+    );
+    let fallback = |s: &str, default: &str| {
+        if s.is_empty() {
+            default.to_owned()
+        } else {
+            s.to_owned()
+        }
+    };
+    use crate::board_mark::BoardMark;
+    let phase = match &p.board_mark {
+        Some(BoardMark::Shop { .. }) => "AI 已标商店".to_owned(),
+        Some(BoardMark::Deploy { .. })
+            if matches!(p.cue, Some(mission::Cue::Move { back: true, .. })) =>
+        {
+            "AI 已标换回".to_owned()
+        }
+        Some(BoardMark::Deploy { off, .. }) if off.is_empty() => "AI 已标补位".to_owned(),
+        Some(BoardMark::Deploy { .. }) => "AI 已标换人".to_owned(),
+        Some(BoardMark::Position { .. }) => "AI 已标站位".to_owned(),
+        Some(BoardMark::Equip { .. }) => "AI 已标装备".to_owned(),
+        None => fallback(&p.brief.phase, "核对局势中"),
+    };
+    let detail = p.progress.as_ref().map(mission::Progress::detail);
+    let header = [
+        p.round.as_str(),
+        detail.as_deref().unwrap_or_else(|| {
+            if matches!(p.tactics.pace, Some(tactics::Pace::Save { .. })) && !p.title.is_empty() {
+                &p.title
+            } else {
+                p.heading.trim_start_matches("已锁定 · ")
+            }
+        }),
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join("  ·  ");
+    let stage = fit(&phase, 17., 153. * u, font);
+    // Use the measured status width so a short phase leaves the full
+    // roster/round label readable even at the largest text setting.
+    let h = fit(&header, 15., (430. - 26. - 16.) * u - stage.width(), font);
+    c.write(&stage, 26. * u, (top + 23.) * u, AQUA);
+    c.write(&h, 430. * u - h.width(), (top + 23.) * u, 0xc3cad2);
+
+    let offer = p.focus.offer.as_ref();
+    let why = fallback(
+        &p.brief.why,
+        if offer.is_some() {
+            "关注的弈子出现在当前商店"
+        } else {
+            "等待核对棋盘、商店和持有弈子"
+        },
+    );
+    let next = fallback(&p.brief.next, "读到新局势后更新建议");
+    let watch;
+    let decision = if offer.is_some_and(|o| !o.buy) {
+        watch = format!("留意{action}");
+        watch.as_str()
+    } else {
+        action
+    };
+    for (i, (key, text, color)) in [
+        ("判断", why.as_str(), 0xe0e3e7),
+        ("决策", decision, WHITE),
+        ("接着", next.as_str(), 0xe0e3e7),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let y = (top + 57. + i as f32 * 51.) * u;
+        let (a, b) = two_lines(text);
+        let dy = if b.is_empty() { 8. * u } else { 0. };
+        c.write(
+            &fit(key, 16., 42. * u, font),
+            26. * u,
+            y + dy,
+            if i == 1 { AQUA } else { 0xaeb8c5 },
+        );
+        c.write(&fit(a, 17., 351. * u, font), 79. * u, y + dy, color);
+        if !b.is_empty() {
+            c.write(&fit(b, 17., 351. * u, font), 79. * u, y + 21. * u, color);
         }
     }
 }
@@ -330,78 +1053,13 @@ fn fit(text: &str, size: f32, budget: f32, u: f32) -> Rc<canvas::Run> {
     label(text, px, Face::Body, budget)
 }
 fn bold(c: &mut Canvas, run: &canvas::Run, x: f32, y: f32, color: Ink, u: f32) {
-    c.write(run, x, y + 1.3 * u, 0x041221);
+    c.write(run, x, y + 1.3 * u, 0x101012);
     if u >= 0.85 && run.width() > 0. {
         c.write(run, x + u, y, color);
     }
     c.write(run, x, y, color);
 }
-fn diamond(c: &mut Canvas, x: f32, y: f32, r: f32, color: Ink) {
-    c.poly(
-        &[(x - r, y), (x, y - r), (x + r, y), (x, y + r)],
-        color,
-        255,
-    );
-}
-
-fn dial(c: &mut Canvas, u: f32) {
-    c.pill(
-        [352. * u, 57. * u, 66. * u, 33. * u],
-        [0x071b2d, 0x061829],
-        [0x284c60, 0x1b4056],
-        u,
-    );
-}
-fn point(degrees: f32, r: f32, u: f32) -> (f32, f32) {
-    let (sin, cos) = degrees.to_radians().sin_cos();
-    ((385. + cos * r) * u, (57. + sin * r) * u)
-}
-fn arc(c: &mut Canvas, start: f32, sweep: f32, r: f32, width: f32, color: Ink, u: f32) {
-    let count = (sweep / 5.).ceil() as usize;
-    let points: Vec<_> = (0..=count)
-        .chain((0..=count).rev())
-        .enumerate()
-        .map(|(j, i)| {
-            point(
-                start + sweep * i as f32 / count as f32,
-                r + if j > count { -width / 2. } else { width / 2. },
-                u,
-            )
-        })
-        .collect();
-    c.poly(&points, color, 255);
-}
-fn progress(c: &mut Canvas, n: u8, source: &str, u: f32) {
-    dial(c, u);
-    for i in 0..9 {
-        arc(
-            c,
-            -88. + 40. * i as f32,
-            35.,
-            30.4,
-            3.2,
-            if i < n { 0x80f7e0 } else { 0x304d5f },
-            u,
-        );
-    }
-    if n > 0 {
-        let (x, y) = point(n as f32 * 40. - 93., 30.4, u);
-        diamond(c, x, y, 3.5 * u, 0xe1ffff);
-    }
-    let major = label(&n.to_string(), 28. * u, Face::Body, 22. * u);
-    bold(c, &major, 381. * u - major.width(), 51. * u, WHITE, u);
-    c.write(
-        &label("/9", 16. * u, Face::Body, 22. * u),
-        383. * u,
-        53. * u,
-        0xbeedef,
-    );
-    let hint = label(source, 13. * u, Face::Body, 43. * u);
-    c.write(&hint, 385. * u - hint.width() / 2., 71. * u, 0x90d8da);
-}
-fn shop_dial(c: &mut Canvas, slots: u8, u: f32) {
-    dial(c, u);
-    arc(c, -65., 296., 32., 1.6, GOLD, u);
+fn shop_dial(c: &mut Canvas, slots: u8, mid: f32, u: f32, font: f32) {
     let positions: Vec<_> = (0..5)
         .filter(|&i| slots & (1 << i) != 0)
         .map(|i| (i + 1).to_string())
@@ -411,21 +1069,21 @@ fn shop_dial(c: &mut Canvas, slots: u8, u: f32) {
     } else {
         format!("{}张", positions.len())
     };
-    let cells = label(&text, 15. * u, Face::Body, 56. * u);
-    c.write(&cells, 385. * u - cells.width() / 2., 52. * u, GOLD);
+    let cells = label(&text, 15. * font, Face::Body, 56. * u);
+    c.write(&cells, DIAL * u - cells.width() / 2., (mid - 7.) * u, WHITE);
     for i in 0..5 {
-        let x = (367.5 + 7.5 * i as f32) * u;
+        let x = (DIAL - 17.5 + 7.5 * i as f32) * u;
         c.poly(
             &[
-                (x, 66. * u),
-                (x + 5. * u, 66. * u),
-                (x + 5. * u, 75. * u),
-                (x, 75. * u),
+                (x, (mid + 9.) * u),
+                (x + 5. * u, (mid + 9.) * u),
+                (x + 5. * u, (mid + 18.) * u),
+                (x, (mid + 18.) * u),
             ],
             if slots & (1 << i) != 0 {
-                0xfbce6c
+                0x9ef5e4
             } else {
-                0x40546b
+                0x587488
             },
             255,
         );
@@ -448,10 +1106,15 @@ mod tests {
         image::RgbaImage::from_pixel(128, 128, image::Rgba([251, 120, 30, 255])).save(&file)?;
         let mut art = Art::new(dir.clone());
         let first = art.icon(19, 'h', "3558", 1.).unwrap();
-        assert_eq!(first.width(), 77);
+        assert_eq!(first.width(), 31);
         assert_eq!(&first.data()[..4], &[0; 4]);
-        let center = (38 * 77 + 38) * 4;
+        let center = (15 * 31 + 15) * 4;
         assert_eq!(&first.data()[center..center + 4], &[30, 120, 251, 255]);
+        let gear = dir.join("19-i3558.png");
+        std::fs::copy(&file, &gear)?;
+        let item = art.icon(19, 'i', "3558", 1.).unwrap();
+        assert_eq!(&item.data()[..4], &[30, 120, 251, 255]);
+        std::fs::remove_file(gear)?;
         std::fs::remove_file(file)?;
         assert!(Rc::ptr_eq(&first, &art.icon(19, 'h', "3558", 1.).unwrap()));
         assert!(art.icon(16, 'h', "3558", 1.).is_none());

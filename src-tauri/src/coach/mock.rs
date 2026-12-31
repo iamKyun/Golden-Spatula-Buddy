@@ -7,15 +7,25 @@ use std::{
 };
 
 pub fn request(socket: &TcpStream) -> Result<Value> {
+    request_with_auth(socket, None)
+}
+pub fn model_list(socket: &TcpStream, expected: Option<&str>) -> Result<()> {
+    let (_, len) = headers(socket, expected, "GET /v1/models ")?;
+    ensure!(len == 0, "model discovery sent a body");
+    Ok(())
+}
+fn headers<'a>(
+    socket: &'a TcpStream,
+    expected: Option<&str>,
+    path: &str,
+) -> Result<(BufReader<&'a TcpStream>, usize)> {
     socket.set_read_timeout(Some(Duration::from_secs(3)))?;
     let mut reader = BufReader::new(socket);
     let mut header = String::new();
     reader.read_line(&mut header)?;
-    ensure!(
-        header.starts_with("POST /v1/chat/completions "),
-        "wrong path"
-    );
+    ensure!(header.starts_with(path), "wrong path");
     let mut len = 0usize;
+    let mut authorized = false;
     loop {
         header.clear();
         ensure!(reader.read_line(&mut header)? > 0, "missing header");
@@ -23,14 +33,25 @@ pub fn request(socket: &TcpStream) -> Result<Value> {
             break;
         }
         let (key, value) = header.split_once(':').context("header")?;
-        ensure!(
-            !key.eq_ignore_ascii_case("authorization"),
-            "unexpected auth on keyless local API"
-        );
+        if key.eq_ignore_ascii_case("authorization") {
+            ensure!(
+                !authorized && expected == Some(value.trim()),
+                "unexpected mock authorization"
+            );
+            authorized = true;
+        }
         if key.eq_ignore_ascii_case("content-length") {
             len = value.trim().parse()?;
         }
     }
+    ensure!(
+        authorized == expected.is_some(),
+        "missing mock authorization"
+    );
+    Ok((reader, len))
+}
+pub fn request_with_auth(socket: &TcpStream, expected: Option<&str>) -> Result<Value> {
+    let (mut reader, len) = headers(socket, expected, "POST /v1/chat/completions ")?;
     ensure!((1..=64000).contains(&len), "invalid body length");
     let mut body = vec![0; len];
     reader.read_exact(&mut body)?;

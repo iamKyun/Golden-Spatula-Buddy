@@ -23,7 +23,38 @@ fn diamond(x: f32, y: f32, w: f32, h: f32) -> [Point; 4] {
     [(x - w, y), (x, y - h), (x + w, y), (x, y + h)]
 }
 
-pub(super) fn paint_hint(c: &mut Canvas, x: f32, y: f32, f: f32, w: i32, hint: &Hint, theme: &str) {
+pub(super) fn paint_hint(
+    c: &mut Canvas,
+    x: f32,
+    y: f32,
+    f: f32,
+    w: i32,
+    hint: &Hint,
+    icon: Option<&tiny_skia::Pixmap>,
+) {
+    if let Some(icon) = icon {
+        let side = icon.width() as f32 * 0.5;
+        let edge = plate(x, y, side + 0.27 * f, side + 0.10 * f, 0.17 * f);
+        c.shade(&edge, 0x353639, INK, 244);
+        c.rim(&edge, 0.09 * f, 0x94ffe3, 0x43ccb1, 255);
+        c.blit(icon, x - side, y - side);
+        c.poly(
+            &diamond(x, y - side - 0.1 * f, 0.2 * f, 0.22 * f),
+            0x94ffe3,
+            255,
+        );
+        return;
+    }
+    let y = if hint.cue == Some(BoardCue::Position) {
+        // Keep the landing cell visible through a small, hollow hexagon.
+        let ring = plate(x, y, 1.52 * f, 0.77 * f, 0.73 * f);
+        c.rim(&ring, 0.23 * f, INK, INK, 164);
+        c.rim(&ring, 0.1 * f, 0xb6fff0, 0x55ecd0, 242);
+        c.poly(&diamond(x, y, 0.23 * f, 0.16 * f), 0x94ffe3, 255);
+        y - 1.6 * f
+    } else {
+        y
+    };
     let run = label(
         &hint.label,
         0.82 * f,
@@ -34,14 +65,17 @@ pub(super) fn paint_hint(c: &mut Canvas, x: f32, y: f32, f: f32, w: i32, hint: &
         return;
     }
     let tint = match hint.label.as_str() {
+        "换下" => 0xffb4a1,
+        _ if matches!(hint.cue, Some(BoardCue::AfterBuy | BoardCue::AfterLevel)) => LIGHT,
+        _ if hint.cue.is_some() => 0x94ffe3,
         "上场" => 0x97ffdb,
         "解锁" => LIGHT,
-        _ if hint.key => accent(theme),
+        _ if hint.key => PRIORITY,
         _ => 0xe4eaf4,
     };
     let shape = plate(x, y, run.width() * 0.5 + 0.61 * f, 0.67 * f, 0.32 * f);
     c.rim(&shape, (0.18 * f).max(2.), INK, INK, 158);
-    c.shade(&shape, 0x1e364b, 0x091624, 246);
+    c.shade(&shape, 0x393a3c, 0x1b1b1d, 246);
     c.rim(
         &shape,
         (0.06 * f).max(1.),
@@ -51,12 +85,16 @@ pub(super) fn paint_hint(c: &mut Canvas, x: f32, y: f32, f: f32, w: i32, hint: &
     );
     c.write(&run, x - run.width() * 0.5, y, tint);
     // A bench tag sits at the feet and points up. A board tag points down.
-    let d = if hint.y >= 700 { -1. } else { 1. };
+    let d = if hint.y >= 700 || hint.cue.is_some() && hint.cue != Some(BoardCue::Position) {
+        -1.
+    } else {
+        1.
+    };
     c.poly(&diamond(x, y + 0.67 * f * d, 0.21 * f, 0.23 * f), tint, 255);
 }
 
 // Primary targets have two gold vanes. The mint cut stone stays plain and
-// narrower, so priority is recognizable even when the theme is also green.
+// narrower, so priority is recognizable independently of colour.
 fn pointer(c: &mut Canvas, x: f32, tip: f32, f: f32, m: &Mark) {
     let u = f / 22. * if m.priority { 0.76 } else { 0.66 };
     let p = |a: f32, b: f32| (x + a * u, tip + b * u);
@@ -104,37 +142,22 @@ fn pointer(c: &mut Canvas, x: f32, tip: f32, f: f32, m: &Mark) {
     c.poly(&[l, center, b], INK, 66);
     c.poly(&[r, center, b], INK, 130);
     c.poly(&[t, l, p(-1., -18.)], 0xffffff, 91);
+    if m.selected {
+        // Keep the command inside the existing shallow shop rail. The
+        // physical pointer stays visible even at minimum game size.
+        let cy = tip - 0.56 * f;
+        let edge = plate(x, cy, 0.73 * f, 0.46 * f, 0.19 * f);
+        let tint = if m.priority { LIGHT } else { 0x94ffe3 };
+        c.rim(&edge, 0.18 * f, INK, INK, 250);
+        c.shade(&edge, 0x313336, INK, 255);
+        c.rim(&edge, 0.075 * f, tint, tint, 255);
+        let buy = label("买", 0.70 * f, Face::Body, 1.21 * f);
+        c.write(&buy, x - buy.width() * 0.5, cy, tint);
+    }
 }
 pub(super) fn paint_shop(c: &mut Canvas, w: i32, f: f32, list: &[Mark]) {
     for m in list {
         let x = (w * m.center as i32 / 1000 - w / 5) as f32;
-        let tip = f * 1.19;
-        if m.note.is_empty() {
-            pointer(c, x, tip, f, m);
-        } else {
-            let run = label(
-                &m.note,
-                0.76 * f,
-                Face::Body,
-                (w as f32 * 0.084).min(3.6 * f),
-            );
-            if run.width() == 0. {
-                continue;
-            }
-            let mid = 0.57 * f;
-            let shape = plate(x, mid, run.width() * 0.5 + 0.62 * f, 0.50 * f, 0.27 * f);
-            c.shade(&shape, 0x1d3448, 0x09131f, 250);
-            c.rim(&shape, (f * 0.06).max(1.), m.color, BRASS, 246);
-            c.write(&run, x - run.width() * 0.5, mid, m.color);
-            c.poly(
-                &[
-                    (x - 0.26 * f, mid + 0.48 * f),
-                    (x + 0.26 * f, mid + 0.48 * f),
-                    (x, tip),
-                ],
-                m.color,
-                255,
-            );
-        }
+        pointer(c, x, f * 1.19, f, m);
     }
 }
