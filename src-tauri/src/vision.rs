@@ -1,6 +1,9 @@
 //! Optional CPU-only inference. Models stay local and live for the duration of a reader.
 #[path = "augment_icons.rs"]
 mod augment_icons;
+#[cfg(test)]
+#[path = "identity_replay.rs"]
+mod board_comparison;
 #[path = "identity.rs"]
 mod identity;
 use super::{normalize, pieces, readouts::rgb, shop, Pixels};
