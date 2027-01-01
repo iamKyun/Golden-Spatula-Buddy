@@ -97,6 +97,87 @@ fn player_bar(b: &Pixels, x: usize, y: usize) -> bool {
     };
     navy(8, 2) && navy(22, 2) && navy(8, 5) && (x + 1..x + u(58)).all(|i| green(rgb(b, i, y)))
 }
+
+// On scaled PC frames the edges of the player's level plate blend into the
+// arena. A bright digit in a dark square must still sit next to an even bar.
+// The narrow gaps between a unit's HP segments rule out that interpretation.
+fn scaled_player_plate(b: &Pixels, x: usize, y: usize) -> bool {
+    let u = |n| b.width * n / 2560;
+    let v = |n| b.height * n / 1440;
+    let mut left = x;
+    while x - left < u(40) {
+        let [r, g, z] = rgb(b, left - 1, y);
+        if g < 160 || g.saturating_sub(r.max(z)) < 22 {
+            break;
+        }
+        left -= 1;
+    }
+    let rows = v(6);
+    let mut min = usize::MAX;
+    let mut max = 0;
+    for col in left + 2..left + u(60) {
+        let sum = (y..y + rows)
+            .map(|row| usize::from(rgb(b, col, row)[1]))
+            .sum::<usize>();
+        min = min.min(sum);
+        max = max.max(sum);
+        if min < 175 * rows || max - min > 24 * rows {
+            return false;
+        }
+    }
+    let mut dark = 0;
+    let mut digit = 0;
+    let mut total = 0;
+    for row in y - v(5)..y + v(13) {
+        for col in left - u(25)..left - u(3) {
+            let [r, g, z] = rgb(b, col, row);
+            dark += usize::from(r < 80 && g < 92 && z < 125);
+            digit += usize::from(r > 55 && g > 90 && z > 80);
+            total += 1;
+        }
+    }
+    total > 0 && 3 * dark >= 2 * total && 12 * digit >= total
+}
+
+// A green movement marker can resemble a full bar at one scan line. It has
+// no top border: the same solid green extends well above it.
+fn continuous_glow(b: &Pixels, x: usize, y: usize) -> bool {
+    let rows = b.height * 6 / 1440;
+    let left = x + b.width * 4 / 2560;
+    let right = x + b.width * 60 / 2560;
+    for row in y - rows..y {
+        let hits = (left..right)
+            .filter(|&col| {
+                let [r, g, z] = rgb(b, col, row);
+                g > 172 && g.saturating_sub(r.max(z)) > 60
+            })
+            .count();
+        if 10 * hits < 9 * (right - left) {
+            return false;
+        }
+    }
+    rows != 0 && right > left
+}
+
+fn decoration(b: &Pixels, x: usize, y: usize) -> bool {
+    if player_bar(b, x, y) {
+        return true;
+    }
+    if b.width < 1280 || b.height < 720 {
+        return false;
+    }
+    if scaled_player_plate(b, x, y) || continuous_glow(b, x, y) {
+        return true;
+    }
+    // The same HP bar will be visited again one scan line lower. Align a
+    // second probe with its upper edge so the skipped plate cannot reappear.
+    let mut top = y;
+    while y - top < b.height * 8 / 1440 && green(rgb(b, x, top - 1)) {
+        top -= 1;
+    }
+    top < y && (player_bar(b, x, top) || scaled_player_plate(b, x, top))
+}
+
 fn badge(b: &Pixels, x: usize, y: usize) -> Option<u8> {
     let a = b.width * 10 / 1000;
     let mut count = [0usize; 4];
@@ -174,7 +255,7 @@ pub(super) fn detect(b: &Pixels, style: BarStyle) -> Vec<Piece> {
                 continue;
             }
             let mark = if desktop && w >= 1280 && h >= 720 {
-                if player_bar(b, start, y) {
+                if decoration(b, start, y) {
                     continue;
                 }
                 pc_badge(b, start, y)
@@ -406,7 +487,7 @@ pub(super) fn recover(b: &Pixels, pieces: &mut Vec<Piece>, boxes: &[super::visio
             }
             if hits > rank
                 && hits * step >= w / 62
-                && !player_bar(b, first, y)
+                && !decoration(b, first, y)
                 && last - first < w / 23
                 && hits * step * 2 > last - first
             {
@@ -489,4 +570,73 @@ fn pc_star_strip_and_player_plate() {
     assert!(inspect(&bytes, 513).1);
     paint(&mut bytes, 538, 540, [10, 29, 38]);
     assert!(!inspect(&bytes, 501).1);
+}
+
+#[test]
+fn pc_scaled_level_plate_and_movement_marker_are_not_units() {
+    for (width, height) in [(1280, 720), (1920, 1080), (2560, 1440)] {
+        let (x, y) = (width / 3, height / 3);
+        let u = |n| width * n / 2560;
+        let v = |n| height * n / 1440;
+        let mut bytes = vec![0u8; width * height * 4];
+        let paint = |data: &mut [u8],
+                     xs: std::ops::Range<usize>,
+                     ys: std::ops::Range<usize>,
+                     rgb: [u8; 3]| {
+            for row in ys {
+                for col in xs.clone() {
+                    let i = (width * row + col) * 4;
+                    data[i..i + 3].copy_from_slice(&rgb);
+                }
+            }
+        };
+        let probe = |data: &[u8], offset| {
+            let src = Pixels {
+                data,
+                width,
+                height,
+                stride: width * 4,
+                bgra: false,
+            };
+            (
+                decoration(&src, x + offset, y),
+                detect(&src, BarStyle::Desktop),
+            )
+        };
+        let bar = |data: &mut [u8]| paint(data, x..x + u(82), y..y + v(7), [127, 227, 109]);
+        bar(&mut bytes);
+        // A partly covered star or dark arena alone cannot erase a unit.
+        assert!(!probe(&bytes, 0).0);
+        paint(&mut bytes, x - u(26)..x, y - v(6)..y + v(14), [43, 65, 70]);
+        assert!(!probe(&bytes, 0).0);
+        // Compression can shift the navy background and blur the digit.
+        paint(
+            &mut bytes,
+            x - u(17)..x - u(11),
+            y - v(1)..y + v(9),
+            [136, 155, 163],
+        );
+        let (player, pieces) = probe(&bytes, 0);
+        assert!(player && pieces.is_empty());
+        assert!(probe(&bytes, u(30)).0);
+        paint(&mut bytes, x + u(35)..x + u(38), y..y + v(7), [22, 54, 57]);
+        let (player, pieces) = probe(&bytes, 0);
+        assert!(!player);
+        assert_eq!(pieces.len(), 1);
+
+        bytes.fill(0);
+        bar(&mut bytes);
+        paint(
+            &mut bytes,
+            x - u(7)..x - u(2),
+            y + 1..y + v(6),
+            [186, 127, 65],
+        );
+        assert_eq!(probe(&bytes, 0).1.len(), 1);
+        paint(&mut bytes, x..x + u(64), y - v(8)..y, [97, 246, 77]);
+        assert!(probe(&bytes, 0).0);
+        // A dark border between the marker and a real bar must keep it.
+        paint(&mut bytes, x..x + u(64), y - 1..y, [12, 19, 23]);
+        assert!(!probe(&bytes, 0).0);
+    }
 }
