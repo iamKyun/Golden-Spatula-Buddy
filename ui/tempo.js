@@ -270,7 +270,8 @@
     const peers=r.contested?.filter(t=>t.pressure>=.5).length||0;
     const summary=[streakLabel(streak),loss>0&&'上轮掉 '+loss+' 血',low&&'仅剩 '+hp+' 血',
       behind&&'已看 '+boards.length+' 家，'+behind+' 家场面更强',peers&&'约 '+peers+' 家同行'].filter(Boolean).join(' · ');
-    return {level,known:known.length,count:field.length,strong,damage:loss,streak,low,danger,tempo,losing,
+    const damageRound=loss!=null&&hp+loss===prev.hp?prev.round:undefined;
+    return {level,known:known.length,count:field.length,strong,damage:loss,damageRound,streak,low,danger,tempo,losing,
       peers,behind,seen:recent.length,boards:boards.length,summary};
   }
   function reasoningLabel(id,fallback){
@@ -287,15 +288,23 @@
     const counts=Object.entries(traits).filter(([,n])=>n>0).sort(([a],[b])=>a<b?-1:a>b?1:0);
     return JSON.stringify([checking,rest,counts,candidates.map(c=>[c.id,c.rivals,c.needs])]);
   }
+  // Journal allocates receipt IDs up from 1. When it has no pending entry,
+  // ephemeral display checks count down from the other end of the safe range.
+  let localReceipt=Number.MAX_SAFE_INTEGER;
   // Snapshot the initial checkpoint and the final approved action per round.
   // Never feed free-form advice back as facts or mark an action as executed.
   function memory(){
     let key='',round='',now=null,prior=[];
+    // Keep display evidence out of previous(), which also feeds paid requests.
+    let pending,shown,lastShown;
+    function forgetDisplay(){pending=shown=lastShown=undefined;}
     return {
       start(k,r){
-        if(k!==key){key=k;prior=[];now=null;round='';}
+        if(k!==key){key=k;prior=[];now=null;round='';forgetDisplay();}
         if(turn(r)==null)return;
         if(r!==round){
+          lastShown=age(r,round)===1?shown:undefined;
+          pending=shown=undefined;
           if(now)prior.push(now);
           prior=prior.filter(t=>t.round!==r&&age(r,t.round)<=7).slice(-3);
           now=null;round=r;
@@ -315,6 +324,27 @@
       approved(action){
         if(now&&['buy','hold','roll','level','deploy','augment','pivot'].includes(action))now.ai=action;
       },
+      expect(wait,serial,journal){
+        if(!wait||wait.round!==round||!Number.isSafeInteger(serial)||serial<0){
+          pending=shown=undefined;
+          return journal;
+        }
+        const same=t=>t&&Object.keys(wait).every(k=>t[k]===wait[k]);
+        if(same(shown))return journal;
+        shown=undefined;
+        if(!same(pending?.wait)||pending.serial!==serial||journal!==pending.journal){
+          pending={wait,serial,journal,token:journal??localReceipt--};
+        }
+        return pending.token;
+      },
+      displayed(msg){
+        if(!pending||msg?.kind!=='hold'||msg.round!==round||
+          pending.serial!==msg.serial||pending.token!==msg.token)return;
+        shown=pending.wait;
+        pending=undefined;
+      },
+      forgetDisplay,
+      lastShown:()=>lastShown,
       previous(){return prior.map(t=>({...t}));}
     };
   }

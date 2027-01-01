@@ -10,7 +10,20 @@
   const tierName=f=>f.tier?f.tier.count+' '+f.tier.name:'';
   const income=(money,cap)=>Math.floor(Math.min(money,cap)/10);
 
-  function build(db,{b,r,play,route,quest,swap}){
+  // Only a priced wait with a named next-level fill has a useful condition
+  // to revisit. A generic AI hold does not promise to level at this balance.
+  function waiting({b,play,outlook},view){
+    const c=play.tempo.compare,up=c?.upgrade,fill=c?.fill,pace=view?.hud?.pace;
+    if(!outlook?.insight||view?.brief?.insight!==outlook.insight||view.manual||b.streakManual||b.previewOnly||
+      !known(b.economy.timer,9,90)||b.shopComplete!==true||b.economy.levelHeld||
+      c?.chosen!=='hold'||!up?.gap||!fill?.tier||!known(up.floor,1,999)||
+      pace?.kind!=='level'||pace.now!==false||pace.level!==up.level||
+      pace.at!==up.threshold||pace.fill!==fill.id||b.funds.protect)return;
+    return {round:b.round,hp:b.economy.hp,gold:b.economy.gold,level:up.level,
+      fill:fill.id,floor:up.floor,cost:up.cost,cap:b.funds.cap};
+  }
+
+  function build(db,{b,r,play,route,quest,swap},previous){
     const {economy:e,funds}=b,{gold,hp,level,timer}=e;
     const {tempo:t,timing}=play,{situation:s}=route;
     if(!s||b.replay||b.opponent||!T.turn(b.round)||!known(gold,0,999)||!known(hp,1,100)||!known(level,1,10)||
@@ -44,6 +57,27 @@
       (gain?'补上就能开 '+gain:'可以直接上场')+'。');
     const retest='下一场若掉 12 血或更多，先看能否马上补强。';
     const branch=(insight,why,compare,next)=>({insight:short(insight),why,compare,next});
+    const prior=ready&&priced&&t.compare&&previous&&timer>=9&&!b.streakManual&&!b.previewOnly&&!funds.protect&&
+      T.age(b.round,previous.round)===1&&s.damageRound===previous.round&&previous.level===upgrade.level&&previous.fill===fill.id&&
+      previous.cap===funds.cap&&known(previous.hp,hp,100)&&s.damage===previous.hp-hp&&
+      previous.gold<previous.cost+previous.floor?previous:null;
+    // Reconsider the earlier plan only when the old threshold really changed
+    // the choice. Never claim that the player followed it or lost to a unit.
+    function reconsider(action){
+      if(!prior)return pressure;
+      if((s.damage>=12||hp<=35&&prior.hp>35)&&upgrade.left<prior.floor){
+        const change=s.damage>=12?'掉了 '+s.damage+' 血':'只剩 '+hp+' 血';
+        return '上轮打算升完留 '+prior.floor+' 金。这轮'+change+'，'+
+          (action==='roll'?'改找第三张稳血。':'先补战力。');
+      }
+      if(action==='level'&&!pressure&&upgrade.left>=prior.floor){
+        if(price<prior.cost)
+          return '上轮先等，升级费从 '+prior.cost+' 金降到 '+price+' 金。';
+        if(gold>prior.gold&&price===prior.cost)
+          return '上轮想升完留 '+prior.floor+' 金，还差 '+(prior.cost+prior.floor-prior.gold)+' 金。这轮够了。';
+      }
+      return pressure;
+    }
 
     if(funds.protect&&(gold<funds.protect||t.guarding)){
       if(t.guarding&&price==null)return;
@@ -81,7 +115,7 @@
         T.age(b.round,row.observed)<4&&row.units?.includes(target.id)&&known(row.copies?.[target.id],1,27));
       const outside=seen?'侦察时见过'+target.name+'。':'';
       const left=keep-target.price;
-      const why=pressure+(merge===2?'手里有两张一星'+target.name+'。':trigger+'。')+
+      const why=(merge===2?reconsider('roll'):pressure)+(merge===2?'手里有两张一星'+target.name+'。':trigger+'。')+
         '刷 '+max+' 次再花 '+target.price+' 金买一张，还剩 '+left+' 金。';
       const compare=t.roll.pairReserve&&income(gold,funds.cap)>income(left,funds.cap)?
         '买完少 1 金利息，换一次让场上'+target.name+'合两星的机会。':
@@ -121,7 +155,7 @@
       const after=upgrade.left-2;
       const loss=income(upgrade.left,funds.cap)-income(after,funds.cap);
       const skip=after>=funds.protect&&roll?.max&&loss>0;
-      const why=pressure+source+
+      const why=reconsider('level')+source+
         (funds.cap>0?(now?'会少 '+now+' 金利息。':'升完剩 '+upgrade.left+' 金，利息不变。'):'');
       const compare=skip?'如果先空刷一次再升，就只剩 '+after+' 金，还会少 '+loss+' 金利息。':
         pair?'如果等'+target.name+'合星，还要看下一家商店。补'+ready+'用的是手里的牌。':
@@ -160,5 +194,5 @@
         priced&&upgrade.gap?'按当前经验，升 '+upgrade.level+' 留 '+upgrade.floor+' 金还差 '+upgrade.gap+' 金。':'',condition);
     }
   }
-  if(typeof module==='object')module.exports={build};else root.Outlook={build};
+  if(typeof module==='object')module.exports={build,waiting};else root.Outlook={build,waiting};
 })(globalThis);

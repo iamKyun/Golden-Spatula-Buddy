@@ -2,14 +2,89 @@
 // Feed exactly the same synthetic planning results into Node and the opt-in
 // native rendering check. No client messages, screenshots or player profiles.
 const assert=require('node:assert/strict');
-const E=require('../ui/engine'),P=require('../ui/playbook'),O=require('../ui/outlook');
+const E=require('../ui/engine'),P=require('../ui/playbook'),O=require('../ui/outlook'),T=require('../ui/tempo');
 const {turn,db,sample}=require('./rounds.cjs');
 const investment={gold:78,level:5,xp:[16,20],augments:['30009'],
   field:[...sample.rounds.early.field,['3563',1]]};
 const run=(key,extra={})=>turn(key,{shopComplete:true,...extra});
-function story(t,title=''){
+function story(t,title='',previous){
   const hud=P.hudPlan(db,t,title);
-  return P.brief(db,{...t,outlook:O.build(db,t)},{phase:'本地判断',line:t.play.immediate,hud,title});
+  return P.brief(db,{...t,outlook:O.build(db,t,previous)},{phase:'本地判断',line:t.play.immediate,hud,title});
+}
+
+function reconsiderations(){
+  const hold=run('pair',{goal:'win'}),view={hud:hold.hud,brief:story(hold)};
+  const plan={...hold,outlook:O.build(db,hold)};
+  const wait=O.waiting(plan,view);
+  assert.deepEqual(wait,{round:'5-2',hp:45,gold:58,level:9,fill:'5557',floor:50,cost:12,cap:50});
+  for(const patch of [{manual:true},{brief:{}},{hud:{pace:{kind:'hold'}}},{hud:{pace:{...view.hud.pace,now:true}}}])
+    assert.equal(O.waiting(plan,{...view,...patch}),undefined);
+  for(const patch of [{shopComplete:false},{streakManual:true},{previewOnly:true}])
+    assert.equal(O.waiting({...plan,b:{...plan.b,...patch}},view),undefined);
+  const start=(token)=>{
+    const m=T.memory();
+    m.start('S19-冲第一-目标A','5-2');m.observe(hold);
+    const receipt={token:m.expect(wait,12,token),serial:12,round:'5-2',kind:'hold'};
+    assert.equal(m.expect(wait,12,token),receipt.token);
+    return {m,receipt};
+  };
+  const progress=(m,key='S19-冲第一-目标A',round='5-3')=>{
+    m.start(key,round);
+    return m.lastShown();
+  };
+  const later=patch=>run('pair',{round:'5-3',goal:'win',hp:28,history:[{round:'5-2',hp:45}],...patch});
+  const fresh=later(),base=story(fresh);
+  for(const token of [undefined,37]){
+    const {m,receipt}=start(token);
+    if(token)assert.equal(receipt.token,token);
+    else assert.ok(Number.isSafeInteger(receipt.token)&&receipt.token>2**52);
+    m.displayed(receipt);
+    assert.equal(m.expect(wait,12),undefined);
+    assert.equal(m.lastShown(),undefined);
+    const prior=progress(m),result=story(fresh,'',prior);
+    assert.deepEqual(prior,wait);
+    assert.match(result.why,/上轮打算升完留 50 金。这轮掉了 17 血.*莫德凯撒.*少 1 金利息/);
+    assert.equal(result.why.match(/17 血/g).length,1);
+    assert.deepEqual({...result,why:base.why},base);
+    const control=T.memory();
+    control.start('S19-冲第一-目标A','5-2');control.observe(hold);progress(control);
+    assert.deepEqual(m.previous(),control.previous());
+    assert.doesNotMatch(JSON.stringify(m.previous()),/floor|cost|token|莫德凯撒|serial|5557/);
+    assert.match(story(later({gold:20}),'',prior).why,/上轮打算.*掉了 17 血.*约里克.*刷 3 次/);
+    assert.match(story(later({hp:35}),'',prior).why,/上轮打算.*只剩 35 血/);
+    assert.match(story(later({hp:45,gold:62}),'',prior).why,/上轮想升完留 50 金.*还差 4 金.*这轮够了/);
+    assert.match(story(later({hp:45,xp:[68,76]}),'',prior).why,/升级费从 12 金降到 8 金/);
+    for(const change of [{hp:45},{timer:8},{history:[]},{history:[{round:'5-1',hp:45}]},
+      {hp:45,gold:62,history:[{round:'5-2',hp:43}]},
+      {history:[{round:'5-2',hp:47}]},{hp:28,gold:62},{streakManual:true},{previewOnly:true},
+      {shopComplete:false},{bench:[]},{xp:null},{shop:['4569']}]){
+      const t=later(change);
+      assert.deepEqual(story(t,'',prior),story(t),JSON.stringify(change));
+    }
+    assert.equal(progress(m,undefined,'5-4'),undefined);
+  }
+  for(const patch of [{token:0},{serial:11},{round:'5-1'},{kind:'level'},null]){
+    const {m,receipt}=start();
+    if(patch)m.displayed({...receipt,...patch});
+    assert.equal(progress(m),undefined);
+  }
+  for(const [oldToken,nextToken] of [[37,undefined],[undefined,38],[38,39]]){
+    const {m,receipt}=start(oldToken);
+    assert.notEqual(m.expect(wait,12,nextToken),receipt.token);
+    m.displayed(receipt);
+    assert.equal(progress(m),undefined);
+  }
+  for(const [key,round] of [['S20-冲第一-目标A','5-3'],['S19-冲第一-目标B','5-3'],['S19-保前四-目标A','5-3'],
+    [undefined,'5-4'],[undefined,'5-1']]){
+    const {m,receipt}=start();
+    m.displayed(receipt);
+    assert.equal(progress(m,key,round),undefined);
+  }
+  for(const cancel of [m=>m.forgetDisplay(),m=>m.expect(null,13),m=>m.expect({...wait,gold:59},13)]){
+    const {m,receipt}=start();
+    m.displayed(receipt);cancel(m);m.displayed(receipt);
+    assert.equal(progress(m),undefined);
+  }
 }
 
 function preview(){
@@ -37,6 +112,7 @@ if(require.main===module&&process.argv[2]==='--preview')process.stdout.write(JSO
 else regressions();
 
 function regressions(){
+  reconsiderations();
   const [keep,find,up,invest,transition,lowHealth]=preview();
   assert.match(transition.brief.compare,/佛耶戈换下安妮.*2 主宰、2 法师.*五杀乐队从 3 到 4.*5 人/);
   assert.match(transition.brief.next,/升到 5.*留着安妮.*上佛耶戈/);

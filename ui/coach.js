@@ -21,6 +21,7 @@ const Coach=(()=>{
   let signals,agenda,settling=null,beforeScout=false;
   function scouted(f){
     if(!state?.board?.match||!live||source!=='live')return;
+    agenda.forgetDisplay();
     signals.interrupt();cancelPending();clearTimeout(scheduled);
     dirty=true;beforeScout=true;state.held=true;signal='正在查看对手 · 暂留己方棋盘';
     Journal.interrupt();
@@ -88,7 +89,11 @@ const Coach=(()=>{
   function updateOverlay(){
     if(!native)return;
     const plan=overlayPlan();
-    if(plan)send('targets',plan);
+    if(!plan)return;
+    if(realtime()&&$('#hudEnabled').checked&&secondsLeft()>8){
+      plan.decisionToken=agenda.expect(Outlook.waiting(last,plan),serial,plan.decisionToken);
+    }
+    send('targets',plan);
   }
   function overlayPlan(){
     if(!last||!onBoard())return;
@@ -568,6 +573,7 @@ const Coach=(()=>{
   }
   function update(b,rows){
     last=plan(b,rows);
+    if(!$('#hudEnabled').checked||hasManualInput())agenda.forgetDisplay();
     if(boardMark&&(!onBoard()||!currentMark()))boardMark=null;
     if(onBoard()&&!b.combat&&!b.rolling&&answer&&answerFor!==last.signature){answer='';answerFor='';}
     if(last&&onBoard()&&!hasManualInput())Journal.track(last,{serial,at:state.time,traits:observedTraits});
@@ -579,7 +585,8 @@ const Coach=(()=>{
     }
     if(last&&onBoard()&&!hasManualInput()){
       const title=answer&&answerFor===last.signature&&realtime()?answer.split('\n')[0]:'';
-      if(Playbook.samePace(db,last,title))last.outlook=Outlook.build(db,last);
+      const previous=realtime()&&secondsLeft()>8?agenda.lastShown():undefined;
+      if(Playbook.samePace(db,last,title))last.outlook=Outlook.build(db,last,previous);
     }
     updateOverlay();
     if(!onBoard()||b.combat||b.rolling||b.draft||lastSent!==last?.signature)cancelPending();
@@ -817,10 +824,14 @@ const Coach=(()=>{
   }
   function receive(type,data){
     if(type==='decisionShown'){
-      if(onBoard()&&data?.serial===serial&&last.b.round===data.round)Journal.shown(data);
+      if(last&&onBoard()&&data?.serial===serial&&last.b.round===data.round){
+        if(realtime()&&$('#hudEnabled').checked&&!hasManualInput()&&secondsLeft()>8)agenda.displayed(data);
+        if(data.token===Journal.token())Journal.shown(data);
+      }
       return true;
     }
     if(type==='suspended'||type==='error'||type==='live'||type==='frame'&&data?.frame?.lineupPage){
+      agenda.forgetDisplay();
       signals.interrupt();settling=null;
     }
     if(type==='shopDirty'||type==='suspended'){
