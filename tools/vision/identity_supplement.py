@@ -50,7 +50,7 @@ def calibrate(logits, ids, expected, available, eligible, floor):
 
 class SupplementalClassifier(nn.Module):
     """One graph, one CPU session. The output contains only approved classes."""
-    def __init__(self, base, extra, base_ids, extra_ids, threshold, gates):
+    def __init__(self, base, extra, base_ids, extra_ids, threshold, gates, roster=None):
         super().__init__()
         self.base, self.extra = base, extra
         if not gates or not set(gates) <= set(extra_ids) - set(base_ids) - {"?"}:
@@ -70,6 +70,10 @@ class SupplementalClassifier(nn.Module):
         indices("extra_ix", [extra_ids.index(k) if k in gates else 0 for k in self.ids[1:]])
         self.register_buffer("extra_mask", torch.tensor([k in gates for k in self.ids[1:]]))
         indices("discard", [i for i, k in enumerate(extra_ids) if k not in gates])
+        # Preserve even the rejected output labels for editing/retraining. These
+        # indices are not referenced by forward(), so the ONNX graph stays lean.
+        if roster is not None:
+            indices("roster_ix", [roster.index(key) for key in extra_ids[1:]])
 
     def forward(self, x):
         original, candidate = self.base(x), self.extra(x)
@@ -82,6 +86,35 @@ class SupplementalClassifier(nn.Module):
         unknown = torch.logsumexp(candidate.index_select(1, self.discard), 1, keepdim=True)
         kept = torch.where(self.extra_mask, candidate.index_select(1, self.extra_ix), -10000.)
         return torch.where(use[:, None], torch.cat([unknown, kept], 1), primary)
+
+
+def restore_supplement(state, spec):
+    """Recreate a fixed pair of CNNs and independently rebuild their output routing."""
+    from classifiers import check_labels
+    from train_identity import build
+    check_labels(spec["roster"])
+    roster = [key for key, _ in spec["roster"]]
+    ids = spec["ids"]
+    mask, order, scores = (state.get(k) for k in ("base_mask", "roster_ix", "gates"))
+    if (not ids or ids != sorted(set(ids)) or not set(ids) <= set(roster)
+            or mask is None or mask.dtype != torch.bool or mask.shape != (len(ids) + 1,) or not mask[0]
+            or order is None or order.dtype != torch.long or order.ndim != 1 or not len(order)
+            or order.tolist() != sorted(set(order.tolist())) or order.min() < 0 or order.max() >= len(roster)
+            or scores is None or scores.dtype != torch.float32 or scores.shape != (len(order) + 1,)):
+        raise ValueError("Invalid supplemental identity mapping")
+    base_ids = ["?"] + [k for k, keep in zip(ids, mask[1:]) if keep]
+    extra_ids = ["?"] + [roster[i] for i in order.tolist()]
+    gates = {key: value for key, value in zip(extra_ids, scores.tolist()) if value != 2.}
+    if len(base_ids) < 3 or any(not .99 <= level < 1 for level in gates.values()):
+        raise ValueError("Invalid supplemental identity thresholds")
+    wide = state["extra.0.weight"].size(0) == 24
+    net = SupplementalClassifier(build(len(base_ids)), build(len(extra_ids), wide),
+                                 base_ids, extra_ids, spec["threshold"], gates, roster)
+    if net.ids[1:] != ids or any(name not in state or state[name].dtype != value.dtype
+                                 or not torch.equal(state[name], value)
+                                 for name, value in net.named_buffers(recurse=False)):
+        raise ValueError("Supplemental identity routing changed")
+    return net
 
 
 class SupplementPlan:
@@ -104,6 +137,7 @@ class SupplementPlan:
         if export("identity", self.base) != (path / "identity.onnx").read_bytes():
             raise ValueError("Primary checkpoint and runtime model differ")
         self.ids, self.original = ids, ["?"] + spec["ids"]
+        self.roster = [key for key, _ in spec["roster"]]
         self.digest, self.threshold = spec["sha256"], spec["threshold"]
         self.eligible = eligible_ids(rows, set(spec["ids"]))
         self.expected = np.array([r["label"] for r in rows if r["split"] == "valid"])
@@ -125,7 +159,8 @@ class SupplementPlan:
 
     def freeze(self, net, scores):
         self.gates, self.hits = self.fit(scores)
-        return SupplementalClassifier(self.base, net, self.original, self.ids, self.threshold, self.gates).eval()
+        return SupplementalClassifier(self.base, net, self.original, self.ids,
+                                      self.threshold, self.gates, self.roster).eval()
 
     def audit(self, logits, ids):
         index, score = predictions(logits)

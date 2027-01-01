@@ -385,10 +385,15 @@ def main():
         run.run(None, {"rgb": timing_batch})
         times.append(1000*(time.perf_counter()-t))
     report["cpu_ms_10_median_p95"] = np.percentile(times[10:], [50, 95]).tolist()
+    spec = {"format": 1, "set": lib["set"], "roster": roster, "ids": ids[1:],
+            "threshold": threshold, "sha256": report["model_sha256"]}
+    if supplement:
+        from classifiers import editable_model, sha
+        editable, _ = editable_model("identity", net.state_dict(), spec, path.read_bytes())
+        (out/"identity.safetensors").write_bytes(editable)
+        report["editable_sha256"] = sha(editable)
     write(out/"metrics.json", report)
-    write(out/"identity.json", {"format": 1, "set": lib["set"], "roster": roster,
-                               "ids": ids[1:], "threshold": threshold,
-                               "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+    write(out/"identity.json", spec)
     print(report, flush=True)
 
 

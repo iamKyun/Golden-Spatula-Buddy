@@ -97,7 +97,11 @@ def check_specs(files, names):
 def restore(kind, weights, spec):
     """Restore only the expected architecture and tensor shapes, without pickle."""
     from safetensors.torch import load
-    if kind == "identity":
+    state = load(weights)
+    if kind == "identity" and "base_mask" in state:
+        from identity_supplement import restore_supplement
+        net = restore_supplement(state, spec)
+    elif kind == "identity":
         from train_identity import build
         net = build(len(spec["ids"]) + 1)
     elif kind == "augments":
@@ -105,7 +109,7 @@ def restore(kind, weights, spec):
         net = model(len(spec["groups"]))
     else:
         raise ValueError("Unknown classifier")
-    net.load_state_dict(load(weights), strict=True)
+    net.load_state_dict(state, strict=True)
     return net.eval()
 
 
@@ -120,13 +124,27 @@ def export(kind, net):
     return buf.getvalue()
 
 
+def editable_model(kind, state, spec, graph):
+    """Check an in-memory state against the exact runtime graph, including on trials."""
+    import torch
+    from safetensors.torch import save
+    if not all(torch.is_tensor(t) and torch.isfinite(t).all() for t in state.values()):
+        raise ValueError(f"Invalid {kind} tensor")
+    editable = save({k: t.contiguous() for k, t in sorted(state.items())})
+    restored = restore(kind, editable, spec)
+    if any(t.dtype != state[k].dtype or not torch.equal(t, state[k]) for k, t in restored.state_dict().items()):
+        raise ValueError(f"Editable {kind} weights changed")
+    if export(kind, restored) != graph:
+        raise ValueError(f"{kind} export differs from the ONNX file")
+    return editable, restored
+
+
 def verified_model(kind, folder):
     """Read three exact inputs, return only the allowed runtime files and tensors."""
     import numpy as np
     import onnx
     import onnxruntime as ort
     import torch
-    from safetensors.torch import save
 
     def read(ext):
         name = kind + ext
@@ -139,16 +157,9 @@ def verified_model(kind, folder):
     spec = decode(raw)
     torch.set_num_threads(2)
     state = torch.load(io.BytesIO(read(".pt")), map_location="cpu", weights_only=True)
-    if not all(torch.is_tensor(t) and torch.isfinite(t).all() for t in state.values()):
-        raise ValueError(f"Invalid {kind} tensor")
-    editable = save({k: t.contiguous() for k, t in sorted(state.items())})
+    editable, restored = editable_model(kind, state, spec, graph)
     filename = f"source/{kind}.safetensors"
     checked(filename, editable)
-    restored = restore(kind, editable, spec)
-    if any(not torch.equal(t, state[k]) for k, t in restored.state_dict().items()):
-        raise ValueError(f"Editable {kind} weights changed")
-    if export(kind, restored) != graph:
-        raise ValueError(f"{kind} export differs from the reviewed ONNX file")
     model = onnx.load_model_from_string(graph)
     onnx.checker.check_model(model)
     if (model.metadata_props or model.doc_string or model.graph.doc_string

@@ -65,6 +65,35 @@ class SupplementTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 SupplementalClassifier(First(), Second(), ["?", "2"], ["?", "1", "2"], .95, bad)
 
+    @unittest.skipUnless(importlib.util.find_spec("safetensors") and importlib.util.find_spec("onnx"),
+                         "Optional classifier export dependencies not installed")
+    def test_editable_cnn_restores_rejected_classes_and_reproduces_graph(self):
+        import torch
+        from classifiers import editable_model, export, restore
+        from identity_supplement import SupplementalClassifier
+        from safetensors.torch import load, save
+        from train_identity import build
+        roster = ["1", "2", "3", "4", "5", "6"]
+        spec = {"roster": [[k, "hero " + k] for k in roster], "threshold": .95,
+                "ids": ["1", "2", "4", "6"]}
+        torch.set_num_threads(1)
+        for wide in (True, False):
+            net = SupplementalClassifier(build(3), build(5, wide), ["?", "2", "4"],
+                                         ["?", "1", "2", "3", "6"], .95,
+                                         {"1": .99, "6": .999}, roster).eval()
+            graph = export("identity", net)
+            editable, checked = editable_model("identity", net.state_dict(), spec, graph)
+            self.assertEqual(checked.ids, net.ids)
+            torch.testing.assert_close(checked.roster_ix, torch.tensor([0, 1, 2, 5]))
+            for key, i, replacement in (("roster_ix", 0, -1), ("roster_ix", 3, 4),
+                                        ("extra_ix", 0, 3), ("base_mask", 0, False),
+                                        ("base_ix", 2, 0), ("gates", 1, .98),
+                                        ("gates", 3, .99), ("discard", 1, 1)):
+                bad = load(editable)
+                bad[key][i] = replacement
+                with self.subTest(key=key, index=i), self.assertRaises(ValueError):
+                    restore("identity", save(bad), spec)
+
     def test_export_is_checked_against_every_previous_decision(self):
         from identity_supplement import SupplementPlan
         import numpy as np
