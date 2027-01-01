@@ -196,6 +196,20 @@ python -B tools/vision/test_identity_coverage.py
 cargo test --release --locked --manifest-path src-tauri/Cargo.toml identity_ -- --ignored --nocapture --test-threads=1
 ```
 
+对照候选时保留原模型目录。只在测试进程中设置 `BUDDY_IDENTITY_TRIAL`，值为上面 `-IdentityTrial` 的名称。测试从 `.work/ml/identity-trials/` 的对应子目录读取两份文件，复核名单、摘要和输出形状。候选缺失或校验失败时测试报错。普通构建不读取这个变量。
+
+```powershell
+$previous = $env:BUDDY_IDENTITY_TRIAL
+try {
+    $env:BUDDY_IDENTITY_TRIAL = 'trial01'
+    cargo test --release --locked --manifest-path src-tauri/Cargo.toml identity_ -- --ignored --nocapture --test-threads=1
+} finally {
+    $env:BUDDY_IDENTITY_TRIAL = $previous
+}
+```
+
+记录两组测试的场上和备战席命中数、错名数、未标注位置的输出数以及 CPU 用时。即使测试命令通过，任何区域出现更多错名、更多未经确认的输出或更少命中，都要先查明原因。
+
 单独调试时可将这两个文件放入程序旁的 `models/identity/`，优先加载已通过校验的包内模型。程序核对格式、赛季、整份名单、类别顺序及权重摘要，通过已验证的视觉运行库按需加载，一次只用一个 CPU 线程，缓存最近 48 个精确裁片的结果。移走手动目录不影响已安装的增强包。原始训练检查点、录像、标注和测试目录禁止上传。
 
 ## 离线实验

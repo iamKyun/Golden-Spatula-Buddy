@@ -675,6 +675,7 @@ fn identity_2k() -> anyhow::Result<()> {
     let annotations: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("targets.json"))?)?;
     let mut reader = Reader::new(&db, &dir.join("img"))?;
+    reader.select_replay_identity()?;
     let mut totals = [[0; 4]; 2];
     for (key, label) in [
         ("s22-after", "unit19"),

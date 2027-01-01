@@ -75,7 +75,11 @@ impl Classifier {
         Self::read(dir, Some(manifest), roster)
     }
 
-    fn read(dir: &Path, manifest: Option<&serde_json::Value>, roster: &Roster) -> Option<Self> {
+    pub(super) fn read(
+        dir: &Path,
+        manifest: Option<&serde_json::Value>,
+        roster: &Roster,
+    ) -> Option<Self> {
         let (pack, spec) = Pack::classifier(
             dir,
             manifest,
@@ -242,9 +246,9 @@ mod tests {
         use std::time::Instant;
         let dir = Path::new("../.work/sync-test");
         let db = crate::data::load(dir).expect("missing library");
-        let mut model = Local::open(&dir.join("img"), &db)
-            .identity
-            .expect("identity sidecar");
+        let mut local = Local::open(&dir.join("img"), &db);
+        local.select_replay_identity()?;
+        let mut model = local.identity.expect("identity sidecar");
         let im = image::open("../.work/pc_replay/s27.png")?.to_rgba8();
         let src = Pixels {
             data: im.as_raw(),

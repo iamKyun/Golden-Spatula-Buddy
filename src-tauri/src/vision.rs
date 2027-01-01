@@ -731,8 +731,84 @@ pub(crate) fn check_installed_classifiers(icons: &Path, db: &Value, fixtures: &P
 }
 
 #[cfg(test)]
+fn trial_directory(root: &Path, name: &str) -> Result<PathBuf> {
+    ensure!(
+        (1..=48).contains(&name.len())
+            && name.as_bytes()[0].is_ascii_alphanumeric()
+            && name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')),
+        "invalid identity trial name"
+    );
+    let root = root.canonicalize()?;
+    let dir = root.join(name).canonicalize()?;
+    ensure!(dir.parent() == Some(root.as_path()) && dir.is_dir());
+    for file in ["identity.json", "identity.onnx"] {
+        let path = dir.join(file).canonicalize()?;
+        ensure!(path.parent() == Some(dir.as_path()) && path.is_file());
+    }
+    Ok(dir)
+}
+
+#[cfg(test)]
+impl Local {
+    pub(super) fn select_replay_identity(&mut self) -> Result<()> {
+        let Some(name) = std::env::var_os("BUDDY_IDENTITY_TRIAL") else {
+            return Ok(());
+        };
+        let dir = trial_directory(
+            Path::new("../.work/ml/identity-trials"),
+            name.to_str().context("invalid identity trial name")?,
+        )?;
+        let labels = self
+            .roster
+            .as_ref()
+            .context("missing checked Vision runtime or roster")?;
+        let mut candidate = identity::Classifier::read(&dir, None, labels)
+            .context("identity trial does not match this roster or manifest")?;
+        candidate.verify()?;
+        println!(
+            "verified identity trial {}",
+            dir.file_name().unwrap().to_string_lossy()
+        );
+        self.identity = Some(candidate);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+impl super::Reader {
+    pub(crate) fn select_replay_identity(&mut self) -> Result<()> {
+        self.local.select_replay_identity()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn identity_trial_requires_a_local_name_and_both_files() {
+        let root = std::env::temp_dir().join(format!("buddy-identity-{}", std::process::id()));
+        let trial = root.join("s19-study_01");
+        fs::create_dir_all(&trial).unwrap();
+        for bad in [
+            "", ".", "..", "-other", "../other", "x/y", r"x\y", "x:y", "a.",
+        ] {
+            assert!(trial_directory(&root, bad).is_err());
+        }
+        fs::write(trial.join("identity.json"), b"{}").unwrap();
+        assert!(trial_directory(&root, "s19-study_01").is_err());
+        fs::write(trial.join("identity.onnx"), b"model").unwrap();
+        assert_eq!(
+            trial_directory(&root, "s19-study_01").unwrap(),
+            trial.canonicalize().unwrap()
+        );
+        for key in ["identity.onnx", "identity.json"] {
+            fs::remove_file(trial.join(key)).unwrap();
+        }
+        fs::remove_dir(trial).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
     #[test]
     fn ctc_collapses_repeats_and_drops_uncertain_text() {
         let chars = ["", "提", "莫"].map(String::from);
