@@ -6,6 +6,23 @@
   const formation=typeof module==='object'?require('./formation'):root.Formation;
   const unique = a => [...new Set(a)];
   const playable = c => c.heroes.filter(h=>!h.heroType);
+  // A provider's illustration is a reference. Never turn it into a sampled
+  // stage, a shopping list or a reason to move a piece.
+  function openingPlan(db,c,heroes){
+    const grid=c.opening;
+    if(db.provider!=='datatft'||!db.version||!db.set||c.kind!=='guide'||!db.comps?.includes(c)||
+       c.archive||c.imported||!Array.isArray(grid)||grid.length<2||grid.length>7)return null;
+    const ids=new Set(),cells=new Set();
+    for(const cell of grid){
+      const id=cell?.heroId,pos=cell?.position;
+      if(typeof id!=='string'||!heroes[id]?.name||ids.has(id)||typeof pos!=='string'||
+         !/^[1-4],[1-7]$/.test(pos)||cells.has(pos))return null;
+      ids.add(id);
+      cells.add(pos);
+    }
+    const final=new Set(playable(c).map(u=>u.heroId));
+    return {ids:[...ids],retained:[...ids].filter(id=>final.has(id))};
+  }
   const core = h => h.isCarry || h.isCore || h.isSubCarry;
   const {shopRates}=typeof module==='object'?require('./season-rules'):root.SeasonRules;
   const clamp = x => Math.min(1, Math.max(0,x));
@@ -453,7 +470,7 @@
     const all=rank(db,{}, {sort:sort==='fit'?'pick':sort});
     return {min,rows:all.filter(r=>onChart(r.c,min))};
   }
-  const api={levelCost:tempo.levelCost,leaderboard,onChart,profile:c=>strategy.profile(api,c),splitShares,resolveCode,customTeam,recruits,reconsider,possible,route,age,damage,rivalAge,scoutedCopies,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer,shopCost,priceFilters,shopRates,verifiedPosition,verifiedStar,mergeStar,benchFull};
+  const api={levelCost:tempo.levelCost,leaderboard,onChart,profile:c=>strategy.profile(api,c),openingPlan,splitShares,resolveCode,customTeam,recruits,reconsider,possible,route,age,damage,rivalAge,scoutedCopies,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer,shopCost,priceFilters,shopRates,verifiedPosition,verifiedStar,mergeStar,benchFull};
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   else root.Engine=api;
 })(globalThis);

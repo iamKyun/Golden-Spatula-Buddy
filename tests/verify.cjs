@@ -49,6 +49,7 @@ assert.equal(logSample.moves[0].in,'4561');
 assert.equal(logSample.moves[0].out,'2556');
 assert.equal(JSON.stringify(logSample).includes('private_'),false);
 assert.deepEqual(smoke.sourceLinks,['https://jcc.datatft.com/comps']);
+assert.equal(smoke.openingGuide,true,'攻略图只标明前期与成型共用的弈子');
 for(const key of ['creditsTip','creditPlacement','creditsFit','creditsGrouped'])assert.equal(smoke[key],true,key);
 for(const field of ['fromList','guideOpen','stageHero','hexHero','keepGuide','equipHero','lockGuide','listTop','libraryGuide','noCodeGuide','manualGuide','sideHero','sideRemove','liveGuide','coachHero','stayList','coachGuide','guideFits','heroFits']){
   assert.equal(smoke[field],true,field);

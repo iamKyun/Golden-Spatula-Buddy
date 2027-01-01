@@ -785,6 +785,28 @@
     closeHero();
     q('article').click();
     check.guideOpen=guideOpen()&&guideName()===check.first&&tabFits('library')&&!shelfOpen()&&!boardNow().lock;
+    {
+      const provider=db.provider, original=db.comps, previous=q('#guide').dataset.comp;
+      const extras=db.heroes.filter(h=>!kayle.heroes.some(x=>x.heroId===h.id)).slice(0,4).map(h=>h.id);
+      const sample={...kayle,kind:'guide',steps:[],compId:'987261006'};
+      const render=ids=>{
+        sample.opening=ids.map((heroId,i)=>({heroId,position:'1,'+(i+1)}));
+        Guide.open(sample.compId);
+        return q('#compRoute').textContent;
+      };
+      try{
+        db.provider='datatft';db.comps=[...original,sample];
+        check.openingGuide=render(['4558',...extras.slice(1)]).includes('成型也用')&&
+          !!q('#compRoute [data-do=hero][data-id="4558"][aria-label*="前期与成型共用"]')&&
+          all('.guidePlay .battle [data-do=hero]').length===4&&!q('#stage')&&
+          render(extras).includes('全部用于过渡')&&!render([extras[0],extras[0]]).includes('全部用于过渡')&&
+          !q('.guidePlay .battle')&&!boardNow().lock;
+      }finally{
+        db.comps=original;
+        if(provider===undefined)delete db.provider;else db.provider=provider;
+        Guide.open(previous);
+      }
+    }
     if(db.set===19){
       q('.guideSummary .ruleIcon').click();
       check.guideRules=!!q('#guide .traitRules details[open] p');

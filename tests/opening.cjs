@@ -14,6 +14,20 @@ function plan(b=board,c=comp,lib=db,stage=null,quest=null){
   return P.transitionPlan(lib,b,{c},stage,quest,[],{target:8});
 }
 const applied=plan();
+const byId=Object.fromEntries(heroes.map(h=>[h.id,h]));
+const expected={ids:['1','3','4','5'],retained:['1']};
+assert.deepEqual(E.openingPlan(db,comp,byId),expected);
+const extra={...comp,heroes:[...comp.heroes,{heroId:'4',heroType:2}]};
+assert.deepEqual(E.openingPlan({...db,comps:[extra]},extra,byId),expected);
+const different={...comp,heroes:comp.heroes.slice(1)};
+assert.deepEqual(E.openingPlan({...db,comps:[different]},different,byId).retained,[]);
+assert.equal(E.openingPlan(db,{...comp},byId),null);
+assert.equal(E.openingPlan({...db,provider:'test'},comp,byId),null);
+for(const opening of [[cells[0]],[...cells.slice(1),{heroId:1,position:'2,1'}],
+                      [...cells.slice(1),{heroId:'1',position:[1,1]}]]){
+  const c={...comp,opening};
+  assert.equal(E.openingPlan({...db,comps:[c]},c,byId),null);
+}
 assert.equal(applied.opening,'DataTFT 4 人口参考 · 已有的甲也在成型阵容里，丙只作前期过渡。');
 const plain={...comp,opening:[]};
 assert.deepEqual({...applied,opening:''},plan(board,plain,{...db,comps:[plain]}));

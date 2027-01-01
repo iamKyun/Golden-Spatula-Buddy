@@ -33,7 +33,7 @@ const Guide=(()=>{
     lastData=null;
     paint(team,boardNow());
   }
-  function planHint(c,b,playing){
+  function planHint(c,b,playing,opening=E.openingPlan(db,c,heroes)){
     const active=playing?Coach.current():null;
     const profile=active?.route.plan||E.profile(c);
     const {team,lead,front,support,stages}=profile;
@@ -45,17 +45,21 @@ const Guide=(()=>{
       return '<span class="rolePair">'+portrait(h.heroId,role)+'<small>'+role+'</small>'+gear.map(e=>'<img class="routeItem" src="'+baseImage+db.set+'-i'+esc(e.equipId)+'.png?v='+artRev+'" alt="'+esc(items[e.equipId].name)+'" title="'+esc(items[e.equipId].name)+'">').join('')+'</span>';
     }).join('');
     const first=stages.find(x=>x.n<=6&&x.build.heroes.every(h=>heroes[h.heroBaseId]));
-    const starter=first?.build.heroes.map(h=>h.heroBaseId)||[];
-    const retained=starter.filter(id=>team.some(h=>h.heroId===id));
+    const diagram=first?null:opening;
+    const starter=first?.build.heroes.map(h=>h.heroBaseId)||diagram?.ids||[];
+    const retained=diagram?.retained||starter.filter(id=>team.some(h=>h.heroId===id));
     const start=retained.length?retained:starter;
-    const initial=start.map(id=>portrait(id,retained.length?'过渡可留':'过渡样本')).join('');
+    const initial=diagram?(retained.length?retained.map(id=>portrait(id,'前期与成型共用')).join('')+'成型也用':
+      '全部用于过渡'):start.map(id=>portrait(id,retained.length?'过渡可留':'过渡样本')).join('');
     const focus=active?.route.focus,gate=b.tasks[lead.heroId];
     const chase=team.filter(h=>E.core(h)&&h.price<=3&&h.heroStarNum===3);
     const primary=focus?team.find(h=>h.heroId===focus):!active?chase.find(h=>h.isCarry)||chase[0]:null;
     const level=active?.route.target||(primary?primary.price+4:lead.price>=5?9:8);
     const roll=active?.play.tempo.roll;
     const seek=roll?.id||active?.play.adapt?.seek||primary?.heroId||lead.heroId;
-    const pace=gate&&!gate.ready?portrait(lead.heroId,'解锁目标')+esc(gate.blocked?'形态互斥，先保过渡':gate.next||'等解锁确认'):
+    const pace=gate&&!gate.ready&&!active&&!gate.blocked&&!taskEvidence(b,[gate])?
+      (gate.min?esc(gate.min)+' 级起，':'')+'解锁后再找 '+portrait(lead.heroId,'解锁目标'):
+      gate&&!gate.ready?portrait(lead.heroId,'解锁目标')+esc(gate.blocked?'形态互斥，先保过渡':gate.next||'等解锁确认'):
       roll?.stopped?'本轮停 D':roll?.max?'D '+portrait(seek,'刷新目标')+' × '+roll.max+' · '+roll.keep+' 金停':
       active?.play.tempo.purchase?'本店优先，买后复核':
       roll?.threshold?'攒到 '+roll.threshold+' 金找 '+portrait(seek,'刷新目标'):
@@ -66,9 +70,11 @@ const Guide=(()=>{
       (E.core(h)||h===front||h===support)&&!b.tasks[h.heroId]?.blocked).slice(0,3);
     const late=reserve.map(h=>portrait(h.heroId,'成型补位')).join('');
     const detail=active?.play.adjustment||'';
-    const premise=first?'开局参考 '+first.n+' 人口过渡样本（'+num(first.build.sampleCount)+' 局）。':(team.some(h=>h.position)?'按本套弈子、费用和站位推算。':'按本套弈子和费用推算。');
+    const premise=first?'开局参考 '+first.n+' 人口过渡样本（'+num(first.build.sampleCount)+' 局）。':
+      diagram?'对照 DataTFT 的 '+starter.length+' 人口示意图和成型名单，找出两边共用的弈子。':
+      team.some(h=>h.position)?'按本套弈子、费用和站位推算。':'按本套弈子和费用推算。';
     return '<div class="strategy compRoute">'+line('分工',roles)+
-      line(retained.length?'开局留':'过渡',initial)+line('节奏',pace)+line('成型补',late)+
+      line(diagram?starter.length+' 人口':retained.length?'开局留':'过渡',initial)+line('节奏',pace)+line('成型补',late)+
       (detail?line('本轮',esc(detail)):'')+'</div>'+
       '<details class="reason"><summary>推算依据</summary><p>'+premise+
       (lead.isCarry?'':'主力未标注，按名单顺序和核心标记推算。')+
@@ -150,13 +156,16 @@ const Guide=(()=>{
       '<p>'+esc(detail)+'</p>'+(meters?'<div class="taskMeters">'+meters+'</div>':'')+
       '<p class="taskNext"'+(action?'':' hidden')+'>'+icon('arrow')+'<span>'+esc(action)+'</span></p></div>'+toggle+'</div>';
   }
+  function taskEvidence(b,rows){
+    return b.round||b.units.length||b.shop.some(Boolean)||rows.some(t=>t.ready||t.reading||t.marked);
+  }
   function missions(c,b,active){
     const rows=Season.forComp(c,b),first=rows.find(t=>t.id===active?.task?.id)||Season.priority(c,b);
     const other=rows.filter(t=>t!==first);
     const tour=b.tours.map(t=>'<div class="prismatic">'+icon('spark')+'<div><b>'+esc(t.name)+'</b><p>'+esc(t.goal)+'</p></div></div>').join('');
     if(!first)return tour;
     const rest=other.length?'<details class="taskRest"><summary>其余任务 · '+other.length+'</summary>'+other.map(t=>taskRow(t,b,true,active)).join('')+'</details>':'';
-    return section('解锁任务',rows.filter(t=>t.ready).length+' / '+rows.length+' 可用')+
+    return section('解锁任务',taskEvidence(b,rows)?rows.filter(t=>t.ready).length+' / '+rows.length+' 可用':rows.length+' 项')+
       '<div class="taskDeck">'+taskRow(first,b,true,active)+rest+'</div>'+tour;
   }
   function mechanics(c,b){
@@ -251,6 +260,7 @@ const Guide=(()=>{
           (c.archive?'':'<div id="compRoute">'+planHint(c,b,playing)+'</div>')+
           (c.steps?.length?'<div id="stage"></div>':'')+'</details>':'');
     }else{
+      const opening=E.openingPlan(db,c,heroes);
       header.innerHTML=action('guideBack','back','返回阵容库')+
         (c.archive?'<span class="rosterEmblem">'+icon('book')+'</span>':'<span class="tier '+esc(c.tier)+'">'+esc(c.tier||'–')+'</span>')+'<h1 id="guideName" title="'+esc(c.name)+'">'+esc(c.name)+'</h1>'+
         (locked?'<small>已锁定</small>':playing&&!b.lock?'<small>推荐</small>':'')+'<div class="guideActions">'+
@@ -263,9 +273,9 @@ const Guide=(()=>{
         '<div class="lineup">'+units.map(h=>face(h,b.units.includes(h.heroId),b.shop.includes(h.heroId),h.isCarry)).join('')+'</div>'+
         traitsHTML(c,b,true)+(c.conditions.length?'<div class="guideFlag">需强化　'+esc(requirements(c))+'</div>':'')+
         (chase.length?'<div class="guideFlag">追三星　'+esc(names(chase))+'</div>':'')+'</div>'+
-        '<div class="guideColumns"><div class="guidePlay">'+Roster.notes(c,section)+missions(c,b,active)+(c.archive&&(!c.archive.carry||Season.blueprint95(db,c))?'':section('运营思路','本地推算',true)+'<div id="compRoute">'+planHint(c,b,playing)+'</div>')+
+        '<div class="guideColumns"><div class="guidePlay">'+Roster.notes(c,section)+missions(c,b,active)+(c.archive&&(!c.archive.carry||Season.blueprint95(db,c))?'':section('运营思路','本地推算',true)+'<div id="compRoute">'+planHint(c,b,playing,opening)+'</div>')+
         (c.imported?'':c.steps?.length?section('过渡与变阵','对局样本')+'<div id="stage"></div>':
-          c.opening?.length?section('前期过渡','DataTFT 攻略示意')+grid(c.opening):'')+'</div>'+
+          opening?section(opening.ids.length+' 人口过渡','DataTFT 攻略示意')+grid(c.opening):'')+'</div>'+
         '<div class="guideBuild">'+(c.archive?Roster.positions(c,section,grid,equipment):c.imported?'':section('成型站位','DataTFT')+guideBoard(c)+equipment(c,units))+
         (c.augments?.length?section('常见强化','DataTFT')+'<div class="chipwrap">'+c.augments.map(a=>'<span class="chip">'+esc(a)+'</span>').join('')+'</div>':'')+
         (unlocks?section('解锁条件','DataTFT')+'<div class="describe">'+unlocks+'</div>':'')+mechanics(c,b)+

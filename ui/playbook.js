@@ -352,24 +352,16 @@ function positioning(db,b,r,review,swap){
   // A published diagram can explain the roles of cards we actually hold.
   // It is not a statistical stage, a recruit list or permission to swap.
   function openingHint(db,b,r){
-    const {c}=r,level=b.economy.level,grid=c.opening;
-    if(db.provider!=='datatft'||!db.version||!db.set||c.kind!=='guide'||!db.comps?.includes(c)||
-      c.archive||c.imported||r.required?.length||c.conditions?.some(t=>!b.augments?.includes(String(t.value)))||
-      !Array.isArray(grid)||grid.length!==level||level<2||level>7||b.economy.levelHeld)return '';
-    const {h}=index(db),ids=new Set(),cells=new Set();
-    for(const cell of grid){
-      const id=cell?.heroId,pos=cell?.position;
-      if(!h[id]?.name||ids.has(id)||!(/^[1-4],[1-7]$/).test(pos)||cells.has(pos)||
-        b.tasks[id]?.blocked||(b.tasks[id]||h[id].unlock)&&!b.tasks[id]?.ready)return '';
-      ids.add(id);
-      cells.add(pos);
-    }
-    const pieces=b.pieces.filter(p=>ids.has(p[0])&&trusted(p,b));
+    const {c}=r,level=b.economy.level;
+    if(!c.opening?.length||c.opening.length!==level||b.economy.levelHeld||r.required?.length||
+      c.conditions?.some(t=>!b.augments?.includes(String(t.value))))return '';
+    const {h}=index(db),plan=E.openingPlan(db,c,h);
+    if(!plan||plan.ids.some(id=>b.tasks[id]?.blocked||(b.tasks[id]||h[id].unlock)&&!b.tasks[id]?.ready))return '';
+    const pieces=b.pieces.filter(p=>plan.ids.includes(p[0])&&trusted(p,b));
     const held=E.unique(pieces.map(p=>p[0]));
     if(held.length<2||!pieces.some(p=>p[1]==null))return '';
-    const final=new Set(E.playable(c).map(u=>u.heroId));
     const role=(keep,tip)=>{
-      const names=held.filter(id=>final.has(id)===keep).map(id=>h[id].name);
+      const names=held.filter(id=>plan.retained.includes(id)===keep).map(id=>h[id].name);
       return names.length?names.join('、')+tip:'';
     };
     const roles=[role(true,'也在成型阵容里'),role(false,'只作前期过渡')].filter(Boolean);
