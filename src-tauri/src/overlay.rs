@@ -3880,7 +3880,7 @@ mod tests {
             String::from_utf8_lossy(&js.stderr)
         );
         let mut plans: Vec<Value> = serde_json::from_slice(&js.stdout)?;
-        assert_eq!(plans.len(), 4);
+        assert_eq!(plans.len(), 6);
         for key in [
             "round", "gold", "level", "hp", "timer", "xp", "field", "bench", "shop",
         ] {
@@ -3919,7 +3919,7 @@ mod tests {
             let b = &view.plan.brief;
             assert!(b.next.contains("如果") && raw["brief"]["next"] == b.next);
             assert!(raw["brief"]["why"] == b.why && raw["brief"]["compare"] == b.compare);
-            if i < 2 {
+            if i < 2 || raw["hud"]["pace"]["kind"] == "roll" {
                 assert!(!b.insight.is_empty() && raw["brief"]["insight"] == b.insight);
             } else {
                 assert!(b.insight.is_empty(), "不可覆盖升级费用或投资目标");
@@ -3963,7 +3963,11 @@ mod tests {
             .map(|(head, short, long)| head.height() + short.height() + gap + long.height() + pad)
             .max()
             .unwrap();
-        let mut sheet = RgbaImage::from_pixel(2 * width + 3 * pad, 2 * h, Rgba([18, 22, 29, 255]));
+        let mut sheet = RgbaImage::from_pixel(
+            2 * width + 3 * pad,
+            (tiles.len() as u32).div_ceil(2) * h,
+            Rgba([18, 22, 29, 255]),
+        );
         for (i, (head, short, long)) in tiles.iter().enumerate() {
             let x = i64::from(pad + (i as u32 % 2) * (width + pad));
             let y = i64::from((i as u32 / 2) * h);

@@ -44,7 +44,7 @@ rustc --version
 | `./tools/build-rust.ps1 -SyncData -CheckOnly` | 主动联网验证数据与知识库，并将测试数据写入 .work/sync-test |
 | `./tools/build-rust.ps1 -Test -Smoke` | 使用额外画面和交互桌面跑完整回归，详见下节 |
 
-已有本季头像缓存时，运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml preview_conditional_plans -- --ignored`，会调用 `node tests/outlook.cjs --preview`，将四组本地合成棋盘的实际规划结果交给原生置顶，在 `.work/temp/hud-conditional.png` 核对缩略与展开。图片留在本机。
+已有本季头像缓存时，运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml preview_conditional_plans -- --ignored`，会调用 `node tests/outlook.cjs --preview`，将六组本地合成棋盘的实际规划结果交给原生置顶，在 `.work/temp/hud-conditional.png` 核对缩略与展开。图片留在本机。
 
 对照旧版时，给 `node tests/rounds.cjs` 传入含旧版 `ui/` 的本地目录，例如由 `git archive v1.3.5 ui` 导出的目录。带参数时逐盘打印旧决策，不运行新版断言。固定输入见 [rounds.json](../tests/rounds.json)，只测试当时的选择，不测识别耗时和名次。
 

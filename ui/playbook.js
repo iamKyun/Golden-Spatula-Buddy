@@ -24,6 +24,24 @@
     }
     return traits;
   }
+  function swapCost(observed,before,after,tiers,lost,traits=[]){
+    // Don't explain a breakpoint if the live trait bar disagrees with our
+    // count. Extra emblems and variant forms can make the price unknowable.
+    const losses=[];
+    for(const trait of new Set(lost)){
+      const from=before[trait]||0,to=after[trait]||0;
+      const at=tiers[trait].filter(k=>k<=from).at(-1);
+      if(!at||to>=at||observed[trait]>0&&observed[trait]!==from)return;
+      losses.push({trait,at});
+    }
+    for(const trait of traits){
+      const from=before[trait]||0,to=after[trait]||0;
+      const at=tiers[trait]?.find(k=>k>from);
+      if(from>0&&to>from&&to<at&&!(observed[trait]>0&&observed[trait]!==from))
+        return {losses,partial:{trait,from,to,at}};
+    }
+    return {losses};
+  }
   function swaps(db,b,r,review,watch,protectedIds){
     const {h,tiers}=index(db),roster=E.playable(r.c),members=new Set(roster.map(u=>u.heroId));
     const field=b.pieces.filter(p=>p[1]==null),bench=b.pieces.filter(p=>p[1]!=null);
@@ -32,9 +50,10 @@
     const before=counts(field.filter(usable),h,db.set);
     const planned=new Set(review?.personal?review.ids:[]);
     const watched=new Set(watch),protect=new Set([...watch,...protectedIds,...members,...(review?.ids||[]),...(review?.nextIds||[])]);
-    const plans=[],level=b.economy.level;
+    const plans=[],tradeoffs=[],level=b.economy.level;
     const safe=!b.combat&&!b.rolling&&!b.draft&&!b.choices?.some(Boolean)&&field.length>0&&
       field.every(usable)&&level>0&&field.length<=level;
+    const clearField=safe&&field.length===level&&new Set(field.map(u=>u[0])).size===level;
     if(safe)for(const p of bench.filter(certain)){
       const id=p[0],member=roster.find(u=>u.heroId===id);
       if(!member&&!review?.ids.includes(id)||b.tasks[id]&&!b.tasks[id].ready)continue;
@@ -62,7 +81,15 @@
             if(was>=k&&now<k)lost.push(name);
           }
         }
-        if(lost.length)continue;
+        if(lost.length){
+          // A transition unit may be worth keeping. Keep this explanation
+          // separate from valid actions, sale hints and the agent's candidates.
+          if(off&&member&&!members.has(off[0])&&!gains.length&&off[2]===p[2]&&clearField){
+            const cost=swapCost(b.traits,before,after,tiers,lost,h[id].traits);
+            if(cost)tradeoffs.push({id,off:off[0],slot:p[1],star:p[2],...cost});
+          }
+          continue;
+        }
         if(off&&!member&&members.has(off[0]))continue;
         if(off&&!gains.length&&(!member&&!planned.has(id)||protect.has(off[0])))continue;
         const handoff=off&&off[0]===review?.priorCarry&&id===review?.carry;
@@ -76,7 +103,7 @@
     const sale=bench.length===9&&new Set(bench.map(p=>p[1])).size===9&&safe?bench.filter(p=>usable(p)&&p[5]>=94&&p[2]===1&&!protect.has(p[0])&&
       !b.pieces.some(x=>x!==p&&x[0]===p[0])&&!b.shop.includes(p[0])&&!b.tasks[p[0]]?.fromPanel)
       .sort((a,c)=>h[a[0]].price-h[c[0]].price)[0]:null;
-    return {best,breakpoint:plans.find(p=>p.tier&&!p.off),sale:sale?{id:sale[0],slot:sale[1]}:null,bench:bench.map(p=>({
+    return {best,tradeoffs,breakpoint:plans.find(p=>p.tier&&!p.off),sale:sale?{id:sale[0],slot:sale[1]}:null,bench:bench.map(p=>({
       slot:p[1],id:usable(p)?p[0]:'',flag:p[1]===best?.slot?'上场':p===sale?'可卖':usable(p)&&protect.has(p[0])?'保留':''
     }))};
   }

@@ -14,13 +14,19 @@ function story(t,title=''){
 
 function preview(){
   return [['pair','冲第一',{goal:'win'}],['pair','保前四',{goal:'safe'}],
-    ['level','升级补位',{}],['early','投资++',investment]].map(([key,label,options])=>{
+    ['level','升级补位',{}],['early','投资++',investment],
+    ['early','保住过渡羁绊',{}],['pair','低血补前排',{hp:13,gold:12}]].map(([key,label,options])=>{
     const t=run(key,options),{b,play,hud,recruits,review}=t;
     const {fill,compare}=play.tempo;
     const nextFill=fill&&hud?.pace?.fill===fill.id?
       {id:fill.id,level:fill.level,slot:fill.slot+1,star:fill.star,row:fill.row,col:fill.col}:undefined;
     const targets=recruits.map(h=>({id:h.heroId,name:db.heroes.find(c=>c.id===h.heroId).name,
       price:h.price,priority:h.heroId===review?.carry||!!E.core(h)||!!h.merge,recruit:true}));
+    const carry=hud?.pace?.pairReserve;
+    if(carry&&!targets.some(t=>t.id===carry)){
+      const {id,name,price}=db.heroes.find(c=>c.id===carry);
+      targets.push({id,name,price,priority:false,recruit:false});
+    }
     return {label:b.round+' · '+label,round:b.round,gold:b.economy.gold,season:db.set,
       frame:{...sample.rounds[key],...options,shop:b.shop},augments:b.augments,step:play.immediate,
       rollHold:compare?.chosen==='hold',nextFill,targets,hud,brief:story(t)};
@@ -31,7 +37,31 @@ if(require.main===module&&process.argv[2]==='--preview')process.stdout.write(JSO
 else regressions();
 
 function regressions(){
-  const [keep,find,up,invest]=preview();
+  const [keep,find,up,invest,transition,lowHealth]=preview();
+  assert.match(transition.brief.compare,/佛耶戈换下安妮.*2 主宰、2 法师.*五杀乐队从 3 到 4.*5 人/);
+  assert.match(transition.brief.next,/升到 5.*留着安妮.*上佛耶戈/);
+  assert.equal(transition.hud.change,null);
+  assert.equal(transition.nextFill.id,'3566');
+  assert.equal(lowHealth.hud.pace.pairReserve,'4558');
+  const start=run('early');
+  const units=structuredClone(start.play.move);
+  units.tradeoffs.find(t=>t.off==='2550').partial={trait:'K/DA',from:3,to:4,at:5};
+  assert.match(O.build(db,{...start,play:{...start.play,move:units}}).compare,/K\/DA从 3 到 4.*5 星/);
+  assert.equal(P.deployCell(start.b,start.play,start.hud),undefined);
+  assert.equal(start.play.transfer,null);
+  assert.ok(!start.play.move.bench.some(p=>p.flag==='上场'));
+  const afterLevel=run('early',{level:5,gold:20,xp:[0,20]});
+  assert.equal(afterLevel.play.transfer.add,'3566');
+  assert.equal(afterLevel.play.transfer.remove,null);
+  assert.equal(O.build(db,afterLevel),undefined);
+  for(const change of [{bench:[]},{bench:[['4558',1,3]]},{bench:[['3566',null,4]]},
+    {field:sample.rounds.early.field.map(([id,n])=>[id==='2550'?'3563':id,n])},
+    {field:sample.rounds.early.field.map(([id,n])=>[id,id==='2550'?2:n])},{traits:{主宰:4,法师:4}}]){
+    const t=run('early',change);
+    assert.doesNotMatch(JSON.stringify(O.build(db,t)||{}),/佛耶戈换下安妮/);
+  }
+  const bar=story(run('early',{traits:{五杀乐队:6}}));
+  assert.doesNotMatch(bar.compare,/五杀乐队从 3 到 4/);
   assert.match(keep.brief.insight,/差 4 金.*留 50 金/);
   assert.match(keep.brief.why,/升 9.*莫德凯撒.*7 五杀乐队.*12 金.*46 金.*少 1 金利息/);
   assert.match(find.brief.compare,/54 金.*升 9.*50 金.*8 金/);

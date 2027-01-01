@@ -105,6 +105,16 @@
       return branch(gap?'还差 '+gap+' 金，升后能留 '+upgrade.floor+' 金':
         '这轮先留 '+gold+' 金，暂缓升级',why,compare,next);
     }
+    // Only explain a rejected swap for the very same next-level fill. The
+    // rejected unit remains on the board and cannot become a removal hint.
+    const lost=ready&&play.move?.tradeoffs?.filter(x=>x.id===fill.id&&x.slot===fill.slot&&
+      x.star===fill.star&&b.pieces.some(p=>p[1]==null&&p[0]===x.off&&E.verifiedStar(p,b)===x.star))
+      .sort((a,c)=>c.losses.length-a.losses.length)[0];
+    const off=lost&&hero(lost.off)?.name;
+    const preserving=off&&lost.losses.slice(0,2).map(x=>x.at+' '+x.trait).join('、');
+    const trade=preserving&&('现在用'+ready+'换下'+off+'，会丢掉 '+preserving+'。'+
+      (lost.partial?lost.partial.trait+'从 '+lost.partial.from+' 到 '+lost.partial.to+
+        '，要 '+lost.partial.at+(db.set===19&&lost.partial.trait==='K/DA'?' 星':' 人')+'才升档。':''));
     if(ready&&priced&&timing.level&&upgrade.gap===0){
       const now=income(gold,funds.cap)-income(upgrade.left,funds.cap);
       const after=upgrade.left-2;
@@ -115,8 +125,9 @@
       const compare=skip?'如果先空刷一次再升，就只剩 '+after+' 金，还会少 '+loss+' 金利息。':
         pair?'如果等'+target.name+'合星，还要看下一家商店。补'+ready+'用的是手里的牌。':
         '如果这轮继续等，就多留 '+price+' 金，场上仍是 '+level+' 人。';
-      return branch(skip?'先空刷再升会少 '+loss+' 金利息':chance,why,compare,
-        '如果升到 '+(level+1)+' 且还有空位，再上'+ready+'。补位变了就重算。');
+      return branch(trade?'留'+off+'能保住 '+preserving:skip?'先空刷再升会少 '+loss+' 金利息':chance,
+        why,trade||compare,'如果升到 '+(level+1)+' 且还有空位，'+(trade?'留着'+off+'，再上'+ready+'。':
+          '再上'+ready+'。补位变了就重算。'));
     }
     if(ready&&priced&&t.checkpoint&&t.checkpoint.round===point){
       const {round:at,mode}=t.checkpoint;
@@ -128,7 +139,8 @@
         s.streak>=2?'如果 '+at+' 仍连胜，按新经验算能否补'+ready+'保连胜。连胜断了就先看掉血。':
         '如果 '+at+' 升级便宜了，再看多上'+ready+'要少吃多少利息。';
       const cue=mode==='wait'?at+' 再算升 '+fill.level+' 的费用':chance;
-      return branch(cue,pressure+source,cost+(mode==='wait'?wait:''),next);
+      return branch(trade?'先留'+off+'，保住 '+preserving:cue,
+        pressure+source+cost,trade||(mode==='wait'?wait:''),next);
     }
     if(!t.roll?.max&&t.roll?.threshold&&target&&pair&&t.roll.threshold>gold){
       const reserve=target.price+2;
