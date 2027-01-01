@@ -1407,6 +1407,7 @@ mod canvas;
 mod control;
 mod cues;
 mod glass;
+mod glyphs;
 #[cfg(test)]
 mod marker_checks;
 mod markers;
@@ -1425,6 +1426,7 @@ mod rolling_checks;
 mod tactics;
 mod wing;
 use canvas::{label, Canvas, Face, Ink};
+use glyphs::Glyph;
 use paint::{paint_hint, paint_shop};
 use wing::Caption;
 

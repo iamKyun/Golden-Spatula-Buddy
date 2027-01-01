@@ -573,7 +573,12 @@ fn shop_approval_changes_only_the_badge_center() -> anyhow::Result<()> {
         let mut count = 0;
         for (x, y, p) in normal.enumerate_pixels() {
             if p != checked.get_pixel(x, y) {
-                assert!(x.abs_diff(768) <= 19 && (1..=26).contains(&y));
+                // Both the illustrated bag and the verb fit inside one 52px
+                // centre plate. No pixel may cross the shop rail into the card.
+                assert!(
+                    x.abs_diff(768) <= 26 && (1..=26).contains(&y),
+                    "badge overflow at {x},{y}"
+                );
                 count += 1;
             }
         }

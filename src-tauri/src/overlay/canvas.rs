@@ -2,9 +2,22 @@
 use super::*;
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 use tiny_skia::{
-    Color, FillRule, GradientStop, LinearGradient, Paint, Path, PathBuilder, PixmapMut, Point,
-    SpreadMode, Stroke, Transform,
+    Color, FillRule, GradientStop, IntSize, LinearGradient, Paint, Path, PathBuilder, Pixmap,
+    PixmapMut, Point, SpreadMode, Stroke, Transform,
 };
+
+pub(super) fn bitmap(mut image: image::RgbaImage, w: u32, h: u32) -> Option<Pixmap> {
+    // Filter premultiplied pixels so a transparent edge never picks up a dark fringe.
+    for p in image.pixels_mut() {
+        p.0.swap(0, 2);
+        let alpha = u16::from(p[3]);
+        for channel in &mut p.0[..3] {
+            *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
+        }
+    }
+    let data = image::imageops::resize(&image, w, h, image::imageops::FilterType::Triangle);
+    Pixmap::from_vec(data.into_raw(), IntSize::from_wh(w, h)?)
+}
 
 pub(super) type Ink = u32; // 0xRRGGBB
 fn color(ink: Ink, alpha: u8) -> Color {

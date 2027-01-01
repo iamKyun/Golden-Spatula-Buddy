@@ -48,109 +48,25 @@ fn landing(c: &mut Canvas, x: f32, y: f32, f: f32) {
 
 // The symbols also distinguish the two ends of a move without relying on
 // red/green differences. Only verified native cues get an action symbol.
-#[derive(Clone, Copy)]
-enum Symbol {
-    Up,
-    Down,
-    Back,
-    Origin,
-    Keep,
-    Star,
-}
-
-impl Symbol {
-    fn draw(self, c: &mut Canvas, x: f32, y: f32, f: f32, tint: Ink) {
-        let p = |u: f32, v: f32| (x + u * f, y + v * f);
-        match self {
-            Self::Up | Self::Down => {
-                let d = if matches!(self, Self::Up) { 1. } else { -1. };
-                c.poly(
-                    &[
-                        p(0., -0.39 * d),
-                        p(0.35, 0.02 * d),
-                        p(0.12, 0.02 * d),
-                        p(0.12, 0.36 * d),
-                        p(-0.12, 0.36 * d),
-                        p(-0.12, 0.02 * d),
-                        p(-0.35, 0.02 * d),
-                    ],
-                    tint,
-                    255,
-                );
-            }
-            Self::Back => c.poly(
-                &[
-                    p(-0.39, -0.07),
-                    p(-0.05, -0.39),
-                    p(-0.05, -0.18),
-                    p(0.32, -0.18),
-                    p(0.32, 0.31),
-                    p(-0.12, 0.31),
-                    p(-0.12, 0.12),
-                    p(0.13, 0.12),
-                    p(0.13, 0.01),
-                    p(-0.05, 0.01),
-                    p(-0.05, 0.22),
-                ],
-                tint,
-                255,
-            ),
-            Self::Origin => {
-                let source = diamond(x, y, 0.32 * f, 0.32 * f);
-                c.rim(&source, 0.13 * f, tint, tint, 255);
-            }
-            Self::Keep => c.poly(
-                &[
-                    p(-0.25, -0.34),
-                    p(0.25, -0.34),
-                    p(0.25, 0.36),
-                    p(0., 0.17),
-                    p(-0.25, 0.36),
-                ],
-                tint,
-                255,
-            ),
-            Self::Star => c.shade(
-                &[
-                    p(0., -0.45),
-                    p(0.13, -0.13),
-                    p(0.40, 0.),
-                    p(0.13, 0.13),
-                    p(0., 0.45),
-                    p(-0.13, 0.13),
-                    p(-0.40, 0.),
-                    p(-0.13, -0.13),
-                ],
-                PEARL,
-                PRIORITY,
-                255,
-            ),
-        }
-    }
-}
-
-fn badge(hint: &Hint) -> (Ink, Option<Symbol>) {
+fn badge(hint: &Hint) -> (Ink, Option<Glyph>) {
     let mint = 0x94ffe3;
     match hint.cue {
-        Some(BoardCue::Deploy) if hint.label == "换下" => (0xffb19e, Some(Symbol::Down)),
-        Some(BoardCue::Deploy) if hint.label.starts_with("换回") => {
-            (0xa4d9ff, Some(Symbol::Back))
-        }
-        Some(BoardCue::Deploy) => (mint, Some(Symbol::Up)),
-        Some(BoardCue::Origin) => (mint, Some(Symbol::Origin)),
-        Some(BoardCue::Keep) => (0xacdcff, Some(Symbol::Keep)),
-        Some(BoardCue::Augment) => (LIGHT, Some(Symbol::Star)),
-        Some(BoardCue::AfterBuy) => (LIGHT, None),
-        Some(BoardCue::Position | BoardCue::Equip(_)) => (mint, None),
-        None => (
-            match hint.label.as_str() {
-                "上场" => 0x97ffdb,
-                "解锁" => LIGHT,
-                _ if hint.key => PRIORITY,
-                _ => 0xe4eaf4,
-            },
-            None,
-        ),
+        Some(BoardCue::Deploy) if hint.label == "换下" => (0xffb19e, Some(Glyph::Down)),
+        Some(BoardCue::Deploy) if hint.label.starts_with("换回") => (0xa4d9ff, Some(Glyph::Back)),
+        Some(BoardCue::Deploy) => (mint, Some(Glyph::Up)),
+        Some(BoardCue::Origin) => (mint, Some(Glyph::Move)),
+        Some(BoardCue::Keep) => (0xacdcff, Some(Glyph::Keep)),
+        Some(BoardCue::Augment) => (LIGHT, Some(Glyph::Augment)),
+        Some(BoardCue::AfterBuy) => (LIGHT, Some(Glyph::Down)),
+        Some(BoardCue::Position) => (mint, None),
+        Some(BoardCue::Equip(_)) => (mint, Some(Glyph::Equip)),
+        None => match hint.label.as_str() {
+            "上场" => (0x97ffdb, Some(Glyph::Up)),
+            "解锁" => (LIGHT, Some(Glyph::Unlock)),
+            "可卖" => (0xe4eaf4, Some(Glyph::Sell)),
+            _ if hint.key => (PRIORITY, Some(Glyph::Carry)),
+            _ => (0xe4eaf4, None),
+        },
     }
 }
 
@@ -231,8 +147,8 @@ pub(super) fn paint_hint(
         y
     };
     // The slot number takes priority over decoration on narrow screens.
-    let symbol = symbol.filter(|_| run.width() + 0.94 * f <= limit);
-    let pad = if symbol.is_some() { 0.47 * f } else { 0. };
+    let symbol = symbol.filter(|_| run.width() + 1.16 * f <= limit);
+    let pad = if symbol.is_some() { 0.58 * f } else { 0. };
     let width = second
         .as_ref()
         .map_or(run.width(), |s| run.width().max(s.width()));
@@ -268,7 +184,7 @@ pub(super) fn paint_hint(
         231,
     );
     if let Some(symbol) = symbol {
-        symbol.draw(c, x - run.width() * 0.5, y, f, tint);
+        symbol.draw(c, x - run.width() * 0.5 - 0.03 * f, y, 1.10 * f);
     }
     if let Some(bottom) = second {
         c.write(&run, x - run.width() * 0.5, y - 0.43 * f, tint);
@@ -288,7 +204,7 @@ pub(super) fn paint_hint(
     c.poly(&diamond(x, y + 0.67 * f * d, 0.21 * f, 0.23 * f), tint, 255);
 }
 
-// Primary targets have two gold vanes. The mint cut stone stays plain and
+// Primary targets have two gold vanes. The blue cut stone stays plain and
 // narrower, so priority is recognizable independently of colour.
 fn pointer(c: &mut Canvas, x: f32, tip: f32, f: f32, m: &Mark) {
     let u = f / 22. * if m.priority { 0.76 } else { 0.66 };
@@ -313,41 +229,23 @@ fn pointer(c: &mut Canvas, x: f32, tip: f32, f: f32, m: &Mark) {
             );
         }
     }
-    let frame = [
-        p(0., -30.),
-        p(14., -19.),
-        p(12.5, -11.),
-        p(0., 0.),
-        p(-12.5, -11.),
-        p(-14., -19.),
-    ];
-    c.rim(&frame, 3. * u, INK, INK, 245);
-    c.shade(&frame, 0x2e3343, 0x0e101b, 255);
-    c.rim(
-        &frame,
-        1.45 * u,
-        if m.priority { LIGHT } else { 0x8de2d1 },
-        if m.priority { BRASS } else { 0x407f80 },
-        255,
-    );
-    let [l, t, r, b] = diamond(x, tip - 15. * u, 9.6 * u, 10.5 * u);
-    let center = p(0., -14.);
-    c.poly(&[l, t, r, b], m.color, 255);
-    c.poly(&[t, r, center], 0xffffff, 117);
-    c.poly(&[l, center, b], INK, 66);
-    c.poly(&[r, center, b], INK, 130);
-    c.poly(&[t, l, p(-1., -18.)], 0xffffff, 91);
+    // A selected target keeps the readable verb even without a portrait.
+    // The small pointer under the plate stays over its original shop slot.
+    let cy = tip - 0.59 * f;
+    let tint = m.color;
+    c.poly(&diamond(x, tip - 0.15 * f, 0.22 * f, 0.18 * f), INK, 248);
+    c.poly(&diamond(x, tip - 0.16 * f, 0.17 * f, 0.14 * f), tint, 255);
     if m.selected {
-        // Keep the command inside the existing shallow shop rail. The
-        // physical pointer stays visible even at minimum game size.
-        let cy = tip - 0.56 * f;
-        let edge = plate(x, cy, 0.73 * f, 0.46 * f, 0.19 * f);
-        let tint = if m.priority { LIGHT } else { 0x94ffe3 };
-        c.rim(&edge, 0.18 * f, INK, INK, 250);
+        let edge = plate(x, cy, 1.04 * f, 0.455 * f, 0.19 * f);
+        c.rim(&edge, 0.155 * f, INK, INK, 250);
         c.shade(&edge, 0x313336, INK, 255);
         c.rim(&edge, 0.075 * f, tint, tint, 255);
-        let buy = label("买", 0.70 * f, Face::Body, 1.21 * f);
-        c.write(&buy, x - buy.width() * 0.5, cy, tint);
+        Glyph::Buy.draw(c, x - 0.42 * f, cy, 0.97 * f);
+        let buy = label("买", 0.75 * f, Face::Body, 1.1 * f);
+        c.write(&buy, x + 0.45 * f - buy.width() * 0.5, cy, tint);
+    } else {
+        let badge = if m.priority { Glyph::Carry } else { Glyph::Gem };
+        badge.draw(c, x, cy, 1.09 * f);
     }
 }
 pub(super) fn paint_shop(c: &mut Canvas, w: i32, f: f32, list: &[Mark]) {
@@ -436,6 +334,28 @@ mod tests {
     }
 
     #[test]
+    fn shop_illustrations_do_not_reach_the_card_at_any_supported_scale() -> anyhow::Result<()> {
+        for f in 13..=32 {
+            for selected in [true, false] {
+                let targets = [false, true].map(|priority| Mark {
+                    center: if priority { 550 } else { 450 },
+                    priority,
+                    color: if priority { PRIORITY } else { MINT },
+                    selected,
+                });
+                let h = shop_height(f);
+                let mut c = Canvas::new(768, h + 8)?;
+                paint_shop(&mut c, 1280, f as f32, &targets);
+                let img = c.image();
+                for (y, mut row) in img.rows().enumerate().skip(h as usize) {
+                    assert!(row.all(|px| px[3] == 0), "scale {f}, row {y}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn arrows_are_distinct_without_tint_even_at_720p() -> anyhow::Result<()> {
         let mut shapes = Vec::new();
         for text in ["上场 1", "换下", "换回 3"] {
@@ -448,7 +368,7 @@ mod tests {
             badge(&hint)
                 .1
                 .expect("direction")
-                .draw(&mut canvas, 7., 7., 13., 0xffffff);
+                .draw(&mut canvas, 7., 7., 13.);
             let shape: Vec<_> = canvas.image().pixels().map(|p| p[3] > 127).collect();
             assert!(shape.iter().filter(|p| **p).count() >= 13);
             assert!(!shapes.contains(&shape));

@@ -1,8 +1,10 @@
 //! High-contrast coach panel and local icons. Only the HUD thread owns this cache.
+use super::canvas::bitmap;
 use super::canvas::coach_label as label;
 use super::*;
+use crate::board_mark::BoardMark;
 use std::{collections::VecDeque, io::Read, path::PathBuf, rc::Rc};
-use tiny_skia::{IntSize, Pixmap};
+use tiny_skia::Pixmap;
 
 // Preserve the familiar default typography at 100% window size.
 const TYPE_RATIO: f32 = 0.86;
@@ -10,23 +12,9 @@ const GOLD: Ink = 0xffdf9a;
 const WHITE: Ink = 0xfffbed;
 const AQUA: Ink = 0xaaf7dc;
 
-fn bitmap(mut image: image::RgbaImage, w: u32, h: u32) -> Option<Pixmap> {
-    // Filter premultiplied pixels so a transparent edge never picks up a dark fringe.
-    for p in image.pixels_mut() {
-        p.0.swap(0, 2);
-        let alpha = u16::from(p[3]);
-        for channel in &mut p.0[..3] {
-            *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
-        }
-    }
-    let data = image::imageops::resize(&image, w, h, image::imageops::FilterType::Triangle);
-    Pixmap::from_vec(data.into_raw(), IntSize::from_wh(w, h)?)
-}
-
 struct Skin {
     scale: f32,
     corgi: Pixmap,
-    coin: Pixmap,
 }
 
 impl Skin {
@@ -41,7 +29,6 @@ impl Skin {
         Some(Self {
             scale: u,
             corgi: decode(include_bytes!("../../assets/overlay/corgi.png"), 40., 40.)?,
-            coin: decode(include_bytes!("../../assets/overlay/coin.png"), 26., 28.)?,
         })
     }
 }
@@ -339,8 +326,18 @@ impl<'a> Caption<'a> {
                 if let Some(line) = whole(&p.mark_line, 19. * font, room)
                     .or_else(|| whole(&p.mark_line, 16. * font, budget))
                 {
+                    let badge = match mark {
+                        BoardMark::Bench { .. } => Some(Glyph::Keep),
+                        BoardMark::Position { .. } => Some(Glyph::Move),
+                        BoardMark::Equip { .. } => Some(Glyph::Equip),
+                        _ => None,
+                    };
+                    let separate = line.width() + 29. * u <= room;
+                    if let Some(glyph) = badge.filter(|_| separate) {
+                        row.glyph(glyph, 23.);
+                    }
                     if let Some(icon) = face.filter(|_| line.width() <= room) {
-                        row.face(art, mark.id(), &icon, AQUA, None);
+                        row.face(art, mark.id(), &icon, AQUA, badge.filter(|_| !separate));
                         row.x += 9.;
                     }
                     row.c.write(&line, row.x * u, row.y * u, AQUA);
@@ -452,6 +449,13 @@ impl<'a> Caption<'a> {
             return;
         }
         let y = (row.y - 1.) * u;
+        if matches!(p.board_mark, Some(BoardMark::Augment { .. })) {
+            if let Some(line) = whole(self.line, 22. * font, budget - 31. * u) {
+                row.glyph(Glyph::Augment, 26.);
+                bold(row.c, &line, row.x * u, y, GOLD, u);
+                return;
+            }
+        }
         let trait_icon = art.icon(p.season, 't', &p.focus.trait_icon, u);
         // Colour an exchange only when its two IDs were checked by the planner.
         if let Some((out, into)) = self
@@ -464,20 +468,7 @@ impl<'a> Caption<'a> {
             let right = fit(into, 29., space - left.width(), font);
             c.write(&left, LEFT * u, y, 0xffc2a6);
             let x = LEFT * u + left.width();
-            let pt = |a: f32, b: f32| (x + a * u, y + b * u);
-            c.poly(
-                &[
-                    pt(11., -1.),
-                    pt(25., -1.),
-                    pt(21., -6.),
-                    pt(31., 0.),
-                    pt(21., 6.),
-                    pt(25., 1.),
-                    pt(11., 1.),
-                ],
-                0xf4f4f6,
-                245,
-            );
+            Glyph::Next.draw(c, x + 21. * u, y, 23. * u);
             bold(c, &right, x + 42. * u, y, AQUA, u);
         } else if let (Some(icon), Some((verb, name))) = (trait_icon, self.line.split_once("，补"))
         {
@@ -541,21 +532,22 @@ impl Row<'_> {
         );
         self.x += size;
     }
+    fn glyph(&mut self, glyph: Glyph, side: f32) {
+        glyph.draw(
+            self.c,
+            (self.x + side * 0.5) * self.u,
+            self.y * self.u,
+            side * self.u,
+        );
+        self.x += side + 5.;
+    }
     fn arrow(&mut self) {
-        let start = self.x + (ARROW - 16.) / 2.;
-        let pts = [
-            (0., -1.),
-            (12., -1.),
-            (8., -5.),
-            (9.5, -6.5),
-            (16., 0.),
-            (9.5, 6.5),
-            (8., 5.),
-            (12., 1.),
-            (0., 1.),
-        ]
-        .map(|(x, y)| ((start + x) * self.u, (self.y + y) * self.u));
-        self.c.poly(&pts, 0xf4f4f6, 215);
+        Glyph::Next.draw(
+            self.c,
+            (self.x + ARROW * 0.5) * self.u,
+            self.y * self.u,
+            21. * self.u,
+        );
         self.x += ARROW;
     }
     fn divide(&mut self, gap: f32) {
@@ -574,7 +566,7 @@ impl Row<'_> {
         );
         self.x += (gap + 1.) / 2.;
     }
-    fn face(&mut self, art: &mut Art, id: &str, img: &Pixmap, tint: Ink, badge: Option<bool>) {
+    fn face(&mut self, art: &mut Art, id: &str, img: &Pixmap, tint: Ink, badge: Option<Glyph>) {
         let u = self.u;
         art.spots.push(Spot {
             x: ((self.x + 15.5) * u).round() as i32,
@@ -589,31 +581,8 @@ impl Row<'_> {
             1.5 * u,
         );
         self.image(img, 31.);
-        if let Some(plus) = badge {
-            let x = (self.x - 5.) * u;
-            let y = (self.y + 9.) * u;
-            self.c.pill(
-                [x - 6. * u, y, 12. * u, 6. * u],
-                [tint; 2],
-                [0x101f30; 2],
-                u,
-            );
-            for (w, h) in [(3.5, 1.), (1., 3.5)]
-                .into_iter()
-                .take(1 + usize::from(plus))
-            {
-                let (a, b) = (w * u, h * u);
-                self.c.poly(
-                    &[
-                        (x - a, y - b),
-                        (x + a, y - b),
-                        (x + a, y + b),
-                        (x - a, y + b),
-                    ],
-                    0x132132,
-                    255,
-                );
-            }
+        if let Some(glyph) = badge {
+            glyph.draw(self.c, (self.x - 3.) * u, (self.y + 9.) * u, 18. * u);
         }
     }
     // These are verified watch targets, not offers or units on the board.
@@ -644,8 +613,29 @@ impl Row<'_> {
         let id = &p.focus.portrait;
         let tint = if offer.buy { AQUA } else { WHITE };
         let u = self.u;
-        if let Some(img) = art.icon(p.season, 'h', id, u) {
-            self.face(art, id, &img, if offer.buy { AQUA } else { GOLD }, None);
+        let glyph = if offer.buy {
+            Glyph::Buy
+        } else if p.targets.iter().any(|t| t.id == *id && t.priority) {
+            Glyph::Carry
+        } else {
+            Glyph::Gem
+        };
+        // At long names and swap instructions the action moves onto the
+        // portrait. Never shorten the instruction just to fit a decoration.
+        let portrait = art.icon(p.season, 'h', id, u);
+        let room = self.end - self.x - if portrait.is_some() { 43. } else { 0. };
+        let separate = whole(line, px * self.font, (room - 31.) * u).is_some();
+        if separate {
+            self.glyph(glyph, 24.);
+        }
+        if let Some(img) = portrait {
+            self.face(
+                art,
+                id,
+                &img,
+                if offer.buy { AQUA } else { GOLD },
+                (!separate).then_some(glyph),
+            );
             self.x += 12.;
         }
         let run = fit(line, px, (self.end - self.x) * u, self.font);
@@ -672,9 +662,19 @@ impl Row<'_> {
         let px = (space / (total as f32 * 1.04)).clamp(15., 22.);
         let mut draw = |id: &str, face: Option<Rc<Pixmap>>, word: String, on: bool| {
             let color = if on { AQUA } else { 0xffb59a };
+            let back = on && matches!(p.cue, Some(mission::Cue::Move { back: true, .. }));
+            let action = if back {
+                Glyph::Back
+            } else if on {
+                Glyph::Up
+            } else {
+                Glyph::Down
+            };
             if let Some(img) = face {
-                self.face(art, id, &img, color, Some(on));
+                self.face(art, id, &img, color, Some(action));
                 self.x += 8.;
+            } else if space - total as f32 * px >= 54. {
+                self.glyph(action, 21.);
             }
             let run = fit(&word, px, (self.end - self.x) * self.u, self.font);
             bold(
@@ -708,12 +708,12 @@ impl Row<'_> {
                 let Some(off) = art.icon(p.season, 'h', &m.off, scale) else {
                     return false;
                 };
-                self.face(art, &m.off, &off, 0xffad92, Some(false));
+                self.face(art, &m.off, &off, 0xffad92, Some(Glyph::Down));
                 self.arrow();
             } else {
                 self.word("上", 18., AQUA);
             }
-            self.face(art, &m.add, &on, AQUA, Some(true));
+            self.face(art, &m.add, &on, AQUA, Some(Glyph::Up));
         }
         // Keep multiple items for one recipient together. A loan and a
         // final handoff always remain separate even if their IDs match.
@@ -782,7 +782,7 @@ impl Row<'_> {
                 &g.to,
                 &group.face,
                 if g.mode == Mode::Save { GOLD } else { AQUA },
-                (g.mode == Mode::After).then_some(true),
+                (g.mode == Mode::After).then_some(Glyph::Up),
             );
         }
         self.x > start
@@ -796,19 +796,16 @@ impl Row<'_> {
         reserved: Option<Rc<canvas::Run>>,
     ) {
         use tactics::{Outlook, Pace};
-        let hero = |row: &mut Self, art: &mut Art, id: &str| {
+        let hero = |row: &mut Self, art: &mut Art, id: &str, badge: Option<Glyph>| {
             if let Some(img) = art.icon(p.season, 'h', id, row.u) {
-                row.face(art, id, &img, GOLD, None);
+                row.face(art, id, &img, GOLD, badge);
                 row.x += 10.;
             } else if let Some(t) = p.targets.iter().find(|t| t.id == id) {
                 row.word(&t.name, 16., WHITE);
             }
         };
-        let coins = |row: &mut Self, art: &mut Art, gold: u16| {
-            if let Some(skin) = art.skin(row.u) {
-                row.image(&skin.coin, 25.);
-                row.x += 5.;
-            }
+        let coins = |row: &mut Self, gold: u16| {
+            row.glyph(Glyph::Coin, 25.);
             row.word(&gold.to_string(), 21., GOLD);
             row.x += 5.;
         };
@@ -818,7 +815,7 @@ impl Row<'_> {
             }
             if let Some(face) = art.icon(p.season, 'h', id, row.u) {
                 row.word("补", 17., AQUA);
-                row.face(art, id, &face, AQUA, Some(true));
+                row.face(art, id, &face, AQUA, Some(Glyph::Up));
             } else if let Some(name) = p
                 .next_fill
                 .as_ref()
@@ -831,12 +828,13 @@ impl Row<'_> {
         };
         match pace {
             Pace::Bank { at } => {
+                self.glyph(Glyph::Guard, 23.);
                 if let Some(current) = bank_gold.filter(|g| g < at) {
                     self.word("还差", 18., WHITE);
-                    coins(self, art, at - current);
+                    coins(self, at - current);
                 } else {
                     self.word("投资存到", 18., WHITE);
-                    coins(self, art, *at);
+                    coins(self, *at);
                 }
                 self.divide(29.);
                 self.word("先不花钱", 19., AQUA);
@@ -847,6 +845,16 @@ impl Row<'_> {
                 mode,
                 fill,
             } => {
+                if fill.is_empty() || matches!(mode, Outlook::Push) {
+                    self.glyph(
+                        if matches!(mode, Outlook::Push) {
+                            Glyph::Level
+                        } else {
+                            Glyph::Wait
+                        },
+                        22.,
+                    );
+                }
                 self.word(round, 20., GOLD);
                 self.x += 7.;
                 let action = match mode {
@@ -869,8 +877,9 @@ impl Row<'_> {
                 }
             }
             Pace::Save { at, .. } => {
+                self.glyph(Glyph::Save, 25.);
                 self.word("存到", 18., WHITE);
-                coins(self, art, *at);
+                coins(self, *at);
                 self.divide(29.);
                 self.word("先不 D", 20., AQUA);
             }
@@ -883,7 +892,7 @@ impl Row<'_> {
             } => {
                 if !p.banner.is_empty() {
                     if let Some(face) = art.icon(p.season, 'h', id, self.u) {
-                        self.face(art, id, &face, GOLD, None);
+                        self.face(art, id, &face, GOLD, Some(Glyph::Roll));
                         self.x += 10.;
                     }
                     let run = reserved.unwrap_or_else(|| {
@@ -897,12 +906,14 @@ impl Row<'_> {
                     bold(self.c, &run, self.x * self.u, self.y * self.u, AQUA, self.u);
                     return;
                 }
+                // Use the portrait corner for refresh, leaving both stop
+                // conditions exactly as much space as in the text-only row.
                 self.word(if *stabilize { "小 D" } else { "D" }, 22., AQUA);
                 self.x += 5.;
-                hero(self, art, id);
+                hero(self, art, id, Some(Glyph::Roll));
                 self.word(&format!("×{max}"), 20., WHITE);
                 self.divide(29.);
-                coins(self, art, *keep);
+                coins(self, *keep);
                 if self.end - self.x >= 80. {
                     self.word("或", 16., 0xcacbd0);
                     self.x += 3.;
@@ -932,7 +943,7 @@ impl Row<'_> {
                 if *now && !p.banner.is_empty() {
                     if let Some(next) = p.next_fill.as_ref().filter(|n| n.id == *fill) {
                         if let Some(face) = art.icon(p.season, 'h', fill, self.u) {
-                            self.face(art, fill, &face, AQUA, Some(true));
+                            self.face(art, fill, &face, AQUA, Some(Glyph::Up));
                             self.x += 10.;
                         }
                         let mut line = format!("升后补{}", next.name);
@@ -946,17 +957,21 @@ impl Row<'_> {
                     }
                 }
                 if !*now && p.funds.protect > 0 {
+                    self.glyph(Glyph::Guard, 23.);
                     self.word("守住", 18., WHITE);
-                    coins(self, art, p.funds.protect);
+                    coins(self, p.funds.protect);
                     self.divide(29.);
                     self.word(&format!("暂缓升 {level}"), 19., AQUA);
                     return;
+                }
+                if fill.is_empty() || seek.is_empty() {
+                    self.glyph(Glyph::Level, 22.);
                 }
                 if *now {
                     self.word(if *rush { "提前" } else { "现在" }, 19., AQUA);
                 } else {
                     self.word("攒到", 17., WHITE);
-                    coins(self, art, *at);
+                    coins(self, *at);
                 }
                 self.word(&format!("升 {level}"), 20., GOLD);
                 self.x += 4.;
@@ -968,31 +983,38 @@ impl Row<'_> {
                         self.divide(29.);
                         self.c.write(&text, self.x * self.u, self.y * self.u, WHITE);
                         self.x += text.width() / self.u + 9.;
-                        hero(self, art, seek);
+                        hero(self, art, seek, None);
                     }
                 }
             }
             Pace::Wait { id, at } => {
+                self.glyph(Glyph::Wait, 23.);
                 self.word("攒到", 18., WHITE);
-                coins(self, art, *at);
+                coins(self, *at);
                 self.word("再 D", 20., AQUA);
-                hero(self, art, id);
+                hero(self, art, id, None);
             }
             Pace::Later { id, level } => {
+                self.glyph(Glyph::Wait, 23.);
                 self.word(&format!("{level} 级再看"), 21., AQUA);
-                hero(self, art, id);
+                hero(self, art, id, None);
             }
             Pace::Done { id } => {
+                self.glyph(Glyph::Stop, 24.);
                 self.word("这轮停 D", 21., GOLD);
-                hero(self, art, id);
+                hero(self, art, id, None);
             }
             Pace::Hold if p.funds.protect > 0 => {
+                self.glyph(Glyph::Guard, 23.);
                 self.word("守住", 18., WHITE);
-                coins(self, art, p.funds.protect);
+                coins(self, p.funds.protect);
                 self.divide(29.);
                 self.word("先不 D", 19., AQUA);
             }
-            Pace::Hold => self.word("先留钱，不 D", 21., AQUA),
+            Pace::Hold => {
+                self.glyph(Glyph::Save, 25.);
+                self.word("先留钱，不 D", 21., AQUA);
+            }
         }
     }
 }
