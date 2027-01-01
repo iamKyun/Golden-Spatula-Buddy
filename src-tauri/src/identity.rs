@@ -42,12 +42,24 @@ impl Spec {
     }
 }
 
+struct CachedCrop {
+    pixels: String,
+    aligned: bool,
+    label: Option<String>,
+}
+
+impl CachedCrop {
+    fn matches(&self, pixels: &str, aligned: bool) -> bool {
+        self.aligned == aligned && self.pixels == pixels
+    }
+}
+
 pub(super) struct Classifier {
     pack: Pack,
     spec: Spec,
     net: OnceLock<Option<Session>>,
-    // Cache exact positive and negative previews, never positions or approximate lookalikes.
-    cache: VecDeque<(String, Option<String>)>,
+    // Equal RGB previews can have different model inputs on a 2K board and bench.
+    cache: VecDeque<CachedCrop>,
 }
 
 impl Classifier {
@@ -124,8 +136,14 @@ impl Classifier {
             .filter(|p| p.name.is_none() && !p.recovered && p.star > 0 && visible(p))
             .take(20)
         {
-            if let Some((_, id)) = self.cache.iter().rev().find(|(key, _)| *key == p.preview) {
-                accept(p, id);
+            let aligned = high_res && p.slot.is_none();
+            if let Some(hit) = self
+                .cache
+                .iter()
+                .rev()
+                .find(|entry| entry.matches(&p.preview, aligned))
+            {
+                accept(p, &hit.label);
                 continue;
             }
             let Ok(rgb) = STANDARD.decode(&p.preview) else {
@@ -135,10 +153,10 @@ impl Classifier {
                 continue;
             }
             append_crop(&mut input, &rgb);
-            if high_res && p.slot.is_none() {
+            if aligned {
                 align_field(&mut input);
             }
-            pending.push(p);
+            pending.push((p, aligned));
         }
         if pending.is_empty() {
             return;
@@ -150,12 +168,16 @@ impl Classifier {
             }
             return;
         };
-        for (p, id) in pending.into_iter().zip(ids) {
+        for ((p, aligned), id) in pending.into_iter().zip(ids) {
             accept(p, &id);
             if self.cache.len() == 48 {
                 self.cache.pop_front();
             }
-            self.cache.push_back((p.preview.clone(), id));
+            self.cache.push_back(CachedCrop {
+                pixels: p.preview.clone(),
+                aligned,
+                label: id,
+            });
         }
     }
 }
@@ -254,6 +276,21 @@ mod tests {
                 timings[40], timings[75]
             );
         }
+        // A 1080p read must miss any 2K-aligned field entries while retaining
+        // reusable bench crops. Compare with a completely cold unaligned pass.
+        let mut changed = pieces.clone();
+        model.fill(&mut changed, false, |_| true);
+        assert!(pieces
+            .iter()
+            .filter(|p| p.star > 0 && p.slot.is_none())
+            .all(|p| [true, false].into_iter().all(|aligned| model
+                .cache
+                .iter()
+                .any(|entry| entry.matches(&p.preview, aligned)))));
+        model.cache.clear();
+        let mut cold = pieces.clone();
+        model.fill(&mut cold, false, |_| true);
+        assert_eq!(cold, changed);
         let mut hidden = pieces.clone();
         model.fill(&mut hidden, true, |_| false);
         assert_eq!(hidden, pieces);
@@ -273,6 +310,20 @@ mod tests {
         assert_eq!(skip, old);
         Ok(())
     }
+    #[test]
+    fn exact_cache_distinguishes_field_alignment_including_unknown_predictions() {
+        for label in [Some("1".to_string()), None] {
+            let item = CachedCrop {
+                pixels: "same".to_string(),
+                aligned: true,
+                label,
+            };
+            assert!(item.matches("same", true));
+            assert!(!item.matches("same", false));
+            assert!(!item.matches("other", true));
+        }
+    }
+
     #[test]
     fn normalize_and_filter_rgb_in_planar_order() {
         let mut input = Vec::new();
