@@ -86,6 +86,30 @@ impl Crest<'_> {
             && self.light(3, 10) < 96
     }
 
+    // The thin blue stripe can lose its saturated pixels during scaling.
+    // Look for a blue rim around a dark diamond on both sides instead.
+    fn faint_silver(self) -> bool {
+        let rim = &[
+            (21, 3),
+            (21, 5),
+            (15, 0),
+            (17, 0),
+            (15, 8),
+            (17, 8),
+            (10, 3),
+            (10, 5),
+        ];
+        let bright = self.intensity(rim);
+        let center = self.intensity(&[(16, 3), (16, 4), (16, 5), (17, 4), (15, 4)]);
+        bright > 103
+            && self.tint(rim) < -10
+            && center < 49
+            && bright - center > 68
+            && self.light(21, 4) > 83
+            && self.light(10, 4) > 71
+            && self.light(25, 4) < 93
+    }
+
     fn gold(self) -> bool {
         let outer = &[(24, 4), (21, 0), (18, -3)];
         let inner = &[(16, 4), (13, 0), (10, -3)];
@@ -113,8 +137,13 @@ pub(super) fn verified(b: &Pixels, x: usize, y: usize, votes: [usize; 3], strip:
     if !matches!((b.width, b.height), (1280, 720) | (1920, 1080)) {
         return strip.unwrap_or(0);
     }
-    let Some(supported) = strip.or_else(|| agreed(votes)) else {
-        return 0;
+    let supported = strip.or_else(|| agreed(votes));
+    // A weak strip can support only the small blue diamond. A bronze
+    // or gold vote in the original sample rules that fallback out.
+    let expected = match supported {
+        Some(star) => star,
+        None if votes[0] == 0 && votes[2] == 0 => 2,
+        None => return 0,
     };
     let metal = &[(5, 2), (5, 4), (5, 6)];
     let mut matched = false;
@@ -127,14 +156,24 @@ pub(super) fn verified(b: &Pixels, x: usize, y: usize, votes: [usize; 3], strip:
             };
             let brightness = at.intensity(metal);
             let tint = at.tint(metal);
+            // Require a blue edge AND a hollow diamond close to the anchor.
+            // Keep checking neighbouring offsets for conflicting shapes.
+            if supported.is_none()
+                && dy.abs() <= 1
+                && brightness > 92
+                && tint < -7
+                && at.faint_silver()
+            {
+                matched = true;
+            }
             let shapes = [
                 brightness > 90 && tint > 12 && at.bronze(),
-                brightness > 110 && tint < -10 && at.silver(),
+                supported.is_some() && brightness > 110 && tint < -10 && at.silver(),
                 at.gold(),
             ];
             for (i, hit) in shapes.into_iter().enumerate() {
                 if hit {
-                    if i as u8 + 1 != supported {
+                    if i as u8 + 1 != expected {
                         return 0;
                     }
                     matched = true;
@@ -143,7 +182,7 @@ pub(super) fn verified(b: &Pixels, x: usize, y: usize, votes: [usize; 3], strip:
         }
     }
     if matched {
-        supported
+        expected
     } else {
         strip.filter(|&star| star < 3).unwrap_or(0)
     }
@@ -192,6 +231,35 @@ mod tests {
                     gold,
                 );
             }
+            4..=8 => {
+                let blue = [140, 180, 193];
+                let rim = match shape {
+                    5 => [160; 3],
+                    6 => [203, 140, 110],
+                    _ => blue,
+                };
+                if shape != 7 {
+                    paint(&metal, blue);
+                }
+                paint(
+                    &[
+                        (21, 3),
+                        (21, 4),
+                        (21, 5),
+                        (15, 0),
+                        (17, 0),
+                        (15, 8),
+                        (17, 8),
+                        (10, 3),
+                        (10, 4),
+                        (10, 5),
+                    ],
+                    rim,
+                );
+                if shape == 8 {
+                    paint(&[(16, 3), (16, 4), (16, 5), (17, 4), (15, 4)], blue);
+                }
+            }
             _ => paint(&metal, [238, 185, 70]),
         }
         let src = Pixels {
@@ -202,6 +270,23 @@ mod tests {
             bgra: false,
         };
         verified(&src, 120, 16, votes, strip)
+    }
+
+    #[test]
+    fn blue_diamond_needs_both_strokes_and_no_conflicting_metal() {
+        for width in [1280, 1920] {
+            assert_eq!(check(width, 4, [0; 3], None, 0), 2);
+            assert_eq!(check(width, 4, [0, 1, 0], None, -1), 2);
+            assert_eq!(check(width, 4, [0; 3], None, 6), 0);
+            assert_eq!(check(width, 4, [1, 1, 0], None, 0), 0);
+            assert_eq!(check(width, 4, [0, 0, 1], None, 0), 0);
+            for shape in 5..=8 {
+                assert_eq!(check(width, shape, [0; 3], None, 0), 0);
+            }
+        }
+        for width in [1600, 2560, 3840] {
+            assert_eq!(check(width, 4, [0, 1, 0], None, 0), 0);
+        }
     }
 
     #[test]
