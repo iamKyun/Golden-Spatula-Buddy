@@ -1,6 +1,8 @@
 'use strict';
 // A player's three editable boards are independent of OCR stages and the live board.
 const Formation=(()=>{
+  const rules=typeof module==='object'?require('./season-rules'):globalThis.SeasonRules;
+  const formError=(db,board)=>rules.formConflict(db,board.slots.map(p=>p.id));
   const capacity=4*7;
   const names=['前期','中期','后期'],topics=['前期过渡','中期运营','后期运营'];
   const inside=(row,col)=>Number.isInteger(row)&&row>=1&&row<=4&&Number.isInteger(col)&&col>=1&&col<=7;
@@ -38,6 +40,14 @@ const Formation=(()=>{
     board.population=board.slots.length;
     if(board.carry===id)board.carry=null;
   }
+  // Replacing the form keeps the role, gear and star target in the same cell.
+  function changeForm(board,hero,db){
+    const other=rules.opposite(db,hero.id);
+    const prior=other&&piece(board,other);
+    if(!prior||piece(board,hero.id))return;
+    if(board.carry===prior.id)board.carry=hero.id;
+    Object.assign(prior,{id:hero.id,name:hero.name});
+  }
   function place(board,hero,point=free(board)){
     if(!point||!inside(point.row,point.col))return;
     const {row,col}=point,source=piece(board,hero.id),target=at(board,row,col);
@@ -57,7 +67,7 @@ const Formation=(()=>{
     return {index:b.index,level:threshold(b),carry:b.carry,
       slots:b.slots.map(p=>[p.id,p.row,p.col,p.stars,[...p.items]])};
   }
-  function proposal(plan,cards,items){
+  function proposal(plan,cards,items,db){
     if(!Array.isArray(plan?.boards)||plan.boards.length!==3)return;
     const out=[];
     for(const [index,b] of plan.boards.entries()){
@@ -66,7 +76,7 @@ const Formation=(()=>{
         b.slots.some(p=>!Array.isArray(p)||p.length!==5||!Array.isArray(p[4])))return;
       const slots=b.slots.map(([id,row,col,stars,gear])=>({id,name:cards[id]?.name,row,col,stars,items:[...gear]}));
       const board={index,slots,carry:b.carry,population:slots.length,priority:[],level:b.level};
-      if(!valid(board,index,cards,items)||slots.some(p=>p.stars<1||p.stars>3||p.items.some(i=>items[i].type!=='成型装备'))||
+      if(!valid(board,index,cards,items)||formError(db,board)||slots.some(p=>p.stars<1||p.stars>3||p.items.some(i=>items[i].type!=='成型装备'))||
         !piece(board,b.carry).items.length)return;
       out.push(board);
     }
@@ -158,6 +168,6 @@ const Formation=(()=>{
     root.addEventListener('beforetoggle',clear);
     window.addEventListener('blur',clear);
   }
-  return {capacity,names,topics,valid,at,piece,build,place,remove,bindDrag,wire,proposal,threshold,review};
+  return {capacity,names,topics,valid,formError,at,piece,build,changeForm,place,remove,bindDrag,wire,proposal,threshold,review};
 })();
 if(typeof module!=='undefined')module.exports=Formation;else globalThis.Formation=Formation;

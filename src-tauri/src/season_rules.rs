@@ -13,6 +13,8 @@ static SEASONS: LazyLock<BTreeMap<u64, Rules>> =
 pub(crate) struct Rules {
     #[serde(default)]
     plans: bool,
+    #[serde(default, rename = "exclusiveForms")]
+    forms: Vec<[Form; 2]>,
     traits: Traits,
     pub economy: Economy,
 }
@@ -39,6 +41,30 @@ pub(crate) struct Augment {
     pub id: String,
     pub name: String,
     pub value: u16,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Form {
+    id: String,
+    name: String,
+}
+
+// Form identity is scoped to a season and a checked pair of names. Neither a
+// shared display name nor a team-wide trait is an exclusivity rule.
+pub(crate) fn opposite_form(db: &Value, id: &str) -> Option<&'static str> {
+    let pair = get(db)?
+        .forms
+        .iter()
+        .find(|p| p.iter().any(|u| u.id == id))?;
+    if pair[0].id == pair[1].id
+        || !pair
+            .iter()
+            .all(|u| crate::synergy::name(db, &u.id) == Some(u.name.as_str()))
+    {
+        return None;
+    }
+    pair.iter().find(|u| u.id != id).map(|u| u.id.as_str())
 }
 
 pub(crate) fn get(db: &Value) -> Option<&'static Rules> {
@@ -71,6 +97,20 @@ pub(crate) fn init_script() -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn forms_require_the_season_and_both_names() {
+        let mut db = json!({"set":19, "heroes":[{"id":"5550","name":"阿卡丽·K/DA"},
+            {"id":"5551","name":"阿卡丽·真实伤害"}]});
+        assert_eq!(opposite_form(&db, "5550"), Some("5551"));
+        assert_eq!(opposite_form(&db, "5551"), Some("5550"));
+        assert_eq!(opposite_form(&db, "12"), None);
+        db["set"] = json!(20);
+        assert_eq!(opposite_form(&db, "5550"), None);
+        db["set"] = json!(19);
+        db["heroes"][1]["name"] = json!("阿卡丽");
+        assert_eq!(opposite_form(&db, "5550"), None);
+    }
 
     #[test]
     fn a_synced_library_cannot_opt_in_to_another_season() {

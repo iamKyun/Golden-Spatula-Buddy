@@ -2053,6 +2053,26 @@
       Roster.snapshot().gear['4558'][0]==='2010'&&Roster.count===1;
     q('#rosterClose').click();
     q('#newRoster').click();
+    {
+      const [first,second]=db.heroes.filter(h=>SeasonRules.opposite(db,h.id));
+      if(first&&second){
+        q('#rosterTitle').value='形态校验';
+        const card=id=>q('#rosterPool [data-choice="'+id+'"]');
+        card(first.id).click();
+        if(q('#rosterCarry').getAttribute('aria-pressed')!=='true')q('#rosterCarry').click();
+        q('#rosterStar').click();
+        const before=q('#rosterStar').getAttribute('aria-label');
+        card(second.id).click();
+        const swapped=q('#rosterUnits').value===second.name&&q('#rosterCarry').getAttribute('aria-pressed')==='true'
+          &&before===q('#rosterStar').getAttribute('aria-label');
+        q('#rosterBoardUndo').click();
+        const restored=q('#rosterUnits').value===first.name;
+        q('#rosterUnits').value=first.name+' '+second.name;
+        q('#rosterUnits').dispatchEvent(new Event('input',{bubbles:true}));
+        check.formSwap=swapped&&restored&&q('#rosterSave').disabled&&q('#rosterInfo').textContent.includes('不能同时上场');
+        q('#rosterClose').click();q('#newRoster').click();
+      }else check.formSwap=!db.heroes.some(h=>h.id==='5550')&&!db.heroes.some(h=>h.id==='5551');
+    }
     q('#rosterTitle').value='满盘校验';
     const allCells=db.heroes.slice(0,28);
     q('#rosterUnits').value=allCells.map(h=>h.name).join(' ');

@@ -384,7 +384,7 @@ function drawPicker(){
   const hero=picker==='hero';
   $('#pickerCount').textContent='已选 '+(hero?b.units.length:Object.keys(b.traits).length);
   $$('[data-do="cost"]').forEach(e=>e.classList.toggle('active',Number(e.dataset.id)===cost));
-  const all=hero?db.heroes.filter(h=>(!cost||h.price===cost)&&[h.name,...h.aliases,short(h.name),...h.traits].some(n=>n.toLowerCase().includes(query)))
+  const all=hero?db.heroes.filter(h=>(!cost||h.price===cost)&&[h.name,...h.aliases,...(h.formLabels||[]),short(h.name),...h.traits].some(n=>n.toLowerCase().includes(query)))
     :db.traits.filter(t=>t.name.toLowerCase().includes(query));
   $('#choices').innerHTML=all.length?'<div class="'+(hero?'pickWrap':'traitPicker')+'">'+all.map(h=>{
     if(hero)return face(h,b.units.includes(h.id),false,false,true);

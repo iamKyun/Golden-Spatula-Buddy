@@ -316,6 +316,7 @@
     const held=new Set(b.units),team=playable(r.c),main=team.find(h=>h.isCarry),carry=main?.heroId;
     if(!carry||held.has(carry)&&(b.pieces||[]).some(p=>p[0]===carry&&p[2]>=2))return null;
     const gate=b.tasks?.[carry],{hp,level}=b.economy||{};
+    if(gate?.conflict)return null;
     const urgent=Number.isInteger(hp)&&hp>0&&hp<=35&&Number.isInteger(level)&&level>=7&&!held.has(carry);
     const blocked=gate?.blocked||gate?.deadline&&!gate.ready;
     // A manually recorded composition is a warning, not a counted copy.
@@ -376,7 +377,7 @@
     const rolls=gold==null||!carry.price?null:Math.floor(Math.max(0,gold-floor-carry.price)/2);
     const pivot=!b.lock&&r.pressure>=1.5&&rows.slice(1).find(x=>x.pressure<.6&&!x.required.length&&
       !playable(x.c).some(h=>b.tasks?.[h.heroId]?.blocked)&&(x.matched.length||x.gears.some(g=>g.type!=='part')));
-    const next=gate&&!gate.ready?gate.blocked?'主力互斥，先用过渡牌':gate.next||gate.note:
+    const next=gate&&!gate.ready?gate.conflict?gate.note:gate.blocked?'主力互斥，先用过渡牌':gate.next||gate.note:
       low?'先补两星前排，稳血后停搜':level!=null&&level<target?
       (cost==null?'先攒钱升人口':'升一级约 '+cost+' 金')+' · 目标 '+target+' 级':
       rolls==null?'看金币再决定搜牌次数':rolls?'留买牌钱，最多 D '+rolls+' 次':'攒钱，先不 D';

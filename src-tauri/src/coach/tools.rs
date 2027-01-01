@@ -254,12 +254,7 @@ impl Snapshot {
             || self.mission(id).is_some_and(|m| m.row.done)
     }
     fn exclusive(&self, id: &str) -> bool {
-        self.db["set"] == 19
-            && match id {
-                "5550" => self.available("5551"),
-                "5551" => self.available("5550"),
-                _ => false,
-            }
+        crate::season_rules::opposite_form(&self.db, id).is_some_and(|other| self.available(other))
     }
     fn pending(&self, id: &str) -> bool {
         self.db["set"] == 19

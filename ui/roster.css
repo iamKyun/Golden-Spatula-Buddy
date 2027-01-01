@@ -143,6 +143,7 @@ nav .rosterNew::before {content:"";position:absolute;right:5px;top:6px;backgroun
 .rosterChoice {min-width:0;display:grid;grid-template-rows:auto auto;gap:5px;text-align:center;align-content:start}
 .rosterChoice small {font-size:11px;line-height:1.35;color:var(--text);overflow-wrap:anywhere;pointer-events:none}
 .rosterChoice button {position:relative;display:block;width:100%;aspect-ratio:1;border:2px solid var(--price);border-radius:11px;overflow:hidden;cursor:grab;touch-action:none;box-shadow:var(--shadow)}
+.rosterChoice .swapForm {position:absolute;inset:auto 0 0;color:white;background:#102649e8;font-size:11px;line-height:1.6;pointer-events:none}
 .rosterChoice button[data-kind=i] {border-width:1px}
 .rosterChoice button[data-equipped] {border-color:var(--peach);box-shadow:0 0 0 2px var(--peach-bg)}
 .rosterChoice button[data-equipped]:after {content:"×" attr(data-equipped);position:absolute;right:0;bottom:0;pointer-events:none;border-radius:8px 0 0;padding:1px 5px;font:700 11px/1.35 var(--font);color:var(--peach);background:linear-gradient(var(--peach-bg),var(--peach-bg)),var(--ink)}

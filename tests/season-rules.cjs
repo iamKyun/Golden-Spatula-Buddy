@@ -74,6 +74,14 @@ assert.equal(T.funds(missing,{investmentGroup:true}).protect,0);
 assert.equal(T.funds(missing,{augments:['20009']}).protect,0);
 assert.equal(R.pairRisk(missing,['20009']),true);
 assert.equal(T.funds(missing,{augments:['30009']}).protect,80);
+const forms={set:19,heroes:[{id:'5550',name:'阿卡丽·K/DA',price:5},{id:'5551',name:'阿卡丽·真实伤害',price:5}]};
+assert.equal(R.opposite(forms,'5550'),'5551');
+assert.equal(R.opposite(forms,'5551'),'5550');
+assert.equal(R.opposite({...forms,set:20},'5550'),'');
+assert.equal(R.opposite({set:19,heroes:[forms.heroes[0],{id:'5551',name:'其他'}]},'5550'),'');
+assert.equal(R.formConflict(forms,['5550','5550']),'');
+assert.match(R.formConflict(forms,['5550','5551']),/不能同时上场/);
+
 // Exercise the WebView branch with an independent, invented rule set.
 const custom=structuredClone(source['19']);
 custom.economy.reserve.forEach(r=>{r.value=70;});

@@ -435,6 +435,38 @@ strict.ok(current.tasks.k.next.includes('备战席'));
 strict.equal(current.tasks.p.value,70);
 strict.equal(current.tasks['2567'].deadline,true);
 strict.equal(current.tasks['5551'].blocked,true);
+{
+  const F=require('../ui/formation'),pair=['5550','5551'];
+  const cards=Object.fromEntries(rules.heroes.map(h=>[h.id,h]));
+  const fixed={row:2,col:6,stars:2,items:['123']};
+  const formation=F.build(2,[pair[0]],cards,pair[0],()=>fixed);
+  F.changeForm(formation,cards[pair[1]],rules);
+  strict.equal(formation.carry,pair[1]);
+  strict.deepEqual(formation.slots,[{...fixed,id:pair[1],name:cards[pair[1]].name}]);
+  F.changeForm(formation,cards[pair[0]],{...rules,set:21});
+  strict.equal(formation.carry,pair[1]);
+  const board={...phase,shop:['5551']};
+  const {tasks}=Season.inspect(rules,board);
+  for(const id of pair){
+    strict.ok(tasks[id].blocked&&tasks[id].conflict&&!tasks[id].ready);
+    strict.equal(tasks[id].label,'形态待核对');
+    strict.match(tasks[id].note,/冲突/);
+  }
+  strict.deepEqual(E.recruits(rules,{...board,tasks},{c:{heroes:pair.map(heroId=>({heroId}))}}),[]);
+  const t=Season.tracker(), frame={match:true,round:'3-1',shop:pair,verifiedShop:pair};
+  t.observe(rules,frame,'live');
+  t.observe(rules,frame,'live');
+  t.observe(rules,{...frame,shop:[],missions:pair.map(id=>({id,done:true}))},'live');
+  strict.deepEqual(t.get(),{});
+  const clean={match:true,round:'3-2',shop:['5551',''],missions:[{id:'k',done:true}]};
+  t.observe(rules,clean,'live');
+  strict.ok(t.get().k.done&&!t.get()['5551']);
+  t.observe(rules,clean,'live');
+  strict.ok(t.get()['5551'].done);
+  t.dismiss('5551');
+  t.observe(rules,{...clean,shop:['5550'],verifiedShop:['5550']},'live');
+  strict.ok(!t.get()['5551']&&t.get()['5550'].done);
+}
 strict.equal(current.tours.length,0);
 const verified=Season.inspect(rules,{...phase,economy:{level:7,gold:85},shop:['k'],augments:['q'],confirmed:[]});
 strict.equal(verified.tasks.k.label,'商店可拿');

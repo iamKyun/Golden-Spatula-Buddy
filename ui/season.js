@@ -26,7 +26,7 @@
     }
     return catalog.get(db);
   }
-  const opposite=id=>id==='5550'?'5551':id==='5551'?'5550':'';
+  const {opposite}=Rules;
   function describe(h){
     if(!h?.unlock)return '';
     return h.unlock.replace(/^(\d+)级起;/,'$1 级起 · ').replace(/。?;/g,'。')
@@ -49,6 +49,8 @@
         return;
       }
       const cat=index(db),visible=new Set(),available=new Set(),updates=[];
+      const seen=new Set([...(frame.shop||[]),...(frame.pieces||[]).filter(p=>p.confidence>=90&&frame.units?.includes(p.name)).map(p=>p.name)]);
+      const claims=new Set([...seen,...(frame.missions||[]).filter(r=>r.done===true).map(r=>r.id)]);
       for(const r of frame.missions||[]){
         const id=r.id,h=cat.cards[id];
         if(!h?.unlock||suppressed.has(id))continue;
@@ -57,8 +59,8 @@
           r.current<=r.total&&h.unlock.split('级起;').at(-1).split(';').some(s=>Number(s.split("件装备配备")[0].match(/\d+/g)?.at(-1))===r.total);
         if(!numeric&&(!done||r.current!=null||r.total!=null))continue;
         if(done&&numeric&&r.current!==r.total)continue;
-        const old=last[id];
-        if(old?.done||(done&&last[opposite(id)]?.done))continue;
+        const old=last[id],other=opposite(db,id);
+        if(old?.done||done&&other&&(last[other]?.done||claims.has(other)))continue;
         if(!done&&cumulative.has(id)&&old?.total===r.total&&old.current>r.current)continue;
         visible.add(id);
         if(!old||old.total!==r.total||old.current!==r.current||done)updates.push(id);
@@ -66,7 +68,6 @@
       }
       if(updates.length)latest=updates.length===1?updates[0]:'';
       if(mode==='live'){
-        const seen=new Set([...(frame.shop||[]),...(frame.pieces||[]).filter(p=>p.confidence>=90&&frame.units?.includes(p.name)).map(p=>p.name)]);
         // A real purchase or a recent probe and full read agreeing on the
         // same shop slot are sufficient even when the player buys immediately.
         const corroborated=new Set(frame.combat?[]:(frame.verifiedShop||[]).filter(id=>frame.shop?.includes(id)));
@@ -77,8 +78,10 @@
         }
         for(const id of seen){
           if(!cat.cards[id]?.unlock||suppressed.has(id))continue;
+          const other=opposite(db,id);
+          if(other&&(claims.has(other)||seen.has(other)))continue;
           available.add(id);
-          if((hits.has(id)||corroborated.has(id))&&!last[id]?.done&&!last[opposite(id)]?.done&&!visible.has(id))
+          if((hits.has(id)||corroborated.has(id))&&!last[id]?.done&&!last[other]?.done&&!visible.has(id))
             last[id]={id,done:true,source:'seen',round:frame.round,at:now};
         }
         hits=available;
@@ -140,11 +143,13 @@
     const owned=new Set(b.units),shop=new Set(b.shop),marked=new Set(b.confirmed);
     const {level,gold}=b.economy||{};
     for(const {h,min,stars,count,gold:goal,groups,required,helpers} of cat.quests){
-      const id=h.id,other=opposite(id),reading=b.readings?.[id];
+      const id=h.id,other=opposite(db,id),reading=b.readings?.[id];
       const inShop=Number.isInteger(gold)&&gold>=h.price+(b.funds?.protect||0)?'商店可拿':'商店有牌';
-      const status=owned.has(id)?'已持有':shop.has(id)?inShop:reading?.done&&!reading.stale?'已解锁':marked.has(id)?'已确认':
-        other&&(owned.has(other)||shop.has(other)||marked.has(other)||b.readings?.[other]?.done)?'形态互斥':'';
-      const ready=!!status&&status!=='形态互斥';
+      const evidence=owned.has(id)?'已持有':shop.has(id)?inShop:reading?.done&&!reading.stale?'已解锁':marked.has(id)?'已确认':'';
+      const opposed=other&&(owned.has(other)||shop.has(other)||marked.has(other)||b.readings?.[other]?.done&&!b.readings[other].stale);
+      const conflict=!!opposed&&!!evidence;
+      const status=conflict?'形态待核对':opposed?'形态互斥':evidence;
+      const ready=!!evidence&&!opposed;
       const knownLevel=Number.isInteger(level)&&level>0;
       const low=min&&knownLevel&&level<min;
       let value=null,target=0,unit='',hint='',partial=false,next='';
@@ -197,10 +202,11 @@
       const progress=status||value==null?'':progressLabel(value,target,unit,partial);
       const label=status||(fromPanel&&reading.stale?'上次读数':full&&!low?(h.id==='7550'?'核对另一项':'等结算'):deadline?'选秀已过':low?'还差 '+(min-level)+' 级':
         min&&!knownLevel?min+' 级起':progress||'待解锁');
-      const note=fromPanel?(low?'先升到 '+min+' 级，'+(full?'留 '+h.price+' 金等结算':next):next):status==='形态互斥'?'另一形态已出现，本局不能同时解锁':
+      const note=fromPanel?(low?'先升到 '+min+' 级，'+(full?'留 '+h.price+' 金等结算':next):next):conflict?'两种形态的读数冲突，先核对商店和解锁记录':
+        opposed?'已看到'+cat.cards[other].name+'，本局不能同时解锁':
         deadline?'核对第 2 阶段选秀前的刷新任务':low?'先到 '+min+' 级，'+check:
         value!=null&&value>=target?'核对任务是否已完成 · '+check:check;
-      tasks[id]={id,reading,fromPanel,full,ready,blocked:status==='形态互斥',marked:marked.has(id),label,note,next,
+      tasks[id]={id,reading,fromPanel,full,ready,blocked:!!opposed,conflict,marked:marked.has(id),label,note,next,
         min,low:!!low,level:knownLevel?level:null,value,target,progress,deadline,special,
         groups:stars||count?groups:undefined,byStars:!!stars,goldTarget:goal,helpers:status||full||value>=2?[]:helpers};
     }

@@ -404,12 +404,18 @@ const Roster=(()=>{
   }
   function place(id,point){
     if(!heroes[id])return;
-    if(board().population>=Formation.capacity&&!Formation.piece(board(),id)&&!(point&&Formation.at(board(),point.row,point.col))){
+    const from=Formation.piece(board(),id),opposite=SeasonRules.opposite(db,id);
+    const swap=!from&&opposite&&Formation.piece(board(),opposite);
+    const target=point&&Formation.at(board(),point.row,point.col);
+    if(swap&&point&&target!==swap){
+      $('#rosterInfo').textContent='已上场'+swap.name+'，点「换形态」或拖到原格替换';
+      return;
+    }
+    if(board().population>=Formation.capacity&&!from&&!swap&&!target){
       $('#rosterInfo').textContent='棋盘已满，拖到已有弈子上可替换';
       return;
     }
-    const from=Formation.piece(board(),id);
-    if(!change(b=>Formation.place(b,heroes[id],point),id))return;
+    if(!change(b=>swap?Formation.changeForm(b,heroes[id],db):Formation.place(b,heroes[id],point),id))return;
     const portrait=selectedPart('.hexTile img');
     if(from&&point)Motion.enter(portrait,5*Math.sign(from.col-point.col),5*Math.sign(from.row-point.row));
     else Motion.pulse(portrait);
@@ -431,17 +437,21 @@ const Roster=(()=>{
     const list=kind==='h'?db.heroes.slice().sort((a,b)=>a.price-b.price):
       db.items.slice().sort((a,b)=>Number(b.type==='成型装备')-Number(a.type==='成型装备'));
     const matches=list.filter(o=>(kind!=='h'||!draft.cost||o.price===draft.cost)&&
-      (!query||[o.name,o.baseName,o.type,o.price,...(o.aliases||[]),...(o.traits||[])].join(' ').toLowerCase().includes(query)));
+      (!query||[o.name,o.baseName,o.type,o.price,...(o.aliases||[]),...(o.formLabels||[]),...(o.traits||[])].join(' ').toLowerCase().includes(query)));
     const worn=kind==='i'?Formation.piece(board(),draft.selected)?.items:null;
     pool.innerHTML=matches.map(o=>{
       const disabled=kind==='h'&&Formation.piece(board(),o.id);
       const count=worn?.filter(id=>id===o.id).length;
-      const title=(disabled?'已上场 · ':kind==='h'?'上场 · ':'装备 · ')+o.name+
+      const other=kind==='h'&&SeasonRules.opposite(db,o.id);
+      const swap=other&&!disabled&&Formation.piece(board(),other);
+      const title=(swap?'原格替换'+swap.name+'，保留主 C、星级和装备 · ':disabled?'已上场 · ':kind==='h'?'上场 · ':'装备 · ')+o.name+
         (kind==='h'?' · '+o.price+' 费 · '+o.traits.join('、'):count?' · 已装备 '+count+' 件':'');
+      const split=kind==='h'&&o.baseName&&o.name.startsWith(o.baseName+'·');
+      const caption=split?esc(o.baseName)+'<br>'+esc(o.name.slice(o.baseName.length+1)):esc(o.name);
       return '<div class="rosterChoice"><button type="button" data-kind="'+kind+'" data-choice="'+esc(o.id)+'" style="--price:'+
         (accent[o.price]||'var(--frame)')+'" aria-label="'+esc(title)+'"'+(disabled?' disabled':'')+
         (count?' data-equipped="'+count+'"':'')+'>'+image(kind,o.id)+
-        (disabled?icon('check'):'')+'</button><small>'+esc(o.name)+'</small></div>';
+        (disabled?icon('check'):swap?'<span class="swapForm">换形态</span>':'')+'</button><small>'+caption+'</small></div>';
     }).join('')||'<span class="smallnote">没有匹配结果</span>';
   }
   function focusPhaseNote(){
@@ -509,10 +519,11 @@ const Roster=(()=>{
     const last=draft.boards[2],missing=!last.slots.length,title=$('#rosterTitle').value.trim();
     const populated=draft.boards.filter(b=>b.population);
     const overlap=populated.some((b,i)=>i>0&&Formation.threshold(populated[i-1])>=Formation.threshold(b));
-    const invalid=!!unreadable||!!draft.error||missing||!title||overlap;
+    const conflict=populated.find(b=>Formation.formError(db,b));
+    const invalid=!!unreadable||!!draft.error||!!conflict||missing||!title||overlap;
     $('#rosterSave').disabled=invalid||draft.use&&!last.carry;
     $('#rosterApply').disabled=invalid||!last.carry||mismatch;
-    $('#rosterInfo').textContent=unreadable||draft.error||(overlap?'请让前期、中期、后期的启用等级依次升高':missing?'请先在后期棋盘放置弈子':!title?'请填写阵容名':
+    $('#rosterInfo').textContent=unreadable||draft.error||(conflict?phase[conflict.index]+' · '+Formation.formError(db,conflict):overlap?'请让前期、中期、后期的启用等级依次升高':missing?'请先在后期棋盘放置弈子':!title?'请填写阵容名':
       last.carry?'后期主 C · '+heroes[last.carry].name+'　·　'+last.population+' 人':'在后期选中弈子，点「设为主 C」');
   }
   function renderBoard(typing=false){
@@ -557,6 +568,10 @@ const Roster=(()=>{
   // Both entry points construct the same record. Only the editor can supply
   // an existing ID, changed notes, a game observation or an AI proposal.
   function editedRow({id,base,boards:stages,history,proposal,notes:initial},title,fields){
+    for(const b of stages.filter(Boolean)){
+      const error=Formation.formError(db,b);
+      if(error)throw new Error(phase[b.index]+' · '+error);
+    }
     const final=stages[2],carry=final.carry;
     const {team}=E.customTeam('',final.slots.map(p=>p.name).join(' '),db,true);
     if(!team)throw new Error('请核对本赛季的弈子名称和形态');
@@ -838,7 +853,7 @@ const Roster=(()=>{
   function applyPlan(plan){
     if(!draft)return;
     if(!plan.keep){
-      const boards=Formation.proposal(plan,heroes,items);
+      const boards=Formation.proposal(plan,heroes,items,db);
       if(!boards){$('#rosterInfo').textContent='三阶段棋盘不完整，原草稿已保留';return false;}
       for(const b of boards){
         const old=draft.boards[b.index];

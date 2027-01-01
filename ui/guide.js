@@ -59,7 +59,7 @@ const Guide=(()=>{
     const seek=roll?.id||active?.play.adapt?.seek||primary?.heroId||lead.heroId;
     const pace=gate&&!gate.ready&&!active&&!gate.blocked&&!taskEvidence(b,[gate])?
       (gate.min?esc(gate.min)+' 级起，':'')+'解锁后再找 '+portrait(lead.heroId,'解锁目标'):
-      gate&&!gate.ready?portrait(lead.heroId,'解锁目标')+esc(gate.blocked?'形态互斥，先保过渡':gate.next||'等解锁确认'):
+      gate&&!gate.ready?portrait(lead.heroId,'解锁目标')+esc(gate.conflict?gate.note:gate.blocked?'形态互斥，先保过渡':gate.next||'等解锁确认'):
       roll?.stopped?'本轮停 D':roll?.max?'D '+portrait(seek,'刷新目标')+' × '+roll.max+' · '+roll.keep+' 金停':
       active?.play.tempo.purchase?'本店优先，买后复核':
       roll?.threshold?'攒到 '+roll.threshold+' 金找 '+portrait(seek,'刷新目标'):
@@ -139,9 +139,9 @@ const Guide=(()=>{
   }
   function taskRow(t,b,portrait=true,active){
     const h=heroes[t.id];
-    const canToggle=(hasBoard(b)||b.shop.length||b.round||t.marked)&&(!t.ready||t.marked)&&!t.blocked;
-    const auto=t.reading?.done&&t.label==='已解锁';
-    const toggle=auto?Actions.button('class="missionToggle" data-coach="dismissTask" data-id="'+t.id+'"','reset','读错了，本局忽略'+h.name+'的自动记录'):canToggle&&(!t.fromPanel||t.reading.stale)?Actions.button('class="missionToggle" data-coach="mission" data-id="'+t.id+'" aria-pressed="'+t.marked+'"',
+    const canToggle=t.marked||!!(hasBoard(b)||b.shop.length||b.round)&&!t.ready&&!t.blocked;
+    const auto=!t.marked&&t.reading?.done&&(t.label==='已解锁'||t.conflict);
+    const toggle=auto?Actions.button('class="missionToggle" data-coach="dismissTask" data-id="'+t.id+'"','reset','读错了，本局忽略'+h.name+'的自动记录'):canToggle&&(t.marked||!t.fromPanel||t.reading.stale)?Actions.button('class="missionToggle" data-coach="mission" data-id="'+t.id+'" aria-pressed="'+t.marked+'"',
       t.marked?'check':'unlock',(t.marked?'撤销本局解锁标记 · ':'本局已解锁 · ')+h.name):'';
     const token=(n,max,label)=>'<span class="taskMeter"><progress value="'+Math.min(n,max)+'" max="'+max+'" aria-label="'+esc(label)+'"></progress>'+esc(label)+'</span>';
     const meters=t.ready||t.blocked?'':(t.min&&t.level?token(t.level,t.min,t.level+'/'+t.min+' 级'):'')+

@@ -511,7 +511,7 @@ const Coach=(()=>{
       // card is still visible the shop/units already supply that evidence.
       readings:Object.values(b.readings).filter(row=>
         !(row.source==='seen'&&(b.shop.includes(row.id)||held.includes(row.id)))&&
-        goals.some(t=>t.id===row.id||Season.opposite(t.id)===row.id))
+        goals.some(t=>t.id===row.id||Season.opposite(db,t.id)===row.id))
         .map(({id,current,total,done,source,stale})=>({id,current,total,done,seen:source==='seen',stale:!!stale})),
       confirmed:b.confirmed,progress:Object.fromEntries(goals.map(t=>[t.id,
         [...new Set([t.label,t.progress,t.next].filter(Boolean))].join(' · ')])),

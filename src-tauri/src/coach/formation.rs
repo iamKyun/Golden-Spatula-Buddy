@@ -33,6 +33,14 @@ impl Layout {
                 known && !self.slots[..i].iter().any(|p| p.0 == *id),
                 "有重复或非本季弈子"
             );
+            if let Some(other) = crate::season_rules::opposite_form(db, id) {
+                ensure!(
+                    !self.slots[..i].iter().any(|p| p.0 == other),
+                    "{}与{}不能同时上场，请只保留一种形态",
+                    crate::synergy::name(db, other).unwrap_or_default(),
+                    crate::synergy::name(db, id).unwrap_or_default()
+                );
+            }
             ensure!(
                 (1..=4).contains(row)
                     && (1..=7).contains(col)
@@ -87,4 +95,30 @@ impl Layout {
         }
         Ok(boards)
     }
+}
+
+#[test]
+fn one_layout_cannot_include_mutually_exclusive_forms() {
+    let mut db = serde_json::json!({"set":19,"heroes":[
+        {"id":"5550","name":"阿卡丽·K/DA"},{"id":"5551","name":"阿卡丽·真实伤害"}
+    ]});
+    let mut board = Layout {
+        index: 2,
+        level: 8,
+        carry: None,
+        slots: vec![
+            ("5550".into(), 1, 1, 2, vec![]),
+            ("5551".into(), 2, 1, 1, vec![]),
+        ],
+    };
+    assert!(board
+        .validate(&db, false)
+        .unwrap_err()
+        .to_string()
+        .contains("只保留一种形态"));
+    db["set"] = serde_json::json!(20);
+    board.validate(&db, false).unwrap();
+    db["set"] = serde_json::json!(19);
+    board.slots.pop();
+    board.validate(&db, false).unwrap();
 }

@@ -417,6 +417,7 @@ function positioning(db,b,r,review,swap){
     let swap='',returnTo=null;
     if(quest?.remix||quest?.dynamic)swap='';
     else if(pending)swap='确认史密奇解锁后，按星级和装备逐个换回成型牌';
+    else if(gate?.conflict)swap=gate.note;
     else if(gate?.blocked)swap='主力形态互斥，先核对备选阵容';
     else if(quest?.ready)swap=quest.transfer?.step||quest.step;
     else if(review?.personal&&review.nextIds.length){
@@ -915,7 +916,7 @@ function positioning(db,b,r,review,swap){
       return '当前 '+gold+' 金，升 '+play.tempo.upgrade.level+' 级还差 '+(xp[1]-xp[0])+' 经验';
     }
     const lead=route.plan.lead.heroId,gate=b.tasks[lead];
-    if(gate&&!gate.ready&&h[lead])return h[lead].name+(gate.blocked?'形态互斥，保留过渡牌':'待解锁，先保留任务牌');
+    if(gate&&!gate.ready&&h[lead])return h[lead].name+(gate.conflict?'形态待核对，先保留过渡牌':gate.blocked?'形态互斥，保留过渡牌':'待解锁，先保留任务牌');
     const buy=r.offer?.budget&&r.offer.targets[0],id=buy?.heroId||a.seek;
     const card=route.plan.byId.get(id),who=h[id]?.name;
     const rival=route.plan.byId.get(lead),parts=[];

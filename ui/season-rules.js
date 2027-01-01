@@ -13,6 +13,21 @@
   const rules=db=>Number.isSafeInteger(db?.set)?catalog?.[db.set]:undefined;
   const supportsPlans=db=>rules(db)?.plans===true;
   const economy=db=>rules(db)?.economy;
+  // Only the bundled season rules can declare a pair mutually exclusive.
+  function opposite(db,id){
+    const pair=rules(db)?.exclusiveForms?.find(pair=>pair.some(h=>h.id===id));
+    if(!pair||!pair.every(h=>db.heroes?.some(card=>card.id===h.id&&card.name===h.name)))return '';
+    return pair.find(h=>h.id!==id)?.id||'';
+  }
+  function formConflict(db,ids){
+    for(const id of ids){
+      const other=opposite(db,id);
+      if(!other||!ids.includes(other))continue;
+      const name=k=>db.heroes.find(h=>h.id===k).name;
+      return name(id)+'与'+name(other)+'不能同时上场，请只保留一种形态';
+    }
+    return '';
+  }
   function tiers(numList){
     if(typeof numList!=='string'||!/^[1-9]\d{0,2}(?:\|[1-9]\d{0,2})*$/.test(numList))return [];
     const steps=numList.split('|').map(Number);
@@ -39,6 +54,6 @@
     const e=economy(db);
     return !!e&&!!ids?.some(id=>e.reserve.some(r=>r.id===id)||e.cap.some(r=>r.value===0&&r.id===id));
   }
-  const api={supportsPlans,economy,tiers,traitUnit,traitWeight,shop,shopRates,pairRisk};
+  const api={supportsPlans,economy,opposite,formConflict,tiers,traitUnit,traitWeight,shop,shopRates,pairRisk};
   if(node)module.exports=api;else root.SeasonRules=api;
 })(globalThis);

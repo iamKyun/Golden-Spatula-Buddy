@@ -43,6 +43,8 @@
       });
       const board={index:b.index,level:b.level,carry:b.carry,slots,population:slots.length,priority:[]};
       check(F.valid(board,b.index,cards,items),'有重复弈子、站位冲突或主 C 不在该阶段');
+      const conflict=F.formError(db,board);
+      check(!conflict,conflict);
       boards[b.index]=board;
     }
     const final=boards[2];

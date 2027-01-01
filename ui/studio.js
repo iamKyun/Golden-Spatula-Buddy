@@ -50,7 +50,7 @@ const Studio=(()=>{
       '<div class="previewGrid">'+rows+'</div><div class="previewGearRows">'+gear+'</div><p>'+esc(notes[Formation.topics[b.index]])+'</p></div>';
   }
   function result(plan){
-    const boards=plan.keep?[]:Formation.proposal(plan,heroes,items);
+    const boards=plan.keep?[]:Formation.proposal(plan,heroes,items,db);
     const tabs=boards.length?'<div class="rosterTabs" role="radiogroup" aria-label="预览 AI 棋盘">'+
       Formation.names.map((name,i)=>'<label><input type="radio" name="proposalStage" value="'+i+'" '+(i?'':'checked')+'>'+name+'</label>').join('')+'</div>':'';
     return '<section class="studioPlan"><div class="rosterBar"><strong>'+esc(plan.keep?'运营优化':plan.title||'构筑草案')+'</strong>'+
@@ -80,7 +80,7 @@ const Studio=(()=>{
     }
     const plan=data.plan;
     if(plan.keep!==current.keep||!Array.isArray(plan.units)||!plan.units.every(k=>heroes[k])||
-      !Object.values(plan.gear).flat().every(k=>items[k])||!plan.keep&&!Formation.proposal(plan,heroes,items)){status('赛季资料已变，已忽略旧草稿');return true;}
+      !Object.values(plan.gear).flat().every(k=>items[k])||!plan.keep&&!Formation.proposal(plan,heroes,items,db)){status('赛季资料已变，已忽略旧草稿');return true;}
     preview={plan,key:current.key};
     status(plan.keep?'点「采纳运营」只更新运营，保留全部站位。':'预览三阶段，点「采纳草案」填入棋盘。保存前可以继续调整。');
     $('#studioResults').innerHTML=result(plan)+html;

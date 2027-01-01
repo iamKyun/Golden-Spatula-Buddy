@@ -16,6 +16,15 @@ const source={title:'护卫乙',boards:[final],warnings:['第 3 行第 5 列未�
   lineups:[list(6),list(4)],extras:[list(10),list(9)]};
 const read=(changes={},catalogue=db)=>Poster.read({...source,...changes},catalogue);
 const clone=structuredClone;
+{
+  const catalog={set:19,version:'19.2d',heroes:[{id:'5550',name:'阿卡丽·K/DA'},{id:'5551',name:'阿卡丽·真实伤害'}],items:[]};
+  const mixed={index:2,level:8,carry:'5550',slots:[['5550',1,1,2,[]],['5551',1,2,2,[]]]};
+  const data={title:'主力',boards:[mixed]};
+  assert.throws(()=>Poster.read(data,catalog),/不能同时上场/);
+  assert.equal(Poster.read(data,{...catalog,set:20}).boards[2].slots.length,2);
+  const stages=[{...mixed,index:1,level:7,carry:'5551',slots:mixed.slots.slice(1)},{...mixed,slots:mixed.slots.slice(0,1)}];
+  assert.ok(Poster.read({...data,boards:stages},catalog).boards[1]);
+}
 const draft=read({notes:'NEVER_SAVE',raw:'NEVER_SAVE',picture:'NEVER_SAVE'});
 assert.deepEqual(draft.boards.slice(0,2),[null,null]);
 assert.ok(F.valid(draft.boards[2],2,lookup(db.heroes),lookup(db.items)));
