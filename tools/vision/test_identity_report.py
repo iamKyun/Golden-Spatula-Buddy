@@ -263,11 +263,11 @@ class IdentityInputs(unittest.TestCase):
 
     def test_source_game_and_cluster_groups_are_case_insensitive(self):
         from train_identity import check_groups
-        for key in ("source", "game", "cluster"):
+        for key in ("source", "session", "game", "cluster"):
             groups = {}
-            check_groups(dict(source="one", game="first", cluster="sample", split="train"), groups)
+            check_groups(dict(source="one", session="original", game="first", cluster="sample", split="train"), groups)
             test = dict(source="two", game="second", cluster="other", split="test")
-            test[key] = {"source": " ONE ", "game": "First", "cluster": "Sample"}[key]
+            test[key] = {"source": " ONE ", "session": "Original", "game": "First", "cluster": "Sample"}[key]
             with self.assertRaisesRegex(ValueError, "split across sets"):
                 check_groups(test, groups)
 

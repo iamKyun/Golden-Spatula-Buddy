@@ -14,6 +14,33 @@ VIEWS = ("own", "opponent", "unknown")
 ZONES = ("f", "b")
 
 
+def recording_groups(rows):
+    """Join split recordings linked by a session, shared game or near-duplicate group."""
+    parent, first = {}, {}
+
+    def root(key):
+        while parent[key] != key:
+            parent[key] = parent[parent[key]]
+            key = parent[key]
+        return key
+
+    for row in rows:
+        if row.get("synthetic"):
+            continue
+        source = row["source"].strip().casefold()
+        if not source:
+            raise ValueError("Missing recording ID")
+        parent.setdefault(source, source)
+        for field in ("session", "game", "cluster"):
+            if field in row:
+                token = row[field].strip().casefold()
+                if not token:
+                    raise ValueError("Missing recording group")
+                other = first.setdefault((field, token), source)
+                parent[root(source)] = root(other)
+    return {key: root(key) for key in parent}
+
+
 def checked_spec(model, library):
     spec = decode((model / "identity.json").read_bytes())
     roster = sorted([[str(h["id"]), h["name"]] for h in library["heroes"]])
@@ -73,6 +100,7 @@ def summarize(spec, rows, predictions):
         result["status"] = "measured" if result["known"] and result["negative"] else "unverified"
         return result
 
+    groups = recording_groups(r for _, r in test)
     by_id = {}
     for key in roster:
         actual = [p for _, _, y, p in cases if y == key]
@@ -82,7 +110,7 @@ def summarize(spec, rows, predictions):
             zones[zone] = {
                 "status": "measured" if part else "unverified",
                 "samples": len(part),
-                "recordings": len({r["source"].strip().casefold() for r in part}),
+                "recordings": len({groups[r["source"].strip().casefold()] for r in part}),
                 "games": len({r["game"].strip().casefold() for r in part})
                 if part and all(r.get("game") for r in part) else None,
             }
@@ -96,7 +124,7 @@ def summarize(spec, rows, predictions):
             "classes": len(spec["ids"]), "roster": len(roster),
             "experiment_only": True,
             "tested_classes": sum(by_id[k]["test"] > 0 for k in spec["ids"]),
-            "test_sources": len({r["source"].strip().casefold() for _, r in test}),
+            "test_sources": len(set(groups.values())),
             "all": subset(), "field": subset(zone="f"), "bench": subset(zone="b"),
             "by_view": {view: {zone: subset(view, zone) for zone in ZONES} for view in VIEWS},
             "by_id": by_id, "review": review}

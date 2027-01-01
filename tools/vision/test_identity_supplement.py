@@ -19,6 +19,18 @@ class SupplementTests(unittest.TestCase):
         self.assertEqual(eligible_ids([dict(r, time=13) for r in more], set()), set())
         self.assertEqual(eligible_ids(more[2:] * 4, set()), set())
 
+    def test_shared_sessions_and_matching_frames_are_one_piece_of_evidence(self):
+        from identity_supplement import eligible_ids
+        rows = [dict(split="train", label="2", path=f"{i}.png", source="a" if i < 4 else "b")
+                for i in range(8)]
+        self.assertEqual(eligible_ids(rows, set()), {"2"})
+        for key in ("session", "game", "cluster"):
+            same = [dict(r) for r in rows]
+            same[0][key], same[4][key] = "set-a", " SET-A "
+            self.assertFalse(eligible_ids(same, set()))
+        rows[0]["cluster"] = rows[1]["cluster"] = "duplicates"
+        self.assertFalse(eligible_ids(rows, set()))
+
     def test_calibration_rejects_singletons_and_ambiguous_names(self):
         import numpy as np
         from identity_supplement import calibrate
@@ -27,8 +39,12 @@ class SupplementTests(unittest.TestCase):
                            [0, 12, 0, 0], [0, 0, 0, 10]], dtype=np.float32)
         expected = np.array(["2", "2", "?", "1", "3"])
         available = np.array([True, True, True, False, True])
+        recordings = np.array([1, 2, 2, 2, 3])
         def fit():
-            return calibrate(scores, ids, expected, available, {"2", "3"}, .95)
+            return calibrate(scores, ids, expected, available, {"2", "3"}, .95, recordings)
+        recordings[0] = 2
+        self.assertEqual(fit(), ({}, 0))
+        recordings[0] = 1
         self.assertEqual(fit(), ({"2": .995}, 2))
         scores[2, 2] = 10
         self.assertEqual(fit(), ({}, 0))
@@ -99,11 +115,17 @@ class SupplementTests(unittest.TestCase):
         import numpy as np
         plan = SupplementPlan.__new__(SupplementPlan)
         plan.threshold, plan.digest = .95, "frozen"
-        plan.old, plan.expected = np.array(["1", "?", "?"]), np.array(["1", "2", "?"])
-        plan.hits, plan.gates = 1, {"2": .995}
-        logits = np.array([[0., 11., 0.], [0., 0., 11.], [0., 0., 0.]])
+        plan.old, plan.expected = np.array(["1", "?", "?", "?"]), np.array(["1", "2", "?", "2"])
+        plan.hits, plan.gates = 2, {"2": .995}
+        plan.recordings = np.array(["a", "a", "b", "a"])
+        logits = np.array([[0., 11., 0.], [0., 0., 11.], [0., 0., 0.], [0., 0., 11.]])
         ids = ["?", "1", "2"]
-        self.assertEqual(plan.audit(logits, ids)["validation_added"], 1)
+        with self.assertRaisesRegex(ValueError, "independent"):
+            plan.audit(logits, ids)
+        plan.recordings[3] = "b"
+        report = plan.audit(logits, ids)
+        self.assertEqual(report["validation_added"], 2)
+        self.assertEqual(report["validation_recordings_by_id"], {"2": 2})
         for idx in (0, 1, 2):
             changed = logits.copy()
             changed[idx] = [0, 11, 0] if idx else [0, 0, 11]

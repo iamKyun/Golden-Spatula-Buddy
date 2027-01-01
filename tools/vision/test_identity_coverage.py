@@ -35,6 +35,14 @@ class CoverageTest(unittest.TestCase):
         self.assertLess(table.index("| 乙 |"), table.index("| 甲 |"))
         self.assertNotIn("third", table)
 
+    def test_linked_games_and_rebroadcasts_are_not_independent(self):
+        rows = [case(source="a", session="One"), case(source="b", session=" one ", game="2"),
+                case(source="c", game="2", cluster="three"), case(source="d", zone="b", cluster="Three"),
+                case(source="e", zone="b", session="separate")]
+        a = coverage(LIB, rows)["rows"][0]["train"]
+        self.assertEqual((a["field"], a["bench"]), (3, 2))
+        self.assertEqual((a["field_sources"], a["bench_sources"], a["recordings"]), (1, 2, 2))
+
     def test_simulations_are_reported_separately(self):
         fake = case("2", "simulation", synthetic=True)
         stats = coverage(LIB, [case(), fake], ["1", "2"])

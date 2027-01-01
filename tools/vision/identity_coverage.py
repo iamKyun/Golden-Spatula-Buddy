@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from classifiers import check_labels
-from eval_identity import checked_spec
+from eval_identity import checked_spec, recording_groups
 
 SPLITS = ("train", "valid", "test")
 ZONES = ("f", "b")
@@ -18,6 +18,7 @@ def coverage(library, records, model_ids=None):
     model = set(model_ids or [])
     if not names or not model.issubset(names):
         raise ValueError("Unknown model or empty season roster")
+    groups = recording_groups(records)
     counts = Counter()
     simulated = Counter()
     sources = defaultdict(set)
@@ -32,14 +33,14 @@ def coverage(library, records, model_ids=None):
         if type(row.get("synthetic", False)) is not bool:
             raise ValueError("Invalid synthetic marker")
         if row.get("synthetic"):
-            if split != "train" or view != "unknown" or key == "?" or "game" in row:
+            if split != "train" or view != "unknown" or key == "?" or "game" in row or "session" in row:
                 raise ValueError("Simulated views are only for offline training")
             simulated[key] += 1
             continue
         views[view] += 1
         if view == "opponent":
             continue
-        source = row["source"].strip().casefold()
+        source = groups[row["source"].strip().casefold()]
         counts[key, split, zone] += 1
         sources[key, split, zone].add(source)
 
@@ -84,7 +85,7 @@ def markdown(report):
         f"模拟训练覆盖 {report['synthetic_classes']} 个，其中 {report['synthetic_only']} 个还没有真实训练裁片。"
         "模拟裁片在末列单独列出，不计入实战覆盖或录像数。",
         "",
-        "只统计己方和视角未知的裁片。录像数按来源去重。数量不代表识别准确率。"
+        "只统计己方和视角未知的裁片。同场直播、同局和近重复画面关联的录像合并计数。数量不代表识别准确率。"
         "「未知」表示尚未确认的身份，不保证是空格或负样本。",
         "",
         "| 弈子 | 编号 | 已入模型 | 训练场上 | 训练席 | 录像 | 验证场上 | 验证席 | 录像 | 测试场上 | 测试席 | 录像 | 模拟训练 |",

@@ -30,9 +30,9 @@ def check_groups(row, groups):
     if type(row.get("synthetic", False)) is not bool:
         raise ValueError("Invalid synthetic marker")
     if row.get("synthetic") and (row["split"] != "train" or row.get("view", "unknown") != "unknown"
-                                 or row.get("label") == "?" or "game" in row):
+                                 or row.get("label") == "?" or "game" in row or "session" in row):
         raise ValueError("Synthetic identities are only for training, never an observed match")
-    for field in ("source", "game", "cluster"):
+    for field in ("source", "session", "game", "cluster"):
         if field != "source" and field not in row:
             continue
         value = row.get(field)
@@ -44,6 +44,7 @@ def check_groups(row, groups):
 
 def split_summary(rows):
     """Keep local recording and game identifiers out of metrics and stdout."""
+    from eval_identity import recording_groups
     result = {}
     for split in ("train", "valid", "test"):
         part = [r for r in rows if r["split"] == split and not r.get("synthetic")]
@@ -51,7 +52,7 @@ def split_summary(rows):
         result[split] = {
             "synthetic": len(simulated),
             "synthetic_classes": len({r["label"] for r in simulated}),
-            "recordings": len({r["source"].strip().casefold() for r in part}),
+            "recordings": len(set(recording_groups(part).values())),
             "games": len({r["game"].strip().casefold() for r in part})
             if part and all(r.get("game") for r in part) else None,
             "clusters": len({r["cluster"].strip().casefold() for r in part})

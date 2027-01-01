@@ -6,15 +6,23 @@ import numpy as np
 import torch
 from torch import nn
 
+from eval_identity import recording_groups
+
 
 def eligible_ids(rows, existing):
     # Repeated renderings of one sprite cannot stand in for another recording.
+    train = [r for r in rows if r["split"] == "train" and not r.get("synthetic")]
+    groups = recording_groups(train)
     frames = defaultdict(set)
-    for row in rows:
+    for row in train:
         key = row["label"]
-        if row["split"] == "train" and not row.get("synthetic") and key != "?" and key not in existing:
-            frame = row.get("time", row["path"])
-            frames[key].add((row["source"].strip().casefold(), frame))
+        if key == "?" or key in existing or row.get("view") == "opponent":
+            continue
+        source = row["source"].strip().casefold()
+        frame = (source, row.get("time", row["path"]))
+        if "cluster" in row:
+            frame = ("cluster", row["cluster"].strip().casefold())
+        frames[key].add((groups[source], frame))
     return {key for key, samples in frames.items()
             if len(samples) >= 8 and len({source for source, _ in samples}) >= 2}
 
@@ -26,9 +34,10 @@ def predictions(logits):
     return probabilities.argmax(1), probabilities.max(1)
 
 
-def calibrate(logits, ids, expected, available, eligible, floor):
+def calibrate(logits, ids, expected, available, eligible, floor, recordings):
     """Only score rejected validation positions. Do not trade a wrong name for more hits."""
-    if logits.shape != (len(expected), len(ids)) or available.shape != expected.shape:
+    if (logits.shape != (len(expected), len(ids)) or available.shape != expected.shape
+            or recordings.shape != expected.shape):
         raise ValueError("Mismatched validation rows")
     top, scores = predictions(logits)
     gates, hits = {}, 0
@@ -39,7 +48,7 @@ def calibrate(logits, ids, expected, available, eligible, floor):
         for level in (.99, .995, .998, .999, .9995, .9999):
             accepted = selected & (scores >= max(level, floor))
             n = int(accepted.sum())
-            if n < 2:
+            if n < 2 or len(set(recordings[accepted])) < 2:
                 break
             if (expected[accepted] == key).all():
                 gates[key] = max(level, floor)
@@ -140,7 +149,10 @@ class SupplementPlan:
         self.roster = [key for key, _ in spec["roster"]]
         self.digest, self.threshold = spec["sha256"], spec["threshold"]
         self.eligible = eligible_ids(rows, set(spec["ids"]))
-        self.expected = np.array([r["label"] for r in rows if r["split"] == "valid"])
+        checked_rows = [r for r in rows if r["split"] == "valid"]
+        groups = recording_groups(checked_rows)
+        self.expected = np.array([r["label"] for r in checked_rows])
+        self.recordings = np.array([groups[r["source"].strip().casefold()] for r in checked_rows])
         if len(self.expected) != len(validation) or not self.eligible:
             raise ValueError("Missing validation positions or real training evidence")
         run = session(path / "identity.onnx")
@@ -151,7 +163,7 @@ class SupplementPlan:
         self.old = np.where(score >= self.threshold, np.array(self.original)[index], "?")
 
     def fit(self, scores):
-        return calibrate(scores, self.ids, self.expected, self.available, self.eligible, self.threshold)
+        return calibrate(scores, self.ids, self.expected, self.available, self.eligible, self.threshold, self.recordings)
 
     def rank(self, scores):
         gates, hits = self.fit(scores)
@@ -171,5 +183,9 @@ class SupplementPlan:
         if (int(added.sum()) != self.hits or (now[added] != self.expected[added]).any()
                 or set(now[added]) != set(self.gates)):
             raise ValueError("Export changed supplemental validation results")
+        counts = {key: len(set(self.recordings[added & (now == key)])) for key in self.gates}
+        if any(n < 2 for n in counts.values()):
+            raise ValueError("Insufficient independent validation recordings")
         return {"primary_sha256": self.digest, "class_thresholds": self.gates,
+                "validation_recordings_by_id": counts,
                 "validation_added": self.hits, "primary_names": int((self.old != "?").sum())}
