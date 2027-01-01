@@ -46,6 +46,8 @@ pub struct Frame {
     pub events: Vec<tracking::Event>,
     #[serde(skip)]
     pub strip: shop::Strip,
+    #[serde(rename = "shopComplete", skip_serializing_if = "Option::is_none")]
+    pub shop_complete: Option<bool>,
     pub traits: BTreeMap<String, u8>,
     pub shop: Vec<String>,
     // Local availability evidence only. Never a purchase or a held piece.
@@ -210,6 +212,10 @@ struct Observation {
     gold: Option<u16>,
     level: Option<u16>,
     shop: Vec<String>,
+    // Keep the five original slots for PC transactions, including duplicates.
+    // The ranker's flattened shop cannot distinguish a moved card from a sale.
+    strip: Option<shop::Strip>,
+    pending: Option<(Instant, String)>,
     slots: Vec<usize>,
     field: Vec<(u16, u16, u8)>,
 }
@@ -221,6 +227,11 @@ impl Observation {
             round: f.round.clone(),
             gold: f.economy.gold,
             level: f.economy.level,
+            strip: f.strip.rail.is_some().then(|| shop::Strip {
+                gold: f.economy.gold,
+                ..f.strip.clone()
+            }),
+            pending: None,
             shop: if f.strip.ids.iter().flatten().count() >= f.shop.len() {
                 f.strip.ids.iter().flatten().cloned().collect()
             } else {
@@ -238,6 +249,13 @@ impl Observation {
     // An intervening reroll changes the purchase baseline without establishing
     // ownership. Only accept a complete lineup and the exact roll fee.
     fn rolled(&mut self, strip: &shop::Strip) {
+        if self.gold != strip.gold
+            || self.strip.as_ref().is_none_or(|old| {
+                old.ids != strip.ids || old.empty != strip.empty || old.rail != strip.rail
+            })
+        {
+            self.pending = None;
+        }
         if self.round.is_none()
             || self
                 .at
@@ -251,10 +269,69 @@ impl Observation {
             return;
         }
         let next: Vec<_> = strip.ids.iter().flatten().cloned().collect();
-        if next.iter().zip(&self.shop).filter(|(a, b)| a != b).count() >= 2 {
+        let changed = self.strip.as_ref().map_or_else(
+            || next.iter().zip(&self.shop).filter(|(a, b)| a != b).count(),
+            |old| {
+                old.ids
+                    .iter()
+                    .zip(&strip.ids)
+                    .filter(|(a, b)| a != b)
+                    .count()
+            },
+        );
+        if changed >= 2 {
             self.shop = next;
+            self.strip = strip.rail.is_some().then(|| strip.clone());
             self.gold = strip.gold;
         }
+    }
+    // Payment alone is not a buy. Require a second, independent change to
+    // the bench or verified stars before publishing anything to the coach.
+    fn paid_card(&self, now: &Self, costs: &BTreeMap<String, u16>) -> Option<String> {
+        if self.at?.elapsed() > Duration::from_secs(7)
+            || self.round.is_none()
+            || self.round != now.round
+            || self.level.is_none()
+            || self.level != now.level
+        {
+            return None;
+        }
+        let (before, after) = (self.strip.as_ref()?, now.strip.as_ref()?);
+        if !before.fully_read() || !after.fully_read() || before.rail != after.rail {
+            return None;
+        }
+        let mut changes = before.ids.iter().zip(&after.ids).filter(|(a, b)| a != b);
+        let (Some(id), None) = changes.next()? else {
+            return None;
+        };
+        let price = *costs.get(id)?;
+        (changes.next().is_none() && price > 0 && self.gold?.checked_sub(now.gold?)? == price)
+            .then(|| id.clone())
+    }
+    // The shop and wallet can settle before the star animation. Keep only the
+    // transaction, never a guessed identity. A repeated frame cannot extend it.
+    fn merge_payment(&self, now: &mut Self, costs: &BTreeMap<String, u16>) -> Option<String> {
+        if self.slots.len() < now.slots.len() {
+            return None;
+        }
+        let (at, id) = if let Some(id) = self.paid_card(now, costs) {
+            (now.at?, id)
+        } else {
+            let (at, id) = self.pending.as_ref()?;
+            if at.elapsed() > Duration::from_secs(3)
+                || now.round != self.round
+                || now.level != self.level
+                || now.gold != self.gold
+                || now.strip != self.strip
+            {
+                return None;
+            }
+            (*at, id.clone())
+        };
+        if self.slots == now.slots && self.field == now.field {
+            now.pending = Some((at, id.clone()));
+        }
+        Some(id)
     }
     fn purchase(&self, now: &Self, costs: &BTreeMap<String, u16>) -> Option<(usize, String)> {
         if self.at?.elapsed() > Duration::from_secs(7)
@@ -271,9 +348,16 @@ impl Observation {
             })
             || self.slots.len() + 1 != now.slots.len()
             || !self.slots.iter().all(|i| now.slots.contains(i))
-            || self.shop.len() < 3
-            || self.shop.len() != now.shop.len() + 1
         {
+            return None;
+        }
+        let slot = *now.slots.iter().find(|i| !self.slots.contains(i))?;
+        if self.strip.is_some() || now.strip.is_some() {
+            return Some((slot, self.paid_card(now, costs)?));
+        }
+        // Legacy layouts lack the PC frame and verified empty-slot marker.
+        // Keep their existing bench checks, never use them for a direct merge.
+        if self.shop.len() < 3 || self.shop.len() != now.shop.len() + 1 {
             return None;
         }
         let mut remaining = self.shop.clone();
@@ -286,7 +370,6 @@ impl Observation {
         if price == 0 || self.gold?.checked_sub(now.gold?)? != price {
             return None;
         }
-        let slot = *now.slots.iter().find(|i| !self.slots.contains(i))?;
         Some((slot, id))
     }
 }
@@ -300,6 +383,7 @@ fn wrong_delta_does_not_teach_a_purchase() {
         shop: vec!["1".into(), "2".into(), "3".into()],
         slots: vec![1],
         field: vec![(403, 536, 1), (499, 308, 2)],
+        ..Default::default()
     };
     let mut after = Observation {
         round: Some("3-2".into()),
@@ -309,6 +393,7 @@ fn wrong_delta_does_not_teach_a_purchase() {
         shop: vec!["1".into(), "2".into()],
         slots: vec![1, 2],
         field: vec![(404, 534, 1), (499, 308, 2)],
+        ..Default::default()
     };
     let costs = BTreeMap::from([("3".to_string(), 2)]);
     assert_eq!(prev.purchase(&after, &costs), None);
@@ -341,6 +426,7 @@ fn one_purchase_after_a_roll_preserves_duplicates() {
         gold: Some(48),
         pc: true,
         rail: None,
+        empty: [false; 5],
     };
     a.rolled(&rolled);
     assert_eq!(a.gold, Some(52));
@@ -355,6 +441,7 @@ fn one_purchase_after_a_roll_preserves_duplicates() {
         shop: vec!["3".into(), "8".into(), "9".into(), "5".into()],
         slots: vec![2],
         field: a.field.clone(),
+        ..Default::default()
     };
     assert_eq!(
         a.purchase(&b, &BTreeMap::from([("3".into(), 4)])),
@@ -1204,6 +1291,7 @@ impl Reader {
             }
             shop.truncate(5);
             self.cache.data.shop = shop;
+            strip.verify_empty(&src, false);
             self.prime_shop(&src, &strip);
             self.cache.data.strip = strip;
         }
@@ -1237,6 +1325,7 @@ impl Reader {
             output.draft = true;
             output.round = self.cache.data.round.clone();
             self.previous = Observation::default();
+            self.tracks = tracking::Tracks::default();
             return Ok(output);
         }
         let scout = cues.iter().any(|c| c.scout);
@@ -1318,12 +1407,19 @@ impl Reader {
         if changed && !self.cache.data.combat && !scout && !self.cache.task_scan.panel_visible() {
             self.local.refine(&src, &mut self.cache.data.pieces, force);
         }
-        let observation = if replay || self.cache.data.combat || scout {
+        let own_board = !replay
+            && !scout
+            && !self.cache.data.combat
+            && !self.cache.task_scan.panel_visible()
+            && matches!(mode, ScanMode::Game { .. });
+        let mut observation = if !own_board {
+            self.tracks = tracking::Tracks::default();
             Observation::default()
         } else {
             Observation::from_frame(&self.cache.data)
         };
         let purchase = self.previous.purchase(&observation, &self.costs);
+        let merge_payment = self.previous.merge_payment(&mut observation, &self.costs);
         if self
             .previous
             .round
@@ -1409,10 +1505,25 @@ impl Reader {
                 }
                 self.recognizer.classify(&mut board.pieces);
             }
-            if !scout && !replay {
+            if own_board {
+                if self
+                    .previous
+                    .pending
+                    .as_ref()
+                    .is_some_and(|(_, id)| !self.tracks.unchanged_pair(&board.pieces, id))
+                {
+                    self.previous.pending = None;
+                }
                 self.tracks.update(
                     board,
-                    purchase.as_ref().map(|(_, id)| id.as_str()),
+                    purchase
+                        .as_ref()
+                        .map(|(_, id)| tracking::Payment::Bench(id))
+                        .or_else(|| {
+                            merge_payment
+                                .as_deref()
+                                .map(tracking::Payment::PossibleMerge)
+                        }),
                     &self.costs,
                 );
             }
@@ -1449,6 +1560,9 @@ impl Reader {
             Vec::new()
         };
         self.cache.data.strip.gold = self.cache.data.economy.gold;
+        self.cache.data.shop_complete =
+            (matches!(mode, ScanMode::Game { .. }) && !replay && !scout && !self.cache.data.combat)
+                .then(|| own_board && self.cache.data.strip.fully_read());
         self.cache.data.matched = true;
         Ok(self.cache.data.clone())
     }

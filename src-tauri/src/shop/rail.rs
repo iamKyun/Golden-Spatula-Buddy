@@ -32,6 +32,44 @@ impl Rail {
             self.line(card * 890 / 1000, band),
         )
     }
+
+    // Only the PC empty-card placeholder has both this dark surround and a
+    // faint helmet with two cut-outs. A covered name or a solid panel fails.
+    pub(super) fn vacant(self, b: &Pixels, slot: usize, band: bool) -> bool {
+        let center = self.centers[slot];
+        let top = b.height * self.line(0, band) as usize / 1000;
+        if b.width < 640 || b.height - top < 58 || !(60..=940).contains(&center) {
+            return false;
+        }
+        let point = |dx: i32, percent| {
+            let x = b.width * (center as i32 + dx) as usize / 1000;
+            let y = top + (b.height - top) * percent / 100;
+            (x, y)
+        };
+        for dx in [-39, -25, 25, 39] {
+            for y in [12, 29, 48, 65, 83] {
+                let (u, v) = point(dx, y);
+                if !ink(b, u, v) || !(15..=31).contains(&b.gray(u, v)) {
+                    return false;
+                }
+            }
+        }
+        let sample = |dx, y| {
+            let (u, v) = point(dx, y);
+            b.gray(u, v)
+        };
+        let dark = [sample(-6, 47), sample(6, 47), sample(0, 78)];
+        let light = [
+            sample(-7, 35),
+            sample(0, 35),
+            sample(7, 35),
+            sample(-11, 55),
+            sample(11, 55),
+        ];
+        dark.into_iter().all(|v| (15..=30).contains(&v))
+            && light.into_iter().all(|v| (31..=53).contains(&v))
+            && light.into_iter().min().unwrap() >= dark.into_iter().max().unwrap() + 8
+    }
 }
 
 fn ink(b: &Pixels, x: usize, y: usize) -> bool {

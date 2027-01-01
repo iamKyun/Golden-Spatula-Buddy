@@ -7,6 +7,16 @@ use std::collections::VecDeque;
 #[path = "shop/rail.rs"]
 pub(crate) mod rail;
 use rail::Rail;
+#[path = "shop/supplement.rs"]
+mod supplement;
+pub(crate) use supplement::Supplements;
+use supplement::{Pending, Row};
+
+pub(crate) struct Probe {
+    pub strip: Strip,
+    // More lettering read from the same observation must not start a new burst.
+    pub filled: bool,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct Strip {
@@ -15,8 +25,24 @@ pub struct Strip {
     pub gold: Option<u16>,
     #[serde(skip)]
     pub(crate) rail: Option<Rail>,
+    // Unknown lettering is never proof of a purchase or even of an empty slot.
+    #[serde(skip)]
+    pub(crate) empty: [bool; 5],
 }
 impl Strip {
+    pub(crate) fn verify_empty(&mut self, b: &Pixels, band: bool) {
+        self.empty = std::array::from_fn(|i| {
+            self.ids[i].is_none() && self.rail.is_some_and(|r| r.vacant(b, i, band))
+        });
+    }
+
+    pub(crate) fn fully_read(&self) -> bool {
+        self.ids
+            .iter()
+            .zip(self.empty)
+            .all(|(id, empty)| id.is_some() ^ empty)
+    }
+
     pub fn names(&self) -> Vec<String> {
         let mut out = Vec::new();
         for id in self.ids.iter().flatten() {
@@ -46,6 +72,63 @@ pub struct Shop {
     // Reuse known lettering after rolling back into a previous shop.
     known: VecDeque<(Vec<u8>, [Option<String>; 5])>,
     glyphs: VecDeque<(Vec<u8>, String)>,
+    pending: Option<Pending>,
+}
+impl Shop {
+    fn complete(&mut self, gold: Option<u16>) -> bool {
+        let Some(pending) = self.pending.as_ref() else {
+            return false;
+        };
+        if pending.expired() || self.strip.gold != gold {
+            self.pending = None;
+            return false;
+        }
+        let Some(ids) = pending.result() else {
+            return false;
+        };
+        let mut strip = self.strip.clone();
+        for (i, id) in ids.iter().enumerate() {
+            if strip.ids[i].is_none() && !strip.empty[i] {
+                strip.ids[i].clone_from(id);
+            }
+        }
+        let changed = self.strip.ids != strip.ids;
+        let pending = self.pending.take().unwrap();
+        if changed {
+            self.remember(&pending.masks, &strip);
+            self.strip = strip;
+            self.remember_complete();
+        }
+        changed
+    }
+
+    fn remember(&mut self, masks: &[Vec<u8>; 5], strip: &Strip) {
+        for (mask, id) in masks.iter().zip(&strip.ids) {
+            if let Some(id) = id {
+                if mask.is_empty() || self.glyphs.iter().any(|(a, _)| a == mask) {
+                    continue;
+                }
+                if self.glyphs.len() >= 128 {
+                    self.glyphs.pop_front();
+                }
+                self.glyphs.push_back((mask.clone(), id.clone()));
+            }
+        }
+    }
+
+    fn remember_complete(&mut self) {
+        if !self.strip.fully_read()
+            || !self.strip.ids.iter().any(Option::is_some)
+            || self.known.iter().any(|(key, _)| similar(key, &self.last))
+        {
+            return;
+        }
+        if self.known.len() >= 12 {
+            self.known.pop_front();
+        }
+        self.known
+            .push_back((self.last.clone(), self.strip.ids.clone()));
+    }
 }
 fn similar(a: &[u8], b: &[u8]) -> bool {
     !a.is_empty()
@@ -80,7 +163,9 @@ pub(super) fn parse(
         let Some((_, id)) = keys.iter().find(|(k, _)| &text == k) else {
             continue;
         };
-        out.ids[i].get_or_insert_with(|| id.clone());
+        if !out.empty[i] {
+            out.ids[i].get_or_insert_with(|| id.clone());
+        }
     }
 }
 // White names sit on colored panels. The gold gradient and sparkles can
@@ -161,7 +246,7 @@ impl Reader {
     // A confirmed full read is also a valid baseline for the next quick probe.
     // Preserve exact positions, including repeated names separated by empty slots.
     pub(super) fn prime_shop(&mut self, b: &Pixels, strip: &Strip) {
-        if strip.rail.is_none() || strip.ids.iter().all(Option::is_none) {
+        if strip.rail.is_none() {
             return;
         }
         let top = b.height * 730 / 1000;
@@ -177,19 +262,27 @@ impl Reader {
                 ..Default::default()
             };
         }
+        self.fast.pending = None;
         self.fast.last = band_key(&band);
         self.fast.strip = strip.clone();
     }
 
+    pub(super) fn pc_names(&mut self, b: &Pixels, strip: &mut Strip, band: bool) -> Result<()> {
+        if let Some(row) = Row::names(b, strip, band) {
+            self.calls += 1;
+            row.read(&self.engine, &self.hero_keys, strip)?;
+        }
+        Ok(())
+    }
+}
+impl Row {
     // Fit all five names into one Windows OCR pass, stripping out coins,
     // portrait edges and the rest of the UI before resampling.
-    pub(super) fn pc_names(&mut self, b: &Pixels, strip: &mut Strip, band: bool) -> Result<()> {
-        if strip.ids.iter().all(Option::is_some) {
-            return Ok(());
+    fn names(b: &Pixels, strip: &Strip, band: bool) -> Option<Self> {
+        if strip.fully_read() {
+            return None;
         }
-        let Some(rail) = strip.rail else {
-            return Ok(());
-        };
+        let rail = strip.rail?;
         let (a, z) = rail.name_band(band);
         let (_, y, _, h) = Region(0, a, 1000, z).bounds(b);
         let stride = b.width * 4;
@@ -197,7 +290,7 @@ impl Reader {
         let mut any = false;
         let mut small_gold = false;
         for (i, id) in strip.ids.iter().enumerate() {
-            if id.is_some() {
+            if id.is_some() || strip.empty[i] {
                 continue;
             }
             let (x, _, w, _) = name_region(true, Some(rail), i, band).bounds(b);
@@ -221,24 +314,34 @@ impl Reader {
                 }
             }
         }
-        if any {
-            let src = Pixels {
-                data: &row,
-                width: b.width,
-                height: h,
-                stride,
-                bgra: false,
-            };
-            let area = Region(280, 0, 870, 1000);
-            let scale = if small_gold { 5000 } else { 4000 };
-            let lines = self.read_text(&src, area, scale, false)?;
-            parse(&lines, area, scale, true, &self.hero_keys, strip);
-        }
-        Ok(())
+        any.then_some(Row {
+            bytes: row,
+            width: b.width,
+            bgra: false,
+            area: Region(280, 0, 870, 1000),
+            scale: if small_gold { 5000 } else { 4000 },
+            boost: false,
+        })
     }
-    // A probe accepts only the bottom 27% of the client. Keep its OCR and
-    // cache independent of the full-frame observation used for purchases.
-    pub fn probe(&mut self, b: &Pixels, pc: bool) -> Result<Strip> {
+}
+impl Reader {
+    pub(crate) fn suspend_for_replay(&mut self) {
+        self.reset_fast_cache();
+        self.archive.reset();
+        self.cache = Default::default();
+        self.cache.data.replay = true;
+        self.previous = Default::default();
+        self.tracks = Default::default();
+        self.recognizer.clear_transient();
+    }
+
+    pub(crate) fn cancel_supplement(&mut self) {
+        self.fast.pending = None;
+    }
+
+    // Only the capture thread owns the cache. A reply is read here, under a
+    // fresh, matching strip, never posted from a Windows OCR callback.
+    pub(crate) fn quick_probe(&mut self, b: &Pixels, pc: bool, queue: &Supplements) -> Probe {
         let size = (b.width, b.height, pc);
         let rail = self.cache.data.strip.rail.filter(|_| {
             pc && self.cache.data.width == b.width
@@ -252,16 +355,23 @@ impl Reader {
         }
         let key = band_key(b);
         let gold = readouts::strip_gold(b, pc, rail);
-        if similar(&key, &self.fast.last) {
-            self.fast.strip.gold = gold;
-            return Ok(self.fast.strip.clone());
-        }
         let mut strip = Strip {
             pc,
             gold,
             rail,
             ..Default::default()
         };
+        strip.verify_empty(b, true);
+        let same = similar(&key, &self.fast.last) && strip.empty == self.fast.strip.empty;
+        if same {
+            let filled = self.fast.complete(gold);
+            self.fast.strip.gold = gold;
+            return Probe {
+                strip: self.fast.strip.clone(),
+                filled,
+            };
+        }
+        self.fast.pending = None;
         if let Some((_, ids)) = self
             .fast
             .known
@@ -270,7 +380,8 @@ impl Reader {
             .find(|(old, _)| similar(&key, old))
         {
             strip.ids = ids.clone();
-        } else if key.iter().filter(|&&v| v > 160).take(9).count() >= 9 {
+        }
+        if key.iter().filter(|&&v| v > 160).take(9).count() >= 9 {
             let masks: [Vec<u8>; 5] = std::array::from_fn(|i| glyph(b, &strip, i));
             for (i, mask) in masks.iter().enumerate() {
                 if let Some((_, id)) = self.fast.glyphs.iter().find(|(a, _)| a == mask) {
@@ -278,42 +389,44 @@ impl Reader {
                 }
             }
             self.local.fill_shop(b, &mut strip, &self.hero_keys, true);
-            self.pc_names(b, &mut strip, true)?;
-            for (area, scale, boost) in [
-                (Region(235, 804, 899, 1000), 3750, true),
-                (Region(246, 844, 886, 998), 4850, false),
-            ] {
-                if rail.is_some() && boost {
-                    continue;
-                }
-                if strip.ids.iter().all(Option::is_some) {
-                    break;
-                }
-                let lines = self.read_text(b, area, scale, boost)?;
-                parse(&lines, area, scale, pc, &self.hero_keys, &mut strip);
-            }
-            for (mask, id) in masks.into_iter().zip(&strip.ids) {
-                if let Some(id) = id {
-                    if mask.is_empty() || self.fast.glyphs.iter().any(|(a, _)| *a == mask) {
-                        continue;
-                    }
-                    if self.fast.glyphs.len() >= 128 {
-                        self.fast.glyphs.pop_front();
-                    }
-                    self.fast.glyphs.push_back((mask, id.clone()));
+            for (i, empty) in strip.empty.iter().enumerate() {
+                if *empty {
+                    strip.ids[i] = None;
                 }
             }
-            if strip.ids.iter().any(Option::is_some) {
-                if self.fast.known.len() >= 12 {
-                    self.fast.known.pop_front();
-                }
-                self.fast.known.push_back((key.clone(), strip.ids.clone()));
+            self.fast.remember(&masks, &strip);
+            if !strip.fully_read() {
+                self.fast.pending = queue.submit(b, &strip, &self.hero_keys, masks);
             }
         }
         self.fast.last = key;
         self.fast.strip = strip.clone();
+        self.fast.remember_complete();
+        Probe {
+            strip,
+            filled: false,
+        }
+    }
+
+    // The sample-only helper waits for all labels in a single frozen image.
+    // Live reads always use quick_probe, and never wait for the supplement.
+    #[cfg(any(test, feature = "smoke"))]
+    pub fn probe(&mut self, b: &Pixels, pc: bool) -> Result<Strip> {
+        let mut strip = self.quick_probe(b, pc, &Supplements::disabled()).strip;
+        if !strip.fully_read() && self.fast.last.iter().filter(|&&v| v > 160).take(9).count() >= 9 {
+            for row in Row::missing(b, &strip) {
+                self.calls += 1;
+                row.read(&self.engine, &self.hero_keys, &mut strip)?;
+                if strip.fully_read() {
+                    break;
+                }
+            }
+            self.fast.strip = strip.clone();
+            self.fast.remember_complete();
+        }
         Ok(strip)
     }
+
     #[cfg(test)]
     pub fn shop_frame(&mut self, b: &Pixels, pc: bool) -> Result<Strip> {
         let top = b.height * 730 / 1000;
@@ -329,6 +442,153 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn known_holes_and_unknown_names_are_distinct() {
+        let mut strip = Strip {
+            ids: [
+                Some("k".into()),
+                None,
+                Some("k".into()),
+                None,
+                Some("y".into()),
+            ],
+            empty: [false, true, false, false, false],
+            ..Default::default()
+        };
+        assert!(!strip.fully_read());
+        let keys = vec![("凯尔".to_owned(), "k".to_owned())];
+        let lines = [(405, "凯尔"), (620, "凯尔")].map(|(x, s)| Line {
+            s: s.into(),
+            x: x as f32,
+            y: 0.,
+            h: 14.,
+        });
+        parse(
+            &lines,
+            Region(0, 0, 1000, 1000),
+            1000,
+            true,
+            &keys,
+            &mut strip,
+        );
+        assert!(strip.ids[1].is_none());
+        assert_eq!(strip.ids[3].as_deref(), Some("k"));
+        assert!(strip.fully_read());
+        strip.empty[3] = true;
+        assert!(!strip.fully_read());
+    }
+
+    #[test]
+    #[ignore = "requires private PC and replay shop fixtures, S19 library and Windows OCR"]
+    fn native_slots_and_async_names() -> Result<()> {
+        use std::{
+            path::Path,
+            time::{Duration, Instant},
+        };
+        use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+        let dir = Path::new("../.work/sync-test");
+        let db = crate::data::load(dir).unwrap();
+        let mut reader = Reader::new(&db, &dir.join("img"))?;
+        let queue = Supplements::default();
+        for (src, hole) in [
+            ("pc-reference", Some(3)),
+            ("pc-reference-1", Some(0)),
+            ("pc-reference-2", None),
+            ("pc-reference-3", None),
+            ("pc_replay/s22-before", None),
+            ("pc_replay/s22-after", Some(2)),
+        ] {
+            let img = image::open(format!("../.work/{src}.png"))?.to_rgba8();
+            let (w, h) = (img.width() as usize, img.height() as usize);
+            let full = Pixels {
+                data: img.as_raw(),
+                width: w,
+                height: h,
+                stride: w * 4,
+                bgra: false,
+            };
+            let band = crate::viewport::Viewport::from((w, h)).shop_pixels(&full);
+            let mut strip = Strip {
+                pc: true,
+                rail: rail::locate(&full),
+                ..Default::default()
+            };
+            assert!(strip.rail.is_some());
+            let expected: [bool; 5] = std::array::from_fn(|i| Some(i) == hole);
+            strip.verify_empty(&full, false);
+            assert_eq!(strip.empty, expected, "{src} full");
+            strip.verify_empty(&band, true);
+            assert_eq!(strip.empty, expected, "{src} strip");
+            assert_eq!(
+                readouts::replay_in_strip(&band, h),
+                src.starts_with("pc_replay"),
+                "{src}"
+            );
+            if src == "pc-reference-3" {
+                // A real rescan can move on while the old labels are still
+                // being read. Even a late completion cannot cross stores.
+                reader.cache.data.strip = strip.clone();
+                let first = reader.quick_probe(&band, true, &queue);
+                assert!(!first.filled);
+                let covered = vec![24u8; band.stride * band.height];
+                let black = Pixels {
+                    data: &covered,
+                    ..band
+                };
+                let unknown = reader.quick_probe(&black, true, &queue);
+                assert!(unknown.strip.names().is_empty() && !unknown.strip.fully_read());
+                assert!(reader.fast.pending.is_none());
+                // Round trips to a previous board must start a new job.
+                let second = reader.quick_probe(&band, true, &queue);
+                assert!(!second.filled);
+                assert!(reader.fast.pending.is_some());
+                reader.suspend_for_replay();
+                assert!(reader.cache.data.replay);
+                assert!(reader.fast.pending.is_none() && reader.fast.last.is_empty());
+            }
+            if src == "pc-reference-2" {
+                // A cold reader cannot lazily load a model in the live fast path.
+                // Seed one known glyph; the other four require real background OCR.
+                reader.cache.data.width = w;
+                reader.cache.data.height = h;
+                reader.cache.data.strip = strip.clone();
+                reader.fast.size = (w, band.height, true);
+                reader.fast.strip.rail = strip.rail;
+                let mask = glyph(&band, &strip, 2);
+                assert!(!mask.is_empty());
+                reader.fast.glyphs.push_back((mask, "3559".into()));
+                let start = Instant::now();
+                let first = reader.quick_probe(&band, true, &queue);
+                let first_at = start.elapsed();
+                assert_eq!(first.strip.ids[2].as_deref(), Some("3559"));
+                assert_eq!(first.strip.ids.iter().flatten().count(), 1);
+                assert_eq!(reader.calls, 0);
+                assert!(reader.fast.pending.is_some());
+                let later = loop {
+                    std::thread::sleep(Duration::from_millis(10));
+                    let next = reader.quick_probe(&band, true, &queue);
+                    if next.filled || reader.fast.pending.is_none() {
+                        break next;
+                    }
+                };
+                assert!(later.filled, "no labels after {:?}", start.elapsed());
+                let expected =
+                    ["2554", "2560", "3559", "4553", "5566"].map(|s| Some(s.to_string()));
+                assert_eq!(later.strip.ids, expected);
+                assert_eq!(reader.calls, 0);
+                println!(
+                    "ready glyph {:?}, async names {:?}: {:?}",
+                    first_at,
+                    start.elapsed(),
+                    later.strip.ids
+                );
+                reader.reset_fast_cache();
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn preserve_holes_and_duplicates() {
         let keys = vec![

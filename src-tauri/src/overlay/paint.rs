@@ -66,7 +66,7 @@ pub(super) fn paint_hint(
     }
     let tint = match hint.label.as_str() {
         "换下" => 0xffb4a1,
-        _ if matches!(hint.cue, Some(BoardCue::AfterBuy | BoardCue::AfterLevel)) => LIGHT,
+        _ if matches!(hint.cue, Some(BoardCue::AfterBuy)) => LIGHT,
         _ if hint.cue.is_some() => 0x94ffe3,
         "上场" => 0x97ffdb,
         "解锁" => LIGHT,

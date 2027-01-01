@@ -268,6 +268,7 @@ impl<'a> Caption<'a> {
         let right = if offer.is_some() { DIAL - 48. } else { RIGHT };
         let heading = match &p.progress {
             Some(m) => m.heading(),
+            _ if !p.banner.is_empty() => p.banner.clone(),
             _ if !p.heading.trim().is_empty() => p.heading.clone(),
             _ if !p.title.trim().is_empty() => p.title.clone(),
             _ if !p.round.is_empty() => p.round.clone(),
@@ -312,7 +313,8 @@ impl<'a> Caption<'a> {
         ) && p.tactics.change.is_none()
             && p.progress.is_none()
             && (!p.ai.is_empty() || !p.step.is_empty());
-        let moves = !outline
+        let moves = p.banner.is_empty()
+            && !outline
             && Row {
                 c,
                 x: LEFT,
@@ -344,7 +346,8 @@ impl<'a> Caption<'a> {
                 u,
                 font,
             };
-            let glance = p.progress.is_none()
+            let glance = p.banner.is_empty()
+                && p.progress.is_none()
                 && !moves
                 && offer.is_none()
                 && (pace.is_none() || matches!(pace, Some(tactics::Pace::Save { .. })))
@@ -813,6 +816,16 @@ impl Row<'_> {
                 star,
                 stabilize,
             } => {
+                if !p.banner.is_empty() {
+                    if let Some(face) = art.icon(p.season, 'h', id, self.u) {
+                        self.face(art, id, &face, GOLD, None);
+                        self.x += 10.;
+                    }
+                    let line = format!("最多 D {max} 次 · {keep} 金停");
+                    let run = fit(&line, 21., (self.end - self.x) * self.u, self.font);
+                    bold(self.c, &run, self.x * self.u, self.y * self.u, AQUA, self.u);
+                    return;
+                }
                 self.word(if *stabilize { "小 D" } else { "D" }, 22., AQUA);
                 self.x += 5.;
                 hero(self, art, id);
@@ -845,6 +858,22 @@ impl Row<'_> {
                 seek,
                 when,
             } => {
+                if *now && !p.banner.is_empty() {
+                    if let Some(next) = p.next_fill.as_ref().filter(|n| n.id == *fill) {
+                        if let Some(face) = art.icon(p.season, 'h', fill, self.u) {
+                            self.face(art, fill, &face, AQUA, Some(true));
+                            self.x += 10.;
+                        }
+                        let mut line = format!("升后补{}", next.name);
+                        if !next.gain.is_empty() {
+                            line.push_str(" · 开 ");
+                            line.push_str(&next.gain);
+                        }
+                        let run = fit(&line, 20., (self.end - self.x) * self.u, self.font);
+                        bold(self.c, &run, self.x * self.u, self.y * self.u, AQUA, self.u);
+                        return;
+                    }
+                }
                 if !*now && p.funds.protect > 0 {
                     self.word("守住", 18., WHITE);
                     coins(self, art, p.funds.protect);

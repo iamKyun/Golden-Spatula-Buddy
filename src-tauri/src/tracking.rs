@@ -12,9 +12,112 @@ pub struct Event {
     id: String,
     star: u8,
 }
+pub(super) enum Payment<'a> {
+    Bench(&'a str),
+    PossibleMerge(&'a str),
+}
+
+// Keep only direct readings from before temporal propagation. A tracked label
+// or one added later by the optional identity model is not purchase evidence.
+#[derive(PartialEq)]
+struct Anchor {
+    id: String,
+    star: u8,
+    slot: Option<usize>,
+    x: u16,
+    y: u16,
+}
+impl Anchor {
+    fn same_position(&self, other: &Self) -> bool {
+        self.slot == other.slot
+            && (self.slot.is_some()
+                || self.x.abs_diff(other.x) <= 8 && self.y.abs_diff(other.y) <= 12)
+    }
+
+    fn read(pieces: &[Piece]) -> Option<Vec<Self>> {
+        let mut anchors = Vec::with_capacity(pieces.len());
+        for p in pieces {
+            if p.recovered
+                || p.confidence < 82
+                || !(1..=3).contains(&p.star)
+                || p.slot.is_some_and(|s| s >= 9)
+            {
+                return None;
+            }
+            let a = Self {
+                id: p.name.as_deref().filter(|s| !s.is_empty())?.to_owned(),
+                star: p.star,
+                slot: p.slot,
+                x: p.x,
+                y: p.y,
+            };
+            if anchors.iter().any(|b| a.same_position(b)) {
+                return None;
+            }
+            anchors.push(a);
+        }
+        Some(anchors)
+    }
+}
+
+// One surviving piece must have gained a star in place. All other surviving
+// anchors must be unchanged. Only the matching lower ranks may disappear.
+fn merge<'a>(before: &[Anchor], after: &'a [Anchor]) -> Option<(&'a str, u8, bool)> {
+    if before.len() <= after.len() {
+        return None;
+    }
+    let mut promoted = None;
+    let mut matched = vec![false; before.len()];
+    for now in after {
+        let mut found = before
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| now.same_position(p));
+        let (index, old) = found.next()?;
+        if found.next().is_some() || matched[index] || now.id != old.id {
+            return None;
+        }
+        matched[index] = true;
+        if now.star != old.star {
+            if promoted.is_some() || now.star < old.star {
+                return None;
+            }
+            promoted = Some(now);
+        }
+    }
+    let target = promoted?;
+    if before
+        .iter()
+        .zip(matched)
+        .any(|(old, used)| !used && old.id != target.id)
+    {
+        return None;
+    }
+    let ranks = |units: &[Anchor]| {
+        let mut counts = [0u8; 3];
+        for p in units.iter().filter(|p| p.id == target.id) {
+            counts[usize::from(p.star - 1)] += 1;
+        }
+        counts
+    };
+    // Both the rank transition and the total in one-star copies must agree.
+    // A natural merge of three held copies does not establish a purchase.
+    let old = ranks(before);
+    let new = ranks(after);
+    let copies = |[one, two, three]: [u8; 3]| one + 3 * two + 9 * three;
+    let gained = copies(new).checked_sub(copies(old))?;
+    let valid = match (target.star, old, new) {
+        (2, [2 | 3, n, 0], [0, m, 0]) => n < 2 && m == n + 1,
+        (3, [2 | 3, 2, 0] | [0, 3, 0], [0, 0, 1]) => true,
+        _ => false,
+    };
+    (valid && gained <= 1).then_some((target.id.as_str(), target.star, gained == 1))
+}
+
 #[derive(Default)]
 pub struct Tracks {
     prev: Vec<Piece>,
+    observed: Option<Vec<Anchor>>,
     motion: Vec<[Axis; 2]>,
     at: Option<Instant>,
     round: Option<String>,
@@ -112,8 +215,29 @@ fn moved(a: &Piece, b: &Piece) -> bool {
     a.slot != b.slot || a.slot.is_none() && (a.x.abs_diff(b.x) > 40 || a.y.abs_diff(b.y) > 44)
 }
 impl Tracks {
-    pub fn update(&mut self, f: &mut Frame, bought: Option<&str>, costs: &BTreeMap<String, u16>) {
-        if f.combat {
+    pub(super) fn unchanged_pair(&self, pieces: &[Piece], id: &str) -> bool {
+        let Some(old) = &self.observed else {
+            return false;
+        };
+        old.iter().filter(|p| p.id == id && p.star == 1).count() == 2
+            && Anchor::read(pieces).as_ref() == Some(old)
+    }
+
+    pub(super) fn update(
+        &mut self,
+        f: &mut Frame,
+        payment: Option<Payment<'_>>,
+        costs: &BTreeMap<String, u16>,
+    ) {
+        if f.combat
+            || f.replay
+            || f.scout
+            || f.finished
+            || f.draft
+            || f.season_mismatch.is_some()
+            || f.lineup_page.is_some()
+            || !f.choices.is_empty()
+        {
             *self = Self::default();
             return;
         }
@@ -126,6 +250,7 @@ impl Tracks {
         if !current {
             self.prev.clear();
             self.motion.clear();
+            self.observed = None;
         }
         let mut add = |kind, id: &str, star| {
             f.events.push(Event {
@@ -134,9 +259,25 @@ impl Tracks {
                 star,
             })
         };
-        if let Some(id) = bought {
-            add("buy", id, 1);
+        let observed = Anchor::read(&f.pieces);
+        let promotion = self
+            .observed
+            .as_deref()
+            .zip(observed.as_deref())
+            .and_then(|(old, new)| merge(old, new));
+        match payment {
+            Some(Payment::Bench(id)) => add("buy", id, 1),
+            Some(Payment::PossibleMerge(id))
+                if promotion.is_some_and(|(who, _, gained)| id == who && gained) =>
+            {
+                add("buy", id, 1)
+            }
+            _ => {}
         }
+        if let Some((id, star, _)) = promotion {
+            add("upgrade", id, star);
+        }
+        self.observed = observed;
         let mut next = f.pieces.clone();
         let dt = self
             .at
@@ -206,30 +347,6 @@ impl Tracks {
                 }
             }
         }
-        for b in &f.pieces {
-            let Some(id) = b.name.as_deref() else {
-                continue;
-            };
-            if (2..=3).contains(&b.star)
-                && self
-                    .prev
-                    .iter()
-                    .filter(|a| a.name == b.name && a.star + 1 == b.star)
-                    .count()
-                    >= 2
-                && self
-                    .prev
-                    .iter()
-                    .filter(|a| a.name == b.name && a.star == b.star)
-                    .count()
-                    < f.pieces
-                        .iter()
-                        .filter(|a| a.name == b.name && a.star == b.star)
-                        .count()
-            {
-                add("upgrade", id, b.star);
-            }
-        }
         if current
             && !self.prev.iter().chain(&f.pieces).any(|p| p.recovered)
             && self.prev.len() == f.pieces.len() + 1
@@ -271,6 +388,7 @@ impl Tracks {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{shop, Observation};
     use super::*;
     fn piece(id: &str, g: u8, x: u16) -> Piece {
         Piece {
@@ -284,6 +402,229 @@ mod tests {
             recovered: false,
             name: Some(id.into()),
         }
+    }
+    fn pair() -> (Frame, Frame) {
+        // Same 4-2 purchase as the frontend replay. Adjacent cards can include
+        // another copy, but only the third slot has actually disappeared.
+        let book: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/rounds.json")).unwrap();
+        let event = &book["rounds"]["buy"];
+        let id = event["shop"][2].as_str().unwrap();
+        let mut f = Frame {
+            round: Some(event["round"].as_str().unwrap().into()),
+            matched: true,
+            ..Default::default()
+        };
+        f.economy.gold = Some(event["gold"].as_u64().unwrap() as u16);
+        f.economy.level = Some(event["level"].as_u64().unwrap() as u16);
+        f.strip.pc = true;
+        f.strip.rail = Some(shop::rail::Rail {
+            top: 1222,
+            edge: 849,
+            centers: [343, 449, 555, 661, 767],
+        });
+        f.strip.ids = ["1558", "2550", id, "3566", id].map(|s| Some(s.into()));
+        for (i, p) in event["field"].as_array().unwrap().iter().enumerate() {
+            let mut field = piece(
+                p[0].as_str().unwrap(),
+                10 + i as u8 * 22,
+                240 + i as u16 * 55,
+            );
+            field.star = p[1].as_u64().unwrap() as u8;
+            f.pieces.push(field);
+        }
+        let mut bench = piece(id, 210, 440);
+        bench.slot = Some(event["bench"][0][2].as_u64().unwrap() as usize - 1);
+        f.pieces.push(bench);
+        let mut after = f.clone();
+        after.strip.ids[2] = None;
+        after.strip.empty[2] = true;
+        after.economy.gold = Some(36);
+        after.pieces.pop();
+        after.pieces[0].star = 2;
+        (f, after)
+    }
+
+    fn advance(t: &mut Tracks, old: &Frame, new: &mut Frame) {
+        let costs = BTreeMap::from([("4558".into(), 4)]);
+        let (before, mut now) = (Observation::from_frame(old), Observation::from_frame(new));
+        assert!(before.purchase(&now, &costs).is_none());
+        let paid = before.merge_payment(&mut now, &costs);
+        new.events.clear();
+        t.update(new, paid.as_deref().map(Payment::PossibleMerge), &costs);
+    }
+
+    fn changes(before: &Frame, after: &Frame) -> Vec<Event> {
+        let mut t = Tracks::default();
+        t.update(&mut before.clone(), None, &BTreeMap::new());
+        let mut next = after.clone();
+        advance(&mut t, before, &mut next);
+        next.events
+    }
+
+    #[test]
+    fn direct_merge_matches_one_store_slot_one_new_copy_and_one_promotion() {
+        let (mut before, mut after) = pair();
+        let mut tracks = Tracks::default();
+        tracks.update(&mut before, None, &BTreeMap::new());
+        after.pieces[0].x += 3;
+        after.pieces.reverse();
+        let pieces = after.pieces.clone();
+        advance(&mut tracks, &before, &mut after);
+        assert_eq!(
+            after.events,
+            [
+                Event {
+                    kind: "buy",
+                    id: "4558".into(),
+                    star: 1
+                },
+                Event {
+                    kind: "upgrade",
+                    id: "4558".into(),
+                    star: 2
+                },
+            ]
+        );
+        assert_eq!(after.pieces, pieces);
+        advance(&mut tracks, &after.clone(), &mut after);
+        assert!(after.events.is_empty());
+    }
+
+    #[test]
+    fn payment_can_precede_the_badge_but_never_outlives_the_store() {
+        let (mut before, mut after) = pair();
+        let mut t = Tracks::default();
+        let costs = BTreeMap::from([("4558".into(), 4)]);
+        t.update(&mut before, None, &costs);
+        let mut waiting = after.clone();
+        waiting.pieces = before.pieces.clone();
+        let mut middle = Observation::from_frame(&waiting);
+        let first = Observation::from_frame(&before).merge_payment(&mut middle, &costs);
+        assert!(t.unchanged_pair(&waiting.pieces, first.as_deref().unwrap()));
+        t.update(
+            &mut waiting,
+            first.as_deref().map(Payment::PossibleMerge),
+            &costs,
+        );
+        assert!(waiting.events.is_empty());
+        let mut again = Observation::from_frame(&waiting);
+        middle.merge_payment(&mut again, &costs);
+        assert_eq!(again.pending, middle.pending);
+        let mut last = Observation::from_frame(&after);
+        let paid = again.merge_payment(&mut last, &costs);
+        t.update(
+            &mut after,
+            paid.as_deref().map(Payment::PossibleMerge),
+            &costs,
+        );
+        assert_eq!(after.events.len(), 2);
+        assert!(last.pending.is_none());
+        // Even a quick, free reroll must cancel the pending transaction.
+        let mut next = waiting.strip.clone();
+        next.gold = waiting.economy.gold;
+        next.ids.swap(0, 3);
+        middle.rolled(&next);
+        assert!(middle.pending.is_none());
+        again.pending.as_mut().unwrap().0 -= Duration::from_secs(4);
+        assert!(again.merge_payment(&mut last, &costs).is_none());
+    }
+
+    #[test]
+    fn direct_merge_requires_an_independently_verified_payment() {
+        let (before, after) = pair();
+        let no_purchase = |f: &Frame| {
+            let e = changes(&before, f);
+            assert_eq!(e.len(), 1);
+            assert_eq!(e[0].kind, "upgrade");
+        };
+        let mut occluded = after.clone();
+        occluded.strip.empty[2] = false;
+        no_purchase(&occluded);
+        let mut swapped = after.clone();
+        swapped.strip.ids.swap(0, 3);
+        no_purchase(&swapped);
+        let mut hidden = after.clone();
+        hidden.strip.ids[1] = None;
+        no_purchase(&hidden);
+        hidden.strip.empty[1] = true;
+        no_purchase(&hidden);
+        let mut price = after.clone();
+        for gold in [None, Some(40), Some(38), Some(32)] {
+            price.economy.gold = gold;
+            no_purchase(&price);
+        }
+        let mut other = after.clone();
+        other.strip.ids = before.strip.ids.clone();
+        other.strip.empty[2] = false;
+        no_purchase(&other);
+        // A new shop, or an empty slot and a gold delta without a promotion,
+        // cannot establish a purchase or a star change.
+        other.pieces = before.pieces.clone();
+        other.strip.ids.rotate_left(1);
+        assert!(changes(&before, &other).is_empty());
+        other.strip = after.strip.clone();
+        assert!(changes(&before, &other).is_empty());
+    }
+
+    #[test]
+    fn direct_merge_discards_ambiguous_pieces_and_broken_boundaries() {
+        let (before, after) = pair();
+        for invalidate in [
+            |f: &mut Frame| f.pieces[0].name = None,
+            |f: &mut Frame| f.pieces[1].confidence = 81,
+            |f: &mut Frame| f.pieces[0].star = 0,
+            |f: &mut Frame| f.pieces[1].recovered = true,
+            |f: &mut Frame| f.pieces[0].x += 42,
+            |f: &mut Frame| f.pieces[1].y += 54,
+            |f: &mut Frame| f.pieces[1].name = Some("5557".into()),
+            |f: &mut Frame| f.pieces[1].x = f.pieces[0].x,
+            |f: &mut Frame| f.round = Some("4-3".into()),
+            |f: &mut Frame| f.economy.level = Some(9),
+            |f: &mut Frame| f.combat = true,
+            |f: &mut Frame| f.scout = true,
+            |f: &mut Frame| f.replay = true,
+            |f: &mut Frame| f.draft = true,
+        ] {
+            let mut next = after.clone();
+            invalidate(&mut next);
+            assert!(!changes(&before, &next)
+                .iter()
+                .any(|e| matches!(e.kind, "buy" | "upgrade")));
+            let mut first = before.clone();
+            invalidate(&mut first);
+            assert!(!changes(&first, &after)
+                .iter()
+                .any(|e| matches!(e.kind, "buy" | "upgrade")));
+        }
+    }
+
+    #[test]
+    fn natural_merge_and_cascade_count_the_actual_copies() {
+        let (mut before, mut after) = pair();
+        let mut extra = before.pieces.last().unwrap().clone();
+        extra.slot = Some(5);
+        before.pieces.push(extra.clone());
+        let natural = changes(&before, &after);
+        assert_eq!(natural.len(), 1);
+        assert_eq!(natural[0].kind, "upgrade");
+        before.pieces.pop();
+        extra.star = 2;
+        before.pieces.push(extra.clone());
+        after.pieces.push(extra.clone());
+        let changes_to_two = changes(&before, &after);
+        assert_eq!(changes_to_two.len(), 2);
+        assert_eq!(changes_to_two[1].star, 2);
+        after.pieces.pop();
+        after.pieces[0].star = 3;
+        assert!(changes(&before, &after).is_empty());
+        extra.slot = Some(6);
+        before.pieces.push(extra);
+        let cascade = changes(&before, &after);
+        assert_eq!(cascade.len(), 2);
+        assert_eq!(cascade[0].kind, "buy");
+        assert_eq!(cascade[1].kind, "upgrade");
+        assert_eq!(cascade[1].star, 3);
     }
     #[test]
     fn recovery_defers_to_full_bars_and_requires_position() {

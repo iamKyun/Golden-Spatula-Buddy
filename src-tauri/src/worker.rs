@@ -1,7 +1,11 @@
 use crate::{
     capture::{Capture, Pixels, Read},
     post,
-    reader::{shop::Strip, Frame, Reader},
+    reader::{
+        readouts,
+        shop::{Probe, Strip, Supplements},
+        Frame, Reader,
+    },
     viewport::Viewport,
     Shared,
 };
@@ -123,7 +127,8 @@ fn import_picture(state: &Shared, image: arboard::ImageData<'_>) -> Result<Frame
     Ok(frame)
 }
 
-// Exactly one recognition job in flight. Sleeping on a channel costs no timer ticks
+// One capture and full-board reader. A separate bounded OCR queue only sees
+// cropped name strips. Sleeping on a channel costs no timer ticks
 // while paused, and missed ticks never queue catch-up work.
 pub fn launch(app: AppHandle, state: Arc<Shared>, rx: Receiver<Task>) {
     thread::Builder::new()
@@ -149,6 +154,7 @@ fn set_playing(app: &AppHandle, state: &Shared, playing: bool) {
 fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
     let mut capture = None;
     let mut reader: Option<Reader> = None;
+    let supplements = Supplements::default();
     let mut interval = 2000;
     let mut next: Option<Instant> = None;
     let mut current = 0;
@@ -411,13 +417,65 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 reader = Some(Reader::new(&db, &state.dir.join("img"))?);
             }
             let r = reader.as_mut().unwrap();
-            let full = force
-                || pace.away
-                || !fast
-                || !pace.ready
-                || pace.full.is_none_or(|at| begin >= at);
-            if !full {
-                let probe = c.shop(pace.area, |px| r.probe(&px, pace.strip.pc))?;
+            let picking = target.is_some();
+            let may_probe = fast && !force && !picking && !pace.away && pace.ready;
+            let full = !may_probe || pace.needs_board(begin);
+            let mut board = if full {
+                let db = (live && (picking || archive_enabled && !pace.ready))
+                    .then(|| state.lib.read().unwrap().clone());
+                r.cancel_supplement();
+                let (frame, frost, area) = c.read(|pixels| {
+                    let area = Viewport::detect(&pixels);
+                    let pixels = area.pixels(&pixels);
+                    let changed = pace.area != area;
+                    if changed {
+                        pace.reset_layout();
+                        r.reset_fast_cache();
+                        r.archive.reset();
+                        state.hud.reset();
+                    }
+                    let frame = r.scan_game(
+                        crate::capture::Pixels { ..pixels },
+                        force || pace.away || changed,
+                        db.as_deref(),
+                        picking,
+                    )?;
+                    let frost = (live
+                        && !picking
+                        && frame.matched
+                        && !frame.scout
+                        && !frame.finished
+                        && !frame.replay
+                        && frame.season_mismatch.is_none()
+                        && frame.lineup_page.is_none())
+                    .then(|| state.hud.sample(&pixels))
+                    .flatten();
+                    Ok((frame, frost, area))
+                })?;
+                if epoch != state.epoch.load(Ordering::SeqCst) {
+                    return Ok(None);
+                }
+                if live && (!c.foreground_at(area) || focus != state.hud.focus_epoch()) {
+                    suspended = true;
+                    return Ok(None);
+                }
+                Some((frame, frost, area))
+            } else {
+                None
+            };
+            // The same WGC pool may already hold a newer shop after slow full
+            // OCR. Never publish an expired board and briefly flash an old buy.
+            if board.is_none()
+                || (may_probe
+                    && board.as_ref().is_some_and(|(frame, _, area)| {
+                        pace.can_overtake(frame, *area, begin.elapsed())
+                    }))
+            {
+                let at = Instant::now();
+                let probe = c.shop(pace.area, |px| {
+                    Ok((!readouts::replay_in_strip(&px, pace.area.height))
+                        .then(|| r.quick_probe(&px, pace.strip.pc, &supplements)))
+                })?;
                 if epoch != state.epoch.load(Ordering::SeqCst) {
                     return Ok(None);
                 }
@@ -425,7 +483,10 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                     suspended = true;
                     return Ok(None);
                 }
-                if matches!(probe, Read::Resized) {
+                if matches!(probe, Read::Resized | Read::Frame(None)) {
+                    if matches!(probe, Read::Frame(None)) {
+                        r.suspend_for_replay();
+                    }
                     // The window may be unchanged while the content switches
                     // between a native layout and centered black margins.
                     state.hud.reset();
@@ -438,93 +499,57 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                     delay = 65;
                     return Ok(None);
                 }
-                if let Read::Frame(strip) = probe {
+                if let Read::Frame(Some(probe)) = probe {
+                    let strip = &probe.strip;
                     if !c.foreground_at(pace.area) {
                         suspended = true;
                         return Ok(None);
                     }
-                    pace.probed = Some(begin);
-                    let changed = pace.strip.ids != strip.ids || pace.strip.gold != strip.gold;
-                    if pace.strip != strip {
-                        if pace.strip.gold != strip.gold {
-                            pace.level = None;
+                    // A full read and its matching probe cannot confirm one
+                    // another. Only supersede a slow board if the shop moved on.
+                    let overtake = board.is_some();
+                    if let Some((frame, _, _)) = &board {
+                        if *strip != frame.strip {
+                            state.hud.await_board(frame);
+                            board = None;
+                            pace.full = Some(Instant::now() + Duration::from_millis(115));
                         }
-                        r.observe_roll(&strip);
-                        if !pace.dirty {
-                            post(app, "shopDirty", "");
-                            pace.dirty = true;
-                        }
-                        if pace.strip.ids != strip.ids {
-                            pace.burst = Some(begin + Duration::from_millis(1400));
-                            if removed_one(&pace.strip, &strip) {
-                                pace.full =
-                                    pace.full.map(|f| f.min(begin + Duration::from_millis(115)));
-                            }
-                        }
-                        pace.strip = strip.clone();
                     }
-                    // A static shop can yield no new capture until the next full scan.
-                    let remaining = pace.full.map_or(0, |at| {
-                        at.saturating_duration_since(Instant::now()).as_millis() as u64
-                    });
-                    let Some(seq) = state.hud.publish_current(
-                        focus,
-                        game,
-                        pace.area,
-                        strip,
-                        false,
-                        remaining + 650,
-                    ) else {
-                        suspended = true;
-                        return Ok(None);
-                    };
-                    if changed && epoch == state.epoch.load(Ordering::SeqCst) {
-                        state
-                            .log
-                            .shop(&pace.strip, seq, begin.elapsed().as_millis());
+                    if board.is_none() {
+                        let changed = overtake || pace.strip != *strip;
+                        if changed {
+                            if !pace.dirty {
+                                post(app, "shopDirty", "");
+                                pace.dirty = true;
+                            }
+                            r.observe_roll(strip);
+                        }
+                        pace.observe_probe(probe, at);
+                        // A static shop can yield no new capture until the next full scan.
+                        let remaining = pace.full.map_or(0, |at| {
+                            at.saturating_duration_since(Instant::now()).as_millis() as u64
+                        });
+                        let Some(seq) = state.hud.publish_current(
+                            focus,
+                            game,
+                            pace.area,
+                            pace.strip.clone(),
+                            false,
+                            remaining + 650,
+                        ) else {
+                            suspended = true;
+                            return Ok(None);
+                        };
+                        if changed && epoch == state.epoch.load(Ordering::SeqCst) {
+                            state.log.shop(&pace.strip, seq, at.elapsed().as_millis());
+                        }
                     }
                 }
+            }
+            let Some((mut frame, frost, area)) = board else {
                 delay = pace.poll(Instant::now());
                 return Ok(None);
-            }
-            let picking = target.is_some();
-            let db = (live && (picking || archive_enabled && !pace.ready))
-                .then(|| state.lib.read().unwrap().clone());
-            let (mut frame, frost, area) = c.read(|pixels| {
-                let area = Viewport::detect(&pixels);
-                let pixels = area.pixels(&pixels);
-                let changed = pace.area != area;
-                if changed {
-                    pace.reset_layout();
-                    r.reset_fast_cache();
-                    r.archive.reset();
-                    state.hud.reset();
-                }
-                let frame = r.scan_game(
-                    crate::capture::Pixels { ..pixels },
-                    force || pace.away || changed,
-                    db.as_deref(),
-                    picking,
-                )?;
-                let frost = (live
-                    && !picking
-                    && frame.matched
-                    && !frame.scout
-                    && !frame.finished
-                    && !frame.replay
-                    && frame.season_mismatch.is_none()
-                    && frame.lineup_page.is_none())
-                .then(|| state.hud.sample(&pixels))
-                .flatten();
-                Ok((frame, frost, area))
-            })?;
-            if epoch != state.epoch.load(Ordering::SeqCst) {
-                return Ok(None);
-            }
-            if live && (!c.foreground_at(area) || focus != state.hud.focus_epoch()) {
-                suspended = true;
-                return Ok(None);
-            }
+            };
             if let Some(record) = r.archive.take() {
                 if let Some((request, until)) = target {
                     if Instant::now() < until {
@@ -549,6 +574,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             pace.away = false;
             pace.returned = None;
             pace.dirty = false;
+            pace.recheck = false;
             pace.probed = None;
             pace.size = (frame.width, frame.height);
             pace.area = area;
@@ -771,6 +797,7 @@ struct Schedule {
     focus_epoch: u64,
     returned: Option<Instant>,
     dirty: bool,
+    recheck: bool,
     full: Option<Instant>,
     burst: Option<Instant>,
     strip: Strip,
@@ -787,6 +814,55 @@ struct LevelRead {
 }
 const RESUME_MS: u64 = 120;
 impl Schedule {
+    fn needs_board(&self, now: Instant) -> bool {
+        let Some(deadline) = self.full else {
+            return true;
+        };
+        if deadline > now {
+            return false;
+        }
+        // Give the newest card a short opportunity to become legible before
+        // a slow board scan. Continuous rolling cannot starve the board.
+        self.burst
+            .is_none_or(|until| until <= now + Duration::from_millis(1200))
+            || now.duration_since(deadline) >= Duration::from_millis(400)
+            || self.recheck
+    }
+
+    fn can_overtake(&self, frame: &Frame, area: Viewport, elapsed: Duration) -> bool {
+        self.area == area
+            && frame.strip.rail.is_some()
+            && self.strip.rail == frame.strip.rail
+            && self.strip.pc == frame.strip.pc
+            && frame.matched
+            && frame.choices.is_empty()
+            && !frame.combat
+            && !frame.replay
+            && !frame.scout
+            && !frame.finished
+            && !frame.draft
+            && frame.lineup_page.is_none()
+            && frame.season_mismatch.is_none()
+            && elapsed >= Duration::from_millis(65)
+    }
+
+    fn observe_probe(&mut self, probe: Probe, now: Instant) {
+        let strip = probe.strip;
+        self.probed = Some(now);
+        if self.strip.gold != strip.gold {
+            self.level = None;
+        }
+        if !probe.filled && (self.strip.ids != strip.ids || self.strip.empty != strip.empty) {
+            self.burst = Some(now + Duration::from_millis(1400));
+            let uncertain = strip.ids.iter().all(Option::is_none);
+            if removed_one(&self.strip, &strip) || uncertain {
+                self.recheck = true;
+                self.full = self.full.map(|f| f.min(now + Duration::from_millis(115)));
+            }
+        }
+        self.strip = strip;
+    }
+
     fn suspend(&mut self, focus: u64) -> bool {
         let first = !self.away;
         *self = Self {
@@ -1101,6 +1177,154 @@ mod tests {
         assert_eq!(frame.verified_shop, ["2551"]);
         assert!(frame.units.is_empty());
     }
+    #[test]
+    fn new_shop_wins_over_a_slow_read_but_no_other_scene() {
+        let area = Viewport::from((2560, 1440));
+        let strip = Strip {
+            pc: true,
+            rail: Some(crate::reader::shop::rail::Rail {
+                top: 1222,
+                edge: 849,
+                centers: [357, 464, 571, 678, 785],
+            }),
+            ..Strip::default()
+        };
+        let pace = Schedule {
+            area,
+            ready: true,
+            strip: strip.clone(),
+            ..Schedule::default()
+        };
+        let ok = Frame {
+            matched: true,
+            strip,
+            ..Frame::default()
+        };
+        let slow = Duration::from_millis(130);
+        assert!(pace.can_overtake(&ok, area, slow));
+        assert!(!pace.can_overtake(&ok, area, Duration::from_millis(3)));
+        assert!(!pace.can_overtake(&ok, (1920, 1080).into(), slow));
+        for other in [
+            Frame {
+                scout: true,
+                ..ok.clone()
+            },
+            Frame {
+                combat: true,
+                ..ok.clone()
+            },
+            Frame {
+                replay: true,
+                ..ok.clone()
+            },
+            Frame {
+                choices: vec!["A".into()],
+                ..ok.clone()
+            },
+            Frame {
+                draft: true,
+                ..ok.clone()
+            },
+            Frame {
+                finished: true,
+                ..ok.clone()
+            },
+            Frame {
+                lineup_page: Some("covered"),
+                ..ok.clone()
+            },
+            Frame {
+                season_mismatch: Some(1),
+                ..ok.clone()
+            },
+            Frame::default(),
+        ] {
+            assert!(!pace.can_overtake(&other, area, slow));
+        }
+    }
+
+    #[test]
+    fn delayed_label_does_not_count_as_a_refresh_and_missing_duplicate_rushes_board() {
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+        let mut pace = Schedule {
+            full: Some(after(75)),
+            ready: true,
+            ..Schedule::default()
+        };
+        let mut strip = Strip {
+            gold: Some(54),
+            ..Strip::default()
+        };
+        strip.ids[2] = Some("Y".into());
+        pace.observe_probe(
+            Probe {
+                strip: strip.clone(),
+                filled: false,
+            },
+            start,
+        );
+        let burst = pace.burst;
+        assert_eq!(pace.poll(after(5)), 65);
+        assert!(!pace.needs_board(after(75)));
+        strip.ids[4] = Some("Y".into());
+        pace.observe_probe(
+            Probe {
+                strip: strip.clone(),
+                filled: true,
+            },
+            after(92),
+        );
+        assert_eq!(burst, pace.burst);
+        assert!(pace.needs_board(after(205)));
+        pace.full = Some(after(2500));
+        strip.ids[2] = None;
+        strip.gold = Some(50);
+        pace.observe_probe(
+            Probe {
+                strip: strip.clone(),
+                filled: false,
+            },
+            after(230),
+        );
+        assert_eq!(pace.strip.ids[4].as_deref(), Some("Y"));
+        assert!(!pace.strip.empty[2]);
+        assert!(!pace.strip.fully_read());
+        assert_eq!(pace.full, Some(after(345)));
+        assert!(pace.needs_board(after(345)));
+        pace.observe_probe(
+            Probe {
+                strip,
+                filled: false,
+            },
+            after(350),
+        );
+        assert_eq!(pace.full, Some(after(345)));
+    }
+
+    #[test]
+    fn continuous_new_cards_cannot_starve_full_reads() {
+        let start = Instant::now();
+        let mut pace = Schedule {
+            full: Some(start),
+            ready: true,
+            ..Schedule::default()
+        };
+        for ms in (0..=500).step_by(50) {
+            let now = start + Duration::from_millis(ms);
+            let mut strip = Strip::default();
+            strip.ids[2] = Some(ms.to_string());
+            pace.observe_probe(
+                Probe {
+                    strip,
+                    filled: false,
+                },
+                now,
+            );
+            assert_eq!(pace.needs_board(now), ms >= 400);
+        }
+    }
+
     #[test]
     fn burst_expires_and_holes_are_not_rerolls() {
         let t = Instant::now();

@@ -146,7 +146,10 @@ fn digit(b: &Pixels, r: Region, min: usize, max: usize, limit: u16) -> Option<u1
 // The replay timeline replaces the shop. The two speed controls share a
 // horizontal stroke, but only the right control has a vertical stroke.
 pub(super) fn replay_controls(b: &Pixels) -> bool {
-    let luma = |x: usize, y: usize| b.gray(b.width * x / 1000, b.height * y / 1000);
+    speed_buttons(|x, y| b.gray(b.width * x / 1000, b.height * y / 1000))
+}
+
+fn speed_buttons(luma: impl Fn(usize, usize) -> u8) -> bool {
     [116, 190].into_iter().all(|x| {
         [x - 4, x, x + 4].into_iter().all(|u| luma(u, 950) > 155)
             && [944, 956].into_iter().all(|v| {
@@ -913,13 +916,17 @@ fn replay_needs_both_speed_controls() {
     for (width, height) in [(1280, 720), (1920, 1080), (2560, 1440)] {
         let mut data = vec![22u8; width * height * 4];
         let detects = |data: &[u8]| {
-            replay_controls(&Pixels {
+            let frame = Pixels {
                 width,
                 height,
                 data,
                 stride: width * 4,
                 bgra: false,
-            })
+            };
+            let band = crate::viewport::Viewport::from((width, height)).shop_pixels(&frame);
+            let hit = replay_controls(&frame);
+            assert_eq!(replay_in_strip(&band, height), hit);
+            hit
         };
         assert!(!detects(&data));
         let bar = |data: &mut [u8], x0: usize, y0: usize, x1: usize, y1: usize| {
@@ -943,7 +950,26 @@ fn replay_needs_both_speed_controls() {
 // PC replay, 16:9. When the timeline collapses, only a round play glyph
 // inside a dark square remains. Check both the disc and the cut-out.
 pub(super) fn replay_icon(b: &Pixels) -> bool {
-    let at = |x: usize, y: usize| b.gray((b.width * x + 1280) / 2560, (b.height * y + 720) / 1440);
+    play_button(|x, y| b.gray((b.width * x + 1280) / 2560, (b.height * y + 720) / 1440))
+}
+
+// Both controls are inside the existing bottom 27% probe. A positive hit
+// suspends live hints until a new full read classifies the scene.
+pub(crate) fn replay_in_strip(b: &Pixels, full_height: usize) -> bool {
+    let top = full_height * 730 / 1000;
+    full_height >= 270
+        && b.width >= 480
+        && b.height == full_height - top
+        && (speed_buttons(|x, y| b.gray(b.width * x / 1000, full_height * y / 1000 - top))
+            || play_button(|x, y| {
+                b.gray(
+                    (b.width * x + 1280) / 2560,
+                    (full_height * y + 720) / 1440 - top,
+                )
+            }))
+}
+
+fn play_button(at: impl Fn(usize, usize) -> u8) -> bool {
     if at(82, 1144) > 105 || at(71, 1144) < 148 || at(93, 1144) < 148 {
         return false;
     }

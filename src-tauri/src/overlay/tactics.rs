@@ -17,12 +17,29 @@ pub(super) struct NextFill {
     col: Option<u8>,
     #[serde(skip)]
     pub name: String,
+    #[serde(skip)]
+    pub gain: String,
+    #[serde(skip)]
+    pub cost: Option<u16>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Landing {
+    id: String,
+    slot: usize,
+    star: u8,
+    row: u8,
+    col: u8,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Board {
     pub(super) round: Option<String>,
     pub(super) level: Option<u16>,
+    held_level: bool,
+    closing: bool,
+    last_second: bool,
     xp: Option<[u16; 2]>,
     low: bool,
     hp: Option<u16>,
@@ -64,6 +81,9 @@ impl Board {
         let mut board = Self {
             round: f.round.clone(),
             level: f.economy.level,
+            held_level: f.economy.level_held,
+            closing: f.economy.timer.is_some_and(|t| t < 5),
+            last_second: f.economy.timer.is_some_and(|t| t < 2),
             xp: f.economy.xp,
             low: f.economy.hp.is_some_and(|hp| hp <= 35),
             hp: f.economy.hp,
@@ -77,7 +97,7 @@ impl Board {
             choices: !f.choices.is_empty() || f.draft || f.combat,
             ..Self::default()
         };
-        // Ignore pixel jitter, recognition vectors and the timer. A duplicate
+        // Ignore pixel jitter, recognition vectors and ordinary ticks. A duplicate
         // location cannot supply either end of an arrow.
         for p in &f.pieces {
             let unique = f
@@ -118,9 +138,10 @@ impl Board {
     // Unknown slots still occupy the bench. Only two independently read
     // one-stars can make room immediately when buying with a full bench.
     pub(super) fn can_buy(&self, id: &str) -> bool {
-        if self.bench.len() < 9 {
-            return true;
-        }
+        self.bench.len() < 9 || self.bench.len() == 9 && self.merge_star(id).is_some()
+    }
+
+    pub(super) fn merge_star(&self, id: &str) -> Option<u8> {
         let mut stars = [0; 2];
         for n in self
             .field
@@ -131,10 +152,14 @@ impl Board {
         {
             match n {
                 1 | 2 => stars[(n - 1) as usize] += 1,
-                _ => return false,
+                _ => return None,
             }
         }
-        self.bench.len() == 9 && matches!(stars, [2, 0..=2])
+        match stars {
+            [2, 0..=1] => Some(2),
+            [2, 2] => Some(3),
+            _ => None,
+        }
     }
 
     fn anchor(anchors: &[(String, i32, i32)], id: &str) -> Option<(i32, i32)> {
@@ -160,6 +185,8 @@ impl Board {
     pub(super) fn next_fill(&self, plan: &Plan, raw: &Value, db: &Value) -> Option<NextFill> {
         if !raw.is_object()
             || self.choices
+            || self.closing
+            || self.held_level
             || self.round.as_deref() != Some(&plan.round)
             || plan.round.is_empty()
             || db["set"] != plan.season
@@ -186,20 +213,72 @@ impl Board {
             return None;
         }
         fill.name = crate::synergy::name(db, &fill.id)?.to_owned();
+        fill.cost = self
+            .xp
+            .and_then(|[have, end]| plan.funds.level_cost(have, end));
+        fill.gain = self.fill_gain(&fill, db).unwrap_or_default();
         Some(fill)
     }
 
-    pub(super) fn preview_fill(&self, plan: &mut Plan, anchors: &[(String, i32, i32)]) {
-        let Some(next) = &plan.next_fill else { return };
+    fn fill_gain(&self, fill: &NextFill, db: &Value) -> Option<String> {
+        let mut field = crate::synergy::Field::new();
+        for (id, star) in &self.field {
+            let current = field.entry(id.as_str()).or_insert(*star);
+            *current = (*current).max(*star);
+        }
+        let before = crate::smeech::active(db, &field)?;
+        field.insert(&fill.id, fill.star);
+        let after = crate::smeech::active(db, &field)?;
+        let (&name, &level) = after
+            .iter()
+            .filter(|(k, n)| before.get(**k).is_none_or(|old| old < *n))
+            .max_by_key(|(_, n)| **n)?;
+        Some(format!("{level} {name}"))
+    }
+
+    // The projected bench card is text only. Paint a landing only from a new
+    // deploy decision, using the current level, slot, star and occupied cells.
+    pub(super) fn mark_landing(
+        &self,
+        plan: &mut Plan,
+        anchors: &[(String, i32, i32)],
+        raw: &Value,
+        db: &Value,
+    ) {
+        let Some(change) = &plan.tactics.change else {
+            return;
+        };
+        let Ok(next) = serde_json::from_value::<Landing>(raw.clone()) else {
+            return;
+        };
         if self.choices
-            || plan.board_mark.is_some()
-            || plan.cue.is_some()
-            || plan.transfer
+            || self.last_second
+            || self.held_level
+            || self.field.is_empty()
+            || self.round.as_deref() != Some(&plan.round)
+            || plan.round.is_empty()
+            || db["set"] != plan.season
+            || !change.off.is_empty()
+            || next.id != change.add
+            || next.slot != change.slot
+            || self.benched(&next.id) != Some(next.slot)
+            || !(1..=9).contains(&next.slot)
+            || !(1..=3).contains(&next.star)
+            || !self
+                .bench
+                .iter()
+                .any(|(id, slot, star)| id == &next.id && *slot == next.slot && *star == next.star)
+            || crate::synergy::name(db, &next.id).is_none()
+            || !self.level.is_some_and(|level| {
+                (1..=10).contains(&level) && self.field.len() < usize::from(level)
+            })
+            || self.field.iter().any(|(id, _)| !valid_id(id))
+            || plan.board_mark.as_ref().is_some_and(
+                |mark| !matches!(mark, BoardMark::Deploy{id,off} if id==&next.id && off.is_empty()),
+            )
             || plan.focus.offer.is_some()
-            || plan.tactics.change.is_some()
-            || !matches!(&plan.tactics.pace,
-                Some(Pace::Plan { level, fill, .. } | Pace::Level { level, fill, .. })
-                if *level == next.level && *fill == next.id)
+            || plan.progress.is_some()
+            || plan.next_fill.is_some()
         {
             return;
         }
@@ -208,11 +287,8 @@ impl Board {
         };
         // All occupied field positions must be visible before an empty cell
         // can be inferred. A missing/occupied cell still allows the bench cue.
-        let cell = next
-            .row
-            .zip(next.col)
-            .and_then(|(r, c)| BoardMark::cell(r, c))
-            .filter(|cell| self.empty_cell(anchors, *cell));
+        let cell =
+            BoardMark::cell(next.row, next.col).filter(|cell| self.empty_cell(anchors, *cell));
         plan.hints.retain(|hint| {
             let overlaps = |(u, v)| hint.x.abs_diff(u) < 52 && hint.y.abs_diff(v) < 35;
             !overlaps((x, y)) && !cell.is_some_and(overlaps)
@@ -220,15 +296,15 @@ impl Board {
         plan.hints.push(Hint {
             x,
             y,
-            label: format!("升 {} 后上", next.level),
+            label: format!("上场 {}", next.slot),
             key: true,
-            cue: Some(BoardCue::AfterLevel),
+            cue: Some(BoardCue::Deploy),
         });
         if let Some((x, y)) = cell {
             plan.hints.push(Hint {
                 x,
                 y,
-                label: "升后补位".into(),
+                label: "补位".into(),
                 key: true,
                 cue: Some(BoardCue::Position),
             });
@@ -521,6 +597,18 @@ impl Tactics {
                 }
         });
         data.pace = data.pace.filter(|p| {
+            if matches!(
+                p,
+                Pace::Roll { .. }
+                    | Pace::Level { now: true, .. }
+                    | Pace::Plan {
+                        mode: Outlook::Push,
+                        ..
+                    }
+            ) && (board.closing || board.held_level)
+            {
+                return false;
+            }
             (!matches!(p, Pace::Plan { .. }) || board.round.as_deref() == Some(&plan.round))
                 && p.with_budget(
                     board,
@@ -656,7 +744,7 @@ impl Pace {
                     && (*rush || *remix || funds.saving(gold, cost, b.low).is_none())
                     && *at == threshold
                     && *now == (gold >= *at)
-                    && (fill.is_empty() || b.benched(fill).is_some())
+                    && (fill.is_empty() || matched(fill))
                     && (seek.is_empty() && *when == 0 || when == next && goal(seek).is_some())
             }
             Self::Wait { id, at } => goal(id).is_some() && gold < *at && *at <= 999,

@@ -40,7 +40,6 @@ enum BoardCue {
     Position,
     Equip(String),
     AfterBuy,
-    AfterLevel,
     Deploy,
 }
 #[derive(Default, Clone, PartialEq, Debug)]
@@ -58,6 +57,9 @@ struct Plan {
     board_mark: Option<crate::board_mark::BoardMark>,
     title: String,
     heading: String,
+    // A verified, short-lived decision can take the place of the roster heading.
+    banner: String,
+    pending_shop: bool,
     progress: Option<mission::Progress>,
     cue: Option<mission::Cue>,
     season: u16,
@@ -183,9 +185,19 @@ struct State {
     until: Option<Instant>,
     enabled: bool,
     fast: bool,
+    roll: Option<rolling::Window>,
     cues: cues::Feedback,
 }
 impl State {
+    fn moved(&self, anchors: &[(String, i32, i32)]) -> bool {
+        self.anchors.len() != anchors.len()
+            || self
+                .anchors
+                .iter()
+                .zip(anchors)
+                .any(|((a, x, y), (b, u, v))| a != b || x.abs_diff(*u) > 24 || y.abs_diff(*v) > 24)
+    }
+
     fn can_show(&self, view: &View) -> bool {
         self.enabled
             && self.view.same_surface(view)
@@ -196,6 +208,7 @@ impl State {
         self.cues.invalidate();
         self.until = None;
         self.board = None;
+        self.roll = None;
         self.anchors.clear();
         self.serial = self.serial.wrapping_add(1);
         self.view.plan = Plan::default();
@@ -433,6 +446,10 @@ impl Hub {
             s.view.set_position(value);
         }
         s.fast = v["fast"] != false;
+        if !s.fast && s.roll.take().is_some() {
+            s.cues.invalidate();
+            s.view.plan.clear_actions();
+        }
         self.signal();
         resumed
     }
@@ -455,6 +472,42 @@ impl Hub {
         self.state.lock().unwrap().invalidate();
         self.signal();
     }
+    // The full read has been overtaken by a newer shop on our own board.
+    // Keep only identities to watch. No strip can recreate the old budget.
+    pub fn await_board(&self, frame: &crate::reader::Frame) {
+        let mut s = self.state.lock().unwrap();
+        if !frame.matched
+            || frame.replay
+            || frame.scout
+            || frame.finished
+            || frame.combat
+            || frame.draft
+            || !frame.choices.is_empty()
+            || frame.lineup_page.is_some()
+            || frame.season_mismatch.is_some()
+        {
+            s.invalidate();
+            self.signal();
+            return;
+        }
+        if s.board.as_ref() == Some(&tactics::Board::read(frame))
+            && !s.moved(&tactics::anchors(frame))
+        {
+            return;
+        }
+        s.serial = s.serial.wrapping_add(1);
+        s.cues.invalidate();
+        s.board = None;
+        s.anchors.clear();
+        s.roll = None;
+        let plan = &mut s.view.plan;
+        plan.clear_actions();
+        plan.progress = None;
+        for t in &mut plan.targets {
+            t.recruit = false;
+        }
+        self.signal();
+    }
     // The WebView can be throttled under a fullscreen game. Until its first
     // plan arrives, the native strip can show facts from a valid board alone.
     pub fn prime(&self, serial: u64, frame: &crate::reader::Frame, frost: Option<Frost>) -> u64 {
@@ -469,9 +522,10 @@ impl Hub {
             if s.serial == serial {
                 s.cues.invalidate();
             }
-            if s.serial == serial && s.view.plan.next_fill.is_some() {
+            if s.serial == serial && (s.view.plan.next_fill.is_some() || s.roll.is_some()) {
                 s.serial = s.serial.wrapping_add(1);
-                s.view.plan.clear_actions();
+                s.roll = None;
+                s.view.plan = Plan::default();
                 s.anchors.clear();
                 s.board = None;
                 self.signal();
@@ -497,21 +551,18 @@ impl Hub {
         let board = tactics::Board::read(frame);
         if s.board.as_ref().is_some_and(|old| *old != board) {
             s.serial = s.serial.wrapping_add(1);
+            s.forget_roll();
             s.view.plan.clear_board();
             self.signal();
         }
         // Current blood bar anchors stay local. Ignore sub-cell jitter,
         // but expire a pending pointer when either end changes location.
         let anchors = tactics::anchors(frame);
-        let moved = s.anchors.len() != anchors.len()
-            || s.anchors
-                .iter()
-                .zip(&anchors)
-                .any(|((a, x, y), (b, u, v))| a != b || x.abs_diff(*u) > 24 || y.abs_diff(*v) > 24);
-        if moved {
+        if s.moved(&anchors) {
             if s.board.as_ref() == Some(&board) {
                 s.serial = s.serial.wrapping_add(1);
-                if s.view.plan.next_fill.is_some() {
+                if s.view.plan.next_fill.is_some() || s.roll.is_some() {
+                    s.forget_roll();
                     s.view.plan.clear_actions();
                 } else {
                     s.view.plan.hints.clear();
@@ -590,6 +641,8 @@ impl Hub {
             },
             title: short(&v["title"], 26),
             heading: short(&v["heading"], 32),
+            banner: String::new(),
+            pending_shop: false,
             transfer: v["transfer"] == true,
             watch: short(&v["watch"], 32),
             watch_ids: Vec::new(),
@@ -633,6 +686,22 @@ impl Hub {
                 .collect(),
         };
         if !s.view.combat {
+            if db["set"] == plan.season
+                && plan.season != 0
+                && !crate::data::list(&db["heroes"]).is_empty()
+            {
+                for t in &mut plan.targets {
+                    if let Some(hero) = crate::synergy::hero(db, &t.id)
+                        .filter(|h| h["price"] == t.price && h["name"].is_string())
+                    {
+                        // Names may be abbreviated in the main window. The shop
+                        // always uses the same name that is printed on the card.
+                        t.name = short(&hero["name"], 12);
+                    } else {
+                        t.recruit = false;
+                    }
+                }
+            }
             if let Some(board) = s.board.as_ref().filter(|b| b.bench.len() >= 9) {
                 for t in &mut plan.targets {
                     t.recruit &= board.can_buy(&t.id);
@@ -661,7 +730,6 @@ impl Hub {
             }
             if v["rolling"] == true {
                 plan.clear_actions();
-                plan.show_offer(None, &s.view.strip);
             } else if let Some(id) = v["shopHero"].as_str() {
                 // An offer can only refer to a card still on this exact strip.
                 plan.step.clear();
@@ -733,12 +801,39 @@ impl Hub {
         if !s.view.combat
             && v["fieldMarks"] != false
             && v["rolling"] != true
-            && !v["mark"].is_object()
+            && (!v["mark"].is_object() || plan.board_mark.is_some())
             && v["shopHero"].as_str().is_none()
         {
             if let Some(board) = &s.board {
-                board.preview_fill(&mut plan, &s.anchors);
+                board.mark_landing(&mut plan, &s.anchors, &v["deployCell"], db);
             }
+        }
+        s.reconcile_roll(&mut plan, v, db);
+        if let Some(tactics::Pace::Level {
+            now: true,
+            level,
+            fill,
+            ..
+        }) = &plan.tactics.pace
+        {
+            if let Some((cost, left)) = plan
+                .next_fill
+                .as_ref()
+                .filter(|n| n.id == *fill && n.level == *level)
+                .and_then(|n| n.cost)
+                .and_then(|cost| {
+                    s.view
+                        .strip
+                        .gold?
+                        .checked_sub(cost)
+                        .map(|left| (cost, left))
+                })
+            {
+                plan.banner = format!("花 {cost} 金升 {level} · 留 {left} 金");
+            }
+        }
+        if v["rolling"] == true && s.roll.is_none() && !s.view.combat {
+            plan.show_offer(None, &s.view.strip);
         }
         s.view.plan = plan;
         s.prepare_cue(v, db);
@@ -778,6 +873,11 @@ impl Hub {
         } else if s.view.strip != strip || s.view.combat != combat {
             s.cues.invalidate();
             s.serial = s.serial.wrapping_add(1);
+            if s.view.combat != combat {
+                s.forget_roll();
+            } else {
+                s.observe_strip(&strip);
+            }
             // Keep the objective and names. Re-evaluate the new shop from scratch.
             // In particular, a sale or buy from the last frame is no longer safe.
             let plan = &mut s.view.plan;
@@ -795,9 +895,9 @@ impl Hub {
                 s.view.plan.progress = None;
                 s.view.plan.watch.clear();
                 s.view.plan.watch_ids.clear();
-            } else if !combat && !s.view.plan.heading.is_empty() {
+            } else if !combat && (!s.view.plan.heading.is_empty() || s.roll.is_some()) {
                 // Fast scans only read the current slots. Do not revive a previous action.
-                s.view.plan.show_offer(None, &strip);
+                s.refresh_offer(&strip);
             }
         }
         let v = &mut s.view;
@@ -1142,6 +1242,9 @@ pub(crate) use mission_checks::preview as mission_preview;
 #[cfg(feature = "smoke")]
 pub(crate) use mission_checks::{linked_preview, tempo_preview};
 mod paint;
+mod rolling;
+#[cfg(test)]
+mod rolling_checks;
 mod tactics;
 mod wing;
 use canvas::{label, Canvas, Face, Ink};
@@ -1211,6 +1314,8 @@ impl Plan {
             }
         }
         self.cue = None;
+        self.banner.clear();
+        self.pending_shop = false;
         self.brief = Brief::default();
         self.step.clear();
         self.ai.clear();
@@ -1222,6 +1327,20 @@ impl Plan {
         self.board_mark = None;
     }
     fn show_offer(&mut self, id: Option<&str>, strip: &Strip) {
+        self.offer_at(id, strip, None);
+    }
+
+    fn offer_at(&mut self, id: Option<&str>, strip: &Strip, run: Option<&rolling::Window>) {
+        let affordable = |t: &Target| {
+            t.recruit
+                && (id.is_some() || run.is_some())
+                && strip.gold.is_some_and(|g| {
+                    self.funds.spend(g, t.price)
+                        && (id.is_some()
+                            || self.funds.interest(g) == self.funds.interest(g - t.price))
+                        && run.is_none_or(|r| r.can_pay(t, g - t.price))
+                })
+        };
         let Some(t) = self
             .targets
             .iter()
@@ -1229,7 +1348,9 @@ impl Plan {
             .filter(|t| strip.ids.iter().any(|slot| slot.as_ref() == Some(&t.id)))
             .min_by_key(|t| {
                 (
+                    run.is_some() && !affordable(t),
                     strip.gold.is_some_and(|g| !self.funds.spend(g, t.price)),
+                    run.is_some_and(|r| r.id != t.id),
                     !t.priority,
                 )
             })
@@ -1244,11 +1365,7 @@ impl Plan {
         }
         // Budget remains a safety check, never a shop annotation. A rapid
         // read alone cannot authorize a purchase across an interest breakpoint.
-        let buy = t.recruit
-            && strip.gold.is_some_and(|g| {
-                self.funds.spend(g, t.price)
-                    && (id.is_some() || self.funds.interest(g) == self.funds.interest(g - t.price))
-            });
+        let buy = affordable(t);
         self.step = if buy {
             format!("拿{}", t.name)
         } else {
@@ -1269,7 +1386,7 @@ impl Plan {
 fn display_log(v: &View) -> Value {
     let p = &v.plan;
     let mut at = Vec::new();
-    if !v.combat {
+    if !v.combat && !p.pending_shop {
         for (i, key) in v.strip.ids.iter().enumerate() {
             if let Some(t) = p.targets.iter().find(|t| Some(&t.id) == key.as_ref()) {
                 at.push(serde_json::json!({"slot":i+1,"id":t.id,"priority":t.priority,"recruit":t.recruit}));
@@ -1292,7 +1409,7 @@ fn display_log(v: &View) -> Value {
         "marked":at,"boardMark":p.board_mark,"progress":p.progress.as_ref().map(|m|m.value),"panel":p.progress.as_ref().is_some_and(|m|m.panel),"offer":p.focus.offer.as_ref().map(|o|serde_json::json!({"buy":o.buy,"mask":o.slots}))})
 }
 fn marks(v: &View) -> Vec<Mark> {
-    if v.combat {
+    if v.combat || v.plan.pending_shop {
         return vec![];
     }
     v.strip
@@ -1542,6 +1659,7 @@ impl Windows {
                     && old.plan.title == v.plan.title
                     && old.plan.round == v.plan.round
                     && old.plan.heading == v.plan.heading
+                    && old.plan.banner == v.plan.banner
                     && (!v.detailed || old.plan.brief == v.plan.brief)
                     && old.plan.progress == v.plan.progress
                     && old.plan.cue == v.plan.cue
@@ -1609,6 +1727,7 @@ impl Windows {
         if !prior.is_some_and(|old| {
             old.strip == v.strip
                 && old.plan.targets == v.plan.targets
+                && old.plan.pending_shop == v.plan.pending_shop
                 && old.plan.board_mark == v.plan.board_mark
                 && old.combat == v.combat
         }) {
@@ -2833,17 +2952,89 @@ mod tests {
             hud.state.lock().unwrap().view.clone()
         };
         let shown = read(&p);
-        let labels = &shown.plan.hints;
+        assert!(shown.plan.next_fill.is_some());
+        assert!(shown.plan.hints.is_empty() && shown.plan.board_mark.is_none());
+        assert!(shown.plan.tactics.change.is_none());
+        assert!(matches!(
+            shown.plan.tactics.pace,
+            Some(tactics::Pace::Plan { .. })
+        ));
+        // A projected card and position are never deployment permission.
+        p["deployCell"] = json!({"id":"4569","slot":3,"star":1,"row":4,"col":6});
+        assert!(read(&p).plan.hints.is_empty());
+        for (key, value) in [
+            ("star", json!(2)),
+            ("slot", json!(1)),
+            ("level", json!(9)),
+            ("id", json!("1554")),
+        ] {
+            let mut invalid = p.clone();
+            invalid["nextFill"][key] = value;
+            let v = read(&invalid);
+            assert!(v.plan.hints.is_empty() && v.plan.tactics.pace.is_none());
+        }
+        p["fieldMarks"] = json!(false);
+        let title_only = read(&p);
+        assert!(title_only.plan.hints.is_empty() && title_only.plan.tactics.pace.is_some());
+        p["fieldMarks"] = json!(true);
+        p["ai"] = json!("先留钱，不刷新");
+        p["mark"] = json!({"kind":"position","id":"1554","row":1,"col":2});
+        p["markName"] = json!("主力");
+        let priority = read(&p);
+        assert!(priority.plan.board_mark.is_some());
+        assert_eq!(priority.plan.hints.len(), 1);
+        assert_eq!(priority.plan.hints[0].label, "主力");
+        p["mark"] = Value::Null;
+        p["ai"] = Value::Null;
+        assert!(read(&p).plan.hints.is_empty());
+        f.pieces[5].x += 58;
+        let moved = hud.prime(serial, &f, None);
+        assert_ne!(serial, moved);
+        let stale = read(&p);
+        assert!(stale.plan.hints.is_empty() && stale.plan.tactics.pace.is_none());
+        f.pieces[5].slot = Some(3);
+        p["serial"] = json!(hud.prime(moved, &f, None));
+        assert!(read(&p).plan.tactics.pace.is_none());
+        p["nextFill"]["slot"] = json!(4);
+        assert!(read(&p).plan.next_fill.is_some());
+        hud.state.lock().unwrap().until = Some(Instant::now());
+        let fresh = hud.publish((1, 2), (2560, 1440), strip.clone(), false, 2500);
+        assert!(read(&p).plan.next_fill.is_none());
+        p["serial"] = json!(hud.prime(fresh, &f, None));
+        assert!(read(&p).plan.next_fill.is_some());
+        f.scout = true;
+        let scout = hud.prime(p["serial"].as_u64().unwrap(), &f, None);
+        assert!(read(&p).plan.next_fill.is_none());
+        f.scout = false;
+        p["serial"] = json!(hud.prime(scout, &f, None));
+        assert!(read(&p).plan.next_fill.is_some());
+        let mut duplicate = f.clone();
+        duplicate.pieces.push(unit("4569", Some(4), 496, 655));
+        p["serial"] = json!(hud.prime(p["serial"].as_u64().unwrap(), &duplicate, None));
+        assert!(read(&p).plan.next_fill.is_none());
+        f.pieces[0].confidence = 20;
+        p["serial"] = json!(hud.prime(p["serial"].as_u64().unwrap(), &f, None));
+        assert!(read(&p).plan.next_fill.is_none());
+        f.pieces[0].confidence = 97;
+        p["serial"] = json!(hud.prime(p["serial"].as_u64().unwrap(), &f, None));
+        p["nextFill"] = Value::Null;
+        p["hud"] = json!({"change":{"add":"4569","off":"","slot":4}});
+        p["deployCell"]["slot"] = json!(4);
+        p["step"] = json!("有空位上测试替补");
+        assert!(read(&p).plan.hints.is_empty());
+        f.economy.level = Some(6);
+        p["serial"] = json!(hud.prime(p["serial"].as_u64().unwrap(), &f, None));
+        let shown = read(&p);
         assert_eq!(
-            labels
+            shown
+                .plan
+                .hints
                 .iter()
                 .map(|h| (h.label.as_str(), h.x, h.y))
                 .collect::<Vec<_>>(),
-            [("升 6 后上", 380, 763), ("升后补位", 644, 621)]
+            [("上场 4", 438, 763), ("补位", 644, 621)]
         );
         assert!(shown.plan.board_mark.is_none());
-        assert!(shown.plan.tactics.change.is_none());
-        // Exercise the missing-icon text fallback and both native DIBs.
         let mut windows = Windows::default();
         windows.at(
             &shown,
@@ -2869,66 +3060,26 @@ mod tests {
             .pixels()
             .any(|p| p[3] > 160));
         windows.hide();
-        for col in [0, 1, 8] {
-            let mut invalid = p.clone();
-            invalid["nextFill"]["col"] = json!(col);
-            let v = read(&invalid);
-            assert_eq!(v.plan.hints.len(), 1);
-            assert_eq!(v.plan.hints[0].cue, Some(BoardCue::AfterLevel));
-        }
         for (key, value) in [
+            ("slot", json!(3)),
             ("star", json!(2)),
-            ("slot", json!(1)),
-            ("level", json!(9)),
             ("id", json!("1554")),
         ] {
-            let mut invalid = p.clone();
-            invalid["nextFill"][key] = value;
-            let v = read(&invalid);
-            assert!(v.plan.hints.is_empty() && v.plan.tactics.pace.is_none());
+            let mut bad = p.clone();
+            bad["deployCell"][key] = value;
+            assert!(read(&bad).plan.hints.is_empty());
+        }
+        for col in [0, 1, 8] {
+            let mut bad = p.clone();
+            bad["deployCell"]["col"] = json!(col);
+            let plan = read(&bad).plan;
+            assert_eq!(plan.hints.len(), 1);
+            assert_eq!(plan.hints[0].cue, Some(BoardCue::Deploy));
         }
         p["fieldMarks"] = json!(false);
-        let title_only = read(&p);
-        assert!(title_only.plan.hints.is_empty() && title_only.plan.tactics.pace.is_some());
+        assert!(read(&p).plan.hints.is_empty());
         p["fieldMarks"] = json!(true);
-        p["ai"] = json!("先留钱，不刷新");
-        p["mark"] = json!({"kind":"position","id":"1554","row":1,"col":2});
-        p["markName"] = json!("主力");
-        let priority = read(&p);
-        assert!(priority.plan.board_mark.is_some());
-        assert_eq!(priority.plan.hints.len(), 1);
-        assert_eq!(priority.plan.hints[0].label, "主力");
-        p["mark"] = Value::Null;
-        assert_eq!(read(&p).plan.hints.len(), 2);
-        f.pieces[5].x += 58;
-        let moved = hud.prime(serial, &f, None);
-        assert_ne!(serial, moved);
-        let stale = read(&p);
-        assert!(stale.plan.hints.is_empty() && stale.plan.tactics.pace.is_none());
-        f.pieces[5].slot = Some(3);
-        p["serial"] = json!(hud.prime(moved, &f, None));
-        assert!(read(&p).plan.hints.is_empty());
-        p["nextFill"]["slot"] = json!(4);
-        assert_eq!(read(&p).plan.hints.len(), 2);
-        hud.state.lock().unwrap().until = Some(Instant::now());
-        let fresh = hud.publish((1, 2), (2560, 1440), strip.clone(), false, 2500);
-        assert!(read(&p).plan.hints.is_empty());
-        p["serial"] = json!(hud.prime(fresh, &f, None));
-        assert_eq!(read(&p).plan.hints.len(), 2);
-        f.scout = true;
-        let scout = hud.prime(p["serial"].as_u64().unwrap(), &f, None);
-        assert!(read(&p).plan.hints.is_empty());
-        f.scout = false;
-        p["serial"] = json!(hud.prime(scout, &f, None));
-        assert_eq!(read(&p).plan.hints.len(), 2);
-        let mut duplicate = f.clone();
-        duplicate.pieces.push(unit("4569", Some(4), 496, 655));
-        p["serial"] = json!(hud.prime(p["serial"].as_u64().unwrap(), &duplicate, None));
-        assert!(read(&p).plan.hints.is_empty());
-        f.pieces[0].confidence = 20;
-        p["serial"] = json!(hud.prime(p["serial"].as_u64().unwrap(), &f, None));
-        assert!(read(&p).plan.hints.is_empty());
-        f.pieces.remove(0);
+        f.pieces.push(unit("1554", None, 644, 512));
         p["serial"] = json!(hud.prime(p["serial"].as_u64().unwrap(), &f, None));
         assert!(read(&p).plan.hints.is_empty());
         p["serial"] = json!(hud.publish((1, 2), (2560, 1440), strip, true, 2500));
@@ -2970,12 +3121,17 @@ mod tests {
         msg["ai"] = json!("拿下凯尔 · 4 金");
         hud.apply_targets(&msg, &db);
         assert!(!plan().focus.offer.unwrap().buy);
-        for (gold, buy) in [(80, false), (83, false), (84, true)] {
+        for (gold, buy) in [(80, false), (83, false), (84, false)] {
             strip.gold = Some(gold);
             publish(&strip);
             assert_eq!(plan().focus.offer.unwrap().buy, buy);
         }
         msg["serial"] = json!(publish(&strip));
+        hud.apply_targets(&msg, &db);
+        assert!(
+            plan().focus.offer.unwrap().buy,
+            "整盘复核后可用 80 金以上的余额"
+        );
         msg["augments"] = json!(["1713"]);
         hud.apply_targets(&msg, &db);
         strip.gold = Some(81);
@@ -3069,7 +3225,7 @@ mod tests {
         );
         strip.ids[4] = Some("1562".into());
         publish(&strip);
-        assert_eq!(plan().step, "拿芸阿娜");
+        assert_eq!(plan().step, "芸阿娜", "无本轮计划时只提醒来牌");
         assert_eq!(plan().focus.portrait, "1562");
         assert_eq!(plan().focus.offer.unwrap().slots, 16);
         strip.gold = Some(21);
@@ -3488,9 +3644,9 @@ mod tests {
         }
         let mut c = Canvas::new(824, 108)?;
         for (x, label, cue) in [
-            (130., "升 6 后上", BoardCue::AfterLevel),
-            (412., "升后补位", BoardCue::Position),
-            (694., "升 10 后上", BoardCue::AfterLevel),
+            (130., "上场 3", BoardCue::Deploy),
+            (412., "补位", BoardCue::Position),
+            (694., "上场 9", BoardCue::Deploy),
         ] {
             let hint = Hint {
                 label: label.into(),

@@ -111,6 +111,8 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 同一命令去掉 `--exact` 会一并运行 `bench::pc_replay_playing`。另需 `.work/pc_replay/` 下六张收起时间轴的 2K 备战图。`s22-before.png`、`s22-after.png` 对应第三格塔里克购买前后，金币 15、14，备战席 1、2 名。`s26.png`、`s27.png`、`s35.png`、`s36.png` 分别核对场上和备战席数量 4+5、5+5、7+2、7+5，以及小小英雄遮挡、星级和 3-5 与 3-6 的区别。测试只在本机读图，不控制游戏或调用在线服务。不要提交这些图片。
 
+**商店与合星**　常规 Rust 测试包含 `overlay::rolling_checks` 和 `reader::tracking::tests`，分别核对停手线、重复来牌与买后直接合星。在配齐原生 PC 样本及简体中文 OCR 后运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml reader::shop::tests::native_slots_and_async_names -- --ignored --nocapture`。该项只测离线卡槽、缺字补读与过期丢弃，不能代替实战显示延迟。
+
 **教练回归**　`node tests/coach.cjs` 覆盖阵容分工、装备适配、同行时效、相邻回合失血、当级过渡、解锁留牌、位置去重、二三星预估、买前买后升级缺口、复核条件、智能体调度、关键事件打断和强化原始位置。`tests/verify.cjs` 对同步库中每套阵容构造 5、7、8、9 人口的局势，核对目标归属、可购优先级、停手线和持有张数。`coach::tests` 用回环服务检查首次直接回复、补查、工具兼容和过期取消。`-Test -Smoke` 另检查两轮分析合计 2 + 1 次模型请求、余额变化撤回动作、同局势合并、历史定位，以及 `transition.png` 中的 6 级过渡和换回条件。另核对头像、持有与商店标记、聚焦提示、展开名单、角标边界和模型选牌后的余额。
 
 **决策与复盘测试**　`node tests/coach.cjs` 检查过渡与换人、任务保护、卖牌门槛、散件消耗、卡池版本隔离和站位。桌面测试的 `decisions.png`、`carousel.png`、`review.png` 分别展示追牌与装备、选秀和结算后复盘。`tactics.png` 使用固定棋盘，核对上下场组合、备战席编号、装备合成与接收者、D 牌目标和停手预算。降低下场者识别置信度后，新建议应撤回换人组合。另用合成的对手、选秀、结算、已选强化面板测试中文 OCR。仅用固定假数据验证场景切换，不能据此推断实战识别率。测试包禁止自动启动实时捕获，联调使用回环服务。

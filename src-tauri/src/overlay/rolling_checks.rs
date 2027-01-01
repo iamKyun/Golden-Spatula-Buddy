@@ -1,0 +1,303 @@
+//! Exercise the real publication/prime/plan order, including fast-only updates.
+use super::*;
+use crate::{
+    board_mark::BoardMark,
+    data::list,
+    reader::{pieces::Piece, Frame},
+};
+use serde_json::json;
+
+fn scene(which: &str) -> (Hub, Frame, Value, Value) {
+    let source: Value = serde_json::from_str(include_str!("../../../tests/rounds.json")).unwrap();
+    let r = &source["rounds"][which];
+    let heroes = list(&source["heroes"])
+        .iter()
+        .map(|h| json!({"id":h[0],"name":h[1],"price":h[2],"traits":h[4]}))
+        .collect::<Vec<_>>();
+    let traits = source["tiers"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, n)| json!({"name":k,"numList":n}))
+        .collect::<Vec<_>>();
+    let db = json!({"set":source["set"],"heroes":heroes,"traits":traits,"hex":{"30009":"投资++"}});
+    let mut f = Frame {
+        matched: true,
+        round: Some(r["round"].as_str().unwrap().into()),
+        ..Frame::default()
+    };
+    let number = |key: &str| r[key].as_u64().map(|n| n as u16);
+    f.economy.level = number("level");
+    f.economy.timer = number("timer");
+    f.economy.hp = number("hp");
+    f.economy.xp = serde_json::from_value(r["xp"].clone()).unwrap();
+    f.economy.gold = number("gold");
+    f.strip.gold = f.economy.gold;
+    f.strip.pc = true;
+    f.strip.ids = ["1558", "1551", "3558", "3555", "3563"].map(|s| Some(s.into()));
+    for (i, p) in list(&r["field"])
+        .iter()
+        .chain(list(&r["bench"]))
+        .enumerate()
+    {
+        let id = p[0].as_str().unwrap().to_owned();
+        let slot = p.get(2).and_then(|n| n.as_u64()).map(|n| n as usize - 1);
+        let (x, y) = slot
+            .map(|s| (260 + 55 * s as i32, 740))
+            .unwrap_or_else(|| BoardMark::cell(1 + (i / 7) as u8, 1 + (i % 7) as u8).unwrap());
+        if !f.units.contains(&id) {
+            f.units.push(id.clone());
+        }
+        f.pieces.push(Piece {
+            name: Some(id),
+            x: x as u16,
+            y: (y - 109) as u16,
+            slot,
+            star: p[1].as_u64().unwrap() as u8,
+            confidence: 97,
+            preview: String::new(),
+            feature: Vec::new(),
+            recovered: false,
+        });
+    }
+    let mut raw = json!({"season":source["set"],"round":r["round"],"title":"本局","heading":"本局",
+        "rollScope":"test-locked","watchIds":["4569"],
+        "targets":[{"id":"4569","name":"约里克","price":4,"priority":true,"recruit":true}],
+        "hud":{"pace":{"kind":"roll","id":"4569","max":2,"keep":54,"star":2}}});
+    if which == "level" {
+        raw["nextFill"] = json!({"id":"5557","level":9,"slot":4,"star":1,"row":3,"col":5});
+        raw["hud"] = json!({"pace":{"kind":"level","level":9,"at":48,"now":true,"fill":"5557","seek":"","when":0}});
+    }
+    let hub = Hub::default();
+    hub.configure(&json!({"enabled":true,"cueSounds":true,"fast":true}));
+    (hub, f, db, raw)
+}
+
+fn view(hub: &Hub) -> View {
+    hub.state.lock().unwrap().view.clone()
+}
+fn publish(hub: &Hub, strip: &Strip) -> u64 {
+    hub.publish((1, 2), (2560, 1440), strip.clone(), false, 25_000)
+}
+fn full(hub: &Hub, f: &Frame, db: &Value, raw: &mut Value) -> View {
+    let serial = hub.prime(publish(hub, &f.strip), f, None);
+    raw["serial"] = json!(serial);
+    hub.apply_targets(raw, db);
+    view(hub)
+}
+fn probe(hub: &Hub, strip: &Strip) -> View {
+    let serial = publish(hub, strip);
+    let v = view(hub);
+    let mut s = hub.state.lock().unwrap();
+    assert!(s.take_cue(serial, &v, true, Instant::now()).is_none());
+    assert!(v.plan.board_mark.is_none() && v.plan.tactics.pace.is_none());
+    v
+}
+
+#[test]
+fn rapid_duplicate_offer_can_only_spend_the_reserved_four_once() {
+    let (hub, mut f, db, mut raw) = scene("pair");
+    let start = full(&hub, &f, &db, &mut raw);
+    assert_eq!(start.plan.banner, "找 1 张约里克 · 预留 4 金");
+    assert!(matches!(
+        start.plan.tactics.pace,
+        Some(tactics::Pace::Roll {
+            max: 2,
+            keep: 54,
+            ..
+        })
+    ));
+    f.strip.ids.swap(0, 1);
+    f.strip.gold = Some(56);
+    let first = probe(&hub, &f.strip);
+    assert_eq!(first.plan.banner, "找约里克 · 54 金停");
+    assert_eq!(first.plan.step, "见牌即停 · 预留 4 金");
+    hub.await_board(&f);
+    f.strip.gold = Some(54);
+    for i in [2, 4] {
+        f.strip.ids[i] = Some("4569".into());
+    }
+    let hit = probe(&hub, &f.strip);
+    assert_eq!(
+        hit.plan.focus.offer,
+        Some(Offer {
+            slots: 0b10100,
+            buy: true
+        })
+    );
+    assert_eq!(hit.plan.banner, "停 D · 买后余 50 金");
+    assert_eq!(hit.plan.step, "拿第 3 格约里克");
+    assert_eq!(marks(&hit).len(), 2);
+    hub.apply_targets(&raw, &db);
+    assert_eq!(view(&hub), hit, "late response must be discarded");
+    f.strip.ids[2] = None;
+    f.strip.empty[2] = true;
+    f.strip.gold = Some(50);
+    let pending = probe(&hub, &f.strip);
+    assert!(pending.plan.pending_shop && pending.plan.focus.offer.is_none());
+    assert!(marks(&pending).is_empty());
+    assert!(list(&display_log(&pending)["marked"]).is_empty());
+    raw["rolling"] = json!(true);
+    assert!(full(&hub, &f, &db, &mut raw).plan.pending_shop);
+    f.pieces.pop();
+    f.pieces[1].star = 2;
+    hub.prime(publish(&hub, &f.strip), &f, None);
+    assert!(hub.state.lock().unwrap().roll.is_none());
+    assert!(view(&hub).plan.targets.is_empty());
+}
+
+#[test]
+fn a_label_reappearing_alone_cannot_resume_a_buy_before_a_full_read() {
+    let (hub, mut f, db, mut raw) = scene("pair");
+    full(&hub, &f, &db, &mut raw);
+    f.strip.ids[1] = Some("4569".into());
+    assert!(probe(&hub, &f.strip).plan.focus.offer.unwrap().buy);
+    f.strip.ids[1] = None;
+    assert!(probe(&hub, &f.strip).plan.pending_shop);
+    f.strip.ids[1] = Some("4569".into());
+    assert!(probe(&hub, &f.strip).plan.pending_shop);
+    raw["rolling"] = json!(true);
+    let restored = full(&hub, &f, &db, &mut raw);
+    assert!(restored.plan.focus.offer.unwrap().buy);
+    assert!(!restored.plan.pending_shop);
+}
+
+#[test]
+fn partial_shop_and_wallet_never_count_as_a_paid_refresh() {
+    let (hub, mut f, db, mut raw) = scene("pair");
+    full(&hub, &f, &db, &mut raw);
+    f.strip.ids[3] = None;
+    assert!(probe(&hub, &f.strip).plan.step.contains("商店待核对"));
+    f.strip.empty[3] = true;
+    f.strip.gold = None;
+    assert!(probe(&hub, &f.strip).plan.step.contains("金币待核对"));
+    f.strip.gold = Some(54);
+    let stopped = probe(&hub, &f.strip);
+    assert_eq!(stopped.plan.step, "停 D · 保留 54 金");
+    raw["hud"]["pace"] = json!({"kind":"done","id":"4569"});
+    raw["rollStop"] = json!({"id":"4569","keep":54});
+    assert!(full(&hub, &f, &db, &mut raw).plan.banner.contains("54 金"));
+    f.strip.gold = Some(58);
+    assert_eq!(probe(&hub, &f.strip).plan.step, "停 D · 当前 58 金");
+    f.strip.ids[4] = Some("4569".into());
+    f.strip.gold = Some(53);
+    assert_eq!(
+        probe(&hub, &f.strip).plan.focus.offer,
+        Some(Offer {
+            slots: 16,
+            buy: false
+        })
+    );
+}
+
+#[test]
+fn unknown_shop_or_unverified_pair_cannot_start_a_run() {
+    for case in ["missing", "pair", "early", "price", "held", "late"] {
+        let (hub, mut f, db, mut raw) = scene("pair");
+        match case {
+            "missing" => f.strip.ids[1] = None,
+            "pair" => f.pieces.last_mut().unwrap().confidence = 17,
+            "early" => f.economy.timer = Some(3),
+            "price" => raw["targets"][0]["price"] = json!(3),
+            "held" => f.economy.level_held = true,
+            "late" => raw["rollHold"] = json!(true),
+            _ => unreachable!(),
+        }
+        let v = full(&hub, &f, &db, &mut raw);
+        assert!(hub.state.lock().unwrap().roll.is_none(), "{case}");
+        assert!(v.plan.tactics.pace.is_none(), "{case}");
+        f.strip.ids[0] = Some("4569".into());
+        assert!(
+            !probe(&hub, &f.strip).plan.focus.offer.unwrap().buy,
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn same_round_never_lowers_the_stop_and_new_evidence_invalidates_the_window() {
+    for case in [
+        "scope", "timer", "round", "hp", "position", "view", "replay", "augments",
+    ] {
+        let (hub, mut f, db, mut raw) = scene("pair");
+        f.strip.gold = Some(62);
+        raw["hud"]["pace"]["keep"] = json!(58);
+        full(&hub, &f, &db, &mut raw);
+        raw["hud"]["pace"]["keep"] = json!(54);
+        raw["hud"]["pace"]["max"] = json!(4);
+        let lower = full(&hub, &f, &db, &mut raw);
+        assert!(lower.plan.tactics.pace.is_none() && lower.plan.banner.contains("58 金"));
+        match case {
+            "scope" => {
+                raw["rollScope"] = json!("other");
+                raw["rolling"] = json!(true);
+                full(&hub, &f, &db, &mut raw);
+            }
+            "view" => {
+                hub.publish((1, 2), (1920, 1080), f.strip.clone(), false, 25000);
+            }
+            key => {
+                match key {
+                    "timer" => f.economy.timer = Some(3),
+                    "round" => f.round = Some("5-3".into()),
+                    "hp" => f.economy.hp = Some(32),
+                    "position" => f.pieces[0].x += 49,
+                    "replay" => f.replay = true,
+                    "augments" => f.picked.push("30009".into()),
+                    _ => unreachable!(),
+                }
+                hub.await_board(&f);
+            }
+        }
+        assert!(hub.state.lock().unwrap().roll.is_none(), "{case}");
+        assert!(view(&hub).plan.banner.is_empty(), "{case}");
+    }
+}
+
+#[test]
+fn investment_and_other_cards_cannot_spend_the_target_reserve() {
+    let (hub, mut f, db, mut raw) = scene("pair");
+    f.strip.gold = Some(88);
+    raw["augments"] = json!(["30009"]);
+    raw["hud"]["pace"]["keep"] = json!(84);
+    raw["targets"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"4559","name":"蕾欧娜","priority":true,"price":4,"recruit":true}));
+    full(&hub, &f, &db, &mut raw);
+    f.strip.ids[2] = Some("4559".into());
+    f.strip.gold = Some(84);
+    assert!(!probe(&hub, &f.strip).plan.focus.offer.unwrap().buy);
+    f.strip.ids[3] = Some("4569".into());
+    let bought = probe(&hub, &f.strip);
+    assert_eq!(bought.plan.banner, "停 D · 买后余 80 金");
+    assert_eq!(bought.plan.focus.portrait, "4569");
+    f.strip.gold = Some(83);
+    assert!(!probe(&hub, &f.strip).plan.focus.offer.unwrap().buy);
+}
+
+#[test]
+fn level_preview_only_becomes_a_landing_after_a_new_board_confirms_space() {
+    let (hub, mut f, db, mut raw) = scene("level");
+    let start = full(&hub, &f, &db, &mut raw);
+    assert_eq!(start.plan.banner, "花 8 金升 9 · 留 40 金");
+    assert_eq!(start.plan.next_fill.unwrap().gain, "7 五杀乐队");
+    assert!(start.plan.hints.is_empty());
+    raw["nextFill"] = Value::Null;
+    raw["hud"] = json!({"change":{"add":"5557","off":"","slot":4}});
+    raw["deployCell"] = json!({"id":"5557","row":3,"col":5,"slot":4,"star":1});
+    assert!(full(&hub, &f, &db, &mut raw).plan.hints.is_empty());
+    f.economy.level = Some(9);
+    f.strip.gold = Some(40);
+    let deploy = full(&hub, &f, &db, &mut raw);
+    assert_eq!(deploy.plan.hints.len(), 2);
+    assert_eq!(deploy.plan.hints[0].label, "上场 4");
+    let at = &deploy.plan.hints[1];
+    assert_eq!(Some((at.x, at.y)), BoardMark::cell(3, 5));
+    raw["deployCell"]["row"] = json!(1);
+    let occupied = full(&hub, &f, &db, &mut raw);
+    assert_eq!(occupied.plan.hints.len(), 1);
+    assert_eq!(occupied.plan.hints[0].label, "上场 4");
+    f.pieces.last_mut().unwrap().star = 2;
+    assert!(full(&hub, &f, &db, &mut raw).plan.hints.is_empty());
+}
