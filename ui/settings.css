@@ -192,6 +192,13 @@ label.prefRow {cursor:pointer}
 #lookup {padding-left:39px;height:41px;border-radius:9px}
 #lookupHits .sourceRow {background:var(--s);padding:15px 19px;user-select:text;overflow-wrap:anywhere}
 #lookupHits .text {color:var(--gold)}
+#lookupHits .sources {padding:0;border:0;border-bottom:1px solid var(--line);margin:0}
+#lookupHits .sources[open] {padding-bottom:12px}
+#lookupHits summary {padding:12px 6px;color:var(--text);font-weight:600}
+#lookupHits summary:hover,#lookupHits summary:focus-visible {color:var(--gold)}
+#lookupHits summary span {float:right;font-size:12px;font-weight:400;color:var(--dim)}
+#lookupHits .sectionRows .sourceRow:first-child {margin-top:0}
+#lookupHits .sectionMore {display:block;margin:10px auto 0}
 #helpContent h3:first-child {margin-top:0}
 #helpContent h3:not(:first-child) {margin-top:20px}
 #helpContent p {user-select:text;margin:5px 0 0}

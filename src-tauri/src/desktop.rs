@@ -193,9 +193,20 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                 .chars()
                 .take(42)
                 .collect::<String>();
-            let rows =
-                crate::knowledge::search(&state.dir, db["version"].as_str().unwrap_or(""), &q)?;
-            post(&app, "results", json!({"query":q,"rows":rows}));
+            let version = db["version"].as_str().unwrap_or("");
+            let source = msg["source"].as_str().unwrap_or("");
+            let offset = msg["offset"].as_u64().unwrap_or(0).min(100_000) as usize;
+            let rows = if q.is_empty() {
+                crate::knowledge::browse(&state.dir, version, source, offset)?
+            } else {
+                crate::knowledge::search(&state.dir, version, &q)?
+            };
+            post(
+                &app,
+                "results",
+                json!({"query":q,"rows":rows,"version":version,
+                "source":source,"offset":offset,"request":msg["request"].as_u64()}),
+            );
         }
         "reference" => {
             let url = msg["url"].as_str().unwrap_or("");

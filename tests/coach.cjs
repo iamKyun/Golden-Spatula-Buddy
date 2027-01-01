@@ -7,6 +7,7 @@ require('./lock-offer.cjs');
 require('./team-choice.cjs');
 require('./poster-photo.cjs');
 require('./release-notes.cjs');
+require('./season-book.cjs');
 // Synthetic rows keep the regression independent of the season and personal game data.
 const units=['2563','2567','2561','4559','7110','7130'];
 const fixture=(id,name,heroes,trait)=>({

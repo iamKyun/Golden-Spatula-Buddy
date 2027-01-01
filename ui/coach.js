@@ -266,7 +266,7 @@ const Coach=(()=>{
   }
   reset();
   const pageNames={overview:'运营',board:'棋盘',gear:'装备',hex:'强化',rivals:'同行'};
-  const tools={read_state:'读盘',rank_comps:'阵容对比',economy_plan:'经济预算',compare_tempo:'节奏推演',compare_plans:'方案比较',plan_rounds:'回合规划',lookup_guide:'版本资料',
+  const tools={read_state:'读盘',rank_comps:'阵容对比',economy_plan:'经济预算',compare_tempo:'节奏推演',compare_plans:'方案比较',plan_rounds:'回合规划',lookup_guide:'赛季资料',
     compare_traits:'羁绊对比',check_swap:'换人试算',unlock_routes:'解锁路线',validate_action:'动作校验',mark_board:'棋盘标记',mark_shop:'商店标记',mark_bench:'留牌标记',mark_augment:'强化标记'};
   const label=id=>short(heroes[id]?.name||'未知');
   const join=a=>a.filter(Boolean).join('、');
@@ -287,7 +287,12 @@ const Coach=(()=>{
     'class="'+cls+'" data-coach="'+action+'" data-id="'+esc(id)+'"',glyph,text,count,caption);
   const tip=t=>'<p class="assistNote">'+esc(t)+'</p>';
   const sourceLink=(url,label)=>act('ref','查看来源 · '+label,url,'text');
-  const sourceRow=k=>'<section class="sourceRow"><div><strong>'+esc(k.title)+'</strong><small>'+esc(k.source)+'</small>'+Notebook.control('copy',['阵容运营','运营参考'].includes(k.source)?k.id:'','edit','另存为我的策略')+(k.url?sourceLink(k.url,k.source+(k.date?' · '+k.date:'')):'')+'</div><p>'+esc(k.body)+'</p></section>';
+  function sourceRow(k,grouped=false){
+    const edit=SeasonBook.canEdit(k.source)?Notebook.control('copy',k.id||'','edit','编辑策略'):'';
+    const link=k.url?sourceLink(k.url,k.source+(k.date?' · '+k.date:'')):'';
+    return '<section class="sourceRow" data-kind="'+esc(k.source)+'"><div><strong>'+esc(SeasonBook.caption(k))+
+      '</strong>'+(grouped?'':'<small>'+esc(k.source)+'</small>')+edit+link+'</div><p>'+esc(k.body)+'</p></section>';
+  }
   const advice=(title,content,page)=>'<div class="adviceRow"><b>'+title+'</b><span>'+esc(content)+'</span>'+act(page,'查看'+pageNames[page],'','text','arrow')+'</div>';
   const itemAction=(action,id,item,name,cls)=>'<button class="'+cls+'" data-coach="'+action+'" data-id="'+esc(id)+'" aria-label="'+esc(name)+'">'+image('i',item)+'</button>';
   function merge(b){
@@ -757,7 +762,7 @@ const Coach=(()=>{
     return '<section class="decision"><div class="cRow"><span class="coachLabel" data-do="detail" tabindex="0" data-id="'+r.c.compId+'">'+(lock?'已锁定':'本地匹配')+'　'+esc(r.c.name)+icon('arrow')+'</span>'+act('lock',lockLabel,r.c.compId,'text',lock?'unlock':'lock',null,lockLabel)+'</div><h2>'+esc(primary)+'</h2><p>'+esc(operate)+'</p></section>'+
       (picks.length?advice('强化',picks[0].name+' · '+picks[0].why,'hex'):'')+
       '<div class="advice">'+[['经济',economy,'board'],['过渡',step,'board'],['出装',item,'gear'],['同行',competition,'rivals'],['核对',n?n+' 个弈子外观待确认':'','board']].filter(x=>x[1]).map(([k,t,page])=>advice(k,t,page)).join('')+'</div>'+
-      (records.length?'<details class="sources"><summary>本轮策略与资料 · '+records.length+' 条</summary>'+records.map(sourceRow).join('')+'</details>':'');
+      (records.length?'<details class="sources"><summary>本轮策略与资料 · '+records.length+' 条</summary>'+records.map(k=>sourceRow(k)).join('')+'</details>':'');
   }
   function home(){return '<div id="coachHome">'+overview()+'</div>';}
   function board(){
@@ -850,23 +855,52 @@ const Coach=(()=>{
       '<div class="opponents">'+rivals.map((x,i)=>x?'<div class="cRow"><b>'+(i+1)+' 号</b><span>'+esc(valid(x.id)?.name||'暂不能确定')+'</span><small>'+esc(x.method+when(x)+' '+unitList(x.units.slice(0,4)))+'</small>'+act('dropRival','移除',i,'text')+'</div>':'').join('')+'</div>'+
       (rivals.some(Boolean)&&recentSightings()?tip(recentSightings()):rivals.some(Boolean)||recentSightings()?'':tip('暂无记录。'));
   }
+  let lookupRequest=0;
   function clearLookup(){
-    clearTimeout(lookupTimer);
+    clearTimeout(lookupTimer);lookupRequest++;
     $('#lookup').value='';
     $('#lookupHits').replaceChildren();
   }
+  function sectionRows(rows){return rows.map(k=>sourceRow(k,true)).join('');}
+  function showSections(rows,searching=false){
+    $('#lookupHits').innerHTML=SeasonBook.groups(rows,searching?null:book.counts||{}).map(s=>
+      '<details class="sources '+s.style+'" data-section="'+esc(s.kind)+'" data-count="'+s.count+'"'+(searching?' open':'')+'>'+
+        '<summary>'+esc(s.name)+'<span>'+num(s.count)+' '+s.unit+'</span></summary>'+
+        '<div class="sectionRows">'+sectionRows(s.items)+'</div></details>'
+    ).join('')||tip(searching?'没有找到相关资料':'暂时没有本赛季的资料，请先同步数据。');
+  }
   function showKnowledge(){
     $('#bookCount').textContent=num(book.count)+' 条资料';
+    $('#bookVersion').textContent=book.version&&db?'S'+db.set+' · '+book.version:'本赛季';
     const query=$('#lookup').value.trim();
-    clearTimeout(lookupTimer);
-    if(query&&db){send('lookup',{query});return;}
-    const rows=last?.records.length?last.records:book.entries.filter(k=>!['教练策略','运营参考'].includes(k.source)).slice(0,5);
-    const rules=book.entries.filter(k=>k.source==='教练策略');
-    const routes=book.entries.filter(k=>k.source==='阵容运营');
-    const catalog=routes.length?'<details class="sources routeList"><summary>阵容运营 · '+routes.length+' 套</summary>'+routes.map(sourceRow).join('')+'</details>':'';
-    const list=rules.length?'<details class="sources strategyList"><summary>教练策略 · '+rules.length+' 条</summary>'+rules.map(sourceRow).join('')+'</details>':'';
-    $('#lookupHits').innerHTML=catalog+list+rows.map(sourceRow).join('')||tip('暂无当前版本资料，请先更新。');
+    clearTimeout(lookupTimer);lookupRequest++;
+    if(query&&db){send('lookup',{query,request:lookupRequest});return;}
+    showSections(book.entries);
   }
+  function loadSection(section){
+    if(section.dataset.loading||$('#lookup').value.trim()||!db)return;
+    const offset=section.querySelector('.sectionRows').childElementCount;
+    if(offset>=Number(section.dataset.count))return;
+    section.dataset.loading='1';
+    const more=section.querySelector('.sectionMore');if(more)more.disabled=true;
+    send('lookup',{source:section.dataset.section,offset,request:lookupRequest});
+  }
+  function appendSection(data){
+    const section=Array.from($('#lookupHits').children).find(el=>el.dataset.section===data.source);
+    if(!section?.dataset.loading)return;
+    delete section.dataset.loading;
+    const list=section.querySelector('.sectionRows');
+    if(list.childElementCount!==data.offset||data.rows.some(row=>row.source!==data.source))return;
+    section.querySelector('.sectionMore')?.remove();
+    list.insertAdjacentHTML('beforeend',sectionRows(data.rows));
+    if(data.rows.length&&list.childElementCount<Number(section.dataset.count)){
+      section.insertAdjacentHTML('beforeend','<button type="button" class="text sectionMore" data-more>查看更多</button>');
+    }
+  }
+  document.addEventListener('toggle',e=>{
+    const el=e.target;
+    if(el.open&&el.matches('#lookupHits details[data-section]')&&!el.querySelector('.sourceRow'))loadSection(el);
+  },true);
   function open(key){
     if(!last||!db)return;
     const views={overview:home,board,gear,hex,rivals:rivalsPage};
@@ -928,8 +962,9 @@ const Coach=(()=>{
     if(type==='knowledge'){
       if(db&&data.version===db.version){book=data;render(true);Settings.refreshData();}
     }else if(type==='results'){
-      if(!$('#sourceBook').hidden&&$('#lookup')?.value.trim()===data.query){
-        $('#lookupHits').innerHTML=data.rows.map(sourceRow).join('')||tip('没有找到相关资料');
+      if(!$('#sourceBook').hidden&&db?.version===data.version&&lookupRequest===data.request&&$('#lookup')?.value.trim()===data.query){
+        if(data.query)showSections(data.rows,true);
+        else appendSection(data);
       }
     }else if(type==='rival'){
       if(!scout||data.request!==scoutRequest)return true;
@@ -1008,9 +1043,12 @@ const Coach=(()=>{
     const query=ev.target.value.trim();
     clearTimeout(lookupTimer);
     if(!query){showKnowledge();return;}
-    lookupTimer=setTimeout(()=>send('lookup',{query}),140);
+    const request=++lookupRequest;
+    lookupTimer=setTimeout(()=>send('lookup',{query,request}),140);
   });
   document.addEventListener('click',async ev=>{
+    const more=ev.target.closest('#lookupHits [data-more]');
+    if(more)return loadSection(more.closest('details'));
     const el=ev.target.closest('[data-coach]');if(!el||el.disabled)return;
     if(!db&&!el.closest('#aiForm'))return;
     const k=el.dataset.coach,id=el.dataset.id||'';

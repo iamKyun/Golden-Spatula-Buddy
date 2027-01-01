@@ -137,7 +137,7 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 **弈子身份**　使用上面的五张备战图（不含购买前）和同目录的 `targets.json`，将本机审核过的弈子模型放在 `.work/models/identity`。运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::identity_2k -- --ignored --nocapture` 分别统计场上与备战席的有标注数、认对数、错名数、未标注但输出名字的位置。标注按帧存放回合和各位置的千分比坐标、英雄 ID、星级、备战席索引，身份不确定用 null。标注和图像都不入库。
 
-**教练设置**　桌面测试覆盖「AI 教练」中默认收起的「大模型 API 设置」、运营策略的检索与另存、独立开关和未保存草稿。切换实时开关不应写入表单中的新地址或密钥。
+**教练设置**　桌面测试覆盖「AI 教练」中默认收起的「大模型 API 设置」、运营策略的检索与重复编辑、赛季资料分组与只读分页、独立开关和未保存草稿。切换实时开关不应写入表单中的新地址或密钥。
 
 **多接口**　`-CheckOnly` 检查旧配置迁移、独立的 DPAPI 密钥、切换持久化、过期表单和删除。桌面测试用两个不同端口的回环服务检查添加、切换、连通性和删除，并验证切换后旧的连接测试结果不会覆盖新表单。一个验证测试专用的密钥与模型，另一个拒绝任何鉴权头。模型列表测试覆盖新表单和已保存的密钥、手填和筛选、鼠标与键盘选择、过期结果和失败回退。截图见 `.work/smoke/profiles.png` 和 `.work/smoke/modelPicker.png`。另用 20 秒的模拟等待验证新回合立即复核。
 

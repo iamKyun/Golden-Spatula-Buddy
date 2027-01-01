@@ -62,7 +62,7 @@ const Notebook=(()=>{
   function describe(select,val){
     return [...$(select).options].find(o=>o.value===val)?.textContent||'';
   }
-  const captions={copy:'另存策略',learn:'写策略',edit:'编辑',delete:'删除'};
+  const captions={copy:'编辑策略',learn:'写策略',edit:'编辑',delete:'删除'};
   const control=(type,id,glyph,label,caption=captions[type])=>Actions.button(
     'type="button" class="text" data-memory="'+type+'" data-id="'+esc(id)+'"',glyph,label,null,caption);
   function sources(rows){
@@ -102,7 +102,7 @@ const Notebook=(()=>{
         '<small class="guideTag'+(g.teams.size?' seasonal':'')+'">'+esc(label)+'</small></div>'+
         '<p>'+esc(g.body)+'</p><small class="guideAuthor">'+esc(author)+' · '+esc(g.date)+'</small>'+
         '<div class="guideActions">'+Coach.sourceLink(g.url,author+' · '+g.date)+
-        control('copy',team,'edit','另存为我的策略')+'</div></section>';
+        control('copy',team,'edit','编辑策略')+'</div></section>';
     }).join('')||(all.length?'<div class="noteEmpty">'+icon('search')+'<b>没有匹配的策略</b><small>换个关键词或选择「全部策略」试试。</small></div>':'');
   }
   function paint(){
@@ -138,19 +138,19 @@ const Notebook=(()=>{
         esc([name,describe('#memoryWhen',n.when),describe('#memoryEffect',n.effect),n.origin,n.version].filter(Boolean).join(' · '))+
         '</small><p>'+esc(n.text)+'</p>'+sources(n.sources)+
         (n.reference?Coach.sourceLink(n.reference,n.origin):'')+'</section>';
-    }).join('')||'<div class="noteEmpty">'+icon('book')+'<b>'+(q?'没有匹配的策略':'写下你的第一条运营思路')+'</b><small>也可以从运营策略、版本资料或 AI 构筑保存。</small></div>';
+    }).join('')||'<div class="noteEmpty">'+icon('book')+'<b>'+(q?'没有匹配的策略':'写下你的第一条运营思路')+'</b><small>也可以从运营策略、赛季资料或 AI 构筑保存。</small></div>';
   }
   function open(n={}){
     if(!db)return;
     editing=n;
-    $('#memoryHeading').textContent=n.id?'编辑策略':'新建策略';
+    $('#memoryHeading').textContent=n.id||n.sourceKey?'编辑策略':'新建策略';
     const candidates=[...new Set([...Mains.entries(),...Roster.all(),...db.comps])];
     $('#memoryTeam').replaceChildren(new Option('全部阵容',''),...candidates.map(c=>new Option((c.archive?'自定义 · ':'')+c.name,c.compId)));
     $('#memoryTeam').insertAdjacentHTML('afterbegin',Actions.selectLabel);
     $('#memoryTeam').value=n.team||'';
     $('#memoryName').value=(n.title||'').slice(0,50);$('#memoryBody').value=(n.text||'').slice(0,1400);
     $('#memoryWhen').value=n.when||'';$('#memoryEffect').value=n.effect||'';
-    $('#memoryStatus').textContent='仅保存在本机';
+    $('#memoryStatus').textContent=n.sourceKey?'保存到「我的策略」，原文不变':'仅保存在本机';
     editor().showPopover();$('#memoryName').focus();
   }
   function save(e){
@@ -197,9 +197,15 @@ const Notebook=(()=>{
         const source=btn.closest('.sourceRow');
         const url=source.querySelector('[data-coach=ref]')?.dataset.id;
         const guide=url&&Coach.guides().find(g=>g.url===url);
-        return open({title:source.querySelector('strong').textContent,text:source.querySelector('p').textContent,
-          origin:guide?'运营策略 · '+guide.title.split(' · ')[0]:'版本资料',reference:guide?.url,
-          team:Lineup.find(id)?.compId||''});
+        const kind=source.dataset.kind||(guide?'运营参考':'');
+        const title=source.querySelector('strong').textContent;
+        const sourceKey=SeasonBook.key(kind,id,title,url,db.version);
+        if(!sourceKey)return;
+        const saved=notes.find(n=>n.sourceKey===sourceKey);
+        if(saved)return open(saved);
+        const team=kind==='教练策略'?'':Lineup.find(id)?.compId||'';
+        return open({sourceKey,title,text:source.querySelector('p').textContent,
+          origin:guide?'运营策略 · '+guide.title.split(' · ')[0]:kind,reference:guide?.url,team});
       }
       if(kind==='learn')return open({team:id,title:Lineup.find(id).name+' · 复盘',text:repeated(learned().get(id))||''});
       const row=notes.find(n=>n.id===id);if(!row)return;

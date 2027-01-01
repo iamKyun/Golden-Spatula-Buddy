@@ -36,7 +36,7 @@
 - [腾讯官方图鉴](https://jcc.qq.com/ingame/#/view-buff-mode19s20-l3)用于本机核对强化、弈子解锁条件、装备和羁绊。图标、原始表和训练输出保留在维护者本机，不随基础安装包或便携包分发。处理方法见[图鉴维护](OFFICIAL_CATALOG.md)。
 - [金铲铲大数据](https://www.dataj.cc/comp) 提供阵容、阵容码、对局样本和图标。[英雄统计](https://www.dataj.cc/hero)用于英雄出装和版本表现。
 - 金铲铲搭子根据 DataJ 当前版本的过渡样本、成型名单、弈子任务和羁绊资料生成本地提示。推算由金铲铲搭子完成。
-- S19 的解锁与棱彩任务规则依据[赛季公告](https://weibo.com/ttarticle/p/show?id=2309405371782596264153)。[19.2d 更新公告](https://www.taptap.cn/moment/885107342218104714)和[开季运营参考](https://post.smzdm.com/p/az8zx6p5/)按版本与阵容筛选。[薇恩的解锁说明](https://shouyou.3dmgame.com/gl/645250.html)仅用于补充该补丁缺失的星级数。程序不抓取这些网站的全文。
+- S19 的解锁与棱彩任务规则依据[赛季公告](https://weibo.com/ttarticle/p/show?id=2309405371782596264153)。[开季运营参考](https://post.smzdm.com/p/az8zx6p5/)按版本与阵容筛选。[薇恩的解锁说明](https://shouyou.3dmgame.com/gl/645250.html)仅用于补充该补丁缺失的星级数。程序不抓取这些网站的全文。
 - 如启用 AI 教练，模型由用户指定的 OpenAI 兼容服务提供。密钥和配置不会随源码或发布包提供。
 
 ## 参考项目

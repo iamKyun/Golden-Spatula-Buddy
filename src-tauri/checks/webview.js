@@ -454,6 +454,11 @@
     q('#memoryBody').value='先核对升人口的补位';
     q('#memoryEditor [type=submit]').click();
     check.guideCopy&&=!q('#personalBook').hidden&&q('#noteCards [data-coach=ref]')?.dataset.id===link;
+    q('#knowledgePane input[value=guides]').click();
+    q('#guideCards [data-memory=copy]').click();
+    check.reopenStrategy=q('#memoryHeading').textContent==='编辑策略'&&q('#memoryBody').value==='先核对升人口的补位';
+    q('#memoryEditor [type=submit]').click();
+    check.reopenStrategy&&=all('#noteCards [data-memory=edit]').length===1;
     q('#noteCards [data-memory=delete]').click();q('#noteCards [data-memory=delete]').click();
     q('#knowledgePane input[value=guides]').click();
     check.guideCopy&&=q('#guideCards p').textContent===expected&&searchGuide('','').length===experts.length;
@@ -472,6 +477,17 @@
     q('#noteCards [data-memory=delete]').click();q('#noteCards [data-memory=delete]').click();
     q('#knowledgePane input[value=source]').click();
     const profiles=all('#lookupHits .routeList .sourceRow');
+    const heroGroup=q('#lookupHits [data-section="弈子"]');
+    check.seasonSections=!!heroGroup&&!heroGroup.open&&!heroGroup.querySelector('.sourceRow')&&
+      !q('#lookupHits>section,#lookupHits [data-section="版本公告"],#lookupHits .sourceRow small')&&
+      !profiles.some(el=>el.querySelector('strong').textContent.endsWith(' · 阵容运营'))&&
+      hasCaption('#lookupHits .routeList [data-memory=copy]','编辑策略');
+    if(heroGroup){
+      heroGroup.open=true;await pause(300);
+      check.seasonSections&&=heroGroup.querySelectorAll('.sourceRow').length===16&&!heroGroup.querySelector('[data-memory]');
+      heroGroup.querySelector('[data-more]')?.click();await pause(280);
+      check.seasonSections&&=heroGroup.querySelectorAll('.sourceRow').length===32;
+    }
     check.routeCatalog=profiles.length===db.comps.length&&new Set(profiles.map(el=>el.querySelector('p')?.textContent)).size===db.comps.length;
     q('#lookup').value='兔子解说';q('#lookup').dispatchEvent(new Event('input',{bubbles:true}));await pause(380);
     check.guideSearch=q('#lookupHits .sourceRow')?.textContent.includes('兔子解说');
@@ -481,8 +497,10 @@
     check.strategyCatalog=!!catalog&&catalog.querySelectorAll('.sourceRow').length>=12&&
       !catalog.querySelector('button[data-coach="ref"]')&&catalog.textContent.includes('低血稳场');
     q('#lookup').value='低血稳场';q('#lookup').dispatchEvent(new Event('input',{bubbles:true}));await pause(370);
-    check.strategySearch=q('#lookupHits .sourceRow')?.textContent.includes('教练策略');
+    check.strategySearch=!!q('#lookupHits .strategyList[open] [data-memory=copy]')&&
+      !q('#lookupHits .strategyList .sourceRow small')&&q('#lookupHits .strategyList').textContent.includes('低血稳场');
     q('#lookup').value='凯尔';q('#lookup').dispatchEvent(new Event('input',{bubbles:true}));await pause(370);
+    check.seasonReadOnly=!!q('#lookupHits [data-section="弈子"] .sourceRow')&&!q('#lookupHits [data-section="弈子"] [data-memory]');
     const model=(phase,detail,percent,set=db.set)=>receive({type:'visionUpdate',data:{set,phase,detail,percent}});
     model('downloading','下载增强包',42);
     model('ready','过期赛季',null,db.set+1);

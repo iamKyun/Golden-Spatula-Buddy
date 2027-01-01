@@ -7,14 +7,6 @@ use std::{path::Path, time::Duration};
 fn s(v: &V) -> &str {
     v.as_str().unwrap_or("")
 }
-fn names(rows: &V, k: &str) -> Vec<String> {
-    list(rows)
-        .iter()
-        .filter_map(|v| v[k].as_str())
-        .filter(|n| n.chars().count() <= 24)
-        .map(|s| s.replace(['·', ' '], ""))
-        .collect()
-}
 fn open(dir: &Path) -> Result<Connection> {
     let db = Connection::open(dir.join("knowledge.sqlite3"))?;
     db.busy_timeout(Duration::from_secs(4))?;
@@ -26,14 +18,13 @@ fn open(dir: &Path) -> Result<Connection> {
 pub(crate) mod guides;
 pub(crate) mod routes;
 pub(crate) mod strategy;
-const REVISION: i64 = 7;
-const PATCH: &str = "https://www.taptap.cn/moment/885107342218104714";
+const REVISION: i64 = 8;
 const SEASON: &str = "https://weibo.com/ttarticle/p/show?id=2309405371782596264153";
 const STARTERS: &str = "https://post.smzdm.com/p/az8zx6p5/";
 const VAYNE: &str = "https://shouyou.3dmgame.com/gl/645250.html";
 
 pub fn reference_allowed(url: &str) -> bool {
-    matches!(url, PATCH | SEASON | STARTERS | VAYNE) || guides::GUIDES.iter().any(|g| g.url == url)
+    matches!(url, SEASON | STARTERS | VAYNE) || guides::GUIDES.iter().any(|g| g.url == url)
 }
 
 fn transition(lib: &V, c: &V) -> Option<String> {
@@ -122,7 +113,6 @@ pub fn sync(dir: &Path, lib: &V) -> Result<usize> {
         }
         let url = format!("https://www.dataj.cc/comp/{id}");
         let name = s(&c["name"]);
-        let roster = names(&c["heroes"], "heroName");
         let carry = routes::lead(c);
         let main = carry.map(|h| s(&h["heroName"])).unwrap_or("未标注");
         let mut targets = vec![];
@@ -214,16 +204,6 @@ pub fn sync(dir: &Path, lib: &V) -> Result<usize> {
             insert(id, guides::SOURCE, &g.title(), g.note, g.url, g.date)?;
         }
         if set == 19 && v == "19.2d" {
-            if roster.iter().any(|x| x == "内瑟斯" || x == "艾希") {
-                insert(
-                    id,
-                    "版本公告",
-                    &format!("{name} · 19.2d 改动"),
-                    "艾希与内瑟斯本次削弱。决定追三前先看当前样本、来牌和同行。",
-                    PATCH,
-                    "2026-12-24",
-                )?;
-            }
             let tip=match (name,main) {
                 ("爵士金克丝","金克丝")=>Some("芸阿娜可以先拿物理装。中期能稳血就先存钱，满足解锁条件后再换金克丝。"),
                 ("编舞阿狸","阿狸")=>Some("先用拉克丝消化法装，坦装给蕾欧娜。八级补齐两星前排和阿狸再考虑升九。"),
@@ -329,13 +309,43 @@ pub fn summary(dir: &Path, lib: &V) -> Result<V> {
     } else {
         count
     };
-    let mut stmt=db.prepare("SELECT comp,kind,heading,body,url,stamp FROM facts WHERE version=?1 AND kind IN ('DataJ','本地推算','社区攻略','版本公告','教练策略','阵容运营','运营参考') ORDER BY CASE kind WHEN '版本公告' THEN 1 WHEN '社区攻略' THEN 2 WHEN '本地推算' THEN 3 WHEN '教练策略' THEN 5 ELSE 4 END, rowid")?;
+    let mut stmt=db.prepare("SELECT comp,kind,heading,body,url,stamp FROM facts WHERE version=?1 AND kind IN ('DataJ','本地推算','社区攻略','教练策略','阵容运营','运营参考') ORDER BY CASE kind WHEN '社区攻略' THEN 2 WHEN '本地推算' THEN 3 WHEN '教练策略' THEN 5 ELSE 4 END, rowid")?;
     let mut records = vec![];
     for row in stmt.query_map([version],|r|Ok(json!({"id":r.get::<_,String>(0)?,"source":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?,"url":r.get::<_,String>(4)?,"date":r.get::<_,String>(5)?})))?{records.push(row?);}
     for row in &mut records {
         guides::attach(row);
     }
-    Ok(json!({"version":version,"count":count,"entries":records}))
+    let mut counts = std::collections::BTreeMap::new();
+    let mut groups =
+        db.prepare("SELECT kind,count(*) FROM facts WHERE version=?1 GROUP BY kind")?;
+    for row in groups.query_map([version], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, usize>(1)?))
+    })? {
+        let (name, size) = row?;
+        counts.insert(name, size);
+    }
+    Ok(json!({"version":version,"count":count,"counts":counts,"entries":records}))
+}
+
+// The overview already contains the strategies. Load long, read-only sections
+// only on expansion, keeping the order stable across successive pages.
+pub fn browse(dir: &Path, version: &str, kind: &str, offset: usize) -> Result<V> {
+    if !matches!(
+        kind,
+        "过渡样本" | "弈子" | "强化" | "装备" | "羁绊机制" | "赛季机制" | "条件补充"
+    ) {
+        return Ok(json!([]));
+    }
+    let db = open(dir)?;
+    let mut q = db.prepare(
+        "SELECT comp,heading,body,url,stamp FROM facts WHERE version=?1 AND kind=?2
+         ORDER BY rowid LIMIT 16 OFFSET ?3",
+    )?;
+    let rows = q.query_map(params![version, kind, offset], |r| {
+        Ok(json!({"id":r.get::<_,String>(0)?, "source":kind, "title":r.get::<_,String>(1)?,
+            "body":r.get::<_,String>(2)?, "url":r.get::<_,String>(3)?, "date":r.get::<_,String>(4)?}))
+    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(V::Array(rows))
 }
 // A similar name or a higher-scoring candidate must not replace the lock.
 // Use the version/comp index and leave fuzzy search to explicit queries.
@@ -393,18 +403,30 @@ fn replace_same_patch_cache_offline() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("buddy-facts-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let db = open(&dir)?;
-    db.execute_batch("PRAGMA user_version=6;DELETE FROM facts;
+    db.execute_batch("PRAGMA user_version=7;DELETE FROM facts;
+      INSERT INTO facts VALUES ('19.2d','123','版本公告','旧改动','当期削弱','','');
       INSERT INTO facts VALUES ('19.2d','','运营参考','旧版参考','待更新','https://example.org/old-guide','2026-12-01');
       INSERT INTO facts VALUES ('19.2d','123','已停用','旧攻略','旧资料','https://example.org/retired','');")?;
     drop(db);
     assert_eq!(search(&dir, "19.2d", "旧版参考")?[0]["title"], "旧版参考");
     assert!(list(&search(&dir, "19.2d", "旧攻略")?).is_empty());
+    assert!(list(&search(&dir, "19.2d", "旧改动")?).is_empty());
     let mut lib = json!({"set":19,"version":"19.2d","updated":"2026-12-25","heroes":[{"id":"1","name":"凯尔","unlock":"7级"}],
         "comps":[{"compId":"123","name":"五杀摇滚","heroes":[{"heroId":"1","heroName":"凯尔","isCarry":true}],
           "steps":[{"peopleNum":4,"builds":[{"sampleCount":14,"heroes":[{"heroBaseId":"1"}]}]}]}]});
     let rows = summary(&dir, &lib)?;
     let revision: i64 = open(&dir)?.pragma_query_value(None, "user_version", |r| r.get(0))?;
     assert_eq!(revision, REVISION);
+    assert_eq!(rows["counts"]["弈子"], 1);
+    assert_eq!(rows["counts"]["版本公告"], V::Null);
+    assert_eq!(browse(&dir, "19.2d", "弈子", 0)?[0]["title"], "凯尔");
+    for (version, kind, offset) in [
+        ("19.2d", "弈子", 1),
+        ("19.3", "弈子", 0),
+        ("19.2d", "版本公告", 0),
+    ] {
+        assert_eq!(browse(&dir, version, kind, offset)?, json!([]));
+    }
     let general = list(&rows["entries"])
         .iter()
         .filter(|e| e["source"] == guides::SOURCE)
