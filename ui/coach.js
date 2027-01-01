@@ -195,7 +195,8 @@ const Coach=(()=>{
     const savingNow=saving&&['save','bank','plan','hold'].includes(hud?.pace?.kind)&&!hud.change&&!hud.gear.length;
     const objective=savingNow?b.economy.level+' 级过渡'+(watchNames.length?' · 留意'+watchNames.join('、'):''):
       !relevant?r.c.name:quest&&!quest.ready?'史密奇 · '+(transfer&&quest.phase==='8 级 → 9 级'?'升九过渡':quest.phase):heading;
-    const brief=describe(line,reviewed,{trial,hud,shopHero:icon.shopHero,missionId,watchIds});
+    const manual=hasManualInput();
+    const brief=describe(line,reviewed,{trial,hud,shopHero:icon.shopHero,missionId,watchIds,manual});
     const fill=play.tempo.fill;
     const nextFill=fill&&hud?.pace?.fill===fill.id?
       {id:fill.id,level:fill.level,slot:fill.slot+1,star:fill.star,row:fill.row,col:fill.col}:undefined;
@@ -203,7 +204,7 @@ const Coach=(()=>{
     const rollScope=JSON.stringify([r.c.compId,b.lock,b.goal,Mains.stamp(r.c)]);
     const rollHold=!!(swap||b.combat||quest&&!quest.ready||play.transfer||play.tempo.late||play.tempo.compare?.chosen==='hold');
     const deployCell=!mark&&$('#fieldMarks').checked?Playbook.deployCell(b,play,hud):undefined;
-    return {serial,title:r.c.name,heading:objective,brief,missionId,season:db.set,
+    return {serial,title:r.c.name,heading:objective,brief,missionId,manual,season:db.set,
       rollScope,rollHold,rollStop,deployCell,decisionToken:Journal.token(),
       augments:b.augments,investmentGroup:b.investmentGroup,fieldMarks:$('#fieldMarks').checked,nextFill,
       ...icon,hud,unlock,mark:mark||undefined,markName:mark?heroes[mark.id].name:undefined,transfer,watchIds,watch:watchLine,rolling:b.rolling,round:b.round,step:action,ai:showAI?ai:'',targets,hints};
@@ -571,6 +572,10 @@ const Coach=(()=>{
       const selected=Playbook.selectPlan(db,last,answerChoice,answer.split('\n')[0]);
       if(selected)last=selected;
       else{answer='';answerFor='';}
+    }
+    if(last&&onBoard()&&!hasManualInput()){
+      const title=answer&&answerFor===last.signature&&realtime()?answer.split('\n')[0]:'';
+      if(Playbook.samePace(db,last,title))last.outlook=Outlook.build(db,last);
     }
     updateOverlay();
     if(!onBoard()||b.combat||b.rolling||b.draft||lastSent!==last?.signature)cancelPending();

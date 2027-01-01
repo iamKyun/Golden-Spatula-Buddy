@@ -7,9 +7,7 @@ use crate::{
 };
 use serde_json::json;
 
-fn scene(which: &str) -> (Hub, Frame, Value, Value) {
-    let source: Value = serde_json::from_str(include_str!("../../../tests/rounds.json")).unwrap();
-    let r = &source["rounds"][which];
+pub(super) fn board_fixture(source: &Value, r: &Value) -> (Frame, Value) {
     let heroes = list(&source["heroes"])
         .iter()
         .map(|h| json!({"id":h[0],"name":h[1],"price":h[2],"traits":h[4]}))
@@ -34,7 +32,6 @@ fn scene(which: &str) -> (Hub, Frame, Value, Value) {
     f.economy.gold = number("gold");
     f.strip.gold = f.economy.gold;
     f.strip.pc = true;
-    f.strip.ids = ["1558", "1551", "3558", "3555", "3563"].map(|s| Some(s.into()));
     for (i, p) in list(&r["field"])
         .iter()
         .chain(list(&r["bench"]))
@@ -60,6 +57,14 @@ fn scene(which: &str) -> (Hub, Frame, Value, Value) {
             recovered: false,
         });
     }
+    (f, db)
+}
+
+fn scene(which: &str) -> (Hub, Frame, Value, Value) {
+    let source: Value = serde_json::from_str(include_str!("../../../tests/rounds.json")).unwrap();
+    let r = &source["rounds"][which];
+    let (mut f, db) = board_fixture(&source, r);
+    f.strip.ids = ["1558", "1551", "3558", "3555", "3563"].map(|s| Some(s.into()));
     let mut raw = json!({"season":source["set"],"round":r["round"],"title":"本局","heading":"本局",
         "rollScope":"test-locked","watchIds":["4569"],
         "targets":[{"id":"4569","name":"约里克","price":4,"priority":true,"recruit":true}],
@@ -79,7 +84,7 @@ fn view(hub: &Hub) -> View {
 fn publish(hub: &Hub, strip: &Strip) -> u64 {
     hub.publish((1, 2), (2560, 1440), strip.clone(), false, 25_000)
 }
-fn full(hub: &Hub, f: &Frame, db: &Value, raw: &mut Value) -> View {
+pub(super) fn full(hub: &Hub, f: &Frame, db: &Value, raw: &mut Value) -> View {
     let serial = hub.prime(publish(hub, &f.strip), f, None);
     raw["serial"] = json!(serial);
     hub.apply_targets(raw, db);
@@ -321,4 +326,21 @@ fn review_receipt_only_reports_the_verified_visible_action() {
     v.combat = false;
     v.plan.clear_actions();
     assert!(decision_receipt(&v, 8).is_none());
+}
+
+#[test]
+fn waiting_for_the_upgrade_budget_is_a_hold_receipt_only_with_the_verified_fill() {
+    let (hub, f, db, mut raw) = scene("pair");
+    raw["decisionToken"] = json!(24);
+    raw["rollHold"] = json!(true);
+    raw["nextFill"] = json!({"id":"5557","level":9,"slot":4,"star":1,"row":3,"col":5});
+    raw["hud"] = json!({"pace":{"kind":"level","level":9,"at":62,"now":false,
+        "fill":"5557","seek":"","when":0}});
+    let mut v = full(&hub, &f, &db, &mut raw);
+    assert_eq!(
+        decision_receipt(&v, 9),
+        Some(json!({"kind":"hold","token":24,"serial":9,"round":"5-2"}))
+    );
+    v.plan.next_fill = None;
+    assert!(decision_receipt(&v, 9).is_none());
 }

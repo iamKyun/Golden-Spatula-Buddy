@@ -44,6 +44,8 @@ enum BoardCue {
 }
 #[derive(Default, Clone, PartialEq, Debug)]
 struct Brief {
+    // Local explanation only. Never interpreted as a command, mark or cue.
+    insight: String,
     phase: String,
     scene: String,
     why: String,
@@ -182,6 +184,8 @@ struct State {
     focus_epoch: u64,
     view: View,
     board: Option<tactics::Board>,
+    // Even an identical full-board snapshot cannot license a newer fast strip.
+    insight_ready: bool,
     anchors: Vec<(String, i32, i32)>,
     until: Option<Instant>,
     enabled: bool,
@@ -209,11 +213,62 @@ impl State {
         self.cues.invalidate();
         self.until = None;
         self.board = None;
+        self.insight_ready = false;
         self.roll = None;
         self.anchors.clear();
         self.serial = self.serial.wrapping_add(1);
         self.view.plan = Plan::default();
         self.view.frost = None;
+    }
+
+    fn checked_insight<'a>(&self, plan: &Plan, raw: &'a Value, db: &Value) -> Option<&'a str> {
+        use tactics::Pace;
+        let text = raw["brief"]["insight"].as_str()?;
+        let board = self.board.as_ref()?;
+        if !self.insight_ready
+            || self.view.combat
+            || !self.can_show(&self.view)
+            || board.choices
+            || board.round.as_deref() != Some(&plan.round)
+            || plan.round.is_empty()
+            || plan.season == 0
+            || db["set"] != plan.season
+            || raw["manual"] != false
+            || raw["rolling"] == true
+            || ["shopHero", "missionId", "unlock", "mark", "deployCell"]
+                .iter()
+                .any(|key| !raw[*key].is_null())
+            || plan.pending_shop
+            || plan.transfer
+            || plan.focus.offer.is_some()
+            || plan.progress.is_some()
+            || plan.cue.is_some()
+            || plan.board_mark.is_some()
+            || plan.tactics.change.is_some()
+            || !crate::data::list(&raw["hud"]["gear"]).is_empty()
+            || plan
+                .hints
+                .iter()
+                .any(|h| h.cue.is_some() || matches!(h.label.as_str(), "上场" | "解锁"))
+        {
+            return None;
+        }
+        // Keep actionable headings (investment, level + bench preview) intact.
+        // A roll needs the fully reconciled target and its native reservation.
+        match plan.tactics.pace.as_ref()? {
+            Pace::Bank { .. } | Pace::Plan { .. } if plan.ai.is_empty() && plan.step.is_empty() => {
+            }
+            Pace::Roll { .. } if !plan.banner.is_empty() => {}
+            Pace::Level { remix: false, .. } if plan.banner.is_empty() => {}
+            Pace::Hold | Pace::Save { .. } => {}
+            _ => return None,
+        }
+        // Reject oversize text instead of clipping the amount or condition.
+        (!text.trim().is_empty()
+            && text.chars().take(27).count() <= 26
+            && text.chars().filter(|c| !c.is_ascii()).count() <= 18
+            && !text.chars().any(char::is_control))
+        .then(|| text.trim())
     }
 
     fn lost_surface(&mut self, serial: u64, publication: u64, view: &View) -> bool {
@@ -507,6 +562,7 @@ impl Hub {
         s.serial = s.serial.wrapping_add(1);
         s.cues.invalidate();
         s.board = None;
+        s.insight_ready = false;
         s.anchors.clear();
         s.roll = None;
         let plan = &mut s.view.plan;
@@ -530,8 +586,13 @@ impl Hub {
             let mut s = self.state.lock().unwrap();
             if s.serial == serial {
                 s.cues.invalidate();
+                s.insight_ready = false;
             }
-            if s.serial == serial && (s.view.plan.next_fill.is_some() || s.roll.is_some()) {
+            if s.serial == serial
+                && (s.view.plan.next_fill.is_some()
+                    || s.roll.is_some()
+                    || !s.view.plan.brief.insight.is_empty())
+            {
                 s.serial = s.serial.wrapping_add(1);
                 s.roll = None;
                 s.view.plan = Plan::default();
@@ -558,7 +619,18 @@ impl Hub {
         // A changed board can have the exact same shop. Invalidate old
         // arrows before the WebView has even had time to plan the new frame.
         let board = tactics::Board::read(frame);
-        if s.board.as_ref().is_some_and(|old| *old != board) {
+        s.insight_ready = !board.choices
+            && !frame.economy.level_held
+            && matches!(frame.economy.timer, Some(5..=90))
+            && matches!(frame.economy.hp, Some(1..=100))
+            && matches!(frame.economy.level, Some(1..=10))
+            && frame.strip == s.view.strip
+            && frame.strip.fully_read()
+            && matches!(frame.strip.gold, Some(0..=999))
+            && frame.strip.gold == frame.economy.gold;
+        if s.board.as_ref().is_some_and(|old| *old != board)
+            || !s.insight_ready && !s.view.plan.brief.insight.is_empty()
+        {
             s.serial = s.serial.wrapping_add(1);
             s.forget_roll();
             s.view.plan.clear_board();
@@ -570,7 +642,10 @@ impl Hub {
         if s.moved(&anchors) {
             if s.board.as_ref() == Some(&board) {
                 s.serial = s.serial.wrapping_add(1);
-                if s.view.plan.next_fill.is_some() || s.roll.is_some() {
+                if s.view.plan.next_fill.is_some()
+                    || s.roll.is_some()
+                    || !s.view.plan.brief.insight.is_empty()
+                {
                     s.forget_roll();
                     s.view.plan.clear_actions();
                 } else {
@@ -628,6 +703,7 @@ impl Hub {
         let brief = &v["brief"];
         let mut plan = Plan {
             brief: Brief {
+                insight: String::new(),
                 phase: short(&brief["phase"], 14),
                 scene: short(&brief["scene"], 45),
                 why: short(&brief["why"], 130),
@@ -845,6 +921,9 @@ impl Hub {
         if v["rolling"] == true && s.roll.is_none() && !s.view.combat {
             plan.show_offer(None, &s.view.strip);
         }
+        if let Some(text) = s.checked_insight(&plan, v, db) {
+            plan.brief.insight = text.to_owned();
+        }
         s.view.plan = plan;
         s.prepare_cue(v, db);
         self.signal();
@@ -882,6 +961,7 @@ impl Hub {
             s.invalidate();
         } else if s.view.strip != strip || s.view.combat != combat {
             s.cues.invalidate();
+            s.insight_ready = false;
             s.serial = s.serial.wrapping_add(1);
             if s.view.combat != combat {
                 s.forget_roll();
@@ -1040,15 +1120,16 @@ pub(crate) fn tactics_preview(
         .unwrap_or("主力");
     v.plan.step = format!("最多 D 4 次找{carry}，剩 54 金或两星停");
     v.plan.brief = Brief {
+        insight: String::new(),
         phase: "AI 已复核".into(),
         scene: "8 级 · 48 血 · 62 金 · 2 连败".into(),
         why: format!("上轮掉了 12 血，{carry}差一张两星。先补约里克稳住前排，再找最后一张。"),
         compare: "升 9 还差 28 金。现在小 D 四次，仍能留足买主力的钱和满额利息。".into(),
-        next: format!("{carry}来牌就停。没来就守住 54 金，下轮看掉血再决定。"),
+        next: format!("如果刷到{carry}，就停手买下。没来就守住 54 金，下轮看掉血再决定。"),
     };
     let tall = px(v.panel_height());
     let mut sheet =
-        image::RgbaImage::from_pixel(width, 4 * short + tall + 42, image::Rgba([25, 25, 26, 255]));
+        image::RgbaImage::from_pixel(width, 5 * short + tall + 42, image::Rgba([25, 25, 26, 255]));
     image::imageops::overlay(&mut sheet, &out, 0, 0);
     out = sheet;
     let mascot = hud.anchor.map(Anchor::mascot);
@@ -1136,6 +1217,36 @@ pub(crate) fn tactics_preview(
     image::imageops::overlay(&mut out, waiting, 0, (3 * short + 42 + tall) as i64);
     v.plan.watch_ids.clear();
     v.plan.step.clear();
+    // Changing only the explanation must repaint the first row. Keep the
+    // target, amount to reserve, refresh count and stop exactly where they are.
+    let mut pair = v.clone();
+    pair.plan.targets = vec![Target {
+        id: "4569".into(),
+        name: "约里克".into(),
+        price: 4,
+        priority: true,
+        recruit: true,
+    }];
+    pair.plan.tactics = serde_json::from_value(json!({"pace":
+        {"kind":"roll","id":"4569","max":2,"keep":54,"star":2}}))?;
+    pair.plan.banner = "找 1 张约里克 · 预留 4 金".into();
+    pair.plan.brief.insight = "约里克差一张".into();
+    hud.at(&pair, origin, 2560, 1440)?;
+    let before = hud.top.pixels.as_ref().unwrap().clone();
+    pair.plan.brief.insight = "约里克再来一张就两星".into();
+    hud.at(&pair, origin, 2560, 1440)?;
+    let after = hud.top.pixels.as_ref().unwrap();
+    anyhow::ensure!(
+        after.dimensions() == (width, short)
+            && hud.art.spots.len() == 1
+            && hud.art.spots[0].id == "4569"
+            && before != *after
+            && after
+                .enumerate_pixels()
+                .all(|(x, y, color)| y < short / 2 || color == before.get_pixel(x, y)),
+        "缩略判断变化时须保留来牌头像、费用和停手线"
+    );
+    image::imageops::overlay(&mut out, after, 0, (4 * short + 42 + tall) as i64);
     // Hit areas and the gap between avatar rows follow the actual scale.
     for (w, h) in [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)] {
         v.width = w;
@@ -1425,6 +1536,20 @@ fn decision_receipt(v: &View, serial: u64) -> Option<Value> {
         }
         Pace::Roll { id, keep, .. } => serde_json::json!({"kind":"roll","id":id,"keep":keep}),
         Pace::Hold => serde_json::json!({"kind":"hold"}),
+        // “攒到 … 升级” really showed a reason to wait, not an immediate
+        // level-up. Require the same checked opportunity as the review.
+        Pace::Level {
+            level,
+            now: false,
+            fill,
+            remix: false,
+            ..
+        } if p.next_fill.as_ref().is_some_and(|n| {
+            n.level == *level && n.id == *fill && n.cost.is_some() && !n.gain.is_empty()
+        }) =>
+        {
+            serde_json::json!({"kind":"hold"})
+        }
         _ => return None,
     };
     data["round"] = Value::from(p.round.as_str());
@@ -1710,6 +1835,7 @@ impl Windows {
                     && old.plan.round == v.plan.round
                     && old.plan.heading == v.plan.heading
                     && old.plan.banner == v.plan.banner
+                    && old.plan.brief.insight == v.plan.brief.insight
                     && (!v.detailed || old.plan.brief == v.plan.brief)
                     && old.plan.progress == v.plan.progress
                     && old.plan.cue == v.plan.cue
@@ -3138,6 +3264,100 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn insight_requires_a_current_checked_pace_and_yields_to_actions() {
+        use serde_json::json;
+        let hud = Hub::default();
+        hud.configure(&json!({"enabled":true}));
+        let db = json!({"set":19,"heroes":[{"id":"4569","name":"约里克","price":4}]});
+        let mut f = crate::reader::Frame {
+            matched: true,
+            round: Some("6-1".into()),
+            ..Default::default()
+        };
+        f.economy.level = Some(8);
+        f.economy.gold = Some(58);
+        f.economy.hp = Some(44);
+        f.economy.timer = Some(12);
+        f.strip.gold = f.economy.gold;
+        f.strip.ids = ["1558", "1551", "3558", "3555", "3563"].map(|s| Some(s.into()));
+        let publish = |f: &crate::reader::Frame| {
+            hud.publish((1, 2), (2560, 1440), f.strip.clone(), f.combat, 25_000)
+        };
+        let serial = hud.prime(publish(&f), &f, None);
+        let mut message = json!({
+            "serial":serial,"manual":false,"season":19,"round":"6-1",
+            "title":"当前阵容","heading":"已锁定 · 当前阵容",
+            "brief":{"insight":"先空刷再升会少 1 金利息"},
+            "step":"这轮留钱","hud":{"pace":{"kind":"hold"}}
+        });
+        let read = |msg: &Value| {
+            hud.apply_targets(msg, &db);
+            hud.state.lock().unwrap().view.plan.clone()
+        };
+        assert_eq!(read(&message).brief.insight, "先空刷再升会少 1 金利息");
+        for (key, value) in [
+            ("manual", json!(true)),
+            ("rolling", json!(true)),
+            ("transfer", json!(true)),
+            ("missionId", json!("7552")),
+            ("shopHero", json!("4569")),
+            ("unlock", json!({"kind":"assist"})),
+            ("mark", json!({"kind":"position"})),
+            ("deployCell", json!({"id":"4569"})),
+            ("round", json!("5-7")),
+            ("season", json!(18)),
+            ("hud", Value::Null),
+            (
+                "hud",
+                json!({"pace":{"kind":"hold"},"gear":[{"item":"2010","to":"4569","mode":"save"}]}),
+            ),
+            ("brief", json!({"insight":"一".repeat(19)})),
+            ("brief", json!({"insight":"A".repeat(27)})),
+            ("brief", json!({"insight":"假设\n拿牌"})),
+        ] {
+            let mut invalid = message.clone();
+            invalid[key] = value;
+            assert!(read(&invalid).brief.insight.is_empty(), "{key}");
+        }
+        let mut roll = message.clone();
+        roll["hud"] = json!({"pace":{"kind":"roll","id":"4569","max":2,"keep":54,"star":0}});
+        roll["rollScope"] = json!("live");
+        roll["targets"] = json!([{"id":"4569","name":"约里克","price":4,"recruit":true}]);
+        let shown = read(&roll);
+        assert_eq!(shown.banner, "找约里克 · 预留 4 金");
+        assert!(!shown.brief.insight.is_empty());
+        roll["hud"]["pace"]["keep"] = json!(50);
+        assert!(read(&roll).brief.insight.is_empty());
+        assert!(!read(&message).brief.insight.is_empty());
+        f.strip.ids.swap(0, 1);
+        let next = publish(&f);
+        assert_ne!(serial, next);
+        assert!(read(&message).brief.insight.is_empty());
+        message["serial"] = json!(next);
+        assert!(read(&message).brief.insight.is_empty(), "快读不能授权判断");
+        message["serial"] = json!(hud.prime(next, &f, None));
+        assert!(!read(&message).brief.insight.is_empty());
+        f.economy.timer = Some(4);
+        message["serial"] = json!(hud.prime(publish(&f), &f, None));
+        let late = read(&message);
+        assert!(matches!(late.tactics.pace, Some(tactics::Pace::Hold)));
+        assert!(late.brief.insight.is_empty());
+        f.economy.timer = Some(12);
+        message["serial"] = json!(hud.prime(publish(&f), &f, None));
+        assert!(!read(&message).brief.insight.is_empty());
+        f.combat = true;
+        publish(&f);
+        assert!(read(&message).brief.insight.is_empty());
+        f.combat = false;
+        message["serial"] = json!(hud.prime(publish(&f), &f, None));
+        assert!(!read(&message).brief.insight.is_empty());
+        hud.state.lock().unwrap().until = Some(Instant::now());
+        assert!(read(&message).brief.insight.is_empty());
+        publish(&f);
+        assert!(read(&message).brief.insight.is_empty());
+    }
+
+    #[test]
     fn selected_investment_protects_eighty_even_when_the_shop_changes() {
         use serde_json::json;
         let hud = Hub::default();
@@ -3628,6 +3848,124 @@ mod tests {
             &root.join(".work/temp/hud-focus.png"),
         )?;
         assert_eq!(count, 3);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires Node and the local smoke season icon cache"]
+    fn preview_conditional_plans() -> anyhow::Result<()> {
+        use image::{imageops::overlay, Rgba, RgbaImage};
+        use serde_json::json;
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let js = std::process::Command::new("node")
+            .current_dir(&root)
+            .args(["tests/outlook.cjs", "--preview"])
+            .output()?;
+        anyhow::ensure!(
+            js.status.success(),
+            "本机规划失败 {}",
+            String::from_utf8_lossy(&js.stderr)
+        );
+        let mut plans: Vec<Value> = serde_json::from_slice(&js.stdout)?;
+        assert_eq!(plans.len(), 4);
+        for key in [
+            "round", "gold", "level", "hp", "timer", "xp", "field", "bench", "shop",
+        ] {
+            assert_eq!(plans[0]["frame"][key], plans[1]["frame"][key], "{key}");
+        }
+        let source: Value = serde_json::from_str(include_str!("../../tests/rounds.json"))?;
+        canvas::register_fonts(|name| std::fs::read(root.join("ui").join(name)).ok());
+        let mut art = wing::Art::new(root.join(".work/sync-test/img"));
+        let mut tiles = Vec::new();
+        // Keep the actual caption pixels at native resolution. The only
+        // additions are the comparison headings and a neutral background.
+        for (i, raw) in plans.iter_mut().enumerate() {
+            let r = &raw["frame"];
+            let (mut f, db) = rolling_checks::board_fixture(&source, r);
+            assert_eq!(r["round"], raw["round"]);
+            assert_eq!(r["gold"], raw["gold"]);
+            let slots = r["shop"].as_array().unwrap();
+            assert!(slots.is_empty() || slots.len() == 5);
+            for (j, slot) in slots.iter().enumerate() {
+                f.strip.ids[j] = slot.as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+            }
+            // The JS fixture explicitly models a completely read shop.
+            f.strip.empty = f.strip.ids.each_ref().map(Option::is_none);
+            f.shop_complete = Some(true);
+            f.shop = f.strip.names();
+            let hud = Hub::default();
+            hud.configure(&json!({"enabled":true,"fast":true,"windowScale":150}));
+            raw["manual"] = json!(false);
+            raw["rollScope"] = json!("conditional-preview");
+            let mut view = rolling_checks::full(&hud, &f, &db, raw);
+            let pace = view.plan.tactics.pace.as_ref().expect("本机复核未通过");
+            assert_eq!(
+                *pace,
+                serde_json::from_value::<tactics::Pace>(raw["hud"]["pace"].clone())?
+            );
+            let b = &view.plan.brief;
+            assert!(b.next.contains("如果") && raw["brief"]["next"] == b.next);
+            assert!(raw["brief"]["why"] == b.why && raw["brief"]["compare"] == b.compare);
+            if i < 2 {
+                assert!(!b.insight.is_empty() && raw["brief"]["insight"] == b.insight);
+            } else {
+                assert!(b.insight.is_empty(), "不可覆盖升级费用或投资目标");
+            }
+            let mut capture = |detailed| -> anyhow::Result<RgbaImage> {
+                view.set_detailed(detailed);
+                let cap = Caption::new(&view, 2560, 22).unwrap();
+                let mut c = Canvas::new(cap.width, cap.height)?;
+                cap.paint(&mut c, &view, &mut art, false);
+                let target = raw["hud"]["pace"]["id"]
+                    .as_str()
+                    .or_else(|| raw["hud"]["pace"]["fill"].as_str())
+                    .filter(|id| !id.is_empty());
+                if let Some(id) = target {
+                    assert!(
+                        art.spots.iter().any(|s| s.id == id),
+                        "缺少本季目标头像 {id}"
+                    );
+                }
+                Ok(c.image())
+            };
+            let short = capture(false)?;
+            let long = capture(true)?;
+            assert_eq!(long.width(), short.width());
+            assert!(long.height() > short.height());
+            let mut head = Canvas::new(short.width() as i32, 58)?;
+            let run = label(
+                raw["label"].as_str().unwrap(),
+                23.,
+                Face::Action,
+                short.width() as f32 - 32.,
+            );
+            head.write(&run, 14., 33., 0xdce9ff);
+            tiles.push((head.image(), short, long));
+        }
+        let pad = 24;
+        let gap = 16;
+        let width = tiles[0].1.width();
+        let h = tiles
+            .iter()
+            .map(|(head, short, long)| head.height() + short.height() + gap + long.height() + pad)
+            .max()
+            .unwrap();
+        let mut sheet = RgbaImage::from_pixel(2 * width + 3 * pad, 2 * h, Rgba([18, 22, 29, 255]));
+        for (i, (head, short, long)) in tiles.iter().enumerate() {
+            let x = i64::from(pad + (i as u32 % 2) * (width + pad));
+            let y = i64::from((i as u32 / 2) * h);
+            overlay(&mut sheet, head, x, y);
+            overlay(&mut sheet, short, x, y + i64::from(head.height()));
+            overlay(
+                &mut sheet,
+                long,
+                x,
+                y + i64::from(head.height() + short.height() + gap),
+            );
+        }
+        let output = root.join(".work/temp");
+        std::fs::create_dir_all(&output)?;
+        sheet.save(output.join("hud-conditional.png"))?;
         Ok(())
     }
 

@@ -433,6 +433,7 @@ function positioning(db,b,r,review,swap){
     const {b,play,route}=turn,{compare:c}=play.tempo;
     if(!c||!c.options.some(o=>o.key===action))return;
     const {gold}=b.economy,{fill,upgrade:up}=c,{h}=index(db);
+    if(!planChoices(db,turn))return;
     const compare={...c,chosen:action},base={compare};
     const timing={id:'',max:0,keep:0,level:false};
     let tempo;
@@ -566,6 +567,10 @@ function positioning(db,b,r,review,swap){
         pair?'先留买牌钱，暂缓升级':'还没确认能直接合星的目标，先留钱';
       const next=pair?'下轮核对来牌和余额，够买再合星':info.known?
         '看对手站位，避开集火，战后按掉血和新商店重算':'核对场上和备战席的弈子、星级，再判断补谁';
+      // A one-card merge can be affordable even though searching for it
+      // would consume the buy budget. This is a reason to hold, never a buy.
+      if(pair&&canSeek&&gold<funds.protect+2+track.price)
+        return {action:action+'，暂不 D',budget,next,hold:true,reservePair:track.id};
       return {action:action+'，暂不 D',budget,next};
     }
     if(level<target){
@@ -885,6 +890,17 @@ function positioning(db,b,r,review,swap){
       return {phase:'正在核对决策',compare:details&&details+'。'};
     }
   }
+  // Reuse a local comparison only for the actual action. In particular a
+  // shorter burst changes the gap, even when the card did not change.
+  function samePace(db,{b,play},title){
+    if(!title)return true;
+    const t=play.tempo;
+    if(title==='先留钱，不刷新')
+      return !!(t.hold||t.saving||t.bank||t.checkpoint||t.guarding||t.compare?.chosen==='hold')&&!play.timing.level&&!t.roll?.max;
+    if(play.timing.level&&t.upgrade)return title==='升到 '+t.upgrade.level+' 级 · 约 '+t.upgrade.cost+' 金';
+    const checked=checkedRoll(db,b,t.roll,title);
+    return !!checked&&checked.keep===t.roll.keep&&checked.max===t.roll.max;
+  }
   // Each line answers a different question about the current, already
   // validated action. None of these strings can create an action or a mark.
   function brief(db,turn,view){
@@ -967,6 +983,16 @@ function positioning(db,b,r,review,swap){
         best?'买后核对备战席，确认能上场再调整任务阵容。':
         '买后确认'+selected.name+'已到手，再用实际余额重算升级和刷新。';
       return finish(why,compare,next);
+    }
+    const outlook=turn.outlook;
+    if(outlook&&pace&&!change&&!hud.gear?.length&&!trial&&!shopHero&&!missionId&&!view.manual&&
+      !quest&&!turn.swap&&!tempo.unclear&&!tempo.late&&!b.rolling&&!b.combat&&
+      samePace(db,turn,title)){
+      const story=finish(outlook.why,outlook.compare,outlook.next);
+      // A progress event cannot replace the measured price of the alternative.
+      if(outlook.compare&&outlook.compare!==story.why)story.compare=fit(outlook.compare,70);
+      if(outlook.insight)story.insight=outlook.insight;
+      return story;
     }
     if(protect&&cash&&(gold<protect||tempo.guarding)){
       const count=T.reward(gold),reward='回合开始时按余额结算，'+gold+' 金可得 '+count+' 次永久刷新。';
@@ -1053,7 +1079,7 @@ function positioning(db,b,r,review,swap){
     }
     const pair=watchIds.find(id=>E.mergeStar(b,id)&&h[id]);
     const held=pair&&card(pair)+'再来一张可合 '+E.mergeStar(b,pair)+' 星。';
-    const next=point||tempo.bank||tempo.hold?tempo.next:held||tempo.next||
+    const next=point||tempo.bank||tempo.hold&&!tempo.reservePair?tempo.next:held||tempo.next||
       (transition.find.length?'等'+words(transition.find)+'来牌后核对预算。':route.later);
     const why=unique([tempo.review,stronger,peers,danger,play.adjustment,tempo.budget,tempo.why],[line,next]);
     return finish(why,unique([stronger,peers,danger,held,tempo.budget],[line,why,next]),next);
@@ -1186,6 +1212,6 @@ function positioning(db,b,r,review,swap){
       turn.play.layout.positions.some(p=>p.id!==mark.id&&p.row===row&&p.col===col))return;
     return {...option,row,col};
   }
-  const api={reviewSignal,reviewSchedule,reviewDelay,boardMarks,occupiedCells,deployCell,checkedMark,plan,planChoices,selectPlan,hudPlan,checkedRoll,operatingAdvice,levelBudget,transitionPlan,reviewKey,overlayFocus,odds,finishChance,scout,reroll,chase,positioning,equipment,swaps,brief,reviewProgress};
+  const api={samePace,reviewSignal,reviewSchedule,reviewDelay,boardMarks,occupiedCells,deployCell,checkedMark,plan,planChoices,selectPlan,hudPlan,checkedRoll,operatingAdvice,levelBudget,transitionPlan,reviewKey,overlayFocus,odds,finishChance,scout,reroll,chase,positioning,equipment,swaps,brief,reviewProgress};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.Playbook=api;
 })(globalThis);

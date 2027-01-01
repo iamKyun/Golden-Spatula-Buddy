@@ -457,7 +457,8 @@ const Timeline=(()=>{
       const line=node('div','planNote');
       line.innerHTML=icon(glyph);line.append(node('span','',text));box.append(line);
     };
-    if(tempo.why)note('chart',tempo.why);
+    if(plan.outlook)note('chart',plan.outlook.why);
+    else if(tempo.why)note('chart',tempo.why);
     if(tempo.checkpoint)note('route',tempo.next);
     if(tempo.bank){
       const gold=b.economy.gold,at=tempo.bank;
@@ -546,7 +547,7 @@ const Timeline=(()=>{
     if(mode!==kind)clear();
     readings(b);
     const replay=mode==='replay';
-    const key=replay?JSON.stringify([b.round,b.combat,b.traits,b.units,b.pieces.map(p=>[p[0],p[1],p[2]]),b.choices]):plan.signature+JSON.stringify([b.events||[],plan.records.map(k=>k.id)]);
+    const key=replay?JSON.stringify([b.round,b.combat,b.traits,b.units,b.pieces.map(p=>[p[0],p[1],p[2]]),b.choices]):plan.signature+JSON.stringify([b.events||[],plan.records.map(k=>k.id),plan.outlook,plan.primary]);
     if(key===signature&&current){
       if(!current.classList.contains('isCurrent')){
         Motion.coach('match');
@@ -706,11 +707,12 @@ const Timeline=(()=>{
       route.open=!!planOpen;
       const line=node('summary','');
       const {tempo,transition}=plan.play;
-      const cue=tempo.purchase?'买后核对持有和余额':tempo.next;
+      const cue=plan.outlook?.next||(tempo.purchase?'买后核对持有和余额':tempo.next);
       line.innerHTML=icon('route');
-      line.append(node('b','','下轮'),node('span',tempo.purchase?'postPurchase':'',cue));
+      line.append(node('b','',plan.outlook?'变数':'下轮'),node('span',tempo.purchase?'postPurchase':'',cue));
       route.append(line);
-      if(cue!==tempo.next){
+      if(plan.outlook?.compare)route.append(node('p','optionCost',plan.outlook.compare));
+      if(cue!==tempo.next&&!plan.outlook){
         const note=node('p','',tempo.next);
         if(tempo.purchase){note.className='purchaseNote';note.dataset.id=r.offer.targets[0].heroId;}
         route.append(note);

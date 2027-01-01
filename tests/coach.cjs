@@ -22,6 +22,7 @@ const db={
 const E=require('../ui/engine');
 require('./tempo.cjs');
 require('./rounds.cjs').regressions();
+require('./outlook.cjs');
 require('./decision.cjs');
 require('./scouting.cjs');
 require('./position-study.cjs');

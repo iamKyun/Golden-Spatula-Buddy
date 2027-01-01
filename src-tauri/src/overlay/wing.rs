@@ -313,6 +313,27 @@ impl<'a> Caption<'a> {
         ) && p.tactics.change.is_none()
             && p.progress.is_none()
             && (!p.ai.is_empty() || !p.step.is_empty());
+        // The native roll banner normally carries the target and reservation.
+        // Leave it in place if replacing it would lose the name or portrait.
+        let insight = if !outline && !p.brief.insight.is_empty() {
+            whole(&p.brief.insight, 17. * font, budget)
+        } else {
+            None
+        };
+        let reserved = match pace {
+            Some(tactics::Pace::Roll { id, max, keep, .. }) if insight.is_some() => {
+                p.targets.iter().find(|t| t.id == *id).and_then(|t| {
+                    let portrait = art.icon(p.season, 'h', id, u).is_some();
+                    if !portrait && !p.brief.insight.contains(&t.name) {
+                        return None;
+                    }
+                    let room = budget - if portrait { 41. * u } else { 0. };
+                    roll_reserve(*max, *keep, t.price, room, font)
+                })
+            }
+            _ => None,
+        };
+        let insight = insight.filter(|_| p.banner.is_empty() || reserved.is_some());
         let moves = p.banner.is_empty()
             && !outline
             && Row {
@@ -346,7 +367,8 @@ impl<'a> Caption<'a> {
                 u,
                 font,
             };
-            let glance = p.banner.is_empty()
+            let glance = insight.is_none()
+                && p.banner.is_empty()
                 && p.progress.is_none()
                 && !moves
                 && offer.is_none()
@@ -360,7 +382,7 @@ impl<'a> Caption<'a> {
                 let title = if outline {
                     fit(self.line, 18., budget, font)
                 } else {
-                    fit(&heading, 17., budget, font)
+                    insight.unwrap_or_else(|| fit(&heading, 17., budget, font))
                 };
                 top.c.write(
                     &title,
@@ -371,7 +393,7 @@ impl<'a> Caption<'a> {
             }
         }
         if let Some(pace) = pace {
-            row.pace(pace, p, art, v.strip.gold, outline);
+            row.pace(pace, p, art, v.strip.gold.filter(|_| outline), reserved);
             return;
         }
         if let Some(deal) = offer {
@@ -727,8 +749,8 @@ impl Row<'_> {
         pace: &tactics::Pace,
         p: &Plan,
         art: &mut Art,
-        gold: Option<u16>,
-        outline: bool,
+        bank_gold: Option<u16>,
+        reserved: Option<Rc<canvas::Run>>,
     ) {
         use tactics::{Outlook, Pace};
         let hero = |row: &mut Self, art: &mut Art, id: &str| {
@@ -766,7 +788,7 @@ impl Row<'_> {
         };
         match pace {
             Pace::Bank { at } => {
-                if let Some(current) = gold.filter(|g| outline && g < at) {
+                if let Some(current) = bank_gold.filter(|g| g < at) {
                     self.word("还差", 18., WHITE);
                     coins(self, art, at - current);
                 } else {
@@ -821,8 +843,14 @@ impl Row<'_> {
                         self.face(art, id, &face, GOLD, None);
                         self.x += 10.;
                     }
-                    let line = format!("最多 D {max} 次 · {keep} 金停");
-                    let run = fit(&line, 21., (self.end - self.x) * self.u, self.font);
+                    let run = reserved.unwrap_or_else(|| {
+                        fit(
+                            &format!("最多 D {max} 次 · {keep} 金停"),
+                            21.,
+                            (self.end - self.x) * self.u,
+                            self.font,
+                        )
+                    });
                     bold(self.c, &run, self.x * self.u, self.y * self.u, AQUA, self.u);
                     return;
                 }
@@ -926,6 +954,34 @@ impl Row<'_> {
     }
 }
 
+// Measure with extra room to catch rounding at 50% zoom before GDI would
+// ellipsize a number. A line which cannot fit yields to the original banner.
+fn whole(text: &str, px: f32, budget: f32) -> Option<Rc<canvas::Run>> {
+    let run = label(text, px, Face::Body, budget * 1.5);
+    (run.width() > 0. && run.width() <= budget.floor()).then_some(run)
+}
+
+fn roll_reserve(
+    max: u16,
+    keep: u16,
+    price: u16,
+    budget: f32,
+    font: f32,
+) -> Option<Rc<canvas::Run>> {
+    whole(
+        &format!("最多 D {max} 次 · {keep} 金停 · 预留 {price} 金"),
+        21. * font,
+        budget,
+    )
+    .or_else(|| {
+        whole(
+            &format!("最多D{max}次 · {keep}金停 · 预留{price}金"),
+            21. * font,
+            budget,
+        )
+    })
+}
+
 // Measure the available advance before asking the font cache to ellipsize.
 pub(super) fn fit(text: &str, size: f32, budget: f32, u: f32) -> Rc<canvas::Run> {
     let advance: f32 = text
@@ -984,6 +1040,23 @@ fn shop_dial(c: &mut Canvas, slots: u8, mid: f32, u: f32, font: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roll_price_and_stop_fit_beside_the_target_at_small_zoom() {
+        for (w, h) in [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)] {
+            for zoom in [50, 57, 67, 77, 100, 102, 150] {
+                let u = glass::Zoom::percent(zoom).scale(w, (h / 63).clamp(13, 32));
+                let room = (RIGHT - LEFT - 41.) * u;
+                for (max, keep, price) in [(2, 54, 4), (5, 989, 5)] {
+                    assert!(
+                        roll_reserve(max, keep, price, room, u * TYPE_RATIO).is_some(),
+                        "{w}x{h}, {zoom}%, {keep}"
+                    );
+                }
+            }
+        }
+        assert!(roll_reserve(2, 54, 4, 60., 1.).is_none());
+    }
 
     #[test]
     fn seasonal_icons_are_bounded_cached_and_clipped() -> anyhow::Result<()> {

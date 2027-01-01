@@ -33,6 +33,7 @@ rustc --version
 | --- | --- |
 | `./tools/build-rust.ps1 -CheckOnly` | 仓库一致性、样本隔离、JavaScript 语法、合成棋盘和 Rust 常规测试，不覆盖运行目录 |
 | `node tests/rounds.cjs` | 在固定的合成回合上核对本地决策、运营目标、预算和升后落点。也包含在 `node tests/coach.cjs` 中 |
+| `node tests/outlook.cjs` | 比较同盘不同目标、掉血、提前升级、投资与来牌后的条件分析。验证改选以及假设与操作隔离 |
 | `node tests/decision.cjs` | 分开检查升级建议、原生显示回执、上场、羁绊与未知结果。桌面检查再核对复盘切换与历史选择 |
 | `node tests/position-study.cjs` | 离线比较原位和同排空格，检查前排挡路、己方保护、朝向、过期和抢牌优先级。可加参数 `.work/sync-test/library.json` 对照 S19 19.2d 的三套参考站位 |
 | `node tests/scouting.cjs` | 检查匿名记录、不同对手同阵容、同一对手换阵、过期与拒绝。指定对手的问询仅在合成输入中验证 |
@@ -42,6 +43,8 @@ rustc --version
 | `./tests/installer.ps1` | 在没有既有安装或同名快捷方式、已安装 WebView2 的测试账户运行。实际写入用户卸载项和快捷方式，校验中文路径安装、占用拦截、拒绝降级、同版修复、保留资料卸载和重装后清理 |
 | `./tools/build-rust.ps1 -SyncData -CheckOnly` | 主动联网验证数据与知识库，并将测试数据写入 .work/sync-test |
 | `./tools/build-rust.ps1 -Test -Smoke` | 使用额外画面和交互桌面跑完整回归，详见下节 |
+
+已有本季头像缓存时，运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml preview_conditional_plans -- --ignored`，会调用 `node tests/outlook.cjs --preview`，将四组本地合成棋盘的实际规划结果交给原生置顶，在 `.work/temp/hud-conditional.png` 核对缩略与展开。图片留在本机。
 
 对照旧版时，给 `node tests/rounds.cjs` 传入含旧版 `ui/` 的本地目录，例如由 `git archive v1.3.5 ui` 导出的目录。带参数时逐盘打印旧决策，不运行新版断言。固定输入见 [rounds.json](../tests/rounds.json)，只测试当时的选择，不测识别耗时和名次。
 

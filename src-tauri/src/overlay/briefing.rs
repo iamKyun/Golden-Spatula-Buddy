@@ -90,6 +90,38 @@ fn paragraphs(p: &Plan) -> [&str; 3] {
     [first, compare, next]
 }
 
+fn fit_groups(text: [&str; 3], capacity: usize) -> ([Vec<&str>; 3], [bool; 3]) {
+    let mut groups = text.map(|s| lines(s).collect::<Vec<_>>());
+    let mut shortened = [false; 3];
+    // Keep an observation and a complete conditional. If a second branch
+    // will not fit, omit it instead of showing "如果…" without the result.
+    if text[2].starts_with("如果") && groups[2].len() >= capacity {
+        let complete = text[2]
+            .match_indices(['。', '！', '？'])
+            .map(|(i, end)| &text[2][..i + end.len()])
+            .take_while(|part| lines(part).count() < capacity)
+            .last()
+            .unwrap_or_default();
+        groups[2] = lines(complete).collect();
+    }
+    while groups.iter().map(Vec::len).sum::<usize>() > capacity {
+        let i = if groups[1].len() > 1 {
+            1
+        } else if groups[0].len() > 1 {
+            0
+        } else if !groups[1].is_empty() {
+            1
+        } else if !groups[2].is_empty() {
+            2
+        } else {
+            break;
+        };
+        groups[i].pop();
+        shortened[i] = true;
+    }
+    (groups, shortened)
+}
+
 fn span(p: &Plan) -> f32 {
     let mut count = 0;
     let mut groups = 0;
@@ -172,20 +204,11 @@ pub(super) fn paint(c: &mut Canvas, p: &Plan, u: f32, font: f32, above: bool) {
     let shrink = (available / extent.max(1.)).min(1.);
     let step = (PITCH * shrink).max(12. / u).min(PITCH);
     let gap = GAP * shrink;
-    let mut groups = paragraphs(p).map(|s| lines(s).collect::<Vec<_>>());
-    // On unusually small windows keep the first and last explanation visible.
-    // The full validated text remains in the main coach history.
-    let mut shortened = [false; 3];
-    let group_count = groups.iter().filter(|g| !g.is_empty()).count();
+    let text = paragraphs(p);
+    let group_count = text.iter().filter(|s| !s.trim().is_empty()).count();
     let capacity =
         ((available - gap * (group_count.saturating_sub(1) as f32)) / step).floor() as usize + 1;
-    while groups.iter().map(Vec::len).sum::<usize>() > capacity {
-        let Some(i) = [1, 0, 2].into_iter().find(|&i| groups[i].len() > 1) else {
-            break;
-        };
-        groups[i].pop();
-        shortened[i] = true;
-    }
+    let (groups, shortened) = fit_groups(text, capacity);
     let mut previous = None;
     for (i, group) in groups.iter().enumerate() {
         if group.is_empty() {
@@ -201,6 +224,17 @@ pub(super) fn paint(c: &mut Canvas, p: &Plan, u: f32, font: f32, above: bool) {
                 (y - 6.) * u,
                 0x9caec6,
                 90,
+            );
+        }
+        if i == 2 && text[i].starts_with("如果") && group.len() > 1 {
+            bar(
+                c,
+                33. * u,
+                (y + 6.) * u,
+                33. * u + u.max(1.),
+                (y + step * (group.len() - 1) as f32 + 5.) * u,
+                GOLD,
+                135,
             );
         }
         let node = [color, 0x8294aa, GOLD][i];
@@ -249,6 +283,26 @@ mod tests {
         }
         let short = lines("攒到 80 金后，再用超出的部分考虑升级。").collect::<Vec<_>>();
         assert!(short.last().unwrap().chars().count() >= 4, "{short:?}");
+    }
+    #[test]
+    fn keep_the_result_with_its_condition_on_short_panels() {
+        let first = "如果刷到约里克，就停手买下。";
+        let both = format!("{first}如果刷完还没来，就守住 54 金，下轮再看掉血。");
+        let text = [
+            "场上和备战席各一张约里克，都是一星。",
+            "升 9 还差 28 金。",
+            &both,
+        ];
+        let full = lines(&both).count();
+        let (groups, shortened) = fit_groups(text, full + 1);
+        assert!(groups[1].is_empty());
+        assert!(!groups[0].is_empty() && !shortened[2]);
+        assert_eq!(groups[2].join("").replace(' ', ""), both.replace(' ', ""));
+        let (groups, _) = fit_groups(text, 2);
+        assert_eq!(groups[2], [first]);
+        let (groups, _) = fit_groups(text, 1);
+        assert_eq!(groups[0].len(), 1);
+        assert!(groups[1].is_empty() && groups[2].is_empty());
     }
     #[test]
     fn dynamic_text_preserves_the_handle_across_layouts() {

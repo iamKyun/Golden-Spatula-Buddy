@@ -2233,6 +2233,10 @@
       const roll=()=>{const p=Coach.overlayPlan()?.hud?.pace;return [p?.kind,p?.id,p?.max,p?.keep];};
       const burst=[roll()];
       const firstOptions=Coach.current().context.plans;
+      const pairStory=Coach.overlayPlan().brief;
+      const pairText=q('.isCurrent .turnPlan summary')?.textContent||'';
+      const compareStory=pairStory.insight?.includes('约里克')&&pairStory.compare.includes('54 金')&&
+        pairStory.compare.includes('8 金')&&pairStory.next.includes('如果')&&pairText.includes(pairStory.next);
       receive({type:'shopDirty',data:''});
       const withdrawn=!Coach.overlayPlan();
       feed(pair,56,['2550']);burst.push(roll());
@@ -2257,6 +2261,9 @@
       const preview=timing.level&&tempo.upgrade?.cost===8&&tempo.upgrade.left===40&&
         /7五杀乐队/.test(tempo.fill?.reason)&&up?.hud?.pace?.now&&up.hud.pace.level===9&&
         !up.deployCell&&!up.hud.change&&!Coach.current().context.deployment;
+      check.coachOutlook=!!(compareStory&&up.brief.insight?.includes('先空刷')&&
+        up.brief.why.includes('7 五杀乐队')&&up.brief.compare.includes('38 金')&&
+        up.brief.next.includes('空位')&&!offer?.brief?.insight&&!skipped?.brief?.insight);
       const receipt={token:up.decisionToken,serial:localSerial,round:'6-1',kind:'level',id:mage,level:9,cost:8};
       receive({type:'decisionShown',data:{...receipt,serial:localSerial-1}});
       const staleReceipt=!!Journal.token();
@@ -2301,6 +2308,7 @@
       const layer=Coach.overlayPlan();
       const revised=!layer?.mark&&!layer?.deployCell&&!layer?.nextFill&&
         afterAnswer.play.tempo.roll?.keep===56&&afterAnswer.play.timing.max===1&&
+        layer.brief.next.includes('56 金')&&layer.brief.compare.includes('6 金')&&
         q('.isCurrent .rollKeep')?.textContent==='56';
       receive({type:'shopDirty',data:''});
       const silent=!Coach.overlayPlan();

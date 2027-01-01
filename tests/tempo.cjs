@@ -4,6 +4,7 @@ const strict=require('node:assert/strict');
 const E=require('../ui/engine');
 const P=require('../ui/playbook');
 const T=require('../ui/tempo');
+const Outlook=require('../ui/outlook');
 
 {
   const c={traits:{护卫:0,海之歌:3,主唱:2},units:['a','b'],shop:['c','d'],field_count:2,bench_count:0,
@@ -169,6 +170,12 @@ function turn({economy,history=[],prior,...state}={}){
 }
 
 {
+  for(const [ids,limit] of [[['30009'],84],[['30009','30028'],83]]){
+    const t=turn({shopComplete:true,economy:{gold:78,xp:[6,10],timer:18},augments:ids});
+    const outlook=Outlook.build(db,t);
+    strict.ok(outlook.next.includes('2-5 升 6')&&outlook.next.includes(limit+' 金'));
+    strict.equal(t.timing.level,false);
+  }
   const invested={augments:['30009'],streak:0,round:'2-5'};
   for(const selected of [{augments:['30009']},{augments:['20009']},{investmentGroup:true}]){
     const t=turn({...selected,economy:{hp:29,gold:79},shop:['107']});

@@ -57,6 +57,7 @@ for(const field of ['fromList','guideOpen','stageHero','hexHero','keepGuide','eq
 }
 const kayle=live.comps.find(c=>c.name==='五杀摇滚');
 assert.equal(smoke.decisionReplay,true,'one critical decision per match, separate display and board evidence');
+assert.equal(smoke.coachOutlook,true,'the hypothesis, reserve and fallback must use the active board only');
 assert.equal(smoke.m1LateReply,true,'a late mark cannot follow a card into a different shop slot');
 assert.deepEqual(smoke.planReview,{menu:'roll',first:'roll',reduced:['roll','4569',1,56],
   revised:true,silent:true,stopped:true,action:'roll',calls:2,compared:true,steps:[true,true]},
