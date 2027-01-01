@@ -572,6 +572,12 @@
           </span>
           <button id="syncVision" class="outline" data-do="syncVision" data-glyph="refresh" data-caption="检查更新" aria-label="检查视觉增强包更新" disabled></button>
         </div>
+        <details id="visionCoverage" hidden>
+          <summary></summary>
+          <p>专用模型可补认棋盘和备战席上的这些弈子。遮挡、角度和星级会影响识别。</p>
+          <div id="visionNames"></div>
+          <p id="visionFallback">其他弈子仍可通过外观、文字、购买记录和前后画面核对。商店卡名由独立模型识别。</p>
+        </details>
       </div>
     </section>
     <section id="helpPane" aria-labelledby="helpTitle" hidden>

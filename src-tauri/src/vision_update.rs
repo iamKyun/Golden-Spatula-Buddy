@@ -271,7 +271,7 @@ fn limit(name: &str) -> u64 {
     }
 }
 
-fn validate(dir: &Path, pack: &Release, db: &Value) -> Result<()> {
+fn validate(dir: &Path, pack: &Release, db: &Value) -> Result<Vec<String>> {
     let manifest = manifest_at(dir, pack)?;
     for name in pack.files().skip(1) {
         let path = dir.join(name);
@@ -280,9 +280,9 @@ fn validate(dir: &Path, pack: &Release, db: &Value) -> Result<()> {
     }
     let labels = vision::check_labels(&fs::read(dir.join("names.json"))?, db)?;
     if pack.format == 2 {
-        vision::check_classifiers(dir, &manifest, &labels, db)?;
+        return vision::check_classifiers(dir, &manifest, &labels, db);
     }
-    Ok(())
+    Ok(Vec::new())
 }
 
 // Only write literal application filenames. Never extract scripts, symlinks, paths or a full tree.
@@ -292,7 +292,7 @@ fn unpack<R: Read + Seek>(
     pack: &Release,
     db: &Value,
     idle: &impl Fn() -> bool,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     let mut zip = ZipArchive::new(archive)?;
     ensure!(zip.len() <= 96);
     for name in pack.files() {
@@ -465,11 +465,14 @@ const NORMAL: Duration = Duration::from_secs(6 * 3600);
 const RETRY: Duration = Duration::from_secs(15 * 60);
 const DEFER: Duration = Duration::from_secs(3);
 
+// The ID list comes from the manifest-checked classifier, never the download index.
+type Verified<'a> = (&'a Release, &'a [String]);
+
 fn update(
     state: &StateRef,
     db: &Arc<Value>,
     get: impl Fn(&str) -> Result<Box<dyn Read>>,
-    show: impl Fn(&str, &str, Option<u8>, Option<&Release>),
+    show: impl Fn(&str, &str, Option<u8>, Option<Verified<'_>>),
 ) -> Result<Duration> {
     update_with_seed(state, db, SEED.as_bytes(), get, show)
 }
@@ -479,7 +482,7 @@ fn update_with_seed(
     db: &Arc<Value>,
     seed: &[u8],
     get: impl Fn(&str) -> Result<Box<dyn Read>>,
-    show: impl Fn(&str, &str, Option<u8>, Option<&Release>),
+    show: impl Fn(&str, &str, Option<u8>, Option<Verified<'_>>),
 ) -> Result<Duration> {
     let key = key(db)?;
     let models = state.dir.parent().context("安装路径")?.join("models");
@@ -491,12 +494,14 @@ fn update_with_seed(
     }
     show("checking", "检查模型", None, None);
     let rows = installed(&root);
-    let existing = rows
+    let (existing, installed_ids) = rows
         .iter()
-        .find(|i| {
-            i.release.compatible(&key) && validate(&root.join(&i.dir), &i.release, db).is_ok()
+        .filter(|i| i.release.compatible(&key))
+        .find_map(|i| {
+            let ids = validate(&root.join(&i.dir), &i.release, db).ok()?;
+            Some((Some(i.clone()), ids))
         })
-        .cloned();
+        .unwrap_or_default();
     // If a previously selected directory was damaged between launches, put the
     // verified backup first before trying the network. Keep the old files until repair succeeds.
     if let (Some(active), Some(good)) = (rows.first(), existing.as_ref()) {
@@ -530,7 +535,7 @@ fn update_with_seed(
         show("waiting", "暂无匹配模型 · 使用本地识别", None, None);
         return Ok(NORMAL);
     };
-    let ready = || {
+    let ready = |ids: &[String]| {
         let label = if online {
             "已安装"
         } else {
@@ -540,7 +545,7 @@ fn update_with_seed(
             "ready",
             &format!("第 {} 版 · {label}", pack.revision),
             None,
-            Some(&pack),
+            Some((&pack, ids)),
         );
         if online {
             NORMAL
@@ -551,14 +556,15 @@ fn update_with_seed(
     ensure!(idle());
     if existing.as_ref().is_some_and(|i| i.release == pack) {
         prune(&root);
-        return Ok(ready());
+        return Ok(ready(&installed_ids));
     }
     // A matching hand-installed archive is already usable. Leave it untouched.
-    if (existing.is_none()
-        || (pack.format == 2 && existing.as_ref().is_some_and(|i| i.release.format == 1)))
-        && validate(&models.join("vision"), &pack, db).is_ok()
+    if existing.is_none()
+        || (pack.format == 2 && existing.as_ref().is_some_and(|i| i.release.format == 1))
     {
-        return Ok(ready());
+        if let Ok(ids) = validate(&models.join("vision"), &pack, db) {
+            return Ok(ready(&ids));
+        }
     }
     show("downloading", "下载增强包", Some(0), None);
     fs::create_dir_all(&root).context("无法创建模型目录")?;
@@ -576,7 +582,7 @@ fn update_with_seed(
         stage.path().join(".buddy"),
         format!("vision-{}", pack.format),
     )?;
-    unpack(zip, stage.path(), &pack, db, &idle)?;
+    let ids = unpack(zip, stage.path(), &pack, db, &idle)?;
     ensure!(idle());
     vision::check_models(stage.path(), db)?;
     let previous = existing.or_else(|| rows.into_iter().find(|i| !i.release.compatible(&key)));
@@ -587,7 +593,7 @@ fn update_with_seed(
     }
     let _ = state.tx.send(Task::Vision);
     prune(&root);
-    Ok(ready())
+    Ok(ready(&ids))
 }
 
 fn progress(
@@ -595,15 +601,18 @@ fn progress(
     phase: &str,
     detail: &str,
     percent: Option<u8>,
-    verified: Option<&Release>,
+    verified: Option<Verified<'_>>,
 ) -> Value {
     let mut event = json!({"set":set,"phase":phase,"detail":detail,"percent":percent});
     // These are the capabilities of the checked package only. A sidecar may
     // work independently and is reported by the reader after successful use.
-    if let Some(pack) = verified.filter(|p| phase == "ready" && p.set == set) {
+    if let Some((pack, ids)) = verified.filter(|(p, _)| phase == "ready" && p.set == set) {
         event["format"] = json!(pack.format);
         event["revision"] = json!(pack.revision);
         event["identity"] = json!(pack.format == 2);
+        if pack.format == 2 && !ids.is_empty() {
+            event["identityIds"] = json!(ids);
+        }
         event["augments"] = json!(pack.format == 2);
     }
     event
@@ -895,7 +904,7 @@ mod tests {
             calls.borrow_mut().push(url.to_owned());
             fetch(&http, url)
         };
-        let trace = |phase: &str, detail: &str, pct: Option<u8>, _: Option<&Release>| {
+        let trace = |phase: &str, detail: &str, pct: Option<u8>, _: Option<Verified<'_>>| {
             if pct.is_none_or(|n| n % 20 == 0) {
                 println!("{phase} {detail} {pct:?}");
             }
@@ -933,16 +942,24 @@ mod tests {
         };
         let list = serde_json::to_vec(&json!({"packs":[new,old]}))?;
         assert_eq!(select(&list, &k)?, Some(new.clone()));
-        let ready = progress(k.set, "ready", "", None, Some(&new));
+        let ids = vec!["1".to_owned(), "2".to_owned()];
+        let ready = progress(k.set, "ready", "", None, Some((&new, &ids)));
+        assert_eq!(ready["identityIds"], json!(ids));
+        assert!(progress(k.set, "ready", "", None, Some((&old, &ids)))
+            .get("identityIds")
+            .is_none());
+        assert!(progress(k.set + 1, "ready", "", None, Some((&new, &ids)))
+            .get("identityIds")
+            .is_none());
         assert_eq!(ready["revision"], 2);
         assert_eq!(ready["format"], 2);
         assert!(ready["identity"] == true && ready["augments"] == true);
         assert_eq!(
-            progress(k.set, "ready", "", None, Some(&old))["identity"],
+            progress(k.set, "ready", "", None, Some((&old, &[])))["identity"],
             false
         );
         for phase in ["checking", "downloading", "error", "deferred"] {
-            assert!(progress(k.set, phase, "", None, Some(&new))
+            assert!(progress(k.set, phase, "", None, Some((&new, &ids)))
                 .get("augments")
                 .is_none());
         }
@@ -1053,8 +1070,11 @@ mod tests {
         assert_eq!(last.borrow()["format"], 2);
         assert_eq!(last.borrow()["identity"], true);
         assert_eq!(last.borrow()["augments"], true);
+        let spec: Value = serde_json::from_slice(&fs::read(upgraded[0].join("identity.json"))?)?;
+        assert_eq!(last.borrow()["identityIds"], spec["ids"]);
         vision::check_installed_classifiers(&icons, &db, &work)?;
         assert_eq!(run(&new, false)?, NORMAL);
+        assert_eq!(last.borrow()["identityIds"], spec["ids"]);
         assert!(rx.try_recv().is_err());
         let mut wrong = (*db).clone();
         wrong["hex"]["30009"] = json!("档位已变化");
@@ -1085,6 +1105,7 @@ mod tests {
             &serde_json::to_vec(&[legacy_active])?,
         )?;
         assert_eq!(run(&new, false)?, NORMAL);
+        assert_eq!(last.borrow()["identityIds"], spec["ids"]);
         assert!(rx.try_recv().is_err());
         assert_eq!(last.borrow()["format"], 2);
         vision::check_installed_classifiers(&icons, &db, &work)?;

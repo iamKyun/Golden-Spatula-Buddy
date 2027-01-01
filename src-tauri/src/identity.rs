@@ -100,6 +100,10 @@ impl Classifier {
         })
     }
 
+    pub(super) fn ids(&self) -> &[String] {
+        &self.spec.ids
+    }
+
     pub(super) fn ready(&self) -> bool {
         self.net.get().is_some_and(Option::is_some)
     }

@@ -164,10 +164,11 @@ pub(crate) fn check_classifiers(
     manifest: &Value,
     roster: &Roster,
     db: &Value,
-) -> Result<()> {
-    identity::Classifier::bundled(dir, manifest, roster).context("弈子模型名单不匹配")?;
+) -> Result<Vec<String>> {
+    let identity =
+        identity::Classifier::bundled(dir, manifest, roster).context("弈子模型名单不匹配")?;
     augment_icons::Classifier::bundled(dir, manifest, db).context("强化图标名单不匹配")?;
-    Ok(())
+    Ok(identity.ids().to_vec())
 }
 
 pub(crate) fn check_models(dir: &Path, db: &Value) -> Result<()> {

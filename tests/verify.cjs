@@ -80,7 +80,7 @@ assert.ok(live.heroes.every(h=>live.heroStats[h.id]?.recommendedEquips.some(e=>l
 assert.equal(smoke.singleGlass,true);
 assert.equal(smoke.appearance,true);
 for(const key of ['gameFirst','deskControls','deskUnlock','shelfIsolated','detailInLibrary','favoriteUI'])assert.equal(smoke[key],true,key);
-for(const field of ['unified','prefRestored','draft','discarded','syncPending','iconResume','visionDownload','visionDeferred','visionRetry','visionReady','visionClassifiers','restoreLibrary','tooltip','smallTooltip','staySettings','saveUI','focusTip','confirmReset','liveIcon']){
+for(const field of ['unified','prefRestored','draft','discarded','syncPending','iconResume','visionDownload','visionDeferred','visionRetry','visionReady','visionClassifiers','visionCoverage','restoreLibrary','tooltip','smallTooltip','staySettings','saveUI','focusTip','confirmReset','liveIcon']){
   assert.equal(smoke[field],true,field);
 }
 for(const field of ['appUpdateLocal','appUpdateCheck','appUpdateLatest','appUpdateMissing','appUpdateAvailable',

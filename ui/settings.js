@@ -643,7 +643,34 @@ const Settings=(()=>{
     $('.settingsBody').scrollTop=0;
     if(changed)Motion.enter(pane,9,0);
   }
-  function vision({set,phase,detail,percent,format,identity,augments}){
+  function visionCoverage(ids){
+    const panel=$('#visionCoverage'),names=$('#visionNames');
+    panel.hidden=true;
+    names.replaceChildren();
+    panel.querySelector('summary').textContent='';
+    if(!Array.isArray(ids)||ids.length<2||new Set(ids).size!==ids.length){
+      panel.open=false;
+      return false;
+    }
+    const wanted=new Set(ids),matched=db.heroes.filter(h=>wanted.has(h.id));
+    if(matched.length!==ids.length){panel.open=false;return false;}
+    const groups=new Map();
+    for(const h of matched){
+      if(!groups.has(h.price))groups.set(h.price,[]);
+      groups.get(h.price).push(h.name);
+    }
+    for(const [cost,list] of [...groups].sort(([a],[b])=>a-b)){
+      const label=document.createElement('b'),line=document.createElement('span');
+      label.textContent=cost?cost+' 费':'其他';
+      line.textContent=list.join('、');
+      names.append(label,line);
+    }
+    panel.querySelector('summary').textContent='弈子身份识别 · 模型覆盖 '+matched.length+' / '+db.heroes.length;
+    $('#visionFallback').hidden=matched.length===db.heroes.length;
+    panel.hidden=false;
+    return true;
+  }
+  function vision({set,phase,detail,percent,format,identity,identityIds,augments}){
     if(!db||db.set!==set)return;
     const row=$('#visionRow'),bar=$('#visionProgress'),button=$('#syncVision');
     const downloading=phase==='downloading'&&Number.isFinite(percent);
@@ -654,7 +681,8 @@ const Settings=(()=>{
     const features=$('#visionFeatures');
     const verified=phase==='ready'&&(format===1||format===2);
     features.hidden=!verified;
-    features.textContent=verified?['棋子定位','商店卡名','中文补读',augments&&'已选强化图标',identity&&'部分弈子身份'].filter(Boolean).join(' · '):'';
+    const detailed=visionCoverage(verified&&format===2&&identity?identityIds:null);
+    features.textContent=verified?['棋子定位','商店卡名','中文补读',format===2&&augments&&'已选强化图标',format===2&&identity&&!detailed&&'部分弈子身份'].filter(Boolean).join(' · '):'';
     button.disabled=['checking','downloading','installing','deferred'].includes(phase);
     Actions.set(button,'refresh',phase==='error'?'重试更新视觉增强包':'检查视觉增强包更新',phase==='error'?'重试更新':'检查更新');
   }
@@ -663,8 +691,15 @@ const Settings=(()=>{
     $('#forgetSamples').disabled=!db;
     if(!$('#aiPane').hidden)Notebook.paint();
     if($('#dataPane').hidden)return;
-    $('#dataStatus').textContent=db?'DataTFT · S'+db.set+' · '+db.version+'　'+$('#source').textContent+
-      '　'+(db.provider==='datatft'?'近 7 天 · 宗师及以上　攻略 '+db.comps.filter(c=>c.kind==='guide').length+' 套 · 统计阵容 '+db.comps.filter(c=>c.kind==='roster').length+' 套':'共 '+db.comps.length+' 套'):'暂无本地数据';
+    const status=$('#dataStatus');
+    status.textContent=db?'DataTFT · S'+db.set+' · '+db.version+'　'+$('#source').textContent:'暂无本地数据';
+    if(db){
+      const scope=document.createElement('span');
+      scope.textContent=db.provider==='datatft'
+        ?'近 7 天 · 宗师及以上　攻略 '+db.comps.filter(c=>c.kind==='guide').length+' 套 · 统计阵容 '+db.comps.filter(c=>c.kind==='roster').length+' 套'
+        :'共 '+db.comps.length+' 套';
+      status.append(scope);
+    }
     $('#sync').disabled=progress;
   }
   function open(section='general'){

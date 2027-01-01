@@ -70,10 +70,10 @@ label.prefRow {cursor:pointer}
 #appUpdateRow:is([data-phase=available],[data-phase=ready]) #appUpdateStatus {color:var(--buy)}
 #appUpdateVersion,#appUpdateStatus,#appUpdateCheckedAt {font-variant-numeric:tabular-nums}
 #appUpdateCheckedAt {color:var(--dim);font-size:12px}
-#appUpdateNotes {padding:13px 0;border-top:1px solid var(--line);font-size:13px}
-#appUpdateNotes summary {cursor:pointer;width:fit-content;color:var(--light);font-weight:500}
-#appUpdateNotes summary::marker {color:var(--muted)}
-#appUpdateNotes summary:hover {color:var(--swatch)}
+:is(#appUpdateNotes,#visionCoverage) {padding:13px 0;border-top:1px solid var(--line);font-size:13px}
+:is(#appUpdateNotes,#visionCoverage) summary {cursor:pointer;width:fit-content;color:var(--light);font-weight:500}
+:is(#appUpdateNotes,#visionCoverage) summary::marker {color:var(--muted)}
+:is(#appUpdateNotes,#visionCoverage) summary:hover {color:var(--swatch)}
 .releaseNotesBody {
   margin:11px 0 3px;padding:14px 18px;border-radius:10px;background:var(--s2);font-size:13px;
   color:var(--text);line-height:1.75;max-height:clamp(190px,34vh,420px);overflow:auto;
@@ -98,7 +98,12 @@ label.prefRow {cursor:pointer}
 :is(#dataPane,#aboutPane) progress {display:block;margin-top:7px;height:4px;width:min(100%,240px);border:0;border-radius:4px;overflow:hidden;accent-color:var(--swatch)}
 :is(#dataPane,#aboutPane) progress::-webkit-progress-bar {background:var(--line)}
 :is(#dataPane,#aboutPane) progress::-webkit-progress-value {background:var(--primary)}
-#visionRow[data-phase=ready] small {color:var(--gold)}
+#dataStatus span {display:block;margin-top:3px}
+#visionRow[data-phase=ready] #visionStatus {color:var(--gold)}
+#visionCoverage p {margin:9px 0 0;color:var(--muted);line-height:1.75}
+#visionNames {margin-top:10px;display:grid;grid-template-columns:max-content 1fr;gap:6px 12px;line-height:1.7;user-select:text}
+#visionNames b {color:var(--buy);font-weight:500}
+#visionNames span {min-width:0;overflow-wrap:anywhere}
 @media(prefers-reduced-motion:no-preference){
   #visionRow:is([data-phase=checking],[data-phase=downloading],[data-phase=installing]) svg,
   #checkAppUpdate[aria-busy=true] svg {animation:refresh 1.5s linear infinite}

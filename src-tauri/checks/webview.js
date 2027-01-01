@@ -535,11 +535,21 @@
     const readyPack=(format,set=db.set)=>receive({type:'visionUpdate',data:{set,phase:'ready',detail:'已安装',format,identity:format===2,augments:format===2}});
     readyPack(2);
     const verified=!features.hidden&&features.textContent.includes('已选强化图标')&&features.textContent.includes('部分弈子身份');
+    const coverage=q('#visionCoverage'),roster=db.heroes.slice(0,3);
+    const listed=identityIds=>receive({type:'visionUpdate',data:{set:db.set,phase:'ready',detail:'已安装',format:2,identity:true,augments:true,identityIds}});
+    listed(roster.map(h=>h.id));
+    const validCoverage=!coverage.hidden&&coverage.querySelector('summary').textContent.includes('3 / '+db.heroes.length)&&roster.every(h=>q('#visionNames').textContent.includes(h.name)&&q('#visionNames').textContent.includes(h.price+' 费'));
+    coverage.open=true;
+    listed([roster[0].id,roster[0].id]);
+    const noDuplicate=coverage.hidden&&!coverage.open&&!q('#visionNames').textContent;
+    listed([roster[0].id,'missing']);
+    check.visionCoverage=validCoverage&&noDuplicate&&coverage.hidden;
+    listed(roster.map(h=>h.id));
     readyPack(1);
     readyPack(2,db.set+1);
     const older=!features.hidden&&features.textContent.includes('商店卡名')&&!features.textContent.includes('弈子身份')&&!features.textContent.includes('强化图标');
     model('checking','正在检查');
-    check.visionClassifiers=verified&&older&&features.hidden;
+    check.visionClassifiers=verified&&older&&features.hidden&&coverage.hidden;
     readyPack(2);
     audit();check.lookups=all('#lookupHits .sourceRow').length;await snap('knowledge');
     // Only this local fixture may receive commands. The native smoke build
