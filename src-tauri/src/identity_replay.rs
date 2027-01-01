@@ -6,7 +6,11 @@ use super::{
 };
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Deserialize)]
 struct Dataset {
@@ -21,7 +25,7 @@ struct Frame {
     stars: Vec<u8>,
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, serde::Serialize)]
 struct Zone {
     known: usize,
     unverified: usize,
@@ -103,6 +107,49 @@ impl Zone {
     }
 }
 
+fn dataset_file(root: &Path, name: &str) -> Result<PathBuf> {
+    let file = root.join(name).canonicalize()?;
+    ensure!(file.parent() == Some(root) && file.is_file());
+    Ok(file)
+}
+
+#[test]
+fn replay_counts_known_and_unverified_positions_separately() {
+    let mut field = Zone::default();
+    field.score("1", None);
+    field.score("?", None);
+    assert_eq!((field.known, field.unverified, field.no_bar), (1, 1, 1));
+    let before = Piece {
+        x: 400,
+        y: 450,
+        slot: None,
+        star: 0,
+        preview: String::new(),
+        feature: vec![],
+        name: None,
+        confidence: 0,
+        recovered: false,
+    };
+    let after = Piece {
+        name: Some("2".into()),
+        ..before.clone()
+    };
+    field.score("1", Some((&before, &after)));
+    field.score("2", Some((&before, &after)));
+    field.score("?", Some((&before, &after)));
+    assert_eq!((field.known, field.unverified, field.no_star), (3, 2, 2));
+    assert_eq!(
+        (field.trial_correct, field.trial_wrong, field.new_wrong),
+        (1, 1, 1)
+    );
+    assert_eq!((field.unverified_named, field.new_unverified), (1, 1));
+    field.score("2", Some((&after, &before)));
+    assert_eq!(
+        (field.lost, field.base_correct, field.trial_correct),
+        (1, 1, 1)
+    );
+}
+
 #[test]
 #[ignore = "local masked PC boards, sparse identity labels and frozen trial"]
 fn paired_board_names() -> Result<()> {
@@ -113,7 +160,11 @@ fn paired_board_names() -> Result<()> {
     let dir = Path::new("../.work/datatft-test");
     let db = crate::data::load(dir).context("missing season data")?;
     let root = Path::new("../.work/ml/identity-replay");
-    let data: Dataset = serde_json::from_slice(&fs::read(root.join("labels.json"))?)?;
+    let root = match std::env::var_os("BUDDY_IDENTITY_REPLAY") {
+        None => root.canonicalize()?,
+        Some(name) => super::named_experiment(root, name.to_str().context("invalid replay name")?)?,
+    };
+    let data: Dataset = serde_json::from_slice(&fs::read(dataset_file(&root, "labels.json")?)?)?;
     ensure!(db["set"] == data.set && !data.frames.is_empty());
     let keys = crate::data::list(&db["heroes"])
         .iter()
@@ -138,6 +189,7 @@ fn paired_board_names() -> Result<()> {
     let mut bench = Zone::default();
     let mut seen = BTreeSet::new();
     let mut unmatched = 0;
+    let mut by_id = BTreeMap::<&str, [Zone; 2]>::new();
     for frame in &data.frames {
         ensure!(
             frame.file.ends_with(".png")
@@ -148,7 +200,7 @@ fn paired_board_names() -> Result<()> {
                 && seen.insert(&frame.file)
                 && !frame.labels.is_empty()
         );
-        let img = image::open(root.join(&frame.file))?.to_rgba8();
+        let img = image::open(dataset_file(&root, &frame.file)?)?.to_rgba8();
         let (width, height) = (img.width() as usize, img.height() as usize);
         ensure!((1280..=4096).contains(&width) && crate::viewport::wide(width, height));
         let src = Pixels {
@@ -190,7 +242,10 @@ fn paired_board_names() -> Result<()> {
                 ensure!(used.insert(n), "two labels matched the same bar");
             }
             let zone = if is_bench { &mut bench } else { &mut field };
-            zone.score(id, matched.map(|(i, p)| (p, &b[i])));
+            let position = matched.map(|(i, p)| (p, &b[i]));
+            zone.score(id, position);
+            let per_id = by_id.entry(id.as_str()).or_default();
+            per_id[usize::from(is_bench)].score(id, position);
             if let (Some((_, before)), Some(star), Some(model)) =
                 (matched, frame.stars.get(index), simulated.as_mut())
             {
@@ -208,6 +263,8 @@ fn paired_board_names() -> Result<()> {
         data.frames.len()
     );
     println!("field {field:?}\nbench {bench:?}");
+    // Emit counts only. Never export filenames, positions or screenshots.
+    println!("identity_by_label {}", serde_json::to_string(&by_id)?);
     ensure!(field.known > 0 && bench.known > 0 && field.base_correct + bench.base_correct > 0);
     for zone in [field, bench] {
         ensure!(

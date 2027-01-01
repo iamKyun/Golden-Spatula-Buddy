@@ -735,7 +735,7 @@ pub(crate) fn check_installed_classifiers(icons: &Path, db: &Value, fixtures: &P
 }
 
 #[cfg(test)]
-fn trial_directory(root: &Path, name: &str) -> Result<PathBuf> {
+fn named_experiment(root: &Path, name: &str) -> Result<PathBuf> {
     ensure!(
         (1..=48).contains(&name.len())
             && name.as_bytes()[0].is_ascii_alphanumeric()
@@ -747,6 +747,12 @@ fn trial_directory(root: &Path, name: &str) -> Result<PathBuf> {
     let root = root.canonicalize()?;
     let dir = root.join(name).canonicalize()?;
     ensure!(dir.parent() == Some(root.as_path()) && dir.is_dir());
+    Ok(dir)
+}
+
+#[cfg(test)]
+fn trial_directory(root: &Path, name: &str) -> Result<PathBuf> {
+    let dir = named_experiment(root, name)?;
     for file in ["identity.json", "identity.onnx"] {
         let path = dir.join(file).canonicalize()?;
         ensure!(path.parent() == Some(dir.as_path()) && path.is_file());
