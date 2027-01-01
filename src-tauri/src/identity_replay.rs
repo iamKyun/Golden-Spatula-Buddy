@@ -17,6 +17,8 @@ struct Dataset {
 struct Frame {
     file: String,
     labels: Vec<(usize, usize, String, String)>,
+    #[serde(default)]
+    stars: Vec<u8>,
 }
 
 #[derive(Default, Debug)]
@@ -25,6 +27,11 @@ struct Zone {
     unverified: usize,
     no_bar: usize,
     no_star: usize,
+    checked_stars: usize,
+    wrong_star: usize,
+    name_with_verified_star: usize,
+    wrong_name_with_verified_star: usize,
+    unverified_name_with_star: usize,
     base_correct: usize,
     base_wrong: usize,
     trial_correct: usize,
@@ -36,6 +43,38 @@ struct Zone {
 }
 
 impl Zone {
+    // Ask what a perfect badge reading could recover, without using any
+    // identity labels as classifier inputs or changing the paired score.
+    fn check_star(
+        &mut self,
+        label: &str,
+        star: u8,
+        before: &Piece,
+        trial: &mut Local,
+        high_res: bool,
+    ) {
+        self.checked_stars += 1;
+        if before.star != 0 {
+            self.wrong_star += usize::from(before.star != star);
+            return;
+        }
+        if star == 0 {
+            return;
+        }
+        let mut simulated = [before.clone()];
+        simulated[0].star = star;
+        trial.identify(&mut simulated, high_res, |_| true);
+        if let Some(name) = &simulated[0].name {
+            if label == "?" {
+                self.unverified_name_with_star += 1;
+            } else if name == label {
+                self.name_with_verified_star += 1;
+            } else {
+                self.wrong_name_with_verified_star += 1;
+            }
+        }
+    }
+
     fn score(&mut self, label: &str, position: Option<(&Piece, &Piece)>) {
         let known = label != "?";
         self.known += usize::from(known);
@@ -88,6 +127,13 @@ fn paired_board_names() -> Result<()> {
         .verify()?;
     let mut trial = Local::open(&dir.join("img"), &db);
     trial.select_replay_identity()?;
+    let mut simulated = if data.frames.iter().any(|f| !f.stars.is_empty()) {
+        let mut model = Local::open(&dir.join("img"), &db);
+        model.select_replay_identity()?;
+        Some(model)
+    } else {
+        None
+    };
     let mut field = Zone::default();
     let mut bench = Zone::default();
     let mut seen = BTreeSet::new();
@@ -118,7 +164,11 @@ fn paired_board_names() -> Result<()> {
         trial.identify(&mut b, width >= 2400, |_| true);
         let mut used = BTreeSet::new();
         let mut locations = BTreeSet::new();
-        for (x, y, zone, id) in &frame.labels {
+        ensure!(
+            frame.stars.is_empty()
+                || (frame.stars.len() == frame.labels.len() && frame.stars.iter().all(|s| *s <= 3))
+        );
+        for (index, (x, y, zone, id)) in frame.labels.iter().enumerate() {
             ensure!(
                 *x < width
                     && *y < height
@@ -141,6 +191,11 @@ fn paired_board_names() -> Result<()> {
             }
             let zone = if is_bench { &mut bench } else { &mut field };
             zone.score(id, matched.map(|(i, p)| (p, &b[i])));
+            if let (Some((_, before)), Some(star), Some(model)) =
+                (matched, frame.stars.get(index), simulated.as_mut())
+            {
+                zone.check_star(id, *star, before, model, width >= 2400);
+            }
         }
         unmatched += b
             .iter()
