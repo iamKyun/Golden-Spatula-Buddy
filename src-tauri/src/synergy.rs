@@ -1,6 +1,6 @@
 //! Season rules shared by the native strip and the coach's read-only tools.
 //! A counter is evidence of progress only. Availability is checked separately.
-use crate::{data::list, smeech};
+use crate::{data::list, season_rules::trait_weight};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -10,6 +10,96 @@ pub fn hero<'a>(db: &'a Value, id: &str) -> Option<&'a Value> {
 }
 pub fn name<'a>(db: &'a Value, id: &str) -> Option<&'a str> {
     hero(db, id)?["name"].as_str().filter(|s| !s.is_empty())
+}
+
+// Field is keyed by identity. Neither a spare copy nor a repeated trait on
+// the same card can contribute twice. A zero weight needs other evidence.
+fn counts<'a>(db: &'a Value, field: &Field) -> Option<Field<'a>> {
+    let mut totals = Field::new();
+    for (&id, &star) in field {
+        let tags = list(&hero(db, id)?["traits"]);
+        for (i, tag) in tags.iter().enumerate() {
+            let name = tag.as_str()?;
+            let weight = trait_weight(db, name, star);
+            if weight == 0 || tags[..i].contains(tag) {
+                continue;
+            }
+            let total = totals.entry(name).or_default();
+            *total = total.checked_add(weight)?;
+        }
+    }
+    Some(totals)
+}
+
+// Keep the highest reached tier once per trait. A single-unit exclusive is
+// not a breakpoint, but the first step of a multi-tier trait can be one.
+pub fn active<'a>(db: &'a Value, field: &Field) -> Option<Field<'a>> {
+    let totals = counts(db, field)?;
+    let mut active = Field::new();
+    for t in list(&db["traits"]) {
+        let name = t["name"].as_str()?;
+        let Some(&n) = totals.get(name) else { continue };
+        let Some(steps) = t["numList"].as_str() else {
+            continue;
+        };
+        let mut previous = 0;
+        for step in steps.split('|') {
+            // Match the catalogue's canonical positive integers. Rust's
+            // parser alone would accept "+2" and "02" as active tiers.
+            if !matches!(step.as_bytes().first(), Some(b'1'..=b'9')) {
+                return None;
+            }
+            let k = step.parse::<u8>().ok()?;
+            if k <= previous {
+                return None;
+            }
+            if k <= n && (k > 1 || steps.contains('|')) {
+                active.insert(name, k);
+            }
+            previous = k;
+        }
+    }
+    Some(active)
+}
+
+pub struct FillGain<'a> {
+    pub delta: Delta<'a>,
+    pub strongest: (&'a str, u8),
+}
+
+// A projected unit must be new to the field. Check every gain against the
+// visible counter before either the coach or its pinned view claims one.
+pub fn fill_gain<'a, 'f>(
+    db: &'a Value,
+    mut field: Field<'f>,
+    id: &'f str,
+    star: u8,
+    observed: &BTreeMap<String, u8>,
+) -> Option<FillGain<'a>> {
+    if !(1..=3).contains(&star) || field.contains_key(id) {
+        return None;
+    }
+    let before = active(db, &field)?;
+    field.insert(id, star);
+    let after = active(db, &field)?;
+    let mut strongest = None;
+    for (&name, &tier) in &after {
+        if before.get(name).is_some_and(|&old| old >= tier) {
+            continue;
+        }
+        if let Some(&read) = observed.get(name).filter(|&&n| n > 0) {
+            if read >= tier || read.saturating_add(trait_weight(db, name, star)) < tier {
+                return None;
+            }
+        }
+        if strongest.is_none_or(|(_, best)| tier >= best) {
+            strongest = Some((name, tier));
+        }
+    }
+    Some(FillGain {
+        strongest: strongest?,
+        delta: Delta::between(&before, &after),
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -112,7 +202,7 @@ impl<'a> Rule<'a> {
         match self.metric {
             Metric::Gold => gold.map(u32::from),
             Metric::Panel(_) => None,
-            Metric::Traits => Some(smeech::active(db, field)?.len() as u32),
+            Metric::Traits => Some(active(db, field)?.len() as u32),
             Metric::Stars | Metric::Units => {
                 let mut value = 0;
                 for (id, star) in field {
@@ -173,5 +263,73 @@ impl<'a> Delta<'a> {
             parts.push(format!("{name}降至{n}"));
         }
         parts.join("，")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn sample(set: u16) -> Value {
+        json!({"set":set,
+            "heroes":[
+                {"id":"a","traits":["K/DA","合奏","护卫","独有","多档"]},
+                {"id":"b","traits":["K/DA","护卫","护卫"]},
+                {"id":"c","traits":["合奏","多档"]}],
+            "traits":[
+                {"name":"K/DA","numList":"3|5|7"},
+                {"name":"合奏","numList":"2|4"},
+                {"name":"护卫","numList":"2|3"},
+                {"name":"独有","numList":"1"},
+                {"name":"多档","numList":"1|2"}]})
+    }
+
+    #[test]
+    fn ordinary_seasons_do_not_inherit_special_trait_weights() {
+        let board = Field::from([("a", 3), ("b", 2), ("c", 1)]);
+        let old = sample(19);
+        assert_eq!(
+            active(&old, &board),
+            Some(Field::from([("K/DA", 5), ("护卫", 2), ("多档", 2)]))
+        );
+        let next = sample(20);
+        assert_eq!(
+            active(&next, &board),
+            Some(Field::from([("合奏", 2), ("护卫", 2), ("多档", 2)]))
+        );
+        assert_eq!(
+            active(&old, &Field::from([("a", 1)])),
+            Some(Field::from([("多档", 1)]))
+        );
+    }
+
+    #[test]
+    fn a_gain_needs_a_new_piece_and_consistent_live_counters() {
+        let db = sample(19);
+        let gains = |count, front| {
+            let observed = BTreeMap::from([("K/DA".to_owned(), count), ("护卫".to_owned(), front)]);
+            fill_gain(&db, Field::from([("a", 3)]), "b", 2, &observed)
+        };
+        let g = gains(3, 1).unwrap();
+        assert_eq!(g.strongest, ("K/DA", 5));
+        assert_eq!(g.delta.open, ["护卫"]);
+        assert_eq!(g.delta.up, [("K/DA", 5)]);
+        assert!(gains(0, 0).is_some());
+        assert!(gains(2, 1).is_none());
+        assert!(gains(5, 1).is_none());
+        assert!(gains(3, 2).is_none());
+        assert!(fill_gain(&db, Field::from([("a", 1)]), "a", 3, &BTreeMap::new()).is_none());
+        assert!(fill_gain(&db, Field::from([("a", 1)]), "b", 0, &BTreeMap::new()).is_none());
+    }
+
+    #[test]
+    fn incomplete_catalog_or_non_increasing_tiers_give_no_projection() {
+        let mut db = sample(19);
+        assert!(active(&db, &Field::from([("missing", 1)])).is_none());
+        for tiers in ["5|3", "2|2", "0|2", "2|?", "02", "+2", "256"] {
+            db["traits"][2]["numList"] = json!(tiers);
+            assert!(active(&db, &Field::from([("b", 1)])).is_none());
+        }
     }
 }

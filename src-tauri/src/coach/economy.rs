@@ -1,5 +1,6 @@
 //! Spending rules shared by the final action validator and the click-through HUD.
 //! The investment reward is separate from ordinary interest.
+use crate::season_rules::{self, Augment};
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +21,37 @@ impl Default for Funds {
     }
 }
 impl Funds {
+    // A tentative icon can veto an emergency reroll, never grant a benefit.
+    pub(crate) fn pair_risk(db: &Value, id: &str) -> bool {
+        season_rules::get(db).is_some_and(|rules| {
+            let e = &rules.economy;
+            e.reserve.iter().any(|a| a.id == id) || e.cap.iter().any(|a| a.id == id && a.value == 0)
+        })
+    }
+
+    // An unresolved shared icon only establishes a rule common to both tiers.
+    fn shared_reserve(db: &Value, reserve: &[Augment]) -> Option<u16> {
+        let [a, b] = reserve else { return None };
+        (a.id != b.id
+            && a.value > 0
+            && a.value == b.value
+            && reserve.iter().all(|r| db["hex"][&r.id] == r.name))
+        .then_some(a.value)
+    }
+
+    // A past decision can retain a verified amount even if its icon is hidden now.
+    pub(super) fn past_reserve(db: &Value, amount: u16) -> Option<u16> {
+        if amount == 0 {
+            return Some(0);
+        }
+        season_rules::get(db)?
+            .economy
+            .reserve
+            .iter()
+            .find(|a| a.value == amount && db["hex"][&a.id] == a.name)
+            .map(|a| a.value)
+    }
+
     pub fn from_message(db: &Value, v: &Value) -> Self {
         let ids = crate::data::list(&v["augments"])
             .iter()
@@ -28,27 +60,40 @@ impl Funds {
     }
     pub fn selected<'a>(db: &Value, ids: impl Iterator<Item = &'a str>, group: bool) -> Self {
         let mut f = Self::default();
-        if db["set"] != 19 {
+        let Some(rules) = season_rules::get(db) else {
             return f;
-        }
-        let mut no_interest = false;
+        };
+        let e = &rules.economy;
         for id in ids.take(8) {
-            match (id, db["hex"][id].as_str()) {
-                ("20009", Some("投资+")) | ("30009", Some("投资++")) => f.protect = 80,
-                ("1003", Some("花到上头")) => no_interest = true,
-                ("1713", Some("对冲基金")) => f.cap = 100,
-                // The catalog does not establish a combined ceiling above 10 interest.
-                ("30217", Some("投资策略 II")) => f.cap = f.cap.max(70),
-                ("3008", Some("升级咯！")) => f.xp_per_buy = 6,
-                ("30028", Some("上进心")) => f.xp_price = 3,
-                _ => {}
+            let Some(name) = db["hex"][id].as_str() else {
+                continue;
+            };
+            let effect = |items: &[Augment]| {
+                items
+                    .iter()
+                    .find(|a| a.id == id && a.name == name)
+                    .map(|a| a.value)
+            };
+            if let Some(amount) = effect(&e.reserve) {
+                f.protect = f.protect.max(amount);
+            }
+            if let Some(cap) = effect(&e.cap) {
+                // Caps never stack. Disabling interest wins in either order.
+                f.cap = if cap == 0 || f.cap == 0 {
+                    0
+                } else {
+                    f.cap.max(cap)
+                };
+            }
+            if let Some(xp) = effect(&e.xp_per_buy) {
+                f.xp_per_buy = xp;
+            }
+            if let Some(price) = effect(&e.xp_price) {
+                f.xp_price = price;
             }
         }
-        if no_interest {
-            f.cap = 0;
-        }
-        if group && db["hex"]["20009"] == "投资+" && db["hex"]["30009"] == "投资++" {
-            f.protect = 80
+        if group && f.protect == 0 {
+            f.protect = Self::shared_reserve(db, &e.reserve).unwrap_or_default();
         }
         f
     }
@@ -104,11 +149,7 @@ impl Funds {
         (next < self.threshold(gold, cost, false)).then_some(next)
     }
     pub fn refresh_reward(self, gold: u16) -> u16 {
-        if self.protect == 0 {
-            0
-        } else {
-            gold.min(80).saturating_sub(50) / 10
-        }
+        gold.min(self.protect).saturating_sub(50) / 10
     }
 }
 
@@ -116,6 +157,71 @@ impl Funds {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn tentative_pair_risk_never_confirms_a_wrong_name_or_crosses_seasons() {
+        let mut db = json!({"set":19,"hex":{"20009":"投资++","30009":"投资+",
+            "1003":"别的强化","1713":"对冲基金","3008":"升级咯！","30028":"上进心"}});
+        for id in ["20009", "30009", "1003"] {
+            assert!(Funds::pair_risk(&db, id));
+            assert_eq!(
+                Funds::selected(&db, [id].into_iter(), true),
+                Funds::default()
+            );
+        }
+        for id in ["", "1713", "30217", "3008", "30028", "投资++"] {
+            assert!(!Funds::pair_risk(&db, id));
+        }
+        assert_eq!(Funds::past_reserve(&db, 80), None);
+        db["hex"]["20009"] = json!("投资+");
+        assert_eq!(
+            Funds::selected(&db, std::iter::empty(), true),
+            Funds::default()
+        );
+        assert_eq!(
+            Funds::selected(&db, ["20009"].into_iter(), false).protect,
+            80
+        );
+        assert_eq!(Funds::past_reserve(&db, 80), Some(80));
+        assert_eq!(Funds::past_reserve(&db, 81), None);
+        db["hex"]["30009"] = json!("投资++");
+        db["hex"]["1003"] = json!("花到上头");
+        let ids = ["20009", "30009", "1003", "1713", "3008", "30028"];
+        for set in [json!(18), json!(999), Value::Null] {
+            db["set"] = set;
+            assert_eq!(
+                Funds::selected(&db, ids.into_iter(), true),
+                Funds::default()
+            );
+            assert!(ids.iter().all(|id| !Funds::pair_risk(&db, id)));
+            assert_eq!(Funds::past_reserve(&db, 80), None);
+        }
+    }
+
+    #[test]
+    fn shared_icons_require_two_distinct_verified_tiers_with_the_same_reserve() {
+        let db = json!({"hex":{"a":"一档","b":"二档"}});
+        let tier = |id: &str, value| Augment {
+            id: id.to_owned(),
+            name: db["hex"][id].as_str().unwrap().to_owned(),
+            value,
+        };
+        let shared = |tiers: &[Augment]| Funds::shared_reserve(&db, tiers);
+        assert_eq!(shared(&[]), None);
+        assert_eq!(shared(&[tier("a", 70)]), None);
+        assert_eq!(shared(&[tier("a", 70), tier("a", 70)]), None);
+        assert_eq!(shared(&[tier("a", 70), tier("b", 80)]), None);
+        assert_eq!(shared(&[tier("a", 70), tier("b", 70)]), Some(70));
+        assert_eq!(
+            Funds {
+                protect: 70,
+                ..Funds::default()
+            }
+            .refresh_reward(90),
+            2
+        );
+    }
+
     #[test]
     fn a_pair_can_only_spend_the_first_ordinary_interest_tier() {
         let standard = Funds::default();

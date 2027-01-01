@@ -1,5 +1,5 @@
 use super::formation::{Layout, CELLS, NAMES};
-use crate::{board_mark::BoardMark, data::list, knowledge, smeech};
+use crate::{board_mark::BoardMark, data::list, knowledge, smeech, synergy};
 use anyhow::{ensure, Context, Result};
 use rig_agent::tool::{DynamicTool, ToolOutput};
 use rig_core::message::ToolName;
@@ -420,8 +420,8 @@ impl Snapshot {
             }
             removed.push(id);
         }
-        let before = smeech::active(&self.db, &field)?;
-        let after = smeech::active(&self.db, &trial)?;
+        let before = synergy::active(&self.db, &field)?;
+        let after = synergy::active(&self.db, &trial)?;
         let progress = if nine {
             if before.len() >= 9 || after.len() <= before.len() {
                 return None;
@@ -430,7 +430,7 @@ impl Snapshot {
             // projection already reaches nine without it.
             if let [id] = missing.as_slice() {
                 trial.remove(id);
-                if smeech::active(&self.db, &trial)?.len() >= 9 {
+                if synergy::active(&self.db, &trial)?.len() >= 9 {
                     return None;
                 }
             }
@@ -479,7 +479,7 @@ impl Snapshot {
             }
             let current = self
                 .verified_field()
-                .and_then(|field| smeech::active(&self.db, &field));
+                .and_then(|field| synergy::active(&self.db, &field));
             let panel = self
                 .mission("7552")
                 .filter(|m| !m.stale)
@@ -732,7 +732,7 @@ impl Snapshot {
         {
             return None;
         }
-        let mut counts = BTreeMap::new();
+        let mut setup = synergy::Field::new();
         let mut group = Vec::new();
         for id in &b.smeech {
             let card = self.by_id("heroes", id);
@@ -745,19 +745,12 @@ impl Snapshot {
                 "已持有，核对位置"
             };
             group.push((name, status));
-            for t in list(&card["traits"]) {
-                *counts.entry(t.as_str()?).or_insert(0_u8) += 1;
-            }
+            // The reference lineup is a one-star trial, never a claim about
+            // the stars of the player's observed pieces.
+            setup.insert(id.as_str(), 1);
         }
-        let traits = list(&self.db["traits"])
-            .iter()
-            .filter_map(|t| {
-                let name = t["name"].as_str()?;
-                let tier = t["numList"].as_str()?;
-                let min = tier.split('|').next()?.parse::<u8>().ok()?;
-                (name != "合奏" && (min > 1 || tier.contains('|')) && *counts.get(name)? >= min)
-                    .then_some(name)
-            })
+        let traits = synergy::active(&self.db, &setup)?
+            .into_keys()
             .collect::<Vec<_>>();
         if traits.len() < 9 {
             return None;
@@ -1688,10 +1681,13 @@ impl Snapshot {
         let quest = self.solving() || self.smeech_active() && !self.available("7552");
         let priority = self.priority_price().is_some();
         let saving = self.saving_target();
+        let protect = self.funds().protect;
+        let bank;
         let now = if b.choices.iter().any(|id| !id.is_empty()) {
             "先选强化"
-        } else if b.gold.is_some_and(|g| self.funds().protect > g) {
-            "先攒够投资的 80 金，优先用场上和备战席补强，保留任务牌"
+        } else if b.gold.is_some_and(|g| protect > g) {
+            bank = format!("先攒够投资的 {protect} 金，优先用场上和备战席补强，保留任务牌");
+            &bank
         } else if quest {
             "优先按史密奇专项核对上场阵容，解锁后再换回目标"
         } else if priority {

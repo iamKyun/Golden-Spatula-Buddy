@@ -4,6 +4,7 @@
 (function(root){
   const E=typeof module==='object'?require('./engine'):root.Engine;
   const S=typeof module==='object'?require('./synergy'):root.Synergy;
+  const Rules=typeof module==='object'?require('./season-rules'):root.SeasonRules;
   const finish=['5564','5567','5553','3557','3559','4559','5559','2556'];
   const setup=['1550','2550','2555','3552','4561','1562','2558','3554','2553'];
   const sea=['1562','1550','2550','2564','1560','2551'];
@@ -64,16 +65,19 @@
     const shop=b.shop.filter(id=>!b.units.includes(id)&&E.shopCost(b.economy.gold,cards[id]?.price,b.funds));
     const ids=E.unique([...field,...bench,...shop]).filter(id=>cards[id]&&!final.includes(id)&&!b.tasks[id]?.blocked);
     const base={};
-    for(const id of final)for(const t of cards[id].traits||[])base[t]=(base[t]||0)+(t==='K/DA'?stars[id]:1);
+    for(const id of final)for(const t of new Set(cards[id].traits))
+      base[t]=(base[t]||0)+Rules.traitWeight(db,t,stars[id]);
     const options=[];
     for(const id of ids){
       const price=cards[id].price,star=stars[id]||1,live=field.includes(id),gain=[];
       let score=star*6+price*2+Number(live)*2+Number(!!stars[id]);
-      for(const name of cards[id].traits||[]){
+      for(const name of new Set(cards[id].traits)){
         const value=base[name]||0;
-        const levels=String(db.traits.find(t=>t.name===name)?.numList||'').split('|').map(Number);
-        if(name==='合奏'||!levels[0]||levels[0]===1&&levels.length===1)continue;
-        const tier=levels.filter(n=>n>value&&n<=value+(name==='K/DA'?star:1)).at(-1);
+        const levels=Rules.tiers(db.traits.find(t=>t.name===name)?.numList);
+        // The tenth slot follows the same non-solo breakpoints as the native check.
+        if(levels.length===1&&levels[0]===1)continue;
+        const added=Rules.traitWeight(db,name,star);
+        const tier=levels.findLast(n=>n>value&&n<=value+added);
         if(!tier)continue;
         gain.push(tier+name);
         score+=value<levels[0]?9:5;
@@ -89,6 +93,7 @@
   // Only a complete held route is eligible for deployment. Missing pieces
   // travel separately so neither the HUD nor Rig can mistake them for a bench.
   function unlock(db,b,c,observed,projection,ids){
+    if(db?.set!==19)return;
     const r=S.roster(db,b),{cards,level,field,bench}=r;
     const task=b.tasks['7552'],panel=task.fromPanel&&!task.reading.stale;
     const value=panel?task.value:observed.count;
@@ -144,6 +149,7 @@
       line:'史密奇 · '+phase+' · '+count};
   }
   function plan(db,b,observed,cards,review){
+    if(db?.set!==19)return;
     const {level,gold,xp,hp}=b.economy,owned=new Set(b.units),shop=new Set(b.shop);
     const r=S.roster(db,b);
     const name=id=>short(cards[id]),have=id=>owned.has(id);
@@ -254,6 +260,7 @@
     let key='',pending,swapped=[];
     function clear(){key='';pending=null;swapped=[];}
     function observe(db,b,c,quest,review,watch){
+      if(db?.set!==19){clear();return;}
       const task=b.tasks['7552'],team=E.playable(c).map(h=>h.heroId);
       const now=[db.set,b.lock,c.compId,...team].join('|');
       if(now!==key||!task?.special){clear();key=now;}

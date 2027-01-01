@@ -1,20 +1,34 @@
 'use strict';
 // Match-scoped evidence only. No raw OCR, screenshots, opponent names or model prose.
 (function(root){
+  const Rules=typeof module==='object'?require('./season-rules'):root.SeasonRules;
+  const matches=(db,row)=>db.hex?.[row.id]===row.name;
+  function reserveGroup(db){
+    const rows=Rules.economy(db)?.reserve;
+    return rows?.length===2&&rows[0].id!==rows[1].id&&rows[0].value>0&&
+      rows.every(row=>row.value===rows[0].value&&matches(db,row))?rows:undefined;
+  }
   function funds(db,b){
-    const checked=(id,name)=>db.set===19&&db.hex?.[id]===name;
-    const picked=(id,name)=>checked(id,name)&&b.augments?.includes(id);
-    const group=b.investmentGroup&&checked('20009','投资+')&&checked('30009','投资++');
-    const name=picked('30009','投资++')?'投资++':picked('20009','投资+')?'投资+':group?'投资系列':'';
-    const cap=picked('1003','花到上头')?0:picked('1713','对冲基金')?100:picked('30217','投资策略 II')?70:50;
-    const xpPerBuy=picked('3008','升级咯！')?6:4,xpPrice=picked('30028','上进心')?3:4;
-    return {protect:name?80:0,cap,name,xpPerBuy,xpPrice,checking:!!b.checkingInvestment&&!name&&checked('20009','投资+')&&checked('30009','投资++')};
+    const rules=Rules.economy(db),ids=b.augments?.slice(0,8)||[];
+    const picked=rows=>rows?.filter(row=>ids.includes(row.id)&&matches(db,row))||[];
+    const reserve=picked(rules?.reserve).sort((a,b)=>b.value-a.value)[0];
+    const group=reserveGroup(db);
+    const shared=b.investmentGroup&&group?.[0];
+    const name=reserve?.name||(shared?'投资系列':'');
+    const cap=picked(rules?.cap).map(row=>row.value);
+    return {protect:reserve?.value||shared?.value||0,name,
+      cap:cap.includes(0)?0:Math.max(50,...cap),
+      xpPerBuy:picked(rules?.xpPerBuy)[0]?.value||4,xpPrice:picked(rules?.xpPrice)[0]?.value||4,
+      checking:!!(b.checkingInvestment&&!name&&group)};
   }
   function levelCost(xp,money){
     return Array.isArray(xp)&&xp.length===2&&xp.every(Number.isInteger)&&xp[0]>=0&&xp[1]>xp[0]&&xp[1]<=200?
       (money?.xpPrice||4)*Math.ceil((xp[1]-xp[0])/(money?.xpPerBuy||4)):null;
   }
-  const reward=gold=>Number.isInteger(gold)?Math.max(0,Math.min(3,Math.floor(gold/10)-5)):null;
+  // One permanent refresh per full ten above 50, capped by the confirmed
+  // investment. An ordinary interest cap is never an investment reward.
+  const reward=(gold,protect)=>Number.isInteger(gold)&&Number.isInteger(protect)?
+    Math.max(0,Math.floor(Math.min(gold,protect)/10)-5):null;
   const streakLabel=n=>n>0?n+' 连胜':n<0?-n+' 连败':'';
   // The round is painted separately. Keep zero gold and omit unknown readings.
   function scene(b){
@@ -56,7 +70,8 @@
     const blocked=new Set(),confirmed=new Set();
     let shared=[];
     const same=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
-    const investment=g=>same(g,['20009','30009'])||g.length===1&&['20009','30009'].includes(g[0]);
+    let investmentIds=[],season;
+    const investment=g=>g.length>0&&g.every(id=>investmentIds.includes(id));
     const reject=ids=>ids.some(id=>blocked.has(id));
     function confirm(ids,eligible=false){
       if(!ids.length||reject(ids)||ids.some(id=>confirmed.has(id)))return;
@@ -73,6 +88,11 @@
       pending=null;icons=[];priorText=[];lastRound='';seen=streak=null;
     }
     function observe(db,f){
+      if(season!==undefined&&season!==db.set){
+        interrupt();confirmed.clear();blocked.clear();shared=[];manual=null;
+      }
+      season=db.set;
+      investmentIds=reserveGroup(db)?.map(row=>row.id)||[];
       if(!f.match||f.scout||f.replay||f.finished||f.lineupPage||f.draft||f.rolling||f.combat||!f.round){
         interrupt();return;
       }
@@ -104,7 +124,7 @@
     return {observe,values:round=>{
       const s=manual?.round===round?manual:streak?.round===round?streak:null;
       const investmentGroup=shared.some(investment);
-      const checkingInvestment=!investmentGroup&&!confirmed.has('20009')&&!confirmed.has('30009')&&
+      const checkingInvestment=!investmentGroup&&!investmentIds.some(id=>confirmed.has(id))&&
         icons.some(g=>investment(g)&&!reject(g));
       return {augments:[...confirmed],uncertainHex:shared.map(g=>g.slice()),investmentGroup,checkingInvestment,
         streak:s?.n??null,streakManual:!!s&&s===manual};

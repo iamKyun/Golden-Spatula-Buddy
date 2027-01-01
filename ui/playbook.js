@@ -4,23 +4,24 @@
   const E=typeof module==='object'?require('./engine'):root.Engine;
   const T=typeof module==='object'?require('./tempo'):root.Tempo;
   const Strategy=typeof module==='object'?require('./strategy'):root.Strategy;
+  const Rules=typeof module==='object'?require('./season-rules'):root.SeasonRules;
   const catalog=new WeakMap();
   function index(db){
     if(!catalog.has(db))catalog.set(db,{
       h:Object.fromEntries(db.heroes.map(h=>[h.id,h])),
       i:Object.fromEntries(db.items.map(i=>[i.id,i])),
-      tiers:Object.fromEntries(db.traits.map(t=>[t.name,String(t.numList||'').split('|').map(Number).filter(n=>n>0)]))
+      tiers:Object.fromEntries(db.traits.map(t=>[t.name,Rules.tiers(t.numList)]))
     });
     return catalog.get(db);
   }
   const trusted=(p,b)=>!!E.verifiedStar(p,b);
   const copies=p=>3**(p[2]-1);
-  function counts(field,h,set){
+  function counts(field,h,db){
     const traits={},stars=new Map();
     for(const [id,,star] of field)stars.set(id,Math.max(star,stars.get(id)||0));
-    for(const [id,star] of stars)for(const name of h[id]?.traits||[]){
-      if(set===19&&name==='合奏')continue;
-      traits[name]=(traits[name]||0)+(set===19&&name==='K/DA'?star:1);
+    for(const [id,star] of stars)for(const name of new Set(h[id]?.traits)){
+      const added=Rules.traitWeight(db,name,star);
+      if(added)traits[name]=(traits[name]||0)+added;
     }
     return traits;
   }
@@ -47,7 +48,7 @@
     const field=b.pieces.filter(p=>p[1]==null),bench=b.pieces.filter(p=>p[1]!=null);
     const usable=p=>trusted(p,b)&&h[p[0]];
     const certain=p=>usable(p)&&b.pieces.filter(v=>v[0]===p[0]).length===1;
-    const before=counts(field.filter(usable),h,db.set);
+    const before=counts(field.filter(usable),h,db);
     const planned=new Set(review?.personal?review.ids:[]);
     const watched=new Set(watch),protect=new Set([...watch,...protectedIds,...members,...(review?.ids||[]),...(review?.nextIds||[])]);
     const plans=[],tradeoffs=[],level=b.economy.level;
@@ -68,19 +69,25 @@
         }
         if(off&&(!certain(off)||off[2]>p[2]||off[2]===3||protectedIds.includes(off[0])||
           watched.has(off[0])||roster.some(u=>u.heroId===off[0]&&E.core(u))))continue;
-        const after=counts([...field.filter(v=>v!==off),p],h,db.set),gains=[],lost=[];
-        let tier;
+        const after=counts([...field.filter(v=>v!==off),p],h,db),gains=[],lost=[];
+        let tier,uncertainGain=false;
         for(const name of new Set([...Object.keys(before),...Object.keys(after)])){
           const was=b.traits[name]>0?b.traits[name]:before[name]||0;
           const now=Math.max(0,was+(after[name]||0)-(before[name]||0));
-          for(const k of tiers[name]||[]){
-            if(was<k&&now>=k){
+          const levels=tiers[name]||[];
+          for(const k of levels){
+            const gained=was<k&&now>=k;
+            // Early leveling needs the same breakpoint from both the field
+            // and the visible counter. A one-step personal trait cannot justify it.
+            if(!off&&gained!==((before[name]||0)<k&&(after[name]||0)>=k))uncertainGain=true;
+            if(gained){
               gains.push(k+name);
-              if(!tier||k>tier.count)tier={name,count:k};
+              if((k>1||levels.length>1)&&(!tier||k>tier.count))tier={name,count:k};
             }
             if(was>=k&&now<k)lost.push(name);
           }
         }
+        if(uncertainGain)tier=undefined;
         if(lost.length){
           // A transition unit may be worth keeping. Keep this explanation
           // separate from valid actions, sale hints and the agent's candidates.
@@ -219,7 +226,7 @@
     const level=b.economy.level,price=index(db).h[id]?.price;
     const rates=E.shopRates(db,level),higher=E.shopRates(db,level+1);
     if(!rates||!(price>=1&&price<=5)||b.tasks[id]&&!b.tasks[id].ready)return null;
-    const per=[30,25,18,10,9][price-1],size=[14,13,14,13,8][price-1];
+    const table=Rules.shop(db),per=table.copies[price-1],size=table.types[price-1];
     const rivals=b.rivals.filter(x=>x&&E.age(b.round,x.observed)<7);
     const others=rivals.reduce((n,x)=>n+E.scoutedCopies(x,id),0);
     const left=Math.max(0,per-have-others);
@@ -239,7 +246,7 @@
       cost+=2/(1-(1-draw)**5)+price;
     }
     const finish=budget==null?null:finishChance(rates[price-1],price,left,pool,need,budget);
-    return {one:hit(p,1),next:hit(next,1),hit:hit(p,rolls),cost:cost==null?null:Math.round(cost),others,finish};
+    return {source:table.source,one:hit(p,1),next:hit(next,1),hit:hit(p,rolls),cost:cost==null?null:Math.round(cost),others,finish};
   }
   // An estimate for the chosen search must end at that search's actual
   // stop, including an earlier stop selected by the coach. The same pool
@@ -454,7 +461,7 @@ function positioning(db,b,r,review,swap){
   // verified stage, never a free-form lineup or an instruction to deploy.
   function planChoices(db,{b,r,play,route,quest,swap}){
     const {tempo,timing}=play,c=tempo.compare,e=b.economy;
-    if(!c||db.set!==19||!b.shopComplete||e.levelHeld||!Number.isInteger(e.timer)||e.timer<9||e.timer>90||
+    if(!c||!Rules.supportsPlans(db)||!b.shopComplete||e.levelHeld||!Number.isInteger(e.timer)||e.timer<9||e.timer>90||
       !(e.hp>=1&&e.hp<=100)||b.combat||b.rolling||b.draft||b.choices?.some(Boolean)||
       b.funds.checking||r.offer||quest||swap||play.transfer||play.sell||play.equip||
       play.immediate!==tempo.action&&play.immediate!==tempo.focus||timing.hold||timing.rush||
@@ -539,10 +546,11 @@ function positioning(db,b,r,review,swap){
   function fieldPair(db,b,r,carry,track){
     const {gold,hp,level,levelHeld,timer}=b.economy;
     if(!track||track.merge!==2||track.have!==2||track.need!==1||track.unknown||track.locked||
-      db.set!==19||!T.turn(b.round)||b.shopComplete!==true||b.previewOnly||b.traitFocus||
+      !Rules.supportsPlans(db)||!T.turn(b.round)||b.shopComplete!==true||b.previewOnly||b.traitFocus||
       ![gold,hp,level,timer].every(Number.isInteger)||hp<1||hp>35||gold<10||gold>=20||
       timer<9||timer>90||levelHeld||level<track.price+2||level>10||
-      b.funds?.protect!==0||b.funds.checking||!(b.funds.cap>0)||
+      b.funds?.protect!==0||b.funds.checking||!(b.funds.cap>0)||b.investmentGroup||
+      Rules.pairRisk(db,b.augments)||Rules.pairRisk(db,b.uncertainHex?.flat())||
       !r.c.imported&&String(r.c.compId).startsWith('mine-'))return;
     const team=E.playable(r.c),main=team.filter(h=>h.isCarry),{h}=index(db);
     if((r.c.imported?team[0]?.heroId!==carry.heroId:main.length!==1||main[0].heroId!==carry.heroId)||
@@ -555,6 +563,11 @@ function positioning(db,b,r,review,swap){
       pair.length!==2||pair.some(p=>p[2]!==1)||!pair.some(p=>p[1]!=null)||!pair.some(p=>p[1]==null))return;
     return carry.heroId;
   }
+  function modifiers(funds){
+    if(!funds)return [];
+    return [funds.cap===0&&'本局不计利息',funds.xpPerBuy&&funds.xpPerBuy!==4&&'每次买 '+funds.xpPerBuy+' 经验',
+      funds.xpPrice&&funds.xpPrice!==4&&'每次花 '+funds.xpPrice+' 金'].filter(Boolean);
+  }
   function operatingAdvice(b,route,gate,quest,track,offer,stopAt,pairReserve){
     const {level,gold,hp}=b.economy,{floor,cost,target}=route;
     const low=hp!=null&&hp<=35,blocked=gate&&!gate.ready||quest&&!quest.ready;
@@ -564,7 +577,7 @@ function positioning(db,b,r,review,swap){
     const reserve=saved?'留 '+saved+' 金':'';
     if(funds.checking)return {hold:true,action:'核对投资图标，先不花钱',budget:'等下一帧确认已选强化',next:'读清后重新计算预算'};
     if(funds.protect>gold&&Number.isInteger(gold)){
-      const count=T.reward(gold);
+      const count=T.reward(gold,funds.protect);
       return {bank:funds.protect,hold:true,action:funds.name+' · 存到 '+funds.protect+' 金',
         budget:'还差 '+(funds.protect-gold)+' 金，'+(count?'按当前余额进入下回合可得 '+count+' 次永久刷新':'到 60 金才有第一档投资奖励'),
         next:'暂不买牌、升级或付费刷新，攒到 '+funds.protect+' 金再算可用预算'};
@@ -801,7 +814,7 @@ function positioning(db,b,r,review,swap){
         const fill={id:next.id,slot:next.slot,star:next.star,reason:next.reason,level:info.level+1,tier:next.tier,
           ...(free?{row:cell.row,col:cell.col}:{})};
         if(info.level<route.target)route.fill=fill;
-        else if(next.gains.length&&route.plan?.nextLevel===fill.level)opportunity=fill;
+        else if(Rules.supportsPlans(db)&&next.gains.length&&route.plan?.nextLevel===fill.level)opportunity=fill;
       }
     }
     const key=b.round&&seek?JSON.stringify([b.round,r.c.compId,b.lock,b.economy.level,seek.id,E.playable(r.c).map(h=>h.heroId).sort()]):'';
@@ -842,8 +855,7 @@ function positioning(db,b,r,review,swap){
     if(tempo.roll&&!tempo.roll.stopped&&!tempo.checkpoint)tempo.next=(tempo.roll.max?'找'+name(tempo.roll.id)+'，'+tempo.roll.stop:
       tempo.roll.threshold?'攒到 '+tempo.roll.threshold+' 金再找'+name(tempo.roll.id):tempo.roll.level+' 级再看'+name(tempo.roll.id)+'，按余额决定是否 D');
     if(tempo.fill&&!tempo.checkpoint&&!tempo.compare)tempo.next='升 '+tempo.fill.level+' 级后补'+name(tempo.fill.id)+'，'+tempo.fill.reason+'。'+tempo.next;
-    tempo.why=[route.funds?.cap===0&&'花到上头 · 无利息',
-      route.funds?.xpPerBuy===6&&'升级咯！每次买 6 经验',route.funds?.xpPrice===3&&'上进心 · 每次 3 金',
+    tempo.why=[...modifiers(route.funds),
       tempo.guarding?tempo.budget:tempo.bank?'投资奖励按回合开始时的余额结算':
         route.funds?.protect&&Number.isInteger(b.economy.gold)&&route.funds.name+' 保留 '+route.funds.protect+' 金',
       info.summary,tempo.review,tempo.alternative].filter(Boolean).join(' · ');
@@ -946,7 +958,7 @@ function positioning(db,b,r,review,swap){
     }else if(event.stage==='tempo'){
       const {level,xp}=b.economy,{protect,cap}=b.funds,round=play.tempo.checkpoint?.round;
       if(protect&&Number.isInteger(gold)&&gold<protect)return {phase:'已核对投资预算',
-        compare:'存到 '+protect+' 金，每回合可得 '+T.reward(protect)+' 次永久刷新。'};
+        compare:'存到 '+protect+' 金，每回合可得 '+T.reward(protect,protect)+' 次永久刷新。'};
       const keep=protect&&d.keep===protect?'保留 '+protect+' 金，超出部分才可花。':'';
       const cost=T.levelCost(xp,b.funds),point=round&&d.next===round?round+' 前，':'';
       const interest=cash=>Math.floor(Math.min(cash,cap)/10);
@@ -1006,10 +1018,10 @@ function positioning(db,b,r,review,swap){
       const compare=alt?'第 '+(alt.i+1)+' 项'+alt.name+'，'+alt.why+'。':'';
       const invest=pick&&T.funds(db,{augments:[pick.id]}).protect;
       return finish(pick?.why||'等强化名称和位置读清再选。',compare,invest?
-        '如果选了投资，确认图标后按 80 金重算能花多少。':'选定后核对已选图标，再按新效果算买牌和升级费用。');
+        '如果选了投资，确认图标后按 '+invest+' 金重算能花多少。':'选定后核对已选图标，再按新效果算买牌和升级费用。');
     }
     if(funds.checking)return finish('投资图标只读到一次，还不能确定已选强化。','',
-      '下一帧再次读到相同图标，就按 80 金保留线重算。');
+      '下一帧再次读到相同图标，再核对保留金额。');
     if(b.rolling)return finish('商店正在换牌，旧卡位已失效。','','等五格稳定后，再按新来牌和余额算预算。');
     if(b.combat)return finish('战斗尚未结算，先看本轮掉血和连胜变化。','',
       '回到备战后，用结算血量和新商店判断是否需要补强。');
@@ -1052,7 +1064,7 @@ function positioning(db,b,r,review,swap){
         best?'本店这张能补任务缺口，买到后还得核对上场条件。':
         core&&E.core(core)?'本店已有主力，先留买牌钱，刷新会错过这张。':'这张能补当前阵容，先确认入手再考虑刷新。';
       const compare='买后剩 '+cost.left+' 金'+(protect?'，仍保留 '+protect+' 金。':
-        funds.cap===0?'，花到上头不计利息。':cost.loss?'，本轮会少 '+cost.loss+' 金利息。':
+        funds.cap===0?'，本局不计利息。':cost.loss?'，本轮会少 '+cost.loss+' 金利息。':
           cost.after?'，仍有 '+cost.after+' 金利息。':'，不影响本轮利息。');
       const off=best?.complete&&best.affordable&&!best.adds.length&&best.remove.length===1&&card(best.remove[0]);
       const next=off?'买后核对备战席和星级，再试换下'+off+'，达标后等结算。':
@@ -1072,11 +1084,11 @@ function positioning(db,b,r,review,swap){
       return story;
     }
     if(protect&&cash&&(gold<protect||tempo.guarding)){
-      const count=T.reward(gold),reward='回合开始时按余额结算，'+gold+' 金可得 '+count+' 次永久刷新。';
+      const count=T.reward(gold,protect),reward='回合开始时按余额结算，'+gold+' 金可得 '+count+' 次永久刷新。';
       const why=gold<protect?funds.name+'还差 '+(protect-gold)+' 金到上限。'+
         (count?reward:'回合开始时至少有 60 金，才有第一档永久刷新。'):tempo.budget;
-      const compare=gold<protect?'存到 '+protect+' 金每回合可得 '+T.reward(protect)+' 次'+
-        (count?'，比现在多 '+(T.reward(protect)-count)+' 次。':'。'):reward;
+      const compare=gold<protect?'存到 '+protect+' 金每回合可得 '+T.reward(protect,protect)+' 次'+
+        (count?'，比现在多 '+(T.reward(protect,protect)-count)+' 次。':'。'):reward;
       const target=60+count*10;
       const next=(target<protect?'到 '+target+' 金时多得 1 次刷新。':'')+tempo.next;
       return finish(why,compare,gold<protect?next:tempo.next);
@@ -1139,8 +1151,7 @@ function positioning(db,b,r,review,swap){
       const left=gold-up.cost;
       const compare='现在升一级要 '+up.cost+' 金'+(left<0?'，还缺 '+(-left)+' 金。':'，升完剩 '+left+' 金'+
         (loss(up.cost)?'，少 '+loss(up.cost)+' 金利息。':'。'));
-      const modifier=[funds.cap===0&&'花到上头不计利息',funds.xpPerBuy===6&&'每次买 6 经验',
-        funds.xpPrice===3&&'每次只花 3 金'].filter(Boolean).join('，');
+      const modifier=modifiers(funds).join('，');
       const due=tempo.review&&tempo.review.replace('复核 ','回看 ').replace(' 的计划 · ',' 的计划，')+'。';
       const basis=info.danger&&(danger||stronger)||due||peers||modifier&&modifier+'。';
       const why=tempo.rush&&supply?(basis||(info.tempo?'有机会保住连胜。':'这回合需要尽快补强。'))+supply+'上场可'+fill.reason+'。':

@@ -5,6 +5,7 @@
   const remix=typeof module==='object'?require('./smeech'):root.Smeech;
   const S=typeof module==='object'?require('./synergy'):root.Synergy;
   const {activeTraits}=S;
+  const Rules=typeof module==='object'?require('./season-rules'):root.SeasonRules;
   const T=typeof module==='object'?require('./tempo'):root.Tempo;
   const catalog=new WeakMap();
   function index(db){
@@ -221,7 +222,8 @@
       (remix.core(c)||c.heroes.length===core95.length&&core95.every(id=>c.heroes.some(u=>u.heroId===id)));
   }
   function enabled(t,count){
-    const tiers=String(t.numList||'').split('|'),min=Number(tiers[0]);
+    // A positive live counter can prove a trait that a roster alone cannot.
+    const tiers=Rules.tiers(t.numList),min=tiers[0];
     return min>0&&(min>1||tiers.length>1)&&count>=min;
   }
   function deployed(db,b,r=S.roster(db,b)){

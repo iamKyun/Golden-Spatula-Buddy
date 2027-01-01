@@ -464,7 +464,7 @@ const Timeline=(()=>{
       const gold=b.economy.gold,at=tempo.bank;
       const row=node('div','upgradeBudget savings bank');
       row.append(stat('coins',gold+' → '+at,'投资奖励在回合开始时按余额结算'),
-        stat('refresh',Tempo.reward(gold)+' → 3 次','回合开始可获得的永久刷新次数'),
+        stat('refresh',Tempo.reward(gold,at)+' → '+Tempo.reward(at,at)+' 次','回合开始可获得的永久刷新次数'),
         stat('wait','差 '+(at-gold),tempo.budget,'shortfall'));
       box.append(row);
       return box;

@@ -3,6 +3,7 @@
 // request ID, player name, raw OCR or local strategy is retained in the recap.
 (function(root){
   const E=typeof module==='object'?require('./engine'):root.Engine;
+  const Rules=typeof module==='object'?require('./season-rules'):root.SeasonRules;
   const integer=(n,a,b)=>Number.isInteger(n)&&n>=a&&n<=b;
   const modes={safe:'保前四',balance:'均衡',win:'冲第一'};
   const actions={hold:'先留钱',roll:'先搜牌',level:'先升级'};
@@ -18,8 +19,8 @@
       !integer(fill.star,1,3)||!Object.hasOwn(modes,b.goal)||!Object.hasOwn(actions,compare.chosen)||
       play.immediate!==play.tempo.action&&play.immediate!==play.tempo.focus)return;
     const hero=db.heroes.find(h=>h.id===fill.id);
-    if(!hero?.traits?.includes(tier.name)||!db.traits.some(t=>t.name===tier.name&&
-      String(t.numList).split('|').map(Number).includes(tier.count)))return;
+    if(!hero?.traits?.includes(tier.name)||!Rules.traitWeight(db,tier.name,fill.star)||
+      !db.traits.some(t=>t.name===tier.name&&Rules.tiers(t.numList).includes(tier.count)))return;
     const bench=b.pieces.find(p=>p[1]===fill.slot);
     if(!bench||bench[0]!==fill.id||E.verifiedStar(bench,b)!==fill.star)return;
     const roll=compare.options.find(o=>o.key==='roll');
@@ -59,7 +60,7 @@
                 for(const [id,,star] of field)best.set(id,Math.max(best.get(id)||0,star));
                 let count=0;
                 for(const [id,star] of best)if(db.heroes.find(h=>h.id===id)?.traits.includes(current.trait))
-                  count+=db.set===19&&current.trait==='K/DA'?star:1;
+                  count+=Rules.traitWeight(db,current.trait,star);
                 if(count>=current.count)current.estimated=true;
               }
             }

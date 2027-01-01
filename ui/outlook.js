@@ -4,6 +4,7 @@
 (function(root){
   const E=typeof module==='object'?require('./engine'):root.Engine;
   const T=typeof module==='object'?require('./tempo'):root.Tempo;
+  const Rules=typeof module==='object'?require('./season-rules'):root.SeasonRules;
   const known=(n,min,max)=>Number.isInteger(n)&&n>=min&&n<=max;
   const short=s=>[...s].length<=26?s:'';
   const tierName=f=>f.tier?f.tier.count+' '+f.tier.name:'';
@@ -47,7 +48,7 @@
     if(funds.protect&&(gold<funds.protect||t.guarding)){
       if(t.guarding&&price==null)return;
       const keep=funds.protect,delta=keep-gold;
-      const reward=T.reward(keep)-T.reward(gold);
+      const reward=T.reward(keep,keep)-T.reward(gold,keep);
       const why=delta>0?funds.name+'还差 '+delta+' 金。回合开始时有 '+keep+' 金，比现在多 '+reward+' 次永久刷新。':
         '现在只有 '+(-delta)+' 金可以动用，升一级还要 '+price+' 金。';
       const compare=price!=null&&level<10&&gold>=price?
@@ -114,7 +115,7 @@
     const preserving=off&&lost.losses.slice(0,2).map(x=>x.at+' '+x.trait).join('、');
     const trade=preserving&&('现在用'+ready+'换下'+off+'，会丢掉 '+preserving+'。'+
       (lost.partial?lost.partial.trait+'从 '+lost.partial.from+' 到 '+lost.partial.to+
-        '，要 '+lost.partial.at+(db.set===19&&lost.partial.trait==='K/DA'?' 星':' 人')+'才升档。':''));
+        '，要 '+lost.partial.at+' '+Rules.traitUnit(db,lost.partial.trait)+'才升档。':''));
     if(ready&&priced&&timing.level&&upgrade.gap===0){
       const now=income(gold,funds.cap)-income(upgrade.left,funds.cap);
       const after=upgrade.left-2;

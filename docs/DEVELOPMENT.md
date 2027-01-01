@@ -32,6 +32,7 @@ rustc --version
 | 命令 | 结果 |
 | --- | --- |
 | `./tools/build-rust.ps1 -CheckOnly` | 仓库一致性、样本隔离、JavaScript 语法、合成棋盘和 Rust 常规测试，不覆盖运行目录 |
+| `node tests/season-rules.cjs` | 核对跨赛季同名羁绊、已选强化、卡池版本与本地规划权限，使用合成赛季测试 WebView 规则入口 |
 | `node tests/rounds.cjs` | 在固定的合成回合上核对本地决策、运营目标、预算和升后落点。也包含在 `node tests/coach.cjs` 中 |
 | `node tests/outlook.cjs` | 比较同盘不同目标、掉血、提前升级、投资与来牌后的条件分析。验证改选以及假设与操作隔离 |
 | `node tests/decision.cjs` | 分开检查升级建议、原生显示回执、上场、羁绊与未知结果。桌面检查再核对复盘切换与历史选择 |

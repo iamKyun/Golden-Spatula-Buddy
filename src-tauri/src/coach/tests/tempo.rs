@@ -64,6 +64,12 @@ fn coach_protects_investments_on_every_spend_path() -> Result<()> {
             assert_eq!(checked["局势"]["投资"]["同图标档位待核对"], true);
             assert_eq!(checked["已选强化"], json!([]));
             assert_eq!(checked["阵容与过渡可拿"], json!([]));
+            let mut resolved = input.clone();
+            resolved["augments"] = json!(["30009"]);
+            let state = make(resolved)?.read.run(json!({})).await?;
+            let invest = &state.as_json().unwrap()["棋盘"]["局势"]["投资"];
+            assert_eq!(invest["同图标档位待核对"], false);
+            assert_eq!(invest["保留金币"], 80);
             assert!(t
                 .finish(r#"{"action":"buy","target":"凯尔","reason":"牌来了"}"#)
                 .await

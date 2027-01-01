@@ -3,13 +3,14 @@
 // or proof of an unlock. All calculations use the current season catalogue.
 (function(root){
   const E=typeof module==='object'?require('./engine'):root.Engine;
+  const Rules=typeof module==='object'?require('./season-rules'):root.SeasonRules;
   const catalogs=new WeakMap();
   function catalog(db){
     if(!catalogs.has(db)){
       const cards=Object.fromEntries(db.heroes.map(h=>[h.id,h]));
-      const tiers=db.traits.map(t=>({name:t.name,steps:String(t.numList||'').split('|').map(Number)}))
-        .filter(t=>t.name!=='合奏'&&t.steps[0]>0&&(t.steps[0]>1||t.steps.length>1)&&
-          t.steps.every((n,i,a)=>Number.isInteger(n)&&n>(a[i-1]||0)));
+      // A solo trait neither advances the mission nor needs a second card in the lookup.
+      const tiers=db.traits.map(t=>({name:t.name,steps:Rules.tiers(t.numList)}))
+        .filter(t=>(t.steps[0]>1||t.steps.length>1)&&Rules.traitWeight(db,t.name)>0);
       const effects={};
       for(const h of db.heroes)effects[h.id]=tiers.flatMap((t,i)=>h.traits?.includes(t.name)?[i]:[]);
       catalogs.set(db,{cards,tiers,effects});
@@ -19,10 +20,11 @@
   function counts(db,ids,stars){
     const {tiers,effects}=catalog(db),out=new Int16Array(tiers.length);
     for(const id of new Set(ids))for(const k of effects[id]||[])
-      out[k]+=tiers[k].name==='K/DA'?stars[id]||1:1;
+      out[k]+=Rules.traitWeight(db,tiers[k].name,stars[id]||1);
     return out;
   }
   const active=(tiers,values)=>tiers.filter((t,k)=>values[k]>=t.steps[0]).map(t=>t.name);
+  // The public counter is used by Smeech and the verified nine-trait boards.
   function activeTraits(db,ids,stars={}){
     return active(catalog(db).tiers,counts(db,ids,stars));
   }
@@ -156,7 +158,7 @@
       points+=x.points*d;
       for(const k of x.effects){
         const t=tiers[k],min=t.steps[0],was=tally[k]>=min;
-        tally[k]+=d*(t.name==='K/DA'?x.star:1);
+        tally[k]+=d*Rules.traitWeight(db,t.name,x.star);
         const change=Number(tally[k]>=min)-Number(was);
         total+=change;
         if(base[k]>=min)loss-=change;

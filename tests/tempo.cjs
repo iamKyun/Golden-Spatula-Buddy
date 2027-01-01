@@ -206,7 +206,7 @@ function turn({economy,history=[],prior,...state}={}){
     strict.equal(!!t.r.offer?.budget,gold>=82);
     strict.equal(E.shopCost(gold,2,funds)?.left,gold>=82?gold-2:undefined);
   }
-  strict.deepEqual([49,59,60,79,80,100].map(T.reward),[0,0,1,2,3,3]);
+  strict.deepEqual([49,59,60,79,80,100].map(gold=>T.reward(gold,funds.protect)),[0,0,1,2,3,3]);
 }
 
 {

@@ -51,6 +51,8 @@
 
 ## 本地开发与验证
 
+[赛季规则](src-tauri/season-rules.json)随应用编译。前端 [SeasonRules](ui/season-rules.js) 和原生 [season_rules](src-tauri/src/season_rules.rs) 共用这一份资料，换季先核对羁绊计数、投资和经验强化、补丁概率表与方案权限。通用规划和置顶不按赛季名或弈子名分支。专项任务另核验赛季、身份和文本。用 `node tests/season-rules.cjs` 对照同名异季和错补丁。
+
 [条件分析](ui/outlook.js)只读当前核实过的方案。缩略优先保留紧急动作和停手线。展开时解释为什么、备选代价和何时改判。假设不能生成动作、标记或持牌证据。与主窗口记录、模型改选和原生撤回一起跑 `node tests/outlook.cjs` 与 `preview_conditional_plans`。
 
 [对位试算](tools/position-study.cjs)限离线验证。运行 `node tests/position-study.cjs` 检查方向、六边格、挡路和护卫。路径变化只表示几何差异，不等同于战斗目标、技能或胜负，不授权局内标记。

@@ -4,7 +4,7 @@ use super::{tactics::Board, Plan, Strip, Value};
 use crate::{
     data::list,
     smeech,
-    synergy::{hero, name, Delta, Field, Metric, Rule},
+    synergy::{self, hero, name, Delta, Field, Metric, Rule},
 };
 
 #[derive(Clone, PartialEq, Debug)]
@@ -162,7 +162,7 @@ fn draw(db: &Value, b: &Board, strip: &Strip, p: &mut Plan, raw: &Value) -> Opti
     let m = p.progress.as_ref()?;
     let goal = Rule::read(db, "7552")?;
     let base = field(b)?;
-    let before = smeech::active(db, &base)?;
+    let before = synergy::active(db, &base)?;
     let level = usize::from(b.level?);
     let price = hero(db, id)?["price"]
         .as_u64()
@@ -204,7 +204,7 @@ fn draw(db: &Value, b: &Board, strip: &Strip, p: &mut Plan, raw: &Value) -> Opti
             return None;
         }
     }
-    let after = smeech::active(db, &trial)?;
+    let after = synergy::active(db, &trial)?;
     if after.len() < (m.target as usize) {
         return None;
     }
@@ -221,7 +221,7 @@ fn draw(db: &Value, b: &Board, strip: &Strip, p: &mut Plan, raw: &Value) -> Opti
         return None;
     }
     trial.remove(id)?;
-    if smeech::active(db, &trial)?.len() >= m.target as usize {
+    if synergy::active(db, &trial)?.len() >= m.target as usize {
         return None;
     }
     let card = name(db, id)?;
@@ -272,7 +272,7 @@ fn movement(
     let change = p.tactics.change.as_ref()?;
     let base = field(b)?;
     let mut next = base.clone();
-    let before = smeech::active(db, &base)?;
+    let before = synergy::active(db, &base)?;
     let level = b.level?;
     let assist = raw["kind"] == "assist";
     let id = if assist {
@@ -310,7 +310,7 @@ fn movement(
         name(db, &change.off)?
     };
     next.insert(&change.add, incoming);
-    let after = smeech::active(db, &next)?;
+    let after = synergy::active(db, &next)?;
     let delta = Delta::between(&before, &after).summary();
     if assist {
         let m = p.progress.as_ref()?;

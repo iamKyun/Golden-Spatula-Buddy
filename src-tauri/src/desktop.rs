@@ -556,6 +556,7 @@ pub fn run(base: PathBuf) {
                 .unwrap_or((1336., 815.));
             let window =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    .initialization_script(crate::season_rules::init_script())
                     .title("金铲铲搭子 - Golden Spatula Buddy")
                     .decorations(false)
                     .shadow(true)

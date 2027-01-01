@@ -766,7 +766,7 @@ const Coach=(()=>{
       '<div class="chipwrap">'+(augments.map(id=>'<span class="chip picked">'+esc(db.hex[id])+act('dropHex','移除 '+db.hex[id],id,'text')+'</span>').join('')||
         (b.uncertainHex.length?'':tip('还没读到已选强化，可直接按名称补记。')))+'</div>'+
       b.uncertainHex.map(group=>'<div class="cRow chipwrap"><small>共用图标，核对档位</small>'+group.map(id=>'<span class="chip">'+esc(db.hex[id])+act('take','确认 '+db.hex[id],id,'text')+'</span>').join('')+act('dropHex','忽略这组图标',group[0],'text')+'</div>').join('')+
-      (b.funds.protect?tip(b.funds.name+' · 未满 80 金先不花，攒够后只用超出的部分。'):b.funds.cap>50?tip('当前利息上限按 '+b.funds.cap+' 金计算。'):'');
+      (b.funds.protect?tip(b.funds.name+' · 未满 '+b.funds.protect+' 金先不花，攒够后只用超出的部分。'):b.funds.cap>50?tip('当前利息上限按 '+b.funds.cap+' 金计算。'):'');
   }
   function rivalsPage(){
     const target=last.r.c;

@@ -472,15 +472,18 @@ const Roster=(()=>{
     if(kind==='notes')focusPhaseNote();
   }
   function traitPreview(slots){
-    const counts=new Map();
-    for(const p of slots)for(const name of heroes[p.id].traits)
-      counts.set(name,(counts.get(name)||0)+(name==='K/DA'?p.stars||1:1));
+    const counts=new Map(),stars=new Map();
+    for(const p of slots)stars.set(p.id,Math.max(stars.get(p.id)||1,p.stars||1));
+    for(const [id,star] of stars)for(const name of new Set(heroes[id]?.traits))
+      counts.set(name,(counts.get(name)||0)+SeasonRules.traitWeight(db,name,star));
     return [...counts].map(([name,n])=>{
-      const t=traitMap[name],need=String(t?.numList||'').split('|').map(Number).filter(Boolean);
-      return {t,name,n,active:name!=='合奏'&&need.some(k=>n>=k),need};
-    }).sort((a,b)=>b.active-a.active||b.n-a.n).map(({t,name,n,active,need})=>
-      '<span class="'+(active?'active':'')+'" title="'+esc(name+' · '+(need.join(' / ')||n))+'">'+(t?image('t',t.id):icon('hex'))+
-      '<b>'+n+'</b>'+esc(name)+'</span>').join('');
+      const t=traitMap[name],need=SeasonRules.tiers(t?.numList),unit=SeasonRules.traitUnit(db,name);
+      const badge=n?n+(unit==='星'?unit:''):'待核对';
+      const hint=!n?'需额外条件，仅凭站位无法判断':need.length?need.join(' / ')+' '+unit:'档位待核对';
+      return {t,name,n,active:need.length>0&&n>=need[0],badge,hint};
+    }).sort((a,b)=>b.active-a.active||b.n-a.n).map(({t,name,active,badge,hint})=>
+      '<span class="'+(active?'active':'')+'" title="'+esc(name+' · '+hint)+'">'+(t?image('t',t.id):icon('hex'))+
+      '<b>'+badge+'</b>'+esc(name)+'</span>').join('');
   }
   function cell(row,col){
     const p=Formation.at(board(),row,col),coords='第 '+row+' 排第 '+col+' 格';

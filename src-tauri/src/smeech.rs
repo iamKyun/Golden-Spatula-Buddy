@@ -1,6 +1,9 @@
 //! Season 19 split-board identifiers shared by recognition and the coach.
 //! The right side is an eight-unit core. The ninth slot is earned in play.
-use crate::data::list;
+use crate::{
+    data::list,
+    synergy::{self, Field},
+};
 use serde_json::Value;
 
 pub const CORE: [(&str, &str); 8] = [
@@ -64,55 +67,8 @@ pub fn reserve(held: impl Fn(&str) -> bool) -> u16 {
         .sum::<u16>()
 }
 
-fn counts<'a>(
-    db: &'a Value,
-    field: &std::collections::BTreeMap<&str, u8>,
-) -> Option<std::collections::BTreeMap<&'a str, u8>> {
-    let mut sums = std::collections::BTreeMap::new();
-    for (id, stars) in field {
-        let card = list(&db["heroes"]).iter().find(|h| h["id"] == *id)?;
-        for t in list(&card["traits"]) {
-            let name = t.as_str()?;
-            *sums.entry(name).or_insert(0u8) += if name == "K/DA" { *stars } else { 1 };
-        }
-    }
-    Some(sums)
-}
-
-// Count a multi-tier trait once, even when one unit can open its first tier.
-// Ensemble needs additional evidence that a roster alone cannot supply.
-pub fn active<'a>(
-    db: &'a Value,
-    field: &std::collections::BTreeMap<&str, u8>,
-) -> Option<std::collections::BTreeMap<&'a str, u8>> {
-    let sums = counts(db, field)?;
-    let mut active = std::collections::BTreeMap::new();
-    for t in list(&db["traits"]) {
-        let name = t["name"].as_str()?;
-        let Some(&n) = sums.get(name) else { continue };
-        if name == "合奏" {
-            continue;
-        }
-        let Some(steps) = t["numList"].as_str() else {
-            continue;
-        };
-        let mut previous = 0;
-        for step in steps.split('|') {
-            let k = step.parse::<u8>().ok()?;
-            if k <= previous {
-                return None;
-            }
-            if k <= n && (k > 1 || steps.contains('|')) {
-                active.insert(name, k);
-            }
-            previous = k;
-        }
-    }
-    Some(active)
-}
-
-fn count(db: &Value, field: &std::collections::BTreeMap<&str, u8>) -> Option<usize> {
-    Some(active(db, field)?.len())
+fn count(db: &Value, field: &Field) -> Option<usize> {
+    Some(synergy::active(db, field)?.len())
 }
 
 // A flex slot is only available once the nine actual units are on the board.
@@ -127,7 +83,7 @@ pub fn flex(
     if member(&CORE, id) || id == "7552" || !(1..=3).contains(&star) {
         return false;
     }
-    let mut base = std::collections::BTreeMap::new();
+    let mut base = Field::new();
     for (key, bench, level) in pieces {
         if *bench {
             continue;
@@ -154,22 +110,7 @@ pub fn flex(
     if card["price"] == 5 {
         return true;
     }
-    let Some(sums) = counts(db, &base) else {
-        return false;
-    };
-    list(&db["traits"]).iter().any(|t| {
-        let name = t["name"].as_str().unwrap_or_default();
-        let tiers = t["numList"].as_str().unwrap_or_default();
-        if name == "合奏" || tiers == "1" || !list(&card["traits"]).contains(&t["name"]) {
-            return false;
-        }
-        let n = *sums.get(name).unwrap_or(&0);
-        let end = n + if name == "K/DA" { star } else { 1 };
-        tiers
-            .split('|')
-            .filter_map(|s| s.parse::<u8>().ok())
-            .any(|k| k > n && k <= end)
-    })
+    synergy::fill_gain(db, base, id, star, &Default::default()).is_some()
 }
 
 // Validate the whole projected path before authorizing its first step. A later

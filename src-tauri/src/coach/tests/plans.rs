@@ -180,6 +180,27 @@ fn emergency_roll_cannot_discount_an_alternative_level() -> Result<()> {
 }
 
 #[test]
+fn mismatched_economic_icon_can_veto_pair_spending_but_not_set_the_wallet() -> Result<()> {
+    let rt = tokio::runtime::Builder::new_current_thread().build()?;
+    for menu in [false, true] {
+        for id in ["20009", "30009", "1003"] {
+            let (mut db, mut b) = wounded_pair(12, 3, menu);
+            db["hex"][id] = json!("名称未核实");
+            b["augments"] = json!([id]);
+            let t = make(&db, b)?;
+            assert!(t.plans_invalid(), "{id} menu {menu}");
+            let response = rt.block_on(t.tempo.run(json!({})))?;
+            let state = response.as_json().unwrap();
+            assert!(state["有限刷新"].is_null());
+            assert!(state["当前局势"]["投资"].is_null());
+            assert_eq!(state["守息"]["利息"], 1);
+            assert_eq!(state["升一级"]["保留线"], 10);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn emergency_search_refuses_ambiguous_evidence_or_an_unfunded_card() -> Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread().build()?;
     for menu in [false, true] {

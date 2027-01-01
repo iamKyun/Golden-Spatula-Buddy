@@ -174,8 +174,8 @@ impl Board {
         if !self.pair_frame
             || self.held_level
             || self.choices
-            || plan.season != 19
-            || db["set"] != 19
+            || db["set"] != plan.season
+            || !crate::season_rules::supports_plans(db)
             || self.round.as_deref() != Some(&plan.round)
             || !matches!(plan.round.as_bytes(), [b'1'..=b'9', b'-', b'1'..=b'7'])
             || !(target + 2..=10).contains(&level)
@@ -210,7 +210,7 @@ impl Board {
                 .picked
                 .iter()
                 .chain(self.augment_icons.iter().flatten())
-                .any(|id| matches!(id.as_str(), "20009" | "30009" | "1003"))
+                .any(|id| Funds::pair_risk(db, id))
             || !strip.fully_read()
             || strip.ids.iter().flatten().any(|key| {
                 key == id
@@ -339,19 +339,8 @@ impl Board {
             let current = field.entry(id.as_str()).or_insert(*star);
             *current = (*current).max(*star);
         }
-        let before = crate::smeech::active(db, &field)?;
-        field.insert(&fill.id, fill.star);
-        let after = crate::smeech::active(db, &field)?;
-        let (&name, &level) = after
-            .iter()
-            .filter(|(k, n)| before.get(**k).is_none_or(|old| old < *n))
-            .filter(|(name, tier)| {
-                let added = if **name == "K/DA" { fill.star } else { 1 };
-                self.traits.get(**name).is_none_or(|&read| {
-                    read == 0 || read < **tier && read.saturating_add(added) >= **tier
-                })
-            })
-            .max_by_key(|(_, n)| **n)?;
+        let (name, level) =
+            crate::synergy::fill_gain(db, field, &fill.id, fill.star, &self.traits)?.strongest;
         Some(format!("{level} {name}"))
     }
 
@@ -765,7 +754,7 @@ impl Pace {
             return false;
         };
         if funds.protect > gold {
-            return funds.protect == 80 && matches!(self, Self::Bank { at: 80 });
+            return funds.protect > 0 && matches!(self, Self::Bank { at } if *at == funds.protect);
         }
         let Some(level) = b.level.filter(|l| (1..=11).contains(l)) else {
             return false;
@@ -1162,6 +1151,22 @@ mod tests {
         assert!(!allowed(&b, &p, 90, 3));
         b.bench.clear();
         assert!(!allowed(&b, &p, 90, 3));
+    }
+    #[test]
+    fn bank_matches_the_actual_reserve_only_while_unfunded() {
+        let mut p = Plan::default();
+        p.funds.protect = 70;
+        let allowed = |gold, at| {
+            let strip = Strip {
+                gold: Some(gold),
+                ..Strip::default()
+            };
+            let raw = json!({"pace":{"kind":"bank","at":at}});
+            Tactics::checked(&raw, &Board::default(), &strip, &p).is_some()
+        };
+        assert!(allowed(69, 70));
+        assert!(!allowed(69, 80));
+        assert!(!allowed(70, 70));
     }
     #[test]
     fn recheck_both_positions_and_each_receivers_state() {

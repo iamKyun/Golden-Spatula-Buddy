@@ -7,10 +7,7 @@
   const unique = a => [...new Set(a)];
   const playable = c => c.heroes.filter(h=>!h.heroType);
   const core = h => h.isCarry || h.isCore || h.isSubCarry;
-  // Shared version gate for shop odds and for filtering impossible draws.
-  const rates={3:[75,25,0,0,0],4:[55,30,15,0,0],5:[45,33,20,2,0],6:[30,40,25,5,0],
-    7:[16,30,43,10,1],8:[15,20,32,30,3],9:[10,17,25,33,15],10:[5,10,20,40,25]};
-  const shopRates=(db,level)=>db.set===19&&/^19\.2[a-z]?$/i.test(db.version)?rates[level]:undefined;
+  const {shopRates}=typeof module==='object'?require('./season-rules'):root.SeasonRules;
   const clamp = x => Math.min(1, Math.max(0,x));
   // One observed position counts once. Keep uncertain identities out of
   // both the instant-upgrade badge and the agent's copy count.

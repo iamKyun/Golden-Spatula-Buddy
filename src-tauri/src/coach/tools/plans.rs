@@ -1,10 +1,9 @@
 //! Read-only comparisons of a local shortlist. The model can refer to an ID,
 //! never supply a lineup, a target, a spending limit or a new board.
-use super::{json, list, smeech, tempo, text, Layout, Snapshot, Timing, Value};
-use crate::synergy::Delta;
+use super::{json, list, tempo, text, Layout, Snapshot, Timing, Value};
+use crate::{coach::economy::Funds, season_rules, synergy};
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
-use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 #[derive(Deserialize)]
@@ -56,13 +55,13 @@ struct Checked {
 impl Snapshot {
     // The same whole-board evidence is required for a shortlist and a
     // one-off pair search, even if upgrading is too costly to compare.
-    fn decision_field(&self, carry: &str) -> Option<BTreeMap<&str, u8>> {
+    fn decision_field(&self, carry: &str) -> Option<synergy::Field<'_>> {
         let b = &self.b;
         let gold = b.gold?;
         let level = b.level?;
         let field = self.verified_field()?;
         let count = b.pieces.iter().filter(|p| p.1).count();
-        if self.db["set"] != 19
+        if !season_rules::supports_plans(&self.db)
             || tempo::elapsed(&b.round, &b.round).is_none()
             || !matches!(b.seconds_left, Some(9..=90))
             || !matches!(b.hp, Some(1..=100))
@@ -129,6 +128,10 @@ impl Snapshot {
                 .eq([carry])
             || b.gold != Some(gold)
             || !matches!(b.hp, Some(1..=35))
+            // A mismatched catalogue cannot grant an augment benefit. Its
+            // risky ID can still veto sacrificing interest on this roll.
+            || b.investment_group
+            || b.augments.iter().any(|id| Funds::pair_risk(&self.db, id))
             || price > 5
             || u16::from(b.level?) < self.price(&t.id)? + 2
             || t.stabilize
@@ -227,29 +230,8 @@ impl Snapshot {
                         return None;
                     }
                     let star = b.pieces.iter().find(|p| p.1 && p.0 == *id)?.2?;
-                    let mut after = field.clone();
-                    after.insert(id.as_str(), star);
-                    let before = smeech::active(&self.db, &field)?;
-                    let projected = smeech::active(&self.db, &after)?;
-                    let delta = Delta::between(&before, &projected);
-                    if delta.open.is_empty() && delta.up.is_empty() {
-                        return None;
-                    }
-                    // A real trait counter may include an emblem, or contradict
-                    // an outdated roster. Never promise an already active tier.
-                    for &name in delta
-                        .open
-                        .iter()
-                        .chain(delta.up.iter().map(|(name, _)| name))
-                    {
-                        if let Some(&read) = b.traits.get(name).filter(|&&n| n > 0) {
-                            let added = if name == "K/DA" { star } else { 1 };
-                            let tier = projected[name];
-                            if read >= tier || read.saturating_add(added) < tier {
-                                return None;
-                            }
-                        }
-                    }
+                    let delta =
+                        synergy::fill_gain(&self.db, field.clone(), id, star, &b.traits)?.delta;
                     timing.level = now;
                     timing.fill = id.clone();
                     let [have, end] = b.xp?;

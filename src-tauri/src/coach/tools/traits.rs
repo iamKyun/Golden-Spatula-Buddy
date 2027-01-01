@@ -1,7 +1,7 @@
 //! Read-only counterfactuals for one snapshot. Neither a trial nor an
 //! alternative changes buyable, deployment, the lineup or a game marker.
-use super::{json, list, smeech, text, Snapshot, Value};
-use crate::synergy::{Delta, Field, Metric, Rule};
+use super::{json, list, text, Snapshot, Value};
+use crate::synergy::{self, Delta, Field, Metric, Rule};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -142,7 +142,7 @@ impl Snapshot {
             *n
         };
         after.insert(add, star);
-        let traits = smeech::active(&self.db, &after)?;
+        let traits = synergy::active(&self.db, &after)?;
         Some(Trial {
             add,
             off,
@@ -188,7 +188,7 @@ impl Snapshot {
         let Some(field) = self.trial_field() else {
             return json!({"提示":"等己方位置和星级读清再比较"});
         };
-        let Some(before) = smeech::active(&self.db, &field) else {
+        let Some(before) = synergy::active(&self.db, &field) else {
             return json!({"提示":"本季羁绊资料不完整"});
         };
         if !tag.is_empty() && !list(&self.db["traits"]).iter().any(|t| t["name"] == tag) {
@@ -229,7 +229,7 @@ impl Snapshot {
         };
         let calculate = || {
             let field = self.trial_field()?;
-            let active = smeech::active(&self.db, &field)?;
+            let active = synergy::active(&self.db, &field)?;
             let sources = self.sources();
             let mut incoming = sources.into_iter().filter(|id| self.name(id) == hero);
             let add = incoming.next()?;
@@ -279,7 +279,7 @@ impl Snapshot {
             return json!({"错误":"只填本轮任务的弈子全名"});
         };
         let field = self.trial_field();
-        let active = field.as_ref().and_then(|f| smeech::active(&self.db, f));
+        let active = field.as_ref().and_then(|f| synergy::active(&self.db, f));
         let trials = field
             .as_ref()
             .zip(active.as_ref())

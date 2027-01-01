@@ -21,6 +21,7 @@ const db={
 };
 const E=require('../ui/engine');
 require('./tempo.cjs');
+require('./season-rules.cjs');
 require('./rounds.cjs').regressions();
 require('./outlook.cjs');
 require('./decision.cjs');

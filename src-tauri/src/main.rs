@@ -13,6 +13,7 @@ mod knowledge;
 mod overlay;
 mod reader;
 mod roster_file;
+mod season_rules;
 mod smeech;
 #[cfg(feature = "smoke")]
 mod smoke;

@@ -68,11 +68,10 @@ fn mode(s: &str) -> Option<&'static str> {
 
 impl Snapshot {
     pub(super) fn funds(&self) -> Funds {
-        Funds::selected(
-            &self.db,
-            self.b.augments.iter().map(String::as_str),
-            self.b.investment_group,
-        )
+        self.selected_funds(self.b.investment_group)
+    }
+    fn selected_funds(&self, group: bool) -> Funds {
+        Funds::selected(&self.db, self.b.augments.iter().map(String::as_str), group)
     }
     fn damage(&self) -> Option<u16> {
         let b = &self.b;
@@ -236,7 +235,7 @@ impl Snapshot {
             let goal=p.goal.filter(|n|*n==p.level+1&&*n<=10);
             Some(json!({"回合":p.round,"人口":p.level,"血量":p.hp.filter(|h|*h<=100),"金币":p.gold.filter(|n|*n<=999),
                 "连胜正连败负":streak(p.streak),"本地曾建议":action(&p.action)?,"AI曾建议":p.ai.as_deref().and_then(action),
-                "当时保留":p.protect.min(80),"复核回合":at,"当时方案":p.mode.as_deref().and_then(mode),"目标等级":goal,
+                "当时保留":Funds::past_reserve(&self.db, p.protect),"复核回合":at,"当时方案":p.mode.as_deref().and_then(mode),"目标等级":goal,
                 "当时备选":p.fill.as_deref().map(|id|self.name(id)).filter(|n|!n.is_empty()),
                 "本轮到期":at==Some(b.round.as_str()),"当前已到目标级":goal.zip(b.level).map(|(goal,level)|level>=goal)}))
         }).collect()
@@ -254,9 +253,9 @@ impl Snapshot {
             json!({"距今轮":age,"场上可见":s.field,"星级可信":s.known,"两星以上":s.strong,"与目标重叠及估计张数":shared})
         }).collect();
         let investment=(funds.protect>0).then(||json!({"保留金币":funds.protect,
-            "同图标档位待核对":b.investment_group&&!b.augments.iter().any(|id|matches!(id.as_str(),"20009"|"30009")),
+            "同图标档位待核对":b.investment_group && self.selected_funds(false).protect == 0,
             "本余额若到回合开始可得刷新":b.gold.map(|g|funds.refresh_reward(g)),
-            "限制":"买牌、升级与付费刷新后均留80金。奖励不算利息，未读免费次数不能当作余额"}));
+            "限制":format!("买牌、升级与付费刷新后均留{}金。奖励不算利息，未读免费次数不能当作余额", funds.protect)}));
         json!({"连胜正连败负":n,"连胜负来源":n.map(|_|if b.streak_manual{"本轮手动核对"}else{"己方连续画面"}),
             "上轮掉血":self.damage(),"我方上场":b.field_count,"我方两星以上":field.as_ref().map(|f|f.values().filter(|n|**n>=2).count()),
             "近期侦察非全场":scouts,"可比且人数或星级占优的对手数":self.behind(),"有稳血压力":self.danger(),

@@ -29,6 +29,25 @@ assert.ok(d.snapshot().deployed&&d.snapshot().estimated&&!d.snapshot().activated
 d.observe(deployed,db,own,at(5,{'五杀乐队':7}));
 assert.ok(d.snapshot().activated);
 assert.match(D.describe(d.snapshot()).result,/已读到 7 五杀乐队/);
+// A replay may estimate a breakpoint only from the matching season's rule.
+// Confirming the unit on the field is independent of crossing that threshold.
+function reviewTrait(set,name,numList){
+  const catalogue={set,traits:[{name,numList}],heroes:db.heroes.map(h=>({
+    ...h,traits:['4558','5557'].includes(h.id)?[name]:[]
+  }))};
+  const {tempo}=base.play,fill={...tempo.compare.fill,tier:{name,count:3}};
+  const plan={...base,play:{...base.play,tempo:{...tempo,compare:{...tempo.compare,fill}}}};
+  const log=D.tracker();
+  log.observe(plan,catalogue,own,at(1));
+  log.observe(deployed,catalogue,own,at(2));
+  return log.snapshot();
+}
+assert.ok(reviewTrait(19,'K/DA','3|5').estimated);
+const ordinary=reviewTrait(20,'K/DA','3|5');
+assert.ok(ordinary.deployed&&!ordinary.estimated);
+assert.equal(reviewTrait(19,'合奏','3|5'),undefined);
+assert.ok(reviewTrait(20,'合奏','3|5').deployed);
+for(const steps of ['3|2','3|3','1|3|','0|3','1.5|3'])assert.equal(reviewTrait(19,'测试',steps),undefined);
 d.clear();
 assert.equal(d.snapshot(),undefined);
 for(const bad of [{shopComplete:false},{bench:[]},{timer:4},{combat:true},{choices:['1']},
