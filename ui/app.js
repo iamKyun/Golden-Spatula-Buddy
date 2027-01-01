@@ -593,6 +593,9 @@ function receive(msg){
       AppUpdates.version();
       break;
     case 'appUpdate':AppUpdates.receive(data);break;
+    case 'voiceCatalog':
+      if(Sounds.catalog(data)){Settings.syncOverlay();LiveDesk.sync();}
+      break;
     case 'rosterImport':Roster.prepare(RosterFile.templates(data));break;
     case 'library':
       TargetScan.cancel();
@@ -675,10 +678,10 @@ if(native){
       if(db){Roster.load();Notebook.invalidate();render(true);}
       toast(message);
     });
-    Roster.sync();send('ready');AppUpdates.read();AppUpdates.sync();Settings.syncOverlay();send('config');
+    Roster.sync();send('ready');AppUpdates.read();AppUpdates.sync();Settings.syncOverlay();send('voiceCatalog');send('config');
     if(interval!==2)send('interval',{value:interval*1000});
   }).catch(e=>toast('连接失败 · '+String(e)));
 }else{
   window.chrome.webview.addEventListener('message',ev=>receive(ev.data));
-  Roster.sync();send('ready');AppUpdates.read();
+  Roster.sync();send('ready');send('voiceCatalog');AppUpdates.read();
 }

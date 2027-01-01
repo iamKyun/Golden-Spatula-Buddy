@@ -512,6 +512,7 @@ const Settings=(()=>{
     $('#cueSounds').disabled=!enabled;
     $('#cueSoundHint').textContent=enabled?'跟随 AI 置顶，买牌、换人、停手等新建议出现时播放':
       '开启「局内教练」里的 AI 置顶后可用，仍可试听';
+    Sounds.voiceState(enabled);
     return enabled;
   }
   function syncOverlay(){
@@ -519,7 +520,8 @@ const Settings=(()=>{
     let position=null;
     try{position=JSON.parse(read('coachPosition'));}catch{}
     if(native)send('overlay',{enabled,fast:$('#rapidShop').checked,detailed:read('coachDetailed')==='yes',
-      cueSounds:$('#cueSounds').checked,windowScale:$('#coachScale').valueAsNumber,position});
+      cueSounds:enabled&&$('#cueSounds').checked,speakTips:!$('#speakTips').disabled&&$('#speakTips').checked,
+      windowScale:$('#coachScale').valueAsNumber,position});
   }
   function initCoachScale(){
     const slider=$('#coachScale'),percent=$('#coachPercent');
@@ -567,24 +569,23 @@ const Settings=(()=>{
         if(id==='hudEnabled')toast(!el.checked?'已关闭局内教练':live?'已置顶 · 回到己方棋盘显示':'已置顶 · 恢复识别后显示');
       };
     }
-    for(const id of ['uiSounds','cueSounds','corgiVoice']){
+    for(const id of ['uiSounds','cueSounds','corgiVoice','speakTips']){
       const el=$('#'+id);
       el.checked=read(id)==='yes';
       el.onchange=()=>{
         save(id,el.checked?'yes':'no');
-        if(id==='cueSounds')syncOverlay();
+        if(id==='cueSounds'||id==='speakTips')syncOverlay();
         else if(!el.checked)Sounds.stopSalute(false);
       };
     }
     Sounds.init();
     showOverlayState();
-    for(const id of ['autoArchive','fieldMarks','speakTips','autoScout','recordGames']){
+    for(const id of ['autoArchive','fieldMarks','autoScout','recordGames']){
       const el=$('#'+id);
-      el.checked=id==='speakTips'?read(id)==='yes':read(id)!=='no';
+      el.checked=read(id)!=='no';
       el.onchange=()=>{
         save(id,el.checked?'yes':'no');
         if(id==='autoArchive')Roster.sync();
-        if(id==='speakTips'&&!el.checked)send('voice');
         if(id==='recordGames'&&!el.checked)Journal.finish();
         if(db)render(true);
       };

@@ -26,6 +26,7 @@ assert.equal(smoke.appVersion,'v'+read('src-tauri/tauri.conf.json').version+'-'+
 assert.equal(smoke.previewUpgrade,true,'Preview builds must display their matching stable release');
 assert.equal(smoke.iconArt,true,'Use the local artwork and independent navigation gestures');
 assert.equal(smoke.soundSettings,true,'Restore and preview independent sound preferences');
+assert.equal(smoke.voiceCatalog,true,'Only installed voice clips can be previewed or enabled');
 assert.equal(smoke.corgiTransitions,true,'Pause and resume the knight, salute once and honor reduced motion');
 assert.equal(smoke.versionFits,true);
 assert.equal(smoke.scoutOrder,true,'older scouting frame must not replace newer evidence');

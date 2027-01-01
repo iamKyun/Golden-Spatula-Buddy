@@ -9,9 +9,9 @@ const Sounds=(()=>{
   const cues=new Set(operations.map(([cue])=>cue));
   const actions=new Set(['tab','live','mainToggle','mainFix','starRoster','pinRoster',
     'useRoster','playComp','switchComp','importCode','scanTarget']);
-  const separate=new Set(['rosterSave','rosterApply','lineupApply','uiSounds','cueSounds',
+  const separate=new Set(['rosterSave','rosterApply','lineupApply','uiSounds','cueSounds','speakTips',
     'voicePreview','uiSoundPreview','cueSoundPreview','corgiVoice','corgiVoicePreview']);
-  let toggle,character,lockVersion=0;
+  let toggle,character,lockVersion=0,voices=null;
   function play(cue){
     if(!toggle?.checked||!cues.has(cue))return;
     send('sound',{cue},()=>{});
@@ -35,19 +35,41 @@ const Sounds=(()=>{
     // A handler can replace the clicked icon or the whole button before bubbling.
     const el=event.composedPath().find(node=>node.tagName==='BUTTON');
     if(!el||el.disabled||separate.has(el.id)||actions.has(el.dataset.do)||
-      el.dataset.coach==='lock'||el.dataset.pref==='cueSounds')return;
+      el.dataset.coach==='lock'||['cueSounds','speakTips'].includes(el.dataset.pref))return;
     play('tap');
   }
   // Auditioning a sample never changes a preference or starts a live cue.
-  function samples(prefix,options){
+  function samples(prefix,options,command='previewSound'){
     const sample=document.getElementById(prefix+'Sample');
+    sample.textContent='';
     let index=0;
     document.getElementById(prefix+'Preview').onclick=()=>{
+      if(!options.length)return;
       const [cue,label]=options[index];
       sample.textContent=label+' · '+(index+1)+'/'+options.length;
       index=(index+1)%options.length;
-      send('previewSound',{cue});
+      send(command,{cue});
     };
+  }
+  // Only installed clips can be auditioned. Live playback belongs entirely
+  // to the native overlay after it validates and displays an action.
+  function catalog(ids){
+    const available=new Set(Array.isArray(ids)?ids:[]);
+    const next=match.filter(([id])=>available.has(id));
+    if(voices?.length===next.length&&next.every((entry,i)=>voices[i]===entry))return false;
+    voices=next;
+    samples('voice',voices,'previewVoice');
+    return true;
+  }
+  function voiceState(enabled){
+    const count=voices?.length||0;
+    const pending=voices===null?'正在检查柯基语音':'局内语音待收录，可单独开启局内提示音';
+    document.getElementById('gameVoiceState').textContent=count?'':voices===null?'检查中':'待收录';
+    document.getElementById('voicePreview').disabled=!count;
+    document.getElementById('speakTips').disabled=!enabled||!count;
+    document.getElementById('voiceHint').textContent=!count?pending:!enabled?
+      '开启 AI 置顶后可用，仍可试听':'已收录 '+count+' 种柯基提醒。'+
+        (count===match.length?'与提示音同时开启时优先播放语音':'两项都开时，缺少语音的场景用提示音');
   }
   function init(){
     toggle=document.getElementById('uiSounds');
@@ -58,17 +80,6 @@ const Sounds=(()=>{
     document.getElementById('corgiVoicePreview').onclick=()=>{
       send('previewSound',{cue:'saluteVoice'});
     };
-    document.getElementById('voicePreview').onclick=()=>{
-      document.getElementById('voiceSample').textContent='血量危险，先稳血。';
-      // This is a Windows narration sample. The sound mixer keeps character
-      // speech out of its way for the same duration.
-      const role=document.getElementById('corgiVoicePreview');
-      role.disabled=true;
-      clearTimeout(voiceTimer);
-      voiceTimer=setTimeout(()=>{role.disabled=false;},2400);
-      send('previewVoice');
-    };
   }
-  let voiceTimer;
-  return {init,play,locked,stopSalute};
+  return {init,play,locked,stopSalute,catalog,voiceState};
 })();

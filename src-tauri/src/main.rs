@@ -39,7 +39,6 @@ struct Shared {
     playing: AtomicBool,
     model_checks: mpsc::SyncSender<()>,
     hud: overlay::Hub,
-    voice: voice::Voice,
     log: diagnostics::Log,
 }
 type StateRef = Arc<Shared>;

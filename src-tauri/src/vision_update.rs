@@ -719,7 +719,6 @@ mod tests {
             lib: db.into(),
             tx,
             model_checks,
-            voice: Default::default(),
             hud: Default::default(),
             epoch: Default::default(),
             live: Default::default(),

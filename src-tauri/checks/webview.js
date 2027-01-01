@@ -238,8 +238,13 @@
     check.glassPrimary=getComputedStyle(q('#start')).backgroundImage;
     check.hudRestored=hudSynced(false)&&q('#rapidShop').disabled&&q('#fieldMarks').disabled;
     const uiSound=q('#uiSounds'),matchSound=q('#cueSounds'),corgiVoice=q('#corgiVoice');
+    const voice=q('#speakTips'),voicePreview=q('#voicePreview'),quickVoice=q('[data-pref=speakTips]');
+    const hasVoice=!voicePreview.disabled;
+    check.voiceCatalog=voice.disabled&&quickVoice.disabled&&
+      q('#gameVoiceState').textContent===(hasVoice?'':'待收录')&&
+      q('#voiceHint').textContent.includes(hasVoice?'仍可试听':'待收录');
     check.soundSettings=uiSound.checked&&corgiVoice.checked&&matchSound.checked&&matchSound.disabled&&
-      !q('#speakTips').checked&&q('[data-pref=cueSounds]').disabled;
+      !voice.checked&&q('[data-pref=cueSounds]').disabled;
     uiSound.click();corgiVoice.click();
     check.modeRestored=localStorage.getItem('coachDetailed')==='yes';
     check.dragRestored=JSON.parse(localStorage.getItem('coachPosition'))?.x===12000;
@@ -277,9 +282,11 @@
     check.soundSettings&&=matchSound.checked&&!matchSound.disabled;
     matchSound.click();
     for(const id of ['uiSoundPreview','cueSoundPreview','voicePreview','corgiVoicePreview'])q('#'+id).click();
+    check.voiceCatalog&&=voice.disabled===!hasVoice&&quickVoice.disabled===!hasVoice&&
+      (hasVoice?/ · 1\/[1-8]$/.test(q('#voiceSample').textContent):!q('#voiceSample').textContent);
     check.soundSettings&&=q('#uiSoundSample').textContent.includes('点击按钮')&&
-      q('#cueSoundSample').textContent.includes('买牌')&&q('#voiceSample').textContent.includes('稳血')&&
-      !uiSound.checked&&!corgiVoice.checked&&!matchSound.checked&&!q('#speakTips').checked;
+      q('#cueSoundSample').textContent.includes('买牌')&&
+      !uiSound.checked&&!corgiVoice.checked&&!matchSound.checked&&!voice.checked;
     check.settingsLabels=all('.settingsSide [data-pane]').map(b=>b.textContent.trim());
     check.versionFits=check.versionFits&&versionFits();
     await snap('preferences');
@@ -293,6 +300,10 @@
     for(const input of all('#matchStandby [data-pref]')){
       const pref=q('#'+input.dataset.pref),initial=pref.checked;
       input.click();
+      if(input===quickVoice&&!hasVoice){
+        check.deskControls&&=input.disabled&&pref.disabled&&!input.checked&&!pref.checked;
+        continue;
+      }
       check.deskControls&&=!input.disabled&&pref.checked!==initial&&input.checked===pref.checked;
       pref.click();
       check.deskControls&&=pref.checked===initial&&input.checked===initial;

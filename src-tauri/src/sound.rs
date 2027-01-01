@@ -1,4 +1,4 @@
-//! Short, local effects. The UI never supplies a path or sound bytes. The
+//! Short, local recordings. The UI never supplies a path or sound bytes. The
 //! eight match cues are selected by the native overlay, except for previews.
 use serde_json::Value;
 use std::{
@@ -30,6 +30,7 @@ pub enum Cue {
     Hold,
     Level,
     Roll,
+    Recorded(crate::voice::Clip),
 }
 
 impl Cue {
@@ -53,6 +54,7 @@ impl Cue {
             Self::Hold => include_bytes!("../sounds/hold.wav"),
             Self::Level => include_bytes!("../sounds/level.wav"),
             Self::Roll => include_bytes!("../sounds/roll.wav"),
+            Self::Recorded(clip) => clip.bytes,
         }
     }
 
@@ -78,14 +80,7 @@ pub fn from_ui(msg: &Value, preview: bool) -> Option<Cue> {
         "wake" => Cue::Wake,
         "salute" => Cue::Salute,
         "saluteVoice" => Cue::SaluteVoice,
-        "buy" if preview => Cue::Buy,
-        "deploy" if preview => Cue::Deploy,
-        "restore" if preview => Cue::Restore,
-        "equip" if preview => Cue::Equip,
-        "position" if preview => Cue::Position,
-        "hold" if preview => Cue::Hold,
-        "level" if preview => Cue::Level,
-        "roll" if preview => Cue::Roll,
+        id if preview => return crate::voice::effect(id),
         _ => return None,
     })
 }
@@ -103,17 +98,13 @@ struct Channel {
     pending: Option<(Instant, Cue, Priority)>,
     active: Option<(Instant, Cue, Priority)>,
     stop: bool,
-    speech_until: Option<Instant>,
 }
 
 const STALE: Duration = Duration::from_millis(160);
 impl Channel {
     fn queue(&mut self, now: Instant, cue: Cue, priority: Priority) {
-        if cue.salute() && self.speech_until.is_some_and(|end| now < end) {
-            return;
-        }
         if priority == Priority::Match {
-            // Cancel speech even if the device stalls and this alert expires.
+            // Cancel the salute even if the device stalls and this alert expires.
             self.stop_salute();
         }
         if self
@@ -147,16 +138,8 @@ impl Channel {
         self.cancel(|cue, p| p == Priority::Button && matches!(cue, Cue::Nap | Cue::Wake));
     }
 
-    fn speech(&mut self, now: Instant, line: &str) {
-        self.speech_until = if line.is_empty() {
-            None
-        } else {
-            self.stop_salute();
-            // SAPI is asynchronous. Suppress overlapping character speech
-            // for an estimated reading time, without delaying any match cue.
-            let chars = line.chars().take(48).count() as u64;
-            Some(now + Duration::from_millis(450 + 190 * chars))
-        };
+    fn stop_match_voice(&mut self) {
+        self.cancel(|cue, p| p == Priority::Match && matches!(cue, Cue::Recorded(_)));
     }
 
     // The device thread owns PlaySound. Replacing a clip also stops the
@@ -245,8 +228,8 @@ pub fn stop_recognition_effect() {
     update(Channel::stop_recognition_effect);
 }
 
-pub fn speech(line: &str) {
-    update(|ch| ch.speech(Instant::now(), line));
+pub fn stop_match_voice() {
+    update(Channel::stop_match_voice);
 }
 
 #[cfg(test)]
@@ -397,7 +380,44 @@ mod tests {
     }
 
     #[test]
-    fn match_and_speech_interrupt_but_cancelling_a_salute_never_mutes_them() {
+    fn cancelling_match_dialogue_spares_previews_salutes_and_newer_actions() {
+        let t = Instant::now();
+        let line = Cue::Recorded(crate::voice::clips(&[("buy", Cue::Tap.bytes())])[0]);
+        let mut ch = Channel::default();
+        ch.queue(t, line, Priority::Match);
+        ch.stop_match_voice();
+        assert_eq!(ch.next(t), None);
+        ch.queue(t, Cue::Salute, Priority::Character);
+        assert_eq!(ch.next(t), Some(Playback::Play(Cue::Salute)));
+        ch.queue(t, line, Priority::Match);
+        ch.stop_salute();
+        assert_eq!(ch.next(t), Some(Playback::Play(line)));
+        ch.queue(t, Cue::Salute, Priority::Character);
+        ch.queue(t, Cue::Roll, Priority::Preview);
+        assert_eq!(ch.next(t), None);
+        ch.stop_match_voice();
+        assert_eq!(ch.next(t), Some(Playback::Stop));
+        for (cue, priority) in [
+            (line, Priority::Preview),
+            (Cue::SaluteVoice, Priority::Character),
+            (Cue::Hold, Priority::Match),
+        ] {
+            let mut ch = Channel::default();
+            ch.queue(t, cue, priority);
+            ch.stop_match_voice();
+            assert_eq!(ch.next(t), Some(Playback::Play(cue)));
+            ch.stop_match_voice();
+            assert_eq!(ch.next(t), None);
+        }
+        ch.queue(t, line, Priority::Match);
+        assert_eq!(ch.next(t), Some(Playback::Play(line)));
+        ch.queue(t, Cue::Hold, Priority::Match);
+        ch.stop_match_voice();
+        assert_eq!(ch.next(t), Some(Playback::Play(Cue::Hold)));
+    }
+
+    #[test]
+    fn match_interrupts_but_cancelling_a_salute_never_mutes_it() {
         let mut ch = Channel::default();
         let t = Instant::now();
         ch.queue(t, Cue::Salute, Priority::Character);
@@ -405,11 +425,8 @@ mod tests {
         assert_eq!(ch.next(t), None);
         ch.queue(t, Cue::SaluteVoice, Priority::Preview);
         assert_eq!(ch.next(t), Some(Playback::Play(Cue::SaluteVoice)));
-        ch.speech(t, "先稳血");
+        ch.stop_salute();
         assert_eq!(ch.next(t), Some(Playback::Stop));
-        ch.queue(t, Cue::Salute, Priority::Character);
-        assert_eq!(ch.next(t), None);
-        ch.speech(t, "");
         ch.queue(t, Cue::Salute, Priority::Character);
         assert_eq!(ch.next(t), Some(Playback::Play(Cue::Salute)));
         ch.queue(t, Cue::Tap, Priority::Button);

@@ -42,6 +42,8 @@ img.targetIcon {border-radius:0;background:none;filter:drop-shadow(0 3px 4px #16
 .gamePrefs .gameSwitch .prefSwitch {margin-left:auto}
 .gamePrefs .gameSwitch:has(:disabled) {opacity:.67;cursor:default}
 .gamePrefs small {display:block;color:var(--muted);margin:5px 0 0}
+.gamePrefs #gameVoiceState {margin:0}
+.gamePrefs #gameVoiceState:empty {display:none}
 #gameGoals,#appearanceModes {padding:4px;gap:3px;border:1px solid transparent}
 #gameGoals {margin-top:12px}
 #gameGoals label,#appearanceModes label {

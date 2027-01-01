@@ -323,7 +323,6 @@ impl Hub {
                                 || old.combat != v.combat
                         });
                         let mut report = changed;
-                        let mut cue = None;
                         let ok = match hud.present(&v, cursor) {
                             Ok(true) => {
                                 // The next publication already signalled a repaint.
@@ -332,12 +331,24 @@ impl Hub {
                                 let mut current = state.lock().unwrap();
                                 report &= current.serial == serial;
                                 let ok = current.can_show(&v);
-                                cue = current.take_cue(
+                                if !ok || hud.anchor.is_none() {
+                                    current.cues.stop_voice();
+                                }
+                                if let Some(cue) = current.take_cue(
                                     serial,
                                     &v,
                                     ok && report && hud.anchor.is_some(),
                                     Instant::now(),
-                                );
+                                ) {
+                                    // Queue while the checked decision is still current.
+                                    // An immediate pause or replacement can then cancel it.
+                                    let shared = app.state::<crate::StateRef>();
+                                    if shared.live.load(std::sync::atomic::Ordering::SeqCst)
+                                        && unsafe { GetForegroundWindow() == HWND(v.hwnd as _) }
+                                    {
+                                        crate::sound::play(cue);
+                                    }
+                                }
                                 ok
                             }
                             Ok(false) => {
@@ -355,15 +366,6 @@ impl Hub {
                             // A temporary paint failure should not discard a valid decision.
                             Err(_) => false,
                         };
-                        if let Some(cue) = cue {
-                            let shared = app.state::<crate::StateRef>();
-                            if !cfg!(any(test, feature = "smoke"))
-                                && shared.live.load(std::sync::atomic::Ordering::SeqCst)
-                                && unsafe { GetForegroundWindow() == HWND(v.hwnd as _) }
-                            {
-                                crate::sound::play(cue);
-                            }
-                        }
                         if ok && report {
                             let shared = app.state::<crate::StateRef>();
                             if shared.log.enabled() {
@@ -374,6 +376,7 @@ impl Hub {
                     });
                 if !shown {
                     if visible {
+                        state.lock().unwrap().cues.stop_voice();
                         app.state::<crate::StateRef>().log.event(
                             serial,
                             "hud",
@@ -409,7 +412,10 @@ impl Hub {
             s.invalidate();
         }
         s.enabled = enabled;
-        s.cues.configure(v["cueSounds"] == true);
+        s.cues.configure(
+            enabled && v["cueSounds"] == true,
+            enabled && v["speakTips"] == true,
+        );
         if let Some(detailed) = v["detailed"].as_bool() {
             s.view.set_detailed(detailed);
         }

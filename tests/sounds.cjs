@@ -2,7 +2,7 @@
 // Route synthetic button clicks through the real action handlers. No WebView,
 // audio device, player data or network requests are involved.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const clicks=new Set(),messages=[],previews=[],elements=new Map(),storage=new Map();
+const clicks=new Set(),messages=[],previews=[],catalogRequests=[],elements=new Map(),storage=new Map();
 const noop=()=>{};
 function element(id){
   if(!elements.has(id))elements.set(id,{id,checked:false,dataset:{},classList:{toggle:noop,contains:()=>false},
@@ -19,6 +19,8 @@ const context=vm.createContext({
   document:{documentElement:{dataset:{}},querySelector:s=>element(s.slice(1)),querySelectorAll:()=>[],getElementById:element,
     addEventListener(name,fn){if(name==='click')clicks.add(fn);}},
   window:{chrome:{webview:{addEventListener:noop,postMessage(msg){
+    assert.notEqual(msg.type,'voice');
+    if(msg.type==='voiceCatalog')catalogRequests.push({...msg});
     if(msg.type==='sound')messages.push(msg.cue);
     if(msg.type==='previewSound'||msg.type==='previewVoice')previews.push({...msg});
   }}}},
@@ -31,8 +33,8 @@ const context=vm.createContext({
   RosterFile:{season:()=>({records:[sample]}),save:()=>{write=Promise.withResolvers();return write.promise;}},
   Guide:{open:noop,followTarget:noop,active:()=>false,suspend:noop},Journal:{paint:noop},
   Actions:{install:noop,set:noop,button:noop},Motion:{init:noop,reward:noop,navigate:noop,locked:cb=>cb(),cancelLock:noop,recognition:noop},
-  LiveDesk:{init:noop,remember:noop,restore:noop,section:noop,hide:noop},
-  Studio:{init:noop},Notebook:{init:noop,invalidate:noop},
+  LiveDesk:{init:noop,remember:noop,restore:noop,section:noop,hide:noop,sync:noop},
+  Studio:{init:noop,receive:noop},Notebook:{init:noop,invalidate:noop},
   Timeline:{clear:noop,setVisible:noop,resized:noop,pinHint:noop}
 });
 const run=code=>vm.runInContext(code,context);
@@ -59,9 +61,11 @@ function change(id,checked){
   assert.equal(storage.get(id),checked?'yes':'no');
 }
 async function samples(prefix,cues){
+  const type=prefix==='voice'?'previewVoice':'previewSound';
+  assert.ok(!element(prefix+'Preview').disabled);
   for(const [index,cue] of [...cues,cues[0]].entries()){
     await click({},prefix+'Preview');
-    assert.deepEqual(previews.splice(0),[{type:'previewSound',cue}]);
+    assert.deepEqual(previews.splice(0),[{type,cue}]);
     assert.ok(element(prefix+'Sample').textContent.endsWith((index%cues.length+1)+'/'+cues.length));
     expect();
   }
@@ -72,9 +76,35 @@ async function finishWrite(ok){
 }
 async function test(){
   const toggle=element('uiSounds'),cue=element('cueSounds'),voice=element('speakTips');
-  const role=element('corgiVoice');
+  const role=element('corgiVoice'),audition=element('voicePreview'),sampleLabel=element('voiceSample');
   const effects=['tap','switch','main','star','lock','release','nap','wake'];
+  const scenes=['buy','deploy','restore','equip','position','hold','level','roll'];
+  const catalog=ids=>run("receive({type:'voiceCatalog',data:"+JSON.stringify(ids)+"})");
+  assert.deepEqual(catalogRequests,[{type:'voiceCatalog'}]);
   assert.ok(!toggle.checked&&!cue.checked&&!voice.checked&&!role.checked);
+  assert.ok(voice.disabled&&audition.disabled);
+  for(const ids of [[],['unknown','saluteVoice',{},null],null]){
+    catalog(ids);
+    assert.ok(voice.disabled&&audition.disabled&&!cue.disabled);
+    assert.equal(element('gameVoiceState').textContent,'待收录');
+    assert.ok(element('voiceHint').textContent.includes('待收录'));
+    await click({},'voicePreview');
+    assert.equal(sampleLabel.textContent,'');
+    assert.deepEqual(previews,[]);
+  }
+  catalog(['hold','deploy','deploy','unknown',null]);
+  assert.ok(!voice.disabled&&!audition.disabled&&!voice.checked);
+  assert.equal(element('gameVoiceState').textContent,'');
+  await samples('voice',['deploy','hold']);
+  assert.equal(sampleLabel.textContent,'换人 · 1/2');
+  catalog(['deploy','hold']);
+  await click({},'voicePreview');
+  assert.deepEqual(previews.splice(0),[{type:'previewVoice',cue:'hold'}]);
+  assert.equal(sampleLabel.textContent,'停手 · 2/2');
+  catalog([]);
+  await click({},'voicePreview');
+  assert.ok(voice.disabled&&audition.disabled&&!sampleLabel.textContent&&!previews.length);
+  catalog(scenes);
   await click();run("Sounds.play('lock')");expect();
   await samples('uiSound',effects);
   await click({},'corgiVoicePreview');
@@ -82,30 +112,29 @@ async function test(){
   assert.ok(!toggle.checked&&!role.checked);
   change('corgiVoice',true);
   run('Sounds.locked()');expect('saluteVoice');
-  change('cueSounds',true);change('hudEnabled',false);
-  assert.ok(cue.disabled&&cue.checked&&!voice.disabled&&!toggle.disabled);
-  await samples('cueSound',['buy','deploy','restore','equip','position','hold','level','roll']);
-  await click({},'voicePreview');
-  assert.deepEqual(previews.splice(0),[{type:'previewVoice'}]);
-  assert.equal(element('voiceSample').textContent,'血量危险，先稳血。');
-  assert.ok(!toggle.checked&&!voice.checked&&cue.checked);
-  change('uiSounds',true);change('speakTips',true);
+  change('cueSounds',true);change('speakTips',true);change('hudEnabled',false);
+  assert.ok(cue.disabled&&cue.checked&&voice.disabled&&!toggle.disabled&&!role.disabled);
+  await samples('cueSound',scenes);
+  await samples('voice',scenes);
+  assert.equal(sampleLabel.textContent,'买牌 · 1/8');
+  assert.ok(!toggle.checked&&voice.checked&&cue.checked);
+  change('uiSounds',true);
   run('Settings.init()');
-  assert.ok(toggle.checked&&voice.checked&&cue.checked&&cue.disabled&&role.checked);
+  assert.ok(toggle.checked&&voice.checked&&voice.disabled&&cue.checked&&cue.disabled&&role.checked);
   await click({coach:'lock',id:'A'});expect('salute');
   await click({coach:'lock',id:'A'});expect('release');
   run('const syncLock=Motion.locked;let decoded;Motion.locked=cb=>decoded=cb;Sounds.locked()');
   change('corgiVoice',false);
   run('decoded();Motion.locked=syncLock');expect();
   change('hudEnabled',true);
-  assert.ok(!cue.disabled&&cue.checked);
+  assert.ok(!cue.disabled&&cue.checked&&!voice.disabled&&voice.checked);
   change('cueSounds',false);
   assert.ok(!cue.disabled&&!cue.checked&&voice.checked);
   await samples('uiSound',effects);
   await click();expect('tap');
   await click({},'',true);
-  for(const id of ['uiSounds','cueSounds','rosterSave','rosterApply','lineupApply'])await click({},id);
-  await click({pref:'cueSounds'});run("Sounds.play('unknown')");expect();
+  for(const id of ['uiSounds','cueSounds','speakTips','rosterSave','rosterApply','lineupApply'])await click({},id);
+  await click({pref:'speakTips'});await click({pref:'cueSounds'});run("Sounds.play('unknown')");expect();
   await click({do:'tab',id:'review'});expect('switch');
   await click({do:'tab',id:'review'});expect();
   await click({do:'tab',id:'live'});expect('switch');

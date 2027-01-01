@@ -32,7 +32,11 @@ impl Action {
 
 #[derive(Default)]
 pub(super) struct Feedback {
-    enabled: bool,
+    effects: bool,
+    speak: bool,
+    // Index in this round's seen actions. A repaint of the same checked
+    // action must not interrupt a line that is still playing.
+    voiced: Option<usize>,
     primed: Option<u64>,
     pending: Option<Action>,
     round: String,
@@ -41,15 +45,26 @@ pub(super) struct Feedback {
 }
 
 impl Feedback {
-    pub(super) fn configure(&mut self, enabled: bool) {
-        if self.enabled != enabled {
+    pub(super) fn configure(&mut self, effects: bool, speak: bool) {
+        if (self.effects, self.speak) != (effects, speak) {
             // Turning sound on must never announce the existing panel.
             let _ = self.consume(false, Instant::now());
-            self.enabled = enabled;
+            if !speak {
+                self.stop_voice();
+            }
+            self.effects = effects;
+            self.speak = speak;
+        }
+    }
+
+    pub(super) fn stop_voice(&mut self) {
+        if self.voiced.take().is_some() {
+            crate::sound::stop_match_voice();
         }
     }
 
     pub(super) fn invalidate(&mut self) {
+        self.stop_voice();
         self.primed = None;
         self.pending = None;
         // Keep this round's history through Alt+Tab, pauses and fast probes.
@@ -61,8 +76,8 @@ impl Feedback {
             self.invalidate();
             return;
         }
-        if self.primed != Some(serial) {
-            self.pending = None;
+        if self.primed != Some(serial) || self.round != round {
+            self.invalidate();
         }
         if self.round != round {
             self.seen.clear();
@@ -76,9 +91,10 @@ impl Feedback {
         let cue = action.sound();
         // Suppressed actions expire here. Never queue a reminder for later.
         self.seen.push(action);
-        if !shown || !self.enabled {
+        if !shown {
             return None;
         }
+        let sound = crate::voice::for_action(cue, self.speak, self.effects)?;
         if let Some((at, previous)) = self.last {
             // A fast roll can hit the target or stop line before the usual
             // quiet period expires. The corrected instruction takes priority.
@@ -88,13 +104,25 @@ impl Feedback {
             }
         }
         self.last = Some((now, cue));
-        Some(cue)
+        if matches!(sound, Cue::Recorded(_)) {
+            self.voiced = Some(self.seen.len() - 1);
+        }
+        Some(sound)
     }
 }
 
 impl State {
     pub(super) fn prepare_cue(&mut self, raw: &Value, db: &Value) {
-        self.cues.pending = None;
+        let action = self.checked_action(raw, db);
+        if let Some(i) = self.cues.voiced {
+            if self.cues.seen.get(i) != action.as_ref() {
+                self.cues.stop_voice();
+            }
+        }
+        self.cues.pending = action.filter(|a| !self.cues.seen.contains(a));
+    }
+
+    fn checked_action(&self, raw: &Value, db: &Value) -> Option<Action> {
         let p = &self.view.plan;
         if self.cues.primed != Some(self.serial)
             || self.view.combat
@@ -103,13 +131,13 @@ impl State {
             || p.season == 0
             || db["set"] != p.season
         {
-            return;
+            return None;
         }
         // A rejected tool proposal must not fall through to a different cue.
         let mark = if let Some(mark) = &p.board_mark {
             Some(mark.clone())
         } else if !raw["mark"].is_null() {
-            return;
+            return None;
         } else if let Some(offer) = &p.focus.offer {
             let id = &p.focus.portrait;
             if !offer.buy
@@ -121,11 +149,11 @@ impl State {
                             .is_some_and(|hero| hero["price"] == t.price && hero["name"] == t.name)
                 })
             {
-                return;
+                return None;
             }
             Some(BoardMark::Shop { id: id.clone() })
         } else if !raw["shopHero"].is_null() {
-            return;
+            return None;
         } else if let Some(change) = &p.tactics.change {
             if crate::synergy::name(db, &change.add).is_none()
                 || !change.off.is_empty()
@@ -134,7 +162,7 @@ impl State {
                             board.level.map(usize::from) != Some(board.field.len())
                         }))
             {
-                return;
+                return None;
             }
             Some(BoardMark::Deploy {
                 id: change.add.clone(),
@@ -160,12 +188,10 @@ impl State {
                 Some(Pace::Roll { id, .. }) => Action::Roll(id.clone()),
                 // Ordinary saving is not a request to stop an active roll.
                 Some(Pace::Done { .. }) => Action::Hold,
-                _ => return,
+                _ => return None,
             }
         };
-        if !self.cues.seen.contains(&action) {
-            self.cues.pending = Some(action);
-        }
+        Some(action)
     }
 
     pub(super) fn take_cue(
@@ -219,6 +245,84 @@ mod tests {
             .lock()
             .unwrap()
             .take_cue(snapshot.0, &snapshot.1, shown, at)
+    }
+
+    #[test]
+    fn voice_and_effects_share_the_checked_action_and_never_announce_a_repaint() {
+        let line = crate::voice::preview(&json!({"type":"previewVoice","cue":"buy"}));
+        let now = Instant::now();
+        for effects in [false, true] {
+            let (f, mut plan) = linked_scene(0);
+            let hub = Hub::default();
+            hub.configure(&json!({"enabled":true,"speakTips":true,"cueSounds":effects}));
+            let first = apply(&hub, &f, &mut plan);
+            assert_eq!(
+                presented(&hub, &first, true, now),
+                line.or(effects.then_some(Cue::Buy))
+            );
+            assert_eq!(
+                hub.state.lock().unwrap().cues.voiced.is_some(),
+                line.is_some()
+            );
+            hub.configure(&json!({"enabled":true,"speakTips":false,"cueSounds":true}));
+            assert!(hub.state.lock().unwrap().cues.voiced.is_none());
+            let next = apply(&hub, &f, &mut plan);
+            assert_eq!(presented(&hub, &next, true, now + GAP), None);
+        }
+        let (f, mut plan) = linked_scene(0);
+        let hub = enabled();
+        let view = apply(&hub, &f, &mut plan);
+        hub.configure(&json!({"enabled":true,"speakTips":true,"cueSounds":true}));
+        assert_eq!(presented(&hub, &view, true, now), None);
+        let next = apply(&hub, &f, &mut plan);
+        assert_eq!(presented(&hub, &next, true, now + GAP), None);
+    }
+
+    #[test]
+    fn only_a_still_valid_and_visible_action_can_keep_its_line() {
+        for case in 0..7 {
+            let (mut f, mut plan) = linked_scene(0);
+            let hub = Hub::default();
+            hub.configure(&json!({"enabled":true,"speakTips":true,"cueSounds":true}));
+            let snapshot = apply(&hub, &f, &mut plan);
+            let now = Instant::now();
+            assert!(presented(&hub, &snapshot, true, now).is_some());
+            // Exercise the same invalidation paths even in builds without recordings.
+            hub.state.lock().unwrap().cues.voiced = Some(0);
+            let same = apply(&hub, &f, &mut plan);
+            assert_eq!(presented(&hub, &same, true, now + GAP), None);
+            assert_eq!(hub.state.lock().unwrap().cues.voiced, Some(0));
+            match case {
+                0 => hub.reset(),
+                1 => {
+                    hub.configure(&json!({"enabled":false,"speakTips":true}));
+                }
+                2 => {
+                    hub.configure(&json!({"enabled":true,"speakTips":false}));
+                }
+                3 => {
+                    plan["rolling"] = json!(true);
+                    hub.apply_targets(&plan, &catalog());
+                }
+                4 => {
+                    f.strip.ids.swap(1, 2);
+                    hub.publish((1, 2), (1920, 1080), f.strip.clone(), false, 30000);
+                }
+                5 => {
+                    f.scout = true;
+                    hub.prime(snapshot.0, &f, None);
+                }
+                _ => {
+                    let mut s = hub.state.lock().unwrap();
+                    let publication = s.publication;
+                    assert!(s.lost_surface(snapshot.0, publication, &snapshot.1));
+                }
+            }
+            assert!(
+                hub.state.lock().unwrap().cues.voiced.is_none(),
+                "case {case}"
+            );
+        }
     }
 
     #[test]

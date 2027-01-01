@@ -43,7 +43,6 @@ fn read(app: &AppHandle, mode: &str) {
         crate::sound::stop_recognition_effect();
         post(app, "live", live);
     }
-    state.voice.stop();
     state.hud.reset();
     let _ = state.tx.send(if mode == "stop" {
         Task::Stop
@@ -258,17 +257,10 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
             }
         }
         "stopSalute" => crate::sound::stop_salute(),
+        "voiceCatalog" => post(&app, "voiceCatalog", crate::voice::catalog()),
         "previewVoice" => {
-            if !cfg!(any(test, feature = "smoke")) {
-                state.voice.say(&app, "血量危险，先稳血。");
-            }
-        }
-        "voice" => {
-            let line = msg["line"].as_str().unwrap_or_default();
-            if line.is_empty() {
-                state.voice.stop();
-            } else if state.live.load(Ordering::SeqCst) {
-                state.voice.say(&app, line);
+            if let Some(cue) = crate::voice::preview(&msg) {
+                crate::sound::play_ui(cue, true);
             }
         }
         "clearSession" => {
@@ -506,7 +498,6 @@ pub fn run(base: PathBuf) {
         lib: RwLock::new(Arc::new(db)),
         hud: crate::overlay::Hub::default(),
         log: crate::diagnostics::Log::new(&base),
-        voice: crate::voice::Voice::default(),
         epoch: AtomicU64::new(0),
         live: AtomicBool::new(false),
         busy: AtomicBool::new(false),
