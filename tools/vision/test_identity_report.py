@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from classifiers import sha
-from eval_identity import checked_spec, compare, counts, summarize
+from eval_identity import checked_spec, compare, counts, paired_changes, summarize
 
 
 def report(field, bench, view="unknown"):
@@ -66,6 +66,32 @@ class IdentityReport(unittest.TestCase):
                         checked_spec(path, library)
                 else:
                     self.assertEqual(checked_spec(path, library), manifest)
+
+    def test_visible_improvement_cannot_hide_a_lost_card_in_the_same_zone(self):
+        rows = [dict(source="private", label=k, zone=z, split="test")
+                for k, z in zip("112??2?", "fffffbb")]
+        spec = dict(ids=["1", "2"], roster=[["1", "A"], ["2", "B"]],
+                    set=19, sha256="hash", threshold=.97)
+        def run(predictions):
+            return dict(summarize(spec, rows, predictions), records_sha256="labels",
+                        crops_sha256="crops", roster_sha256="ids")
+        old, new = run("1??1?2?"), run("?12?12?")
+        self.assertTrue(compare(new, old))
+        detail = paired_changes(new, old, rows)
+        self.assertFalse(detail["no_new_errors"])
+        self.assertEqual(detail["field"]["gained"], 2)
+        self.assertEqual(detail["field"]["lost"], 1)
+        self.assertEqual(detail["field"]["new_unverified"], 1)
+        self.assertEqual(detail["field"]["removed_unverified"], 1)
+        self.assertNotIn("private", json.dumps(detail))
+        safe = paired_changes(run("112??2?"), old, rows)
+        self.assertTrue(safe["no_new_errors"])
+        self.assertEqual(safe["field"]["gained"], 2)
+        self.assertEqual(safe["bench"]["lost"], 0)
+        self.assertEqual(paired_changes(run("112??1?"), old, rows)["bench"]["new_wrong"], 1)
+        for invalid in [[], old["review"] * 2, [dict(index=1, expected="2", predicted="1")]]:
+            with self.assertRaises(ValueError):
+                paired_changes(new, dict(old, review=invalid), rows)
 
     def test_replay_gate_rejects_trading_one_zone_for_another(self):
         weak = [("a", "a"), ("b", "?"), ("?", "?")]

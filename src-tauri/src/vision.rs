@@ -779,6 +779,14 @@ impl Local {
 
 #[cfg(test)]
 impl super::Reader {
+    pub(crate) fn verify_replay_baseline(&mut self) -> Result<()> {
+        self.local
+            .identity
+            .as_mut()
+            .context("missing baseline identity model")?
+            .verify()
+    }
+
     pub(crate) fn select_replay_identity(&mut self) -> Result<()> {
         self.local.select_replay_identity()
     }

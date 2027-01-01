@@ -102,6 +102,55 @@ def summarize(spec, rows, predictions):
             "by_id": by_id, "review": review}
 
 
+def paired_changes(current, baseline, rows):
+    """Match the exact test positions. Net accuracy can hide a lost correct name."""
+    test = {i: row for i, row in enumerate(rows) if row["split"] == "test"}
+    if not test:
+        raise ValueError("No matching held-out records")
+
+    def predictions(report):
+        # Older reports store only errors, indexed in the original records file.
+        output = {i: row["label"] for i, row in test.items()}
+        seen = set()
+        for case in report["review"]:
+            i = case["index"]
+            if (type(i) is not int or i not in test or i in seen
+                    or case["expected"] != test[i]["label"]
+                    or case["predicted"] == case["expected"]
+                    or case["predicted"] != "?" and case["predicted"] not in report["by_id"]):
+                raise ValueError("Invalid position in review")
+            seen.add(i)
+            output[i] = case["predicted"]
+        for zone, group in zip(ZONES, ("field", "bench")):
+            measured = counts([(row["label"], output[i]) for i, row in test.items() if row["zone"] == zone])
+            if any(report[group].get(k) != v for k, v in measured.items()):
+                raise ValueError("Incomplete review or different evaluation records")
+        return output
+
+    old, new = predictions(baseline), predictions(current)
+    groups = {zone: dict(gained=0, lost=0, new_wrong=0, new_unverified=0,
+                         removed_wrong=0, removed_unverified=0) for zone in ZONES}
+    changed = []
+    for i, row in test.items():
+        a, b, label = old[i], new[i], row["label"]
+        if a == b:
+            continue
+        zone = row["zone"]
+        group = groups[zone]
+        if label == "?":
+            group["new_unverified"] += int(b != "?")
+            group["removed_unverified"] += int(a != "?")
+        else:
+            group["gained"] += int(b == label)
+            group["lost"] += int(a == label)
+            group["new_wrong"] += int(b not in ("?", label))
+            group["removed_wrong"] += int(a not in ("?", label))
+        changed.append(dict(index=i, zone=zone, expected=label, before=a, after=b))
+    return dict(field=groups["f"], bench=groups["b"], changes=changed,
+                no_new_errors=all(not (v["lost"] or v["new_wrong"] or v["new_unverified"])
+                                  for v in groups.values()))
+
+
 def compare(current, baseline):
     # This gate only nominates a candidate for event replay. No deployment.
     for field in ("set", "records_sha256", "crops_sha256", "roster_sha256"):
@@ -170,10 +219,13 @@ def main():
     report.update(splits=split_summary(rows), records_sha256=sha(args.records.read_bytes()), crops_sha256=sha(x.tobytes()),
                   roster_sha256=sha(json.dumps(spec["roster"], ensure_ascii=False).encode()))
     if args.baseline:
-        report["improved_for_replay"] = compare(report, read(args.baseline))
+        baseline = read(args.baseline)
+        improved = compare(report, baseline)
+        report["paired"] = paired_changes(report, baseline, rows)
+        report["improved_for_replay"] = improved and report["paired"]["no_new_errors"]
     args.out.parent.mkdir(parents=True, exist_ok=True)
     write(args.out, report)
-    print(json.dumps({k: v for k, v in report.items() if k not in ("by_id", "review", "by_view")}))
+    print(json.dumps({k: v for k, v in report.items() if k not in ("by_id", "review", "by_view", "paired")}))
 
 
 if __name__ == "__main__":

@@ -675,8 +675,16 @@ fn identity_2k() -> anyhow::Result<()> {
     let annotations: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("targets.json"))?)?;
     let mut reader = Reader::new(&db, &dir.join("img"))?;
+    let mut baseline = if std::env::var_os("BUDDY_IDENTITY_TRIAL").is_some() {
+        let mut original = Reader::new(&db, &dir.join("img"))?;
+        original.verify_replay_baseline()?;
+        Some(original)
+    } else {
+        None
+    };
     reader.select_replay_identity()?;
     let mut totals = [[0; 4]; 2];
+    let mut paired = [[0; 4]; 2];
     for (key, label) in [
         ("s22-after", "unit19"),
         ("s26", "game10"),
@@ -688,6 +696,14 @@ fn identity_2k() -> anyhow::Result<()> {
         assert_eq!(im.dimensions(), (2560, 1440));
         let f = reader.scan(px(&im), false)?;
         assert!(f.replay && !f.combat && f.inferred == 0);
+        let reference = baseline
+            .as_mut()
+            .map(|original| original.scan(px(&im), false))
+            .transpose()?;
+        if let Some(old) = &reference {
+            assert!(old.replay && !old.combat && old.inferred == 0);
+            assert_eq!(old.pieces.len(), f.pieces.len());
+        }
         if key == "s22-after" {
             assert!(
                 f.pieces.iter().any(|p| p.name.is_some()),
@@ -707,6 +723,22 @@ fn identity_2k() -> anyhow::Result<()> {
                         && p.y.abs_diff(row[1].as_u64().unwrap() as u16) < 20
                 })
                 .expect("missing bar");
+            // Pair by the same bar and pixels, never by order or predicted name.
+            if let Some(old) = &reference {
+                let prior = old
+                    .pieces
+                    .iter()
+                    .find(|q| (q.slot, q.x, q.y) == (p.slot, p.x, p.y))
+                    .expect("identity trial changed detection");
+                assert_eq!(prior.star, p.star);
+                assert!(prior.preview == p.preview, "identity trial changed crop");
+                let changes = &mut paired[side];
+                if prior.name.is_some() {
+                    changes[usize::from(prior.name != p.name)] += 1;
+                } else if p.name.is_some() {
+                    changes[if row[2].is_number() { 2 } else { 3 }] += 1;
+                }
+            }
             let n = &mut totals[side];
             if let Some(id) = row[2].as_u64() {
                 n[0] += 1;
@@ -724,6 +756,15 @@ fn identity_2k() -> anyhow::Result<()> {
         }
     }
     println!("field / bench [known, correct, wrong, unverified] {totals:?}");
+    if baseline.is_some() {
+        println!("paired field / bench [preserved, changed or lost, added known, added unverified] {paired:?}");
+        for [_, lost, _, _] in paired {
+            assert_eq!(
+                lost, 0,
+                "identity trial changed or lost a previous identification"
+            );
+        }
+    }
     for [_, correct, wrong, _] in totals {
         assert_eq!(wrong, 0);
         assert!(correct > 0);
