@@ -16,8 +16,11 @@ enum Action {
 }
 
 impl Action {
-    fn sound(&self) -> Cue {
-        match self {
+    fn sound(&self) -> Option<Cue> {
+        Some(match self {
+            // These are silent pointers. Never play a buy/refresh voice for
+            // an augment option or a unit which is already on the bench.
+            Self::Mark(BoardMark::Augment { .. } | BoardMark::Bench { .. }) => return None,
             Self::Mark(BoardMark::Shop { .. }) => Cue::Buy,
             Self::Mark(BoardMark::Deploy { .. }) => Cue::Deploy,
             Self::Mark(BoardMark::Equip { .. }) => Cue::Equip,
@@ -26,7 +29,7 @@ impl Action {
             Self::Level(_) => Cue::Level,
             Self::Roll(_) => Cue::Roll,
             Self::Hold => Cue::Hold,
-        }
+        })
     }
 }
 
@@ -88,7 +91,7 @@ impl Feedback {
 
     fn consume(&mut self, shown: bool, now: Instant) -> Option<Cue> {
         let action = self.pending.take()?;
-        let cue = action.sound();
+        let cue = action.sound()?;
         // Suppressed actions expire here. Never queue a reminder for later.
         self.seen.push(action);
         if !shown {

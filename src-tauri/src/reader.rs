@@ -60,6 +60,9 @@ pub struct Frame {
     pub pieces: Vec<pieces::Piece>,
     pub items: Vec<String>,
     pub choices: Vec<String>,
+    // From the OCR layout, never supplied to the model.
+    #[serde(skip)]
+    pub choice_centers: Option<[u16; 3]>,
     pub scout: bool,
     pub draft: bool,
     pub finished: bool,
@@ -785,12 +788,14 @@ impl Reader {
         })
     }
     fn choices(&mut self, src: &Pixels) -> Result<Vec<String>> {
+        self.cache.data.choice_centers = None;
         let pc = !pieces::titles_visible(src);
         if pc && !pieces::pc_titles(src) {
             return Ok(vec![]);
         }
         let mut result = vec![];
-        for x in if pc { [277, 500, 723] } else { [237, 500, 763] } {
+        let centers = if pc { [277, 500, 723] } else { [237, 500, 763] };
+        for x in centers {
             let area = if pc {
                 Region(x - 108, 318, x + 108, 637)
             } else {
@@ -820,6 +825,7 @@ impl Reader {
             result.push(found);
         }
         if result.iter().filter(|v| !v.is_empty()).count() >= 2 {
+            self.cache.data.choice_centers = Some(centers);
             Ok(result)
         } else {
             Ok(vec![])
@@ -1140,6 +1146,7 @@ impl Reader {
             self.previous = Observation::default();
             self.tracks = tracking::Tracks::default();
             output.choices = self.cache.data.choices.clone();
+            output.choice_centers = self.cache.data.choice_centers;
             output.round = self.cache.data.round.clone();
             output.matched = true;
             return Ok(output);

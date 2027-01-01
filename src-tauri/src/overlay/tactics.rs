@@ -56,6 +56,9 @@ pub(super) struct Board {
     pub(super) traits: std::collections::BTreeMap<String, u8>,
     items: Vec<String>,
     pub(super) choices: bool,
+    // A reroll can replace just one card. Keep unreadable slots too.
+    choice_ids: Vec<String>,
+    choice_centers: Option<[u16; 3]>,
 }
 pub(super) fn anchors(frame: &Frame) -> Vec<(String, i32, i32)> {
     let mut anchors: Vec<_> = frame
@@ -104,6 +107,8 @@ impl Board {
             owned: f.units.clone(),
             items: f.items.clone(),
             choices: !f.choices.is_empty() || f.draft || f.combat,
+            choice_ids: f.choices.clone(),
+            choice_centers: f.choice_centers.filter(|_| !f.draft && !f.combat),
             ..Self::default()
         };
         // Ignore pixel jitter, recognition vectors and ordinary ticks. A duplicate
@@ -441,22 +446,66 @@ impl Board {
         raw: &Value,
         name: String,
         db: &Value,
+        approved: bool,
     ) {
-        if self.choices
-            || self.round.as_deref() != Some(&plan.round)
-            || plan.round.is_empty()
-            || name.is_empty()
-            || !raw.is_object()
-        {
+        if self.round.as_deref() != Some(&plan.round) || plan.round.is_empty() || self.last_second {
             return;
         }
         let Some(marker) = BoardMark::checked(raw) else {
             return;
         };
+        if let BoardMark::Augment { id, slot } = &marker {
+            let Some(centers) = self.choice_centers else {
+                return;
+            };
+            let Some(title) = db["hex"][id].as_str().filter(|s| !s.is_empty()) else {
+                return;
+            };
+            let index = usize::from(*slot - 1);
+            if !approved
+                || !self.choices
+                || self.choice_ids.len() != 3
+                || self.choice_ids[index] != *id
+                || self
+                    .choice_ids
+                    .iter()
+                    .filter(|k| {
+                        !k.is_empty() && db["hex"][*k].as_str().is_some_and(|s| !s.is_empty())
+                    })
+                    .count()
+                    < 2
+                || self
+                    .choice_ids
+                    .iter()
+                    .filter(|k| db["hex"][*k] == title)
+                    .count()
+                    != 1
+                || db["set"] != plan.season
+                || plan.season == 0
+                || plan.ai != format!("选第 {slot} 项 · {title}")
+            {
+                return;
+            }
+            plan.hints.clear();
+            plan.hints.push(Hint {
+                x: i32::from(centers[index]),
+                y: 295,
+                label: "推荐".into(),
+                key: true,
+                cue: Some(BoardCue::Augment),
+            });
+            plan.board_mark = Some(marker);
+            return;
+        }
+        if self.choices || name.is_empty() {
+            return;
+        }
+        // Only the native Rig receipt can authorize a reworded hold.
         if matches!(
             &marker,
-            BoardMark::Position { .. } | BoardMark::Equip { .. }
-        ) && plan.ai != "先留钱，不刷新"
+            BoardMark::Position { .. } | BoardMark::Equip { .. } | BoardMark::Bench { .. }
+        ) && !approved
+            && plan.ai != "先留钱，不刷新"
             && !plan.ai.starts_with("留钱 · 看")
         {
             return;
@@ -474,7 +523,35 @@ impl Board {
             })
         };
         match marker.clone() {
-            BoardMark::Shop { .. } => return,
+            BoardMark::Shop { .. } | BoardMark::Augment { .. } => return,
+            BoardMark::Bench { id } => {
+                let Some(slot) = self.benched(&id) else {
+                    return;
+                };
+                if !approved
+                    || db["set"] != plan.season
+                    || plan.season == 0
+                    || crate::synergy::name(db, &id) != Some(name.as_str())
+                    || plan.tactics.change.is_some()
+                    || plan.focus.offer.is_some()
+                    || plan.progress.is_some()
+                    || plan.cue.is_some()
+                    || plan.transfer
+                {
+                    return;
+                }
+                let Some(at) = anchor(&id).filter(|(_, y)| *y >= 700) else {
+                    return;
+                };
+                if plan.hints.iter().any(|h| {
+                    h.x.abs_diff(at.0) < 45
+                        && h.y >= 700
+                        && matches!(h.label.as_str(), "上场" | "可卖" | "解锁")
+                }) {
+                    return;
+                }
+                add(at, format!("留 {slot}"), BoardCue::Keep);
+            }
             BoardMark::Position { id, row, col } => {
                 let Some(cell) = BoardMark::cell(row, col) else {
                     return;
@@ -491,6 +568,9 @@ impl Board {
                 // A model placement takes the place of the local carry pointer.
                 plan.hints.retain(|hint| hint.y >= 700);
                 add(cell, name, BoardCue::Position);
+                if let Some(from) = anchor(&id).filter(|(_, y)| *y < 700) {
+                    add(from, "移".into(), BoardCue::Origin);
+                }
             }
             BoardMark::Equip { id, item } => {
                 if !unique(&id)

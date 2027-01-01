@@ -7,6 +7,8 @@ pub(crate) enum BoardMark {
     Equip { id: String, item: String },
     Deploy { id: String, off: String },
     Shop { id: String },
+    Bench { id: String },
+    Augment { id: String, slot: u8 },
 }
 
 impl BoardMark {
@@ -15,7 +17,9 @@ impl BoardMark {
             Self::Position { id, .. }
             | Self::Equip { id, .. }
             | Self::Deploy { id, .. }
-            | Self::Shop { id } => id,
+            | Self::Shop { id }
+            | Self::Bench { id }
+            | Self::Augment { id, .. } => id,
         }
     }
 
@@ -29,7 +33,8 @@ impl BoardMark {
                 Self::Position { row, col, .. } => Self::cell(*row, *col).is_some(),
                 Self::Equip { item, .. } => valid_id(item),
                 Self::Deploy { off, .. } => off.is_empty() || valid_id(off),
-                Self::Shop { .. } => true,
+                Self::Augment { slot, .. } => (1..=3).contains(slot),
+                Self::Shop { .. } | Self::Bench { .. } => true,
             };
         valid.then_some(mark)
     }

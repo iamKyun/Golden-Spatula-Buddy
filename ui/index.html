@@ -321,7 +321,7 @@
         </div>
         <h2>局内提醒</h2>
         <label class="gameSwitch"><i data-icon="shop"></i><span>快速 D 牌提示</span><input class="prefSwitch" data-pref="rapidShop" type="checkbox" role="switch"></label>
-        <label class="gameSwitch"><i data-icon="board"></i><span>棋盘与商店浮层</span><input class="prefSwitch" data-pref="fieldMarks" type="checkbox" role="switch"></label>
+        <label class="gameSwitch"><i data-icon="board"></i><span>棋盘与商店浮层</span><small id="gameMarkState"></small><input class="prefSwitch" data-pref="fieldMarks" type="checkbox" role="switch"></label>
         <label class="gameSwitch"><i data-icon="spark"></i><span>局内提示音</span><input class="prefSwitch" data-pref="cueSounds" type="checkbox" role="switch"></label>
         <label class="gameSwitch"><i data-icon="volume"></i><span>局内语音</span><small id="gameVoiceState"></small><input class="prefSwitch" data-pref="speakTips" type="checkbox" role="switch" disabled></label>
         <small id="gamePrefsHint" hidden>开启 AI 置顶后可用快速提示、浮层和局内声音</small>
@@ -456,7 +456,8 @@
           <input id="rapidShop" class="prefSwitch" type="checkbox" role="switch" checked>
         </label>
         <label class="prefRow" for="fieldMarks">
-          <span>棋盘与商店浮层<small>跟随 AI 置顶标出买牌、换人和解锁后换回，也可提示站位与分装</small></span>
+          <span>棋盘与商店浮层<small>跟随 AI 置顶标出买牌、留牌、换人、站位、分装和强化选择</small>
+            <small id="fieldMarkStatus" role="status"></small></span>
           <input id="fieldMarks" class="prefSwitch" type="checkbox" role="switch" checked>
         </label>
       </div>

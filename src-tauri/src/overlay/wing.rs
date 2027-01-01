@@ -313,6 +313,49 @@ impl<'a> Caption<'a> {
         ) && p.tactics.change.is_none()
             && p.progress.is_none()
             && (!p.ai.is_empty() || !p.step.is_empty());
+        // Show the checked mark first. Reserve the other line for the spending limit.
+        if !p.mark_line.is_empty()
+            && p.banner.is_empty()
+            && p.progress.is_none()
+            && !p.transfer
+            && offer.is_none()
+            && p.tactics.change.is_none()
+            && !matches!(
+                pace,
+                Some(tactics::Pace::Roll { .. } | tactics::Pace::Level { now: true, .. })
+            )
+        {
+            if let Some(mark) = &p.board_mark {
+                let mut row = Row {
+                    c,
+                    x: LEFT,
+                    y: top_y + 2.,
+                    end: right,
+                    u,
+                    font,
+                };
+                let face = art.icon(p.season, 'h', mark.id(), u);
+                let room = budget - if face.is_some() { 40. * u } else { 0. };
+                if let Some(line) = whole(&p.mark_line, 19. * font, room)
+                    .or_else(|| whole(&p.mark_line, 16. * font, budget))
+                {
+                    if let Some(icon) = face.filter(|_| line.width() <= room) {
+                        row.face(art, mark.id(), &icon, AQUA, None);
+                        row.x += 9.;
+                    }
+                    row.c.write(&line, row.x * u, row.y * u, AQUA);
+                    row.x = LEFT;
+                    row.y = bottom_y;
+                    if let Some(pace) = pace {
+                        row.pace(pace, p, art, None, None);
+                    } else {
+                        let advice = fit(self.line, 20., budget, font);
+                        row.c.write(&advice, LEFT * u, bottom_y * u, WHITE);
+                    }
+                    return;
+                }
+            }
+        }
         // The native roll banner normally carries the target and reservation.
         // Leave it in place if replacing it would lose the name or portrait.
         let insight = if !outline && !p.brief.insight.is_empty() {

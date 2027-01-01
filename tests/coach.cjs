@@ -217,7 +217,27 @@ require('./position-study.cjs');
   b.pieces[0][5]=70;
   strict.ok(!P.checkedMark(data,turn,goal));
   b.pieces[0]=[id,1,2,320,630,99];
+  const hex={...data,hex:{30186:'飞升',30665:'四喜临门',30811:'飞升'}};
+  const offered={...turn,b:{...b,choices:['30665','','30186']}};
+  const choice={kind:'augment',id:'30186',slot:3};
+  strict.deepEqual(P.boardMarks(hex,offered),[{kind:'augment',id:'30665',slot:1},choice]);
+  strict.deepEqual(P.checkedMark(hex,offered,choice),choice);
+  for(const bad of [{slot:2},{slot:'3'},{label:'飞升'},{x:309},{kind:'position'}])
+    strict.ok(!P.checkedMark(hex,offered,{...choice,...bad}));
+  for(const choices of [['','','30186'],['30186','','30665'],['30665','30811','30186'],['30186','30665']])
+    strict.ok(!P.checkedMark(hex,{...offered,b:{...b,choices}},choice));
+  const keep={kind:'bench',id};
+  play.move={bench:[{id,slot:1,flag:'保留'}]};
+  strict.deepEqual(P.checkedMark(data,turn,keep),keep);
+  for(const flag of ['上场','可卖','解锁',''])
+    strict.ok(!P.checkedMark(data,{...turn,play:{...play,move:{bench:[{id,slot:1,flag}]}}},keep));
+  strict.ok(!P.checkedMark(data,turn,{...keep,slot:2}));
+  strict.ok(!P.checkedMark(data,{...turn,context:{plans:[{}]}},keep));
+  strict.ok(!P.checkedMark(data,{...turn,context:{timing:{pair_reserve:id}}},keep));
+  strict.ok(!P.checkedMark(data,{...turn,quest:{ready:false}},keep));
+  strict.ok(!P.checkedMark(data,{...turn,b:{...b,pieces:[...b.pieces,[id,2,1,400,600,95]]}},keep));
   play.transfer={add:id,remove:other,slot:1};
+  strict.ok(!P.checkedMark(data,turn,keep));
   const change={kind:'deploy',id,off:other};
   strict.deepEqual(P.checkedMark(data,turn,change),change);
   strict.ok(!P.checkedMark(data,turn,{...change,off:''}));

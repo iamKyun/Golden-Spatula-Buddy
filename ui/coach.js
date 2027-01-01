@@ -2,7 +2,7 @@
 const Coach=(()=>{
   let config={enabled:false},book={entries:[],count:0},ui='',last=null,scout=0,scoutTimer=0,lookupTimer=0;
   let reviewProgress=null,request=0,inflight=0,busy=false,nextReview=null,scheduled=0,errCount=0,lastSent='',answer='',answerFor='',report='',calls=0,elapsed=0;
-  let boardMark=null,askedSerial,askedMarks='';
+  let boardMark=null,askedSerial,askedMarks='',markRequest=0,lastShown=0,shownCount=0;
   let lastAiKey='',responseCalls=0,responseEffort='',answerChoice='';
   const reviewedCards=new Set();
   let runInfo='',cancelled=0;
@@ -57,7 +57,8 @@ const Coach=(()=>{
     return {rows:s.byTrait,nearby:s.nearby};
   }
   function markOptions(){
-    if(!last||last.context.plans||!$('#hudEnabled').checked||!$('#fieldMarks').checked||!realtime())return [];
+    if(!last||!$('#hudEnabled').checked||!$('#fieldMarks').checked||!realtime()||hasManualInput())return [];
+    if(auto.choices?.length&&auto.choices.join()!==last.b.choices.join())return [];
     return Playbook.boardMarks(db,last);
   }
   function currentMark(){
@@ -66,14 +67,19 @@ const Coach=(()=>{
     if(!options.length||JSON.stringify(options)!==askedMarks)return;
     const title=answer.split('\n')[0],h=heroes[boardMark.id];
     if(boardMark.kind==='deploy'&&title!==last.play.transfer?.step||
-      boardMark.kind==='shop'&&(!h||title!=='拿下'+h.name+' · '+h.price+' 金'))return;
+      boardMark.kind==='shop'&&(!h||title!=='拿下'+h.name+' · '+h.price+' 金')||
+      boardMark.kind==='augment'&&title!=='选第 '+boardMark.slot+' 项 · '+db.hex[boardMark.id]||
+      ['position','equip','bench'].includes(boardMark.kind)&&title!=='先留钱，不刷新')return;
     return Playbook.checkedMark(db,last,boardMark,options);
   }
   // Extra labels are for the main window only. Keep the tool's strict
   // ID-only payload unchanged across the native bridge.
   function recordMark(){
-    const m=currentMark();
-    if(!m)return;
+    const checked=currentMark();
+    if(!checked)return;
+    const m={...checked,request:markRequest,shown:markRequest===lastShown};
+    if(m.kind==='bench')return {...m,slot:last.b.pieces.find(p=>p[0]===m.id)[1]+1};
+    if(m.kind==='augment')return {...m,name:db.hex[m.id]};
     const {quest,play}=last;
     if(m.kind==='deploy'){
       const back=quest?.ready&&quest.transfer&&quest.tenth!==m.id;
@@ -86,9 +92,27 @@ const Coach=(()=>{
     }
     return m;
   }
+  // Only the native game window can attest that the marker reached its
+  // visible layer. These counters live just for this match, never in storage.
+  function markState(plan){
+    const hud=$('#hudEnabled').checked,enabled=$('#fieldMarks').checked;
+    const summary=!hud?'需开启置顶':!enabled?'':!config.enabled?'本地提示':
+      shownCount?'本局已标 '+shownCount+' 次':!last||!onBoard()?'等待棋盘':
+      plan?.mark?'等待显示':'本局未标';
+    const reason=!hud?'开启 AI 置顶后，浮层会跟随游戏窗口。':!enabled?'浮层已关闭。':
+      !config.enabled?'实时 AI 未开启，仅显示本地基础提示。':
+      !last||!onBoard()?'等待前台的己方棋盘。':hasManualInput()?'手动校正期间暂停 AI 标记。':
+      last.b.combat?'战斗中暂时收起浮层。':last.b.rolling?'正在核对新商店。':
+      plan?.mark&&lastShown!==plan.markRequest?'已核对建议，等待游戏窗口显示。':
+      shownCount?'本局已显示 '+shownCount+' 次 AI 标记。':'本局尚未显示 AI 标记。只标出已核对的动作。';
+    const hint=$('#fieldMarkStatus'),badge=$('#gameMarkState');
+    if(hint&&hint.textContent!==reason)hint.textContent=reason;
+    if(badge&&badge.textContent!==summary)badge.textContent=summary;
+  }
   function updateOverlay(){
-    if(!native)return;
     const plan=overlayPlan();
+    markState(plan);
+    if(!native)return;
     if(!plan)return;
     if(realtime()&&$('#hudEnabled').checked&&secondsLeft()>8){
       plan.decisionToken=agenda.expect(Outlook.waiting(last,plan),serial,plan.decisionToken);
@@ -117,7 +141,9 @@ const Coach=(()=>{
       const pick=picks[0];
       const step=pick?.score?'第 '+(pick.i+1)+' 项 · '+pick.name:'';
       const brief=describe(title||step,!!title,{choosing:true});
-      return {serial,heading,title:r.c.name,round:b.round,step:play.refresh!=null?play.immediate:step,ai:title||'',targets,brief};
+      const mark=title?currentMark():undefined;
+      return {serial,heading,title:r.c.name,round:b.round,step:play.refresh!=null?play.immediate:step,ai:title||'',targets,brief,
+        season:db.set,manual:hasManualInput(),fieldMarks:$('#fieldMarks').checked,mark,markRequest:mark?markRequest:undefined};
     }
     if(b.funds.checking)return {serial,round:b.round,season:db.set,title:r.c.name,heading:'核对已选强化',
       step:'确认投资图标前，先不花钱',targets,hints,brief:describe('',false,{phase:'核对中'})};
@@ -209,11 +235,11 @@ const Coach=(()=>{
     const roll=play.tempo.roll,rollStop=roll?.stopped?{id:roll.id,keep:roll.keep}:undefined;
     const rollScope=JSON.stringify([r.c.compId,b.lock,b.goal,Mains.stamp(r.c)]);
     const rollHold=!!(swap||b.combat||quest&&!quest.ready||play.transfer||play.tempo.late||play.tempo.compare?.chosen==='hold');
-    const deployCell=!mark&&$('#fieldMarks').checked?Playbook.deployCell(b,play,hud):undefined;
+    const deployCell=(!mark||mark.kind==='deploy'&&!mark.off)&&$('#fieldMarks').checked?Playbook.deployCell(b,play,hud):undefined;
     return {serial,title:r.c.name,heading:objective,brief,missionId,manual,season:db.set,
       rollScope,rollHold,rollStop,deployCell,decisionToken:Journal.token(),
       augments:b.augments,investmentGroup:b.investmentGroup,fieldMarks:$('#fieldMarks').checked,nextFill,
-      ...icon,hud,unlock,mark:mark||undefined,markName:mark?heroes[mark.id].name:undefined,transfer,watchIds,watch:watchLine,rolling:b.rolling,round:b.round,step:action,ai:showAI?ai:'',targets,hints};
+      ...icon,hud,unlock,mark:mark||undefined,markRequest:mark?markRequest:undefined,markName:mark?heroes[mark.id].name:undefined,transfer,watchIds,watch:watchLine,rolling:b.rolling,round:b.round,step:action,ai:showAI?ai:'',targets,hints};
   }
   function logOutcome(request,status){
     if(native&&$('#matchLog').checked)send('matchOutcome',{request,status});
@@ -232,7 +258,7 @@ const Coach=(()=>{
     taskLog.clear();
     returnPlan.clear();
     beforeScout=false;signals=Tempo.tracker();agenda=Tempo.memory();settling=null;
-    boardMark=null;askedSerial=undefined;askedMarks='';reviewProgress=null;
+    boardMark=null;askedSerial=undefined;askedMarks='';markRequest=lastShown=shownCount=0;reviewProgress=null;
     watch.clear();traitFocus='';dirty=false;history=[];events=[];rollWindow=null;observedTraits=null;
     custom={};lock='';inventory=null;augments=[];choices=null;rivals=Array(7).fill(null);confirmed=new Set();
     runInfo='';calls=0;nextReview=null;errCount=0;answer='';last=null;report='';answerFor='';lastSent='';lastAiKey='';reviewedCards.clear();sample=[];chosenHero=-1;
@@ -241,7 +267,7 @@ const Coach=(()=>{
   reset();
   const pageNames={overview:'运营',board:'棋盘',gear:'装备',hex:'强化',rivals:'同行'};
   const tools={read_state:'读盘',rank_comps:'阵容对比',economy_plan:'经济预算',compare_tempo:'节奏推演',compare_plans:'方案比较',plan_rounds:'回合规划',lookup_guide:'版本资料',
-    compare_traits:'羁绊对比',check_swap:'换人试算',unlock_routes:'解锁路线',validate_action:'动作校验',mark_board:'棋盘标记',mark_shop:'商店标记'};
+    compare_traits:'羁绊对比',check_swap:'换人试算',unlock_routes:'解锁路线',validate_action:'动作校验',mark_board:'棋盘标记',mark_shop:'商店标记',mark_bench:'留牌标记',mark_augment:'强化标记'};
   const label=id=>short(heroes[id]?.name||'未知');
   const join=a=>a.filter(Boolean).join('、');
   const unitList=ids=>join(ids.map(label));
@@ -660,8 +686,9 @@ const Coach=(()=>{
       Timeline.local('已核对换回位置','');return;
     }
     if(last.b.funds.checking){Timeline.local('核对投资图标','暂缓花钱，下一帧确认');return;}
-    if(last.play.tempo.unclear||last.play.tempo.late){Timeline.local('本地建议','');return;}
-    if(last.play.tempo.compare&&!last.context.plans&&!last.play.equip&&!last.swap){
+    const choosing=last.b.choices.some(Boolean);
+    if(!choosing&&(last.play.tempo.unclear||last.play.tempo.late)){Timeline.local('本地建议','');return;}
+    if(!choosing&&last.play.tempo.compare&&!last.context.plans&&!last.play.equip&&!last.swap){
       Timeline.local('本地建议','');return;
     }
     if(!config.enabled){Timeline.local('本地建议','');return;}
@@ -853,6 +880,18 @@ const Coach=(()=>{
     render(true);if(dialog.open&&$('.coachPane'))open(key);
   }
   function receive(type,data){
+    if(type==='markShown'){
+      if(data?.serial===serial&&data.request===markRequest&&lastShown!==markRequest&&boardMark){
+        const m=currentMark();
+        if(m&&Playbook.checkedMark(db,last,data.mark,[m])&&Object.keys(m).every(k=>data.mark[k]===m[k])){
+          lastShown=markRequest;
+          shownCount++;
+          Timeline.markShown(markRequest);
+          markState(overlayPlan());
+        }
+      }
+      return true;
+    }
     if(type==='decisionShown'){
       if(last&&onBoard()&&data?.serial===serial&&last.b.round===data.round){
         if(realtime()&&$('#hudEnabled').checked&&!hasManualInput()&&secondsLeft()>8)agenda.displayed(data);
@@ -943,9 +982,11 @@ const Coach=(()=>{
         answerChoice=selected?data.review.action:'';
         agenda.approved(data.review?.action);
         nextReview=Playbook.reviewSchedule(last,data.review,Date.now());
-        const kind=data.mark?.kind,action=kind==='shop'?'buy':kind==='deploy'?'deploy':'hold';
-        const tool=kind==='shop'?'mark_shop':'mark_board';
-        boardMark=kind&&data.review?.action===action&&data.tools?.includes(tool)?data.mark:null;
+        const kind=data.mark?.kind,action=kind==='shop'?'buy':kind==='deploy'?'deploy':kind==='augment'?'augment':'hold';
+        const tool=kind==='shop'?'mark_shop':kind==='augment'?'mark_augment':kind==='bench'?'mark_bench':'mark_board';
+        boardMark=kind&&data.review?.action===action&&['model','linked'].includes(data.review.marker)&&
+          data.tools?.includes(tool)?data.mark:null;
+        markRequest=boardMark?data.request:0;
         const checked=selected?selected.play.tempo.roll:Playbook.checkedRoll(db,last.b,last.play.tempo.roll,heading);
         const window=selected?.play.tempo.window||rollWindow;
         if(checked&&window&&(!rollWindow||rollWindow.key!==window.key||checked.keep>rollWindow.keep)){
@@ -1133,6 +1174,6 @@ const Coach=(()=>{
   });
   return {matchReady:validFrame,profile:()=>({id:config.profileId,model:config.model}),
     posterProfile:()=>({profileId:config.profileId,name:config.name,base:config.base,model:config.model}),
-    decideTeam,choiceVisible:teamChoices.visible,diagnosticPlan,overlayPlan,currentMark,inGame,scouted,refreshing:()=>dirty&&!state?.held,current:()=>last,select,watching,toggleWatch,traitChoices,drawPiece,
+    markState,decideTeam,choiceVisible:teamChoices.visible,diagnosticPlan,overlayPlan,currentMark,inGame,scouted,refreshing:()=>dirty&&!state?.held,current:()=>last,select,watching,toggleWatch,traitChoices,drawPiece,
     guides:()=>book.entries.filter(k=>k.source==='运营参考'),sourceLink,showKnowledge,clearLookup,clearIntel,merge,update,receive,overlay,advance,reset,tick:autoAsk,newGame:Timeline.newGame,hasSession:Timeline.hasSession};
 })();

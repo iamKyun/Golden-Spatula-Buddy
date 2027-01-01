@@ -104,6 +104,7 @@ assert.deepEqual(smoke.rig.steps,[true,true,true]);
 assert.equal(smoke.rig.calls,3);
 assert.equal(smoke.nativeMarker,true,'loopback mark agrees with native overlay pixel and HUD log');
 assert.equal(smoke.boardMark,true,'validated Rig position reaches HUD and timeline');
+assert.equal(smoke.markerReceipts,true,'only a matching field receipt updates the current suggestion, once');
 assert.ok(smoke.rig.replies[0].tools.includes('mark_board'));
 for(const name of ['compare_tempo','compare_traits','unlock_routes','check_swap'])assert.ok(smoke.rig.replies[0].tools.includes(name),name);
 assert.equal(smoke.rig.replies[0].review.marker,'model');
@@ -329,5 +330,15 @@ for(const width of [1280,1920,2560])for(let i=0;i<4;i++){
   assert.equal(engine.stabilize(state,null,10100).held,true);
   assert.equal(engine.stabilize(state,null,17500),null);
 }
-const toolCount=new Set([...smoke.rig.replies.flatMap(r=>r.tools),'compare_plans']).size;
-console.log('PASS • glass + reload, '+toolCount+' Rig tools, 2+1, 2+2+1+2 and 2 plan comparison loopback requests, 9 matches, 3 non-matches, '+(smoke.board.fixture?'2K fixture (no WGC)':'2K capture')+', clipboard, linked shop, board and bench, no global shortcuts');
+const {choice,bench,steps}=smoke.markerTools;
+assert.equal(smoke.markerTools.clean,true);
+assert.deepEqual(steps,[true,true,true,true],'new marker tools must reach the loopback model');
+for(const marker of [choice,bench]){
+  assert.ok(marker.request&&marker.candidate&&marker.tool&&marker.outcome==='model'&&marker.calls===2,JSON.stringify(marker));
+}
+assert.deepEqual(choice.mark,{kind:'augment',id:'30665',slot:3});
+assert.match(choice.line,/第 3 项 · 甜点/);
+assert.deepEqual(bench.mark,{kind:'bench',id:'1558'});
+assert.match(bench.line,/备战席 3 · 保留/);
+const toolCount=new Set([...smoke.rig.replies.flatMap(r=>r.tools),'compare_plans',...choice.tools,...bench.tools]).size;
+console.log('PASS • glass + reload, '+toolCount+' Rig tools, 2+1, 2+2+1+2 and 2 plan comparison plus 2+2 marker loopback requests, 9 matches, 3 non-matches, '+(smoke.board.fixture?'2K fixture (no WGC)':'2K capture')+', clipboard, linked shop, board and bench, no global shortcuts');

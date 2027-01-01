@@ -144,6 +144,8 @@ pub(super) fn height(p: &Plan, w: i32, h: i32, zoom: glass::Zoom) -> f32 {
 
 fn status(p: &Plan) -> &str {
     match &p.board_mark {
+        Some(BoardMark::Augment { .. }) => "AI 已标强化",
+        Some(BoardMark::Bench { .. }) => "AI 已标留牌",
         Some(BoardMark::Shop { .. }) => "AI 已标商店",
         Some(BoardMark::Deploy { .. })
             if matches!(p.cue, Some(super::mission::Cue::Move { back: true, .. })) =>

@@ -15,6 +15,7 @@ fn legacy_quota_does_not_disable_or_reconfigure_the_coach() -> Result<()> {
     Ok(())
 }
 
+mod markers;
 mod plans;
 mod tempo;
 
@@ -922,6 +923,9 @@ fn rig_rounds_and_compatibility() -> Result<()> {
         (3, "native", 3),
         (2, "native", 2),
         (2, "shop", 2),
+        (2, "bench", 2),
+        (2, "augment", 2),
+        (1, "augment", 1),
         (3, "unsupported", 2),
         (1, "managed", 1),
         (3, "unauthorized", 1),
@@ -963,6 +967,14 @@ fn rig_rounds_and_compatibility() -> Result<()> {
                     json!({"role":"assistant","content":null,"tool_calls":[call("options","compare_plans",json!({}))]})
                 } else if mode == "plans" {
                     json!({"role":"assistant","content":json!({"action":"hold","plan":"hold","reason":"这轮不找约里克，留钱等经验变化后复核莫德凯撒。"}).to_string()})
+                } else if mode == "augment" && limit > 1 && i == 0 {
+                    json!({"role":"assistant","content":null,"tool_calls":[call("choice","mark_augment",json!({"augment":"飞升"}))]})
+                } else if mode == "augment" {
+                    json!({"role":"assistant","content":markers::PICK})
+                } else if mode == "bench" && i == 0 {
+                    json!({"role":"assistant","content":null,"tool_calls":[call("keep","mark_bench",json!({"hero":"凯尔"}))]})
+                } else if mode == "bench" {
+                    json!({"role":"assistant","content":markers::HOLD})
                 } else if mode == "shop" && i == 0 || mode == "retryshelf" && i == 1 {
                     json!({"role":"assistant","content":null,"tool_calls":[call("shelf","mark_shop",json!({"hero":"凯尔"}))]})
                 } else if matches!(mode, "shop" | "retryshelf") {
@@ -1011,8 +1023,11 @@ fn rig_rounds_and_compatibility() -> Result<()> {
             input["timing"] = json!({"id":"","max":0,"level":false,"keep":0});
             input["prior_turns"] = json!([{"round":"4-1","level":7,"action":"hold","at":"4-2","mode":"check","goal":8}]);
         }
-        if matches!(mode, "shop" | "retryshelf") {
-            input["marks"] = json!([{"kind":"shop","id":"k"}]);
+        match mode {
+            "shop" | "retryshelf" => input["marks"] = json!([{"kind":"shop","id":"k"}]),
+            "bench" => input = markers::waiting(),
+            "augment" => input = markers::offered(),
+            _ => {}
         }
         let answer = agent::run(
             &c,
@@ -1056,6 +1071,44 @@ fn rig_rounds_and_compatibility() -> Result<()> {
                 assert!(!data::list(&first["tools"])
                     .iter()
                     .any(|t| t["function"]["name"] == "compare_tempo"));
+            }
+            continue;
+        }
+        if matches!(mode, "bench" | "augment") {
+            let (tool, argument, heading, marker) = if mode == "bench" {
+                (
+                    "mark_bench",
+                    "hero",
+                    "先留钱，不刷新",
+                    json!({"kind":"bench","id":"k"}),
+                )
+            } else {
+                (
+                    "mark_augment",
+                    "augment",
+                    "选第 3 项 · 飞升",
+                    json!({"kind":"augment","id":"1","slot":3}),
+                )
+            };
+            assert_eq!(answer?.lines().next(), Some(heading));
+            assert!(meter.trace.names().contains(&tool));
+            assert_eq!(json!(meter.trace.take_mark()), marker);
+            let review = json!(meter.trace.take_review());
+            if limit == 1 {
+                assert!(meter.managed);
+                assert_eq!(review["marker"], "linked");
+                assert!(data::list(&requests[0]["tools"]).is_empty());
+            } else {
+                let spec = data::list(&requests[0]["tools"])
+                    .iter()
+                    .find(|row| row["function"]["name"] == tool)
+                    .expect("marker registered");
+                let schema = &spec["function"]["parameters"];
+                assert_eq!(schema["required"], json!([argument]));
+                assert_eq!(schema["additionalProperties"], false);
+                assert_eq!(schema["properties"].as_object().unwrap().len(), 1);
+                assert!(requests[1]["messages"].to_string().contains("待标记"));
+                assert_eq!(review["marker"], "model");
             }
             continue;
         }

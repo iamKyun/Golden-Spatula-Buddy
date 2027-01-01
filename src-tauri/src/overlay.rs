@@ -37,6 +37,9 @@ struct Hint {
 }
 #[derive(Clone, PartialEq, Debug)]
 enum BoardCue {
+    Origin,
+    Keep,
+    Augment,
     Position,
     Equip(String),
     AfterBuy,
@@ -57,6 +60,9 @@ struct Plan {
     brief: Brief,
     hints: Vec<Hint>,
     board_mark: Option<crate::board_mark::BoardMark>,
+    mark_request: Option<u64>,
+    mark_line: String,
+    suppress_markers: bool,
     title: String,
     heading: String,
     // A verified, short-lived decision can take the place of the roster heading.
@@ -195,6 +201,9 @@ struct State {
     roll: Option<rolling::Window>,
     roll_limit: Option<rolling::Limit>,
     cues: cues::Feedback,
+    // The request and precise, validated Rig answer never come from a
+    // translated heading. Native rendering still checks the present frame.
+    approved: Option<markers::Approved>,
 }
 impl State {
     fn moved(&self, anchors: &[(String, i32, i32)]) -> bool {
@@ -213,6 +222,7 @@ impl State {
     }
 
     fn invalidate(&mut self) {
+        self.approved = None;
         self.cues.invalidate();
         self.until = None;
         self.board = None;
@@ -402,7 +412,7 @@ impl Hub {
                                 // A new shop on this same surface should not tear
                                 // down the button, abort a drag or log stale marks.
                                 let mut current = state.lock().unwrap();
-                                report &= current.serial == serial;
+                                report &= current.serial == serial && current.view.plan == v.plan;
                                 let ok = current.can_show(&v);
                                 if !ok || hud.anchor.is_none() {
                                     current.cues.stop_voice();
@@ -448,6 +458,11 @@ impl Hub {
                                 && shared.live.load(std::sync::atomic::Ordering::SeqCst)
                                 && unsafe { GetForegroundWindow() == HWND(v.hwnd as _) }
                             {
+                                if hud.mark_visible(&v) {
+                                    if let Some(receipt) = markers::receipt(&v, serial) {
+                                        crate::post(&app, "markShown", receipt);
+                                    }
+                                }
                                 if let Some(receipt) = decision_receipt(&v, serial) {
                                     crate::post(&app, "decisionShown", receipt);
                                 }
@@ -589,11 +604,13 @@ impl Hub {
         {
             let mut s = self.state.lock().unwrap();
             if s.serial == serial {
+                s.approved = None;
                 s.cues.invalidate();
                 s.full_read = false;
             }
             if s.serial == serial
                 && (s.view.plan.next_fill.is_some()
+                    || s.view.plan.board_mark.is_some()
                     || s.roll.is_some()
                     || !s.view.plan.brief.insight.is_empty()
                     || s.view.plan.pair_reserve.is_some())
@@ -658,6 +675,8 @@ impl Hub {
                 } else {
                     s.view.plan.hints.clear();
                     s.view.plan.board_mark = None;
+                    s.view.plan.mark_request = None;
+                    s.view.plan.mark_line.clear();
                 }
                 self.signal();
             }
@@ -695,7 +714,15 @@ impl Hub {
     fn targets(&self, v: &Value) {
         self.apply_targets(v, &Value::Null);
     }
-    pub fn apply_targets(&self, v: &Value, db: &Value) {
+    // Tests also exercise the final native checks without an HTTP exchange.
+    #[cfg(any(test, feature = "smoke"))]
+    fn apply_targets(&self, v: &Value, db: &Value) {
+        self.paint_targets(v, db, false);
+    }
+    pub fn receive_targets(&self, v: &Value, db: &Value) {
+        self.paint_targets(v, db, true);
+    }
+    fn paint_targets(&self, v: &Value, db: &Value, from_client: bool) {
         let mut s = self.state.lock().unwrap();
         if v["serial"].as_u64() != Some(s.serial) {
             return;
@@ -708,6 +735,9 @@ impl Hub {
                 .to_owned()
         };
         let brief = &v["brief"];
+        let approved = s.approved.as_ref().filter(|a| a.matches(s.serial, v, db));
+        let show = v["fieldMarks"] != false;
+        let allow_mark = show && (!from_client || approved.is_some());
         let mut plan = Plan {
             brief: Brief {
                 insight: String::new(),
@@ -744,9 +774,12 @@ impl Hub {
             step: short(&v["step"], 38),
             ai: short(&v["ai"], 38),
             board_mark: None,
+            suppress_markers: !show,
+            mark_request: None,
+            mark_line: String::new(),
             hints: crate::data::list(&v["hints"])
                 .iter()
-                .take(19)
+                .take(if show { 19 } else { 0 })
                 .filter_map(|m| {
                     let label = short(&m["label"], 6);
                     let x = m["x"].as_u64()?;
@@ -847,7 +880,7 @@ impl Hub {
         // Match a single approved shop intention against the live strip.
         // Model output carries no pixel coordinates or card indices.
         if let Some(crate::board_mark::BoardMark::Shop { id }) =
-            crate::board_mark::BoardMark::checked(&v["mark"])
+            crate::board_mark::BoardMark::checked(&v["mark"]).filter(|_| allow_mark)
         {
             if let Some(board) = s.board.as_ref().filter(|b| {
                 !b.choices
@@ -880,7 +913,8 @@ impl Hub {
                 plan.board_mark = Some(crate::board_mark::BoardMark::Shop { id });
             }
         }
-        if !s.view.combat
+        if allow_mark
+            && !s.view.combat
             && !plan.ai.is_empty()
             && v["rolling"] != true
             && v["shopHero"].as_str().is_none()
@@ -892,6 +926,7 @@ impl Hub {
                     &v["mark"],
                     short(&v["markName"], 12),
                     db,
+                    approved.is_some(),
                 );
             }
         }
@@ -903,6 +938,13 @@ impl Hub {
         {
             if let Some(board) = &s.board {
                 board.mark_landing(&mut plan, &s.anchors, &v["deployCell"], db);
+            }
+        }
+        if plan.board_mark.is_some() {
+            plan.mark_request = approved.map(|a| a.request);
+            if plan.mark_request.is_some() {
+                plan.mark_line =
+                    markers::instruction(&plan, s.board.as_ref(), db).unwrap_or_default();
             }
         }
         s.reconcile_roll(&mut plan, v, db);
@@ -1365,6 +1407,9 @@ mod canvas;
 mod control;
 mod cues;
 mod glass;
+#[cfg(test)]
+mod marker_checks;
+mod markers;
 mod mission;
 #[cfg(any(test, feature = "smoke"))]
 mod mission_checks;
@@ -1459,6 +1504,8 @@ impl Plan {
         self.transfer = false;
         self.hints.clear();
         self.board_mark = None;
+        self.mark_request = None;
+        self.mark_line.clear();
     }
     fn show_offer(&mut self, id: Option<&str>, strip: &Strip) {
         self.offer_at(id, strip, None);
@@ -1573,7 +1620,7 @@ fn decision_receipt(v: &View, serial: u64) -> Option<Value> {
 fn display_log(v: &View) -> Value {
     let p = &v.plan;
     let mut at = Vec::new();
-    if !v.combat && !p.pending_shop {
+    if !v.combat && !p.pending_shop && !p.suppress_markers {
         for (i, key) in v.strip.ids.iter().enumerate() {
             if let Some(t) = p.targets.iter().find(|t| Some(&t.id) == key.as_ref()) {
                 at.push(serde_json::json!({"slot":i+1,"id":t.id,"priority":t.priority,"recruit":t.recruit}));
@@ -1596,7 +1643,7 @@ fn display_log(v: &View) -> Value {
         "marked":at,"boardMark":p.board_mark,"progress":p.progress.as_ref().map(|m|m.value),"panel":p.progress.as_ref().is_some_and(|m|m.panel),"offer":p.focus.offer.as_ref().map(|o|serde_json::json!({"buy":o.buy,"mask":o.slots}))})
 }
 fn marks(v: &View) -> Vec<Mark> {
-    if v.combat || v.plan.pending_shop {
+    if v.combat || v.plan.pending_shop || v.plan.suppress_markers {
         return vec![];
     }
     v.strip
@@ -1794,21 +1841,19 @@ impl Windows {
         // Shop bursts never repaint the larger transparent position layer.
         if v.combat || v.plan.hints.is_empty() {
             self.field.hide();
-        } else if !prior.is_some_and(|old| old.plan.hints == v.plan.hints) {
+        } else if !prior
+            .is_some_and(|old| old.plan.hints == v.plan.hints && old.plan.season == v.plan.season)
+        {
             // A single carry or bench tag should only allocate a label-sized layer.
             let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
             for hint in &v.plan.hints {
                 let x = w * hint.x / 1000;
                 let y = h * hint.y / 1000;
-                left = left.min(x - 3 * f);
-                let above = if hint.cue == Some(BoardCue::Position) {
-                    3 * f
-                } else {
-                    f
-                };
+                let (radius, above, below) = paint::margins(hint, f);
+                left = left.min(x - radius);
                 top = top.min(y - above);
-                right = right.max(x + 3 * f);
-                bottom = bottom.max(y + f);
+                right = right.max(x + radius);
+                bottom = bottom.max(y + below);
             }
             self.field.update(
                 pos.x + left,
@@ -1816,6 +1861,7 @@ impl Windows {
                 right - left,
                 bottom - top,
                 |canvas| {
+                    markers::connect(canvas, &v.plan.hints, w, h, (left, top), f);
                     for hint in &v.plan.hints {
                         let x = w * hint.x / 1000 - left;
                         let y = h * hint.y / 1000 - top;
@@ -1852,6 +1898,7 @@ impl Windows {
                     && old.plan.progress == v.plan.progress
                     && old.plan.cue == v.plan.cue
                     && old.plan.board_mark == v.plan.board_mark
+                    && old.plan.mark_line == v.plan.mark_line
                     && old.frost == v.frost
                     && old.plan.season == v.plan.season
                     && old.plan.focus == v.plan.focus
@@ -1917,6 +1964,7 @@ impl Windows {
             old.strip == v.strip
                 && old.plan.targets == v.plan.targets
                 && old.plan.pending_shop == v.plan.pending_shop
+                && old.plan.suppress_markers == v.plan.suppress_markers
                 && old.plan.board_mark == v.plan.board_mark
                 && old.combat == v.combat
         }) {
@@ -3171,8 +3219,11 @@ mod tests {
         p["markName"] = json!("主力");
         let priority = read(&p);
         assert!(priority.plan.board_mark.is_some());
-        assert_eq!(priority.plan.hints.len(), 1);
+        assert_eq!(priority.plan.hints.len(), 2);
         assert_eq!(priority.plan.hints[0].label, "主力");
+        assert_eq!(priority.plan.hints[0].cue, Some(BoardCue::Position));
+        assert_eq!(priority.plan.hints[1].cue, Some(BoardCue::Origin));
+        assert!(!priority.plan.hints.iter().any(|h| h.label == "补位"));
         p["mark"] = Value::Null;
         p["ai"] = Value::Null;
         assert!(read(&p).plan.hints.is_empty());

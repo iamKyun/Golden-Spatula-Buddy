@@ -66,10 +66,19 @@ pub fn mock_server(app: &AppHandle) -> Result<()> {
     let handle = app.clone();
     thread::spawn(move || {
         let mut calls = 0;
-        for connection in listener.incoming().take(13) {
+        // A poster request is handled separately and does not consume a
+        // scripted coach response. End after all sixteen coach requests.
+        for connection in listener.incoming() {
             let Ok(socket) = connection else { break };
-            let Ok(payload) = mock::request(&socket) else {
-                break;
+            let payload = match mock::request(&socket) {
+                Ok(payload) => payload,
+                Err(_) => {
+                    let _ = handle
+                        .get_webview_window("main")
+                        .unwrap()
+                        .eval("window.__clean=false");
+                    break;
+                }
             };
             let messages = crate::data::list(&payload["messages"]);
             if payload["messages"][1]["content"][1]["type"] == "image_url" {
@@ -99,6 +108,8 @@ pub fn mock_server(app: &AppHandle) -> Result<()> {
                         && has("compare_tempo")
                         && has("validate_action")
                         && has("mark_board")
+                        && has("mark_augment")
+                        && has("mark_bench")
                         && has("compare_traits")
                         && has("unlock_routes")
                         && has("check_swap")
@@ -158,6 +169,10 @@ pub fn mock_server(app: &AppHandle) -> Result<()> {
                         && result("options").contains("空刷停手余额")
                         && result("options").contains("54")
                 }
+                12 => has("mark_augment") && facts.contains("甜点") && facts.contains("原位"),
+                13 => result("augment").contains("待标记") && result("augment").contains("甜点"),
+                14 => has("mark_bench") && facts.contains("留在备战席") && facts.contains("奥拉夫"),
+                15 => result("bench").contains("待标记") && result("bench").contains("奥拉夫"),
                 _ => false,
             };
             let _ = handle.get_webview_window("main").unwrap().eval(format!(
@@ -196,6 +211,16 @@ pub fn mock_server(app: &AppHandle) -> Result<()> {
                     "action":"roll","plan":"roll","amount":1,
                     "reason":"约里克有对子，花两金找一张，空刷到56金就停，不再追加。"
                 }).to_string()}),
+                12 => json!({"role":"assistant","content":null,
+                    "tool_calls":[call("augment","mark_augment",json!({"augment":"甜点"}))]}),
+                13 => json!({"role":"assistant","content":json!({
+                    "action":"augment","target":"甜点","reason":"第三项更适合当前的过渡阵容。"
+                }).to_string()}),
+                14 => json!({"role":"assistant","content":null,
+                    "tool_calls":[call("bench","mark_bench",json!({"hero":"奥拉夫"}))]}),
+                15 => json!({"role":"assistant","content":json!({
+                    "action":"hold","reason":"奥拉夫先留在备战席，等升人口再核对羁绊。"
+                }).to_string()}),
                 4 | 6 | 7 | 9 => {
                     let action = match i {
                         4 => {
@@ -223,6 +248,9 @@ pub fn mock_server(app: &AppHandle) -> Result<()> {
             let body = json!({"id":"chatcmpl-local","object":"chat.completion","created":1,"model":"test",
                 "choices":[{"index":0,"message":message,"finish_reason":finish}]});
             let _ = mock::respond(&socket, 200, &body);
+            if calls == 16 {
+                break;
+            }
         }
     });
     app.get_webview_window("main").unwrap().eval(format!(

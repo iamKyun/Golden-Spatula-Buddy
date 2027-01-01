@@ -256,7 +256,7 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
         }
         "targets" => {
             let db = state.lib.read().unwrap().clone();
-            state.hud.apply_targets(&msg, &db);
+            state.hud.receive_targets(&msg, &db);
         }
         "sound" | "previewSound" => {
             let preview = kind == "previewSound";

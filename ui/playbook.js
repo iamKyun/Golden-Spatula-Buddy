@@ -1227,7 +1227,15 @@ function positioning(db,b,r,review,swap){
   // anchors stay with the native renderer and are looked up at display time.
   function boardMarks(db,turn){
     const {b,play,r,quest,swap}=turn;
-    if(!b.round||b.combat||b.rolling||b.draft||b.choices.some(Boolean)||swap)return [];
+    if(!b.round||b.combat||b.rolling||b.draft||swap||turn.context?.plans||turn.context?.timing?.pair_reserve)return [];
+    if(b.choices.some(Boolean)){
+      if(b.choices.length!==3||quest?.recovery)return [];
+      // Match original slots. Missing middle art never moves card three to slot two.
+      const names=b.choices.map(id=>typeof id==='string'&&/^\d{1,12}$/.test(id)?db.hex?.[id]:'');
+      if(names.filter(Boolean).length<2)return [];
+      return b.choices.flatMap((id,i)=>names[i]&&names.indexOf(names[i])===names.lastIndexOf(names[i])?
+        [{kind:'augment',id,slot:i+1}]:[]);
+    }
     const hud=hudPlan(db,turn);
     const unique=(id,bench)=>{
       const pieces=b.pieces.filter(p=>p[0]===id);
@@ -1249,6 +1257,11 @@ function positioning(db,b,r,review,swap){
     for(const g of hud?.gear||[]){
       if(['give','loan'].includes(g.mode)&&unique(g.to,false)&&b.items.includes(g.item))
         marks.push({kind:'equip',id:g.to,item:g.item});
+    }
+    if(!move&&!play.transfer&&!r.offer?.budget&&!quest){
+      const keeps=(play.move?.bench||[]).filter(x=>x.flag==='保留'&&x.id&&unique(x.id,true)&&
+        Number.isInteger(x.slot)&&x.slot>=0&&x.slot<9&&b.pieces.some(p=>p[0]===x.id&&p[1]===x.slot));
+      for(const x of keeps.slice(0,3))marks.push({kind:'bench',id:x.id});
     }
     for(const id of E.unique([...E.playable(r.c).map(h=>h.heroId),...(turn.review?.personal?turn.review.ids:[])])){
       if(!unique(id,false)||id===move?.off)continue;
@@ -1291,10 +1304,12 @@ function positioning(db,b,r,review,swap){
     if(!mark)return;
     const marks=options||boardMarks(db,turn);
     const option=marks.find(m=>m.id===mark.id&&m.kind===mark.kind);
-    if(!option)return;
-    if(mark.kind==='shop')return Object.keys(mark).length===2?option:undefined;
+    if(!option||Object.keys(mark).some(k=>!Object.hasOwn(option,k)))return;
+    if(mark.kind==='shop'||mark.kind==='bench')return option;
+    if(mark.kind==='augment')return mark.slot===option.slot?option:undefined;
     if(mark.kind==='deploy')return option.off===mark.off?option:undefined;
     if(mark.kind==='equip')return marks.find(m=>m.kind==='equip'&&m.id===mark.id&&m.item===mark.item);
+    if(mark.kind!=='position')return;
     const {row,col}=mark;
     if(!Number.isInteger(row)||!Number.isInteger(col)||row<1||row>4||col<1||col>7||
       option.row&&option.row!==row||occupiedCells(turn.b).some(([r,c])=>r===row&&c===col)||

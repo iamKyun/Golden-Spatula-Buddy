@@ -513,6 +513,7 @@ const Settings=(()=>{
     $('#cueSoundHint').textContent=enabled?'跟随 AI 置顶，买牌、换人、停手等新建议出现时播放':
       '开启「局内教练」里的 AI 置顶后可用，仍可试听';
     Sounds.voiceState(enabled);
+    Coach.markState();
     return enabled;
   }
   function syncOverlay(){
@@ -585,12 +586,14 @@ const Settings=(()=>{
       el.checked=read(id)!=='no';
       el.onchange=()=>{
         save(id,el.checked?'yes':'no');
+        if(id==='fieldMarks')Coach.markState();
         if(id==='autoArchive')Roster.sync();
         if(id==='autoScout'&&!el.checked)Coach.clearIntel();
         if(id==='recordGames'&&!el.checked){Journal.discard();Journal.paint(true);}
         if(db)render(true);
       };
     }
+    Coach.markState();
     const delay=$('#interval');
     const stored=read('yikeInterval');
     if([...delay.options].some(o=>o.value===stored))delay.value=stored;

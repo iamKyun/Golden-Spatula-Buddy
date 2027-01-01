@@ -1285,6 +1285,20 @@
     check.boardMark=fieldMark?.kind==='position'&&fieldMark.id==='3563'&&fieldMark.row===3&&fieldMark.col===2&&
       !!q('.isCurrent .boardCue [data-id="3563"]')&&q('.isCurrent .boardCue').textContent.includes('3 排 2 列')&&
       !!q('#matchPanel .liveGrid > div:nth-child(3) > .aiCell:nth-child(2) [data-id="3563"]');
+    {
+      // Same structured receipt that is emitted only after the native layer
+      // was presented. A wrong target, a late request or a redraw cannot count.
+      const plan=Coach.overlayPlan(),row=q('.isCurrent .boardCue .markReceipt');
+      const reply={serial:plan.serial,request:plan.markRequest,mark:fieldMark};
+      const shown=patch=>receive({type:'markShown',data:{...reply,...patch}});
+      shown({request:reply.request+2});
+      shown({serial:123456});
+      shown({mark:{...fieldMark,row:4}});
+      check.markerReceipts=!!reply.request&&reply.request===replies[0]?.request&&row?.textContent==='浮层建议';
+      shown({});shown({});
+      check.markerReceipts&&=row?.textContent==='浮层已显示'&&q('#gameMarkState').textContent==='本局已标 1 次'&&
+        q('#fieldMarkStatus').textContent.includes('已显示 1 次');
+    }
     await snap('markerTurn');
     const savedBrief=Coach.overlayPlan()?.brief;
     check.briefReview=check.briefReview&&savedBrief?.phase==='AI 已复核'&&matchesBrief(savedBrief,7,73,52)&&
@@ -1326,6 +1340,9 @@
     check.second=window.__calls===3&&window.__clean&&q('.isCurrent .ai strong')?.textContent.includes('拿下凯尔');
     check.linkedBuy=buyPlan.mark?.kind==='shop'&&buyPlan.mark.id==='4558'&&!buyPlan.hud?.change&&
       !!q('.isCurrent .boardCue [data-id="4558"]');
+    receive({type:'markShown',data:{serial:buyPlan.serial,request:replies[0]?.request,mark:fieldMark}});
+    check.markerReceipts&&=buyPlan.markRequest===replies[1]?.request&&q('#gameMarkState').textContent==='本局已标 1 次'&&
+      q('.isCurrent .boardCue .markReceipt')?.textContent==='浮层建议';
     check.rig={replies:replies.slice(),steps:window.__steps.slice(),calls:window.__calls,progressSteps:progressSteps.slice()};
     check.rig.meter=q('#callCount').textContent;
     check.meterHint=!!q('.railHead #callCount')&&await hover(q('#callCount'));
@@ -2467,6 +2484,38 @@
         compared:reply?.tools?.includes('compare_plans'),steps:window.__steps.slice(calls)};
       await submit({type:'disableCoach'});await pause(120);
       receive({type:'live',data:false});
+    }
+    {
+      // Their original slots, not the index in a compressed list, must reach
+      // both the timeline and the targets sent to the native window.
+      const start=window.__calls;
+      const sample=async(frame,kind)=>{
+        clearBoard();receive({type:'live',data:true});
+        sendMock(frame);
+        if(kind==='bench')Coach.select(kayle.compId);
+        const index=replies.length;
+        const options=Playbook.boardMarks(db,Coach.current());
+        await submit({type:'saveCoach',enabled:true,model:'test',base:'http://127.0.0.1:'+window.__port+'/v1/chat/completions'});
+        for(let i=0;i<80&&replies.length===index;i++)await pause(50);
+        const reply=replies[index];
+        await pause(60);
+        const layer=Coach.overlayPlan();
+        const result={mark:layer?.mark,request:!!reply?.request&&layer?.markRequest===reply.request,
+          tools:reply?.tools,summary:reply?.review?.action,replyCount:replies.length-index,
+          candidate:options.some(m=>m.kind===kind),tool:reply?.tools?.includes('mark_'+kind),
+          outcome:reply?.review?.marker,calls:reply?.calls,error:reply?.error,
+          line:q('.isCurrent .boardCue')?.textContent,phase:q('#railState')?.textContent};
+        await submit({type:'disableCoach'});await pause(100);
+        receive({type:'live',data:false});
+        return result;
+      };
+      const choice=await sample({...real,round:'3-2',units:[],traits:{},economy:{timer:24},shop:[],pieces:[],
+        items:[],choices:['30655','','30665']},'augment');
+      const held=['4558','4569','4560','3566','3563','2557','1558'];
+      const bench=await sample({...real,round:'4-1',units:held,traits:{},economy:{level:6,gold:13,hp:74,xp:[2,20],timer:8},
+        shop:[],items:[],choices:[],pieces:held.map((name,i)=>({name,star:i===6?1:2,confidence:99,
+          slot:i===6?2:null,x:i===6?378:300+i*70,y:i===6?645:410}))},'bench');
+      check.markerTools={choice,bench,clean:window.__clean,steps:window.__steps.slice(start)};
     }
     Journal.clear();
     clearBoard();receive({type:'live',data:true});

@@ -298,6 +298,14 @@ pub fn dispatch(app: &tauri::AppHandle, dir: &Path, msg: &Value) -> Result<()> {
             }
             Err(e) => data["error"] = e.to_string().into(),
         }
+        if !test {
+            if let Some(serial) = log_serial {
+                client
+                    .state::<crate::StateRef>()
+                    .hud
+                    .accept_review(serial, id, &data);
+            }
+        }
         if let Some(game) = game {
             client
                 .state::<crate::StateRef>()

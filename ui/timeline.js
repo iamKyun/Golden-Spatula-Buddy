@@ -321,9 +321,23 @@ const Timeline=(()=>{
     empty.setAttribute('data-waiting','');
     pinHint();
   }
+  function markShown(request){
+    const row=current?.querySelector('.boardCue[data-request="'+request+'"] .markReceipt');
+    if(row)row.textContent='浮层已显示';
+  }
   function markerRow(m){
     const row=node('div','boardCue railEvidence');
-    row.append(stat('board','',m.kind==='shop'?'AI 商店标记':'AI 棋盘标记'));
+    row.dataset.request=m.request;
+    const place={shop:'商店',bench:'备战席',augment:'强化'}[m.kind]||'棋盘';
+    row.append(stat('board','','AI '+place+'标记'),node('span','markReceipt',m.shown?'浮层已显示':'浮层建议'));
+    if(m.kind==='augment'){
+      row.append(node('span','','第 '+m.slot+' 项 · '+m.name));
+      return row;
+    }
+    if(m.kind==='bench'){
+      row.append(face(m.id,'留在备战席'),node('span','','备战席 '+m.slot+' · 保留'));
+      return row;
+    }
     if(m.kind==='shop'){
       row.append(face(m.id,'本店目标'),node('span','','本店优先'));
       if(m.after)row.append(node('span','','· 买后换下'),face(m.after,'买到后再换下，先留在备战席'));
@@ -824,5 +838,5 @@ const Timeline=(()=>{
   function invalidate(){
     if(kind==='live'&&current?.classList.contains('isCurrent'))signature='';
   }
-  return {tactics,rollRow,pinHint,clear,stale,invalidate,newGame,hasSession:()=>kind==='live'&&!!current,idle,observe,local,waiting,begin,update,finish,failure,usage,resized,preserveHistory,setVisible};
+  return {markShown,tactics,rollRow,pinHint,clear,stale,invalidate,newGame,hasSession:()=>kind==='live'&&!!current,idle,observe,local,waiting,begin,update,finish,failure,usage,resized,preserveHistory,setVisible};
 })();

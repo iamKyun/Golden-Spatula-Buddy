@@ -10,6 +10,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
+mod markers;
 mod plans;
 mod recovery;
 mod tempo;
@@ -897,162 +898,6 @@ impl Snapshot {
         json!({"规则":"任务完成后下次刷新商店出现，留出买牌费用。优先依据任务栏，进度满不等于已解锁。上次读数和棋盘估算仅作参考，不能猜累计值。其他任务只作提醒，不代表想换阵。棱彩任务需选择相应强化。",
             "其他可见任务":extra,
             "目标":c["name"],"解锁任务":goals,"羁绊":rules,"已选棱彩任务":tour(&self.b.augments),"候选未选":tour(&self.b.choices)})
-    }
-    fn marker_options(&self) -> Vec<BoardMark> {
-        let b = &self.b;
-        if b.round.is_empty()
-            || b.plans.is_some()
-            || b.timing.as_ref().is_some_and(|t| t.pair_reserve.is_some())
-            || b.choices.iter().any(|id| !id.is_empty())
-            || !b.swap.is_empty()
-            || b.marks.len() > 16
-        {
-            return vec![];
-        }
-        let deployed = |id: &str| {
-            let mut locations = b.pieces.iter().filter(|p| p.0 == id);
-            matches!(locations.next(), Some((_, false, Some(1..=3))))
-                && locations.next().is_none()
-                && b.units.iter().any(|u| u == id)
-                && !b
-                    .deployment
-                    .as_ref()
-                    .is_some_and(|(_, off)| off.as_deref() == Some(id))
-        };
-        b.marks
-            .iter()
-            .filter(|m| {
-                if self.name(m.id()).is_empty()
-                    || b.recovery.is_some() && !matches!(m, BoardMark::Deploy { .. })
-                {
-                    return false;
-                }
-                match m {
-                    BoardMark::Position { id, row, col } => {
-                        deployed(id)
-                            && ((*row, *col) == (0, 0) || BoardMark::cell(*row, *col).is_some())
-                            && (list(&self.target_comp()["heroes"]).iter().any(|h| {
-                                h["heroId"] == *id
-                                    && h["heroType"].as_u64().unwrap_or_default() == 0
-                            }) || self.b.formation.as_ref().is_some_and(|f| {
-                                f.slots.iter().any(|p| {
-                                    p.0 == *id && p.1 == *row && (p.2 == *col || 8 - p.2 == *col)
-                                })
-                            }))
-                    }
-                    BoardMark::Equip { id, item } => {
-                        deployed(id)
-                            && b.items.contains(item)
-                            && !text(&self.by_id("items", item)["name"]).is_empty()
-                    }
-                    BoardMark::Deploy { id, off } => {
-                        b.deployment.as_ref().is_some_and(|(add, remove)| {
-                            add == id && remove.as_deref().unwrap_or("") == off
-                        }) && self.deployment().is_some()
-                    }
-                    BoardMark::Shop { id } => self.shop_targets().any(|k| k == id),
-                }
-            })
-            .cloned()
-            .collect()
-    }
-    fn marker_facts(&self) -> Value {
-        let options: Vec<_> = self
-            .marker_options()
-            .into_iter()
-            .map(|m| {
-                let hero = self.name(m.id());
-                match &m {
-                    BoardMark::Position { row, col, .. } => {
-                        json!({"kind":"position","hero":hero,"参考排":row,"参考列":col})
-                    }
-                    BoardMark::Equip { item, .. } => {
-                        json!({"kind":"equip","hero":hero,"item":self.by_id("items",item)["name"]})
-                    }
-                    BoardMark::Deploy { off, .. } => {
-                        let back = self.b.recovery.is_some() || self.smeech_active() && self.available("7552");
-                        json!({"kind":"deploy","hero":hero,"换下":self.name(off),"工具":"mark_board",
-                            "阶段":if back {"解锁后换回"} else if self.solving() {"临时上场"} else {"上场"}})
-                    }
-                    BoardMark::Shop { id } => {
-                        let mut option = json!({"kind":"shop","hero":hero,"工具":"mark_shop"});
-                        if let Some(p) = self.projection().filter(|p| self.solving() && p.after.len() >= 9
-                            && p.missing == [id.as_str()] && p.bench.is_empty() && p.removed.len() == 1) {
-                            option["买后换下"] = json!(self.name(p.removed[0]));
-                        }
-                        option
-                    }
-                }
-            })
-            .collect();
-        if options.is_empty() {
-            return Value::Null;
-        }
-        let side = match self.b.pressure_side {
-            -1 => "左",
-            1 => "右",
-            _ => "未知",
-        };
-        let occupied: Vec<_> = self
-            .b
-            .occupied
-            .iter()
-            .filter(|(r, c)| BoardMark::cell(*r, *c).is_some())
-            .take(28)
-            .collect();
-        json!({"近期侦察主力偏侧":side,"估计已占格_排列":occupied,"可选":options})
-    }
-    fn marker(&self, args: Value) -> Result<BoardMark> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Request {
-            kind: String,
-            hero: String,
-            row: Option<u8>,
-            col: Option<u8>,
-            item: Option<String>,
-        }
-        let a: Request = serde_json::from_value(args).context("标记参数无效")?;
-        let options = self.marker_options();
-        let reserved = |id: &str, r, c| {
-            self.b.occupied.contains(&(r, c))
-                || options.iter().any(|m| match m {
-                    BoardMark::Position {
-                        id: other,
-                        row,
-                        col,
-                    } => other != id && (*row, *col) == (r, c),
-                    _ => false,
-                })
-        };
-        let mut matched = options
-            .iter()
-            .filter(|m| self.name(m.id()) == a.hero)
-            .filter_map(
-                |m| match (m, a.kind.as_str(), a.row, a.col, a.item.as_deref()) {
-                    (BoardMark::Position { id, row, .. }, "position", Some(r), Some(c), None) => {
-                        BoardMark::cell(r, c)?;
-                        if (*row != 0 && *row != r) || reserved(id, r, c) {
-                            return None;
-                        }
-                        Some(BoardMark::Position {
-                            id: id.clone(),
-                            row: r,
-                            col: c,
-                        })
-                    }
-                    (BoardMark::Equip { item, .. }, "equip", None, None, Some(name)) => {
-                        (self.by_id("items", item)["name"] == name).then(|| m.clone())
-                    }
-                    (BoardMark::Deploy { .. }, "deploy", None, None, None) => Some(m.clone()),
-                    _ => None,
-                },
-            );
-        let result = matched
-            .next()
-            .context("只可选本轮已核对的弈子、出装、换人或空余参考格")?;
-        ensure!(matched.all(|m| m == result), "标记目标有歧义");
-        Ok(result)
     }
     fn state(&self) -> Value {
         let b = &self.b;
@@ -1968,13 +1813,10 @@ impl Snapshot {
                 format!("考虑转向{target}")
             }
             "augment" => {
-                let i = b
-                    .choices
-                    .iter()
-                    .position(|id| !id.is_empty() && self.db["hex"][id] == target)
-                    .context("强化不在候选中")?;
-                ensure!(count == 1 && i < 3, "强化位置无效");
-                format!("选第 {} 项 · {target}", i + 1)
+                let slot = self
+                    .choice_slot(target)
+                    .context("强化不在候选中或名称有歧义")?;
+                format!("选第 {slot} 项 · {target}")
             }
             "hold" => {
                 ensure!(
@@ -2092,6 +1934,7 @@ enum Proposal {
     #[default]
     None,
     Rejected,
+    Conflict,
     Candidate(BoardMark),
 }
 
@@ -2109,6 +1952,8 @@ pub(super) struct Tools {
     pub check: DynamicTool,
     pub mark: DynamicTool,
     pub shop: DynamicTool,
+    pub augment: DynamicTool,
+    pub bench: DynamicTool,
     pending: Arc<Mutex<Proposal>>,
     snapshot: Arc<Snapshot>,
     trace: Trace,
@@ -2214,45 +2059,11 @@ impl Tools {
             },
         )?;
         let pending = Arc::new(Mutex::new(Proposal::None));
-        let proposal = pending.clone();
-        let s = state.clone();
-        let mark = tool(
-            trace,
-            "mark_board",
-            "标一组棋盘或备战席动作。只选棋盘标记中的完整弈子名。deploy 只填上场弈子，自动关联场上换下者，解锁后换回同样使用。position 填 row 和 col，equip 填装备全名 item。最终动作校验通过后显示，AI 置顶按玩家设置配合换人、换回、站位或装备提示音。",
-            json!({"type":"object","required":["kind","hero"],"additionalProperties":false,"properties":{
-                "kind":{"type":"string","enum":["position","equip","deploy"]},
-                "hero":{"type":"string","maxLength":32},"row":{"type":"integer","minimum":1,"maximum":4},
-                "col":{"type":"integer","minimum":1,"maximum":7},"item":{"type":"string","maxLength":40}}}),
-            move |args| {
-                let mut value = proposal.lock().unwrap();
-                *value = Proposal::Rejected;
-                match s.marker(args) {
-                    Ok(m) => {
-                        let hero = s.name(m.id());
-                        *value = Proposal::Candidate(m);
-                        json!({"valid":true,"待标记":hero,"状态":"最终动作一致后显示"})
-                    }
-                    Err(e) => json!({"valid":false,"error":e.to_string()}),
-                }
-            },
-        )?;
-        let proposal = pending.clone();
-        let s = state.clone();
-        let shop=tool(trace,"mark_shop",
-            "在本轮商店标出要买的牌，只填 shop 候选的弈子原名。最终 buy 同一张牌时才显示。可一步完成任务时联动标出买后换下者，买到后另行核对备战席。AI 置顶按玩家设置配合买牌提示音。",
-            json!({"type":"object","required":["hero"],"properties":{"hero":{"type":"string","maxLength":32}},"additionalProperties":false}),
-            move |a|{
-                let mut value=proposal.lock().unwrap();
-                *value=Proposal::Rejected;
-                let hero=text(&a["hero"]);
-                if a.as_object().is_none_or(|o|o.len()!=1)||hero.is_empty(){return json!({"valid":false,"error":"只填目标弈子全名"});}
-                let mut options=s.marker_options().into_iter().filter(|m|matches!(m,BoardMark::Shop{..})&&s.name(m.id())==hero);
-                let Some(m)=options.next() else{return json!({"valid":false,"error":"当前商店没有可标记的这张牌"});};
-                if !options.all(|other|other==m){return json!({"valid":false,"error":"商店名称有歧义"});}
-                *value=Proposal::Candidate(m);
-                json!({"valid":true,"待标记":hero,"状态":"最终选择购买这张牌后显示"})
-            })?;
+        let marker = |kind| markers::register(kind, trace, &state, &pending);
+        let mark = marker(markers::Kind::Board)?;
+        let shop = marker(markers::Kind::Shop)?;
+        let augment = marker(markers::Kind::Augment)?;
+        let bench = marker(markers::Kind::Bench)?;
         // Bundle local observations into the same turn, including the rolling plan.
         let (r, m, k, p) = (rank.clone(), money.clone(), guide.clone(), route.clone());
         let report = trace.clone();
@@ -2311,6 +2122,8 @@ impl Tools {
             check,
             mark,
             shop,
+            augment,
+            bench,
             pending,
             snapshot,
             trace: report,
@@ -2324,12 +2137,15 @@ impl Tools {
     // the same local Rig tool in that case, without another model turn.
     // Never repair a refused or conflicting explicit proposal.
     async fn link_action(&self, action: &str, target: &str) -> Proposal {
-        if !matches!(action, "buy" | "deploy") || self.snapshot.b.marks.is_empty() {
+        if !matches!(action, "buy" | "deploy" | "augment") || self.snapshot.b.marks.is_empty() {
             return Proposal::None;
         }
         for option in self.snapshot.marker_options() {
-            let hero = self.snapshot.name(option.id());
+            let hero = self.snapshot.mark_name(&option);
             let result = match option {
+                BoardMark::Augment { .. } if action == "augment" && target == hero => {
+                    self.augment.run(json!({"augment":hero})).await
+                }
                 BoardMark::Shop { .. } if action == "buy" && target == hero => {
                     self.shop.run(json!({"hero":hero})).await
                 }
@@ -2422,7 +2238,12 @@ impl Tools {
             Proposal::Candidate(m) => (match &m {
                 BoardMark::Deploy { .. } => action == "deploy",
                 BoardMark::Shop { id } => action == "buy" && self.snapshot.name(id) == target,
-                _ => action == "hold",
+                BoardMark::Augment { .. } => {
+                    action == "augment" && self.snapshot.mark_name(&m) == target
+                }
+                BoardMark::Bench { .. } | BoardMark::Position { .. } | BoardMark::Equip { .. } => {
+                    action == "hold"
+                }
             })
             .then_some(m),
             _ => None,
