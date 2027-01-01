@@ -83,6 +83,13 @@ fn count(v: &V) -> Option<u64> {
         .filter(|n| (1..=1_000_000_000).contains(n))
 }
 
+fn list_request(set: u64, version: &str) -> V {
+    // Without this flag the site omits both roster groups AND the snapshot
+    // that establishes the patch, tier and time range of their statistics.
+    json!({"season":set.to_string(),"version":format!("jcc_{version}"),"tier":TIER,
+        "time":DAYS,"includeRosterGroups":true})
+}
+
 fn assemble(set: u64, path: &str, cat: &Catalog, rank: &V, data: &V, old: &V) -> Result<V> {
     let patch = patch_for(set, rank)?;
     let snapshot = &data["rosterSnapshot"];
@@ -306,12 +313,7 @@ pub fn sync(dir: &Path, old: &V, status: impl Fn(String) + Sync) -> Result<V> {
     status("同步 DataTFT 阵容榜…".into());
     let rank = api(dir, &client, "rank", json!({"season":set.to_string()}))?;
     let version = patch_for(set, &rank)?;
-    let data = api(
-        dir,
-        &client,
-        "list",
-        json!({"season":set.to_string(),"version":format!("jcc_{version}"),"tier":TIER,"time":DAYS}),
-    )?;
+    let data = api(dir, &client, "list", list_request(set, version))?;
     let db = assemble(set, &path, &cat, &rank, &data, old)?;
     atomic(&dir.join("library.json"), &serde_json::to_vec(&db)?)?;
     Ok(db)
@@ -361,6 +363,14 @@ mod tests {
         assert!(allowed_url(&comp_url("1545")));
     }
     #[test]
+    fn lineup_request_includes_the_verified_roster_sample() {
+        assert_eq!(
+            list_request(19, "19.2d"),
+            json!({"season":"19","version":"jcc_19.2d",
+            "tier":"grandmaster","time":7,"includeRosterGroups":true})
+        );
+    }
+    #[test]
     fn cooldown_is_persistent_and_isolated() {
         let dir = tempfile::tempdir().unwrap();
         assert!(guard(dir.path()).is_ok());
@@ -406,6 +416,13 @@ mod tests {
         let data = raw("public-team-list.json")?;
         let rank = raw("public-team-rank.json")?;
         let db = assemble(season, &path, &cat, &rank, &data, &V::Null)?;
+        let mut partial = data.clone();
+        partial.as_object_mut().unwrap().remove("rosterSnapshot");
+        partial["list"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|r| r.get("rosterGroup").is_none());
+        assert!(assemble(season, &path, &cat, &rank, &partial, &db).is_err());
         assert_eq!(cat.units.len(), 94);
         assert_eq!(cat.units["5550"]["name"], "阿卡丽·K/DA");
         assert_eq!(cat.units["5551"]["name"], "阿卡丽·真实伤害");
