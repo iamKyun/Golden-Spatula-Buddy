@@ -124,6 +124,33 @@ class IdentityReport(unittest.TestCase):
 @unittest.skipUnless(all(importlib.util.find_spec(x) for x in ("cv2", "torch", "onnxruntime", "numpy")),
                      "Optional local vision dependencies not installed")
 class IdentityInputs(unittest.TestCase):
+    def test_trial_averaging_and_shapes(self):
+        import copy
+        import numpy as np
+        import torch
+        from train_identity import build, sample_weights, update_average
+        torch.set_num_threads(2)
+        original = build(5).eval()
+        wider = build(5, wide=True).eval()
+        self.assertEqual(original[0].out_channels, 20)
+        self.assertEqual(wider[0].out_channels, 24)
+        for net in (original, wider):
+            self.assertEqual(tuple(net(torch.zeros((2, 3, 48, 40))).shape), (2, 5))
+        shadow = copy.deepcopy(wider).requires_grad_(False)
+        with torch.no_grad():
+            wider[0].weight.fill_(3.)
+            shadow[0].weight.zero_()
+            wider[1].num_batches_tracked.fill_(7)
+        update_average(shadow, wider, 0)
+        self.assertTrue(torch.allclose(shadow[0].weight, torch.ones_like(shadow[0].weight)))
+        self.assertEqual(shadow[1].num_batches_tracked.item(), 7)
+        self.assertTrue(torch.all(wider[0].weight == 3.))
+        y, z = np.array([0, 0, 1, 2]), np.array(["f", "b", "b", "f"])
+        regular, trial = sample_weights(y, z, False), sample_weights(y, z, False, wide=True)
+        self.assertAlmostEqual(trial.sum(), 1.)
+        self.assertGreater(trial[0], regular[0])
+
+
     def test_epoch_ranking_requires_a_working_rejection_threshold(self):
         import numpy as np
         from train_identity import valid_checkpoint, validation_threshold

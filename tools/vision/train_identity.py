@@ -1,5 +1,6 @@
 """Train a small, CPU-deployable identity CNN from reviewed local PC board crops."""
 import argparse
+import copy
 from collections import Counter
 import hashlib
 import json
@@ -93,13 +94,26 @@ def downsample_filter(x):
     return x
 
 
-def build(n):
+def build(n, wide=False):
+    channels = [3, 24, 48, 72, 104] if wide else [3, 20, 36, 56, 80]
     layers = []
-    for a, b in [(3, 20), (20, 36), (36, 56), (56, 80)]:
+    for a, b in zip(channels, channels[1:]):
         layers.extend([nn.Conv2d(a, b, 3, padding=1, bias=False), nn.BatchNorm2d(b),
                        nn.ReLU(), nn.MaxPool2d(2)])
-    return nn.Sequential(*layers, nn.Flatten(), nn.Linear(480, 144), nn.BatchNorm1d(144),
-                         nn.ReLU(), nn.Dropout(.19), nn.Linear(144, n))
+    return nn.Sequential(*layers, nn.Flatten(), nn.Linear(channels[-1] * 6, 144), nn.BatchNorm1d(144),
+                         nn.ReLU(), nn.Dropout(.27 if wide else .19), nn.Linear(144, n))
+
+
+@torch.no_grad()
+def update_average(average, network, epoch):
+    # Include the moving statistics of batch normalization. Integer counters
+    # are copied, not averaged. Evaluation never changes the training network.
+    decay = min(.976, 1.0 - 1.0 / (epoch * 64 + 3))
+    for target, source in zip(average.state_dict().values(), network.state_dict().values(), strict=True):
+        if target.is_floating_point():
+            target.lerp_(source, 1 - decay)
+        else:
+            target.copy_(source)
 
 
 def augment(x):
@@ -188,10 +202,10 @@ def session(path):
     return ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
 
 
-def sample_weights(labels, zones, balanced):
+def sample_weights(labels, zones, balanced, wide=False):
     # Balance zones *within* a class without making rare IDs count more overall.
-    weights = np.bincount(labels)[labels].astype(float) ** -.55
-    weights[labels == 0] *= 2.5
+    weights = np.bincount(labels)[labels].astype(float) ** (-.67 if wide else -.55)
+    weights[labels == 0] *= 3.2 if wide else 2.5
     if balanced:
         for label in np.unique(labels):
             mask = labels == label
@@ -209,10 +223,13 @@ def main():
     ap.add_argument("--epochs", type=int, default=54)
     ap.add_argument("--pause", type=float, default=.012)
     ap.add_argument("--seed", type=int, default=1923)
+    ap.add_argument("--recipe", choices=("classic", "wide-ema"), default="classic")
     ap.add_argument("--balance-zones", action="store_true")
     ap.add_argument("--validation-only", action="store_true", help="Export a candidate without predicting on test crops")
     ap.add_argument("--device", choices=["cpu", "cuda", "auto"], default="cpu")
     args = ap.parse_args()
+    if args.recipe != "classic" and not args.validation_only:
+        ap.error("Experimental recipes are restricted to validation-only trials")
     if args.epochs < 1 or args.pause < 0:
         ap.error("epochs must be positive and pause must be nonnegative")
     torch.set_num_threads(2)
@@ -244,12 +261,14 @@ def main():
         dev = "cuda" if torch.cuda.is_available() else "cpu"
     if dev == "cuda":
         torch.cuda.set_per_process_memory_fraction(.18)
-    net = build(len(ids)).to(dev)
+    wide = args.recipe == "wide-ema"
+    net = build(len(ids), wide=wide).to(dev)
+    candidate = copy.deepcopy(net).eval().requires_grad_(False) if wide else net
     xt = torch.tensor(x[tr], device=dev)
     yt = torch.tensor(y[tr], device=dev)
     x = downsample_filter(x)
     xv = torch.tensor(x[valid], device=dev)
-    weights = sample_weights(y[tr], zone[tr], args.balance_zones)
+    weights = sample_weights(y[tr], zone[tr], args.balance_zones, wide=wide)
     opt = torch.optim.AdamW(net.parameters(), lr=.0025, weight_decay=.015)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(opt, args.epochs)
     print("train", len(tr), "validation", len(xv), "classes", len(ids)-1, "device", dev)
@@ -262,6 +281,8 @@ def main():
             opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()
+            if wide:
+                update_average(candidate, net, ep)
             if args.pause:
                 if dev == "cuda":
                     torch.cuda.synchronize()
@@ -269,11 +290,11 @@ def main():
         scheduler.step()
         net.eval()
         with torch.inference_mode():
-            logits = torch.cat([net(u) for u in xv.split(64)]).cpu().numpy()
+            logits = torch.cat([candidate(u) for u in xv.split(64)]).cpu().numpy()
         merit = valid_checkpoint(logits, y[valid])
         if merit is not None and (best is None or merit > best):
             best, best_epoch = merit, ep + 1
-            torch.save(net.state_dict(), out/"identity.pt")
+            torch.save(candidate.state_dict(), out/"identity.pt")
         if ep % 5 == 0:
             m = metrics(logits, y[valid], np.ones(valid.sum(), bool), .95)
             print(ep+1, m, "calibrated", merit[0] if merit else "rejected", flush=True)
@@ -301,6 +322,7 @@ def main():
               "records_sha256": hashlib.sha256(args.records.read_bytes()).hexdigest(),
               "threshold": threshold, "splits": split_summary(rows),
               "model_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    report["recipe"] = args.recipe
     report["validation_only"] = args.validation_only
     report["validation_by_id"] = validation_breakdown(rows, ids, logits, threshold)
     for split in (("valid",) if args.validation_only else ("valid", "test")):

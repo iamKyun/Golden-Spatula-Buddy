@@ -20,6 +20,8 @@ param(
   [switch]$AugmentsOffline,
   [ValidateSet('cpu','cuda','auto')][string]$IdentityDevice = 'cpu',
   [ValidateRange(1,500)][int]$IdentityEpochs = 54,
+  [ValidateRange(0,2147483647)][int]$IdentitySeed = 1923,
+  [ValidateSet('classic','wide-ema')][string]$IdentityRecipe = 'classic',
   [switch]$InstallDependencies,
   [switch]$ReuseSplit,
   [switch]$NamesOnly,
@@ -43,6 +45,9 @@ if ($Step -or $SceneRecords -or $BadgeRecords -or $Experiment) {
 if ($CheckVision -and ($PackageVision -or $Deploy -or $InstallDependencies -or $AugmentsOnly -or
     $IdentityRecords -or $NamesOnly -or $ReuseSplit)) {
   throw 'Use -CheckVision separately. It validates the cached release inputs offline and writes no package.'
+}
+if (($IdentityRecipe -ne 'classic' -or $PSBoundParameters.ContainsKey('IdentitySeed')) -and !$IdentityTrial) {
+  throw 'Use -IdentityRecipe or -IdentitySeed only for a named validation trial.'
 }
 if ($IdentityTrial -and (!$IdentityRecords -or $EvaluateIdentity -or $IdentityCoverage -or $IdentityModel -or $AugmentModel -or
     $AugmentsOnly -or $AugmentsOffline -or $AugmentCatalog -or $OfficialAugmentCatalog -or $Deploy -or
@@ -175,7 +180,7 @@ try {
     if ($IdentityTrial) {
       $out="$workDir/identity-trials/$IdentityTrial"
       if (Test-Path -LiteralPath $out) {throw 'The identity trial already exists. Choose a new trial name.'}
-      $options+='--validation-only'
+      $options+=@('--validation-only','--seed',$IdentitySeed,'--recipe',$IdentityRecipe.ToLowerInvariant())
     }
     Invoke-VisionPython "$PSScriptRoot/train_identity.py" --library $lib --records $records --out $out --device $IdentityDevice --epochs $IdentityEpochs @options
     return

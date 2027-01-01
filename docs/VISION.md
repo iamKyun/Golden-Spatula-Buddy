@@ -137,7 +137,7 @@ cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml ben
 [{"source":"recording-01","time":90,"path":"raw/0001.png","zone":"b","label":"1554","split":"train"}]
 ```
 
-4. 在项目根目录用文中同一 Python 环境运行以下命令。试验时加 `-IdentityTrial trial01`，模型写到 `.work/ml/identity-trials/trial01`，不覆盖同名试验。试验仍检查所有裁片的组别与冲突，只对验证集评分。选定候选后用下方的独立评估命令复测。此模式只训练弈子模型，默认双线程 CPU。可选 `-IdentityDevice cuda`，开游戏时避免占用游戏显卡。
+4. 在项目根目录用文中同一 Python 环境运行以下命令。试验时加 `-IdentityTrial trial01`，模型写到 `.work/ml/identity-trials/trial01`，不覆盖同名试验。试验仍检查所有裁片的组别与冲突，只对验证集评分。 可用 `-IdentityRecipe wide-ema -IdentitySeed 3186 -IdentityEpochs 84` 对照加宽网络、提高稀有类别与拒识类采样权重并对参数做指数移动平均的方案。报告记录训练方案、随机种子和最佳轮次。实验权重不能直接替换发布包。选定候选后用下方的独立评估命令复测。此模式只训练弈子模型，默认双线程 CPU。可选 `-IdentityDevice cuda`，开游戏时避免占用游戏显卡。
 
 ```powershell
 ./tools/vision/train.ps1 -Python $python -IdentityRecords .work/ml/ident19/records.json -IdentityEpochs 54
