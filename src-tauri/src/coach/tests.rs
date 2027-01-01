@@ -1789,7 +1789,25 @@ fn sea_bridge_rechecks_the_projected_team_and_current_positions() -> Result<()> 
             let level = r#"{"action":"level","reason":"升九后能留出伊泽瑞尔和史密奇的费用"}"#;
             assert!(make(early.clone())?.finish(level).await.is_ok());
             early["gold"] = json!(30);
-            assert!(make(early)?.finish(level).await.is_err());
+            assert!(make(early.clone())?.finish(level).await.is_err());
+            let mut current = (*db).clone();
+            current["heroes"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|h| h["id"] == "7552")
+                .unwrap()["price"] = json!(7);
+            let current = Arc::new(current);
+            for gold in [32, 33] {
+                early["gold"] = json!(gold);
+                let tools = tools::Tools::new(
+                    PathBuf::new(),
+                    current.clone(),
+                    early.clone(),
+                    &tools::Trace::default(),
+                )?;
+                assert_eq!(tools.finish(level).await.is_ok(), gold >= 33);
+            }
             Ok(())
         })
 }

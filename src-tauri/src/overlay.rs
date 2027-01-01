@@ -851,7 +851,7 @@ impl Hub {
                     if s.full_read && s.can_show(&s.view) {
                         plan.pair_reserve = board.checked_pair(v, &plan, &s.view.strip, db);
                     }
-                    tactics::Tactics::checked(&v["hud"], board, &s.view.strip, &plan)
+                    tactics::Tactics::checked(&v["hud"], board, &s.view.strip, &plan, db)
                 }) {
                     plan.tactics = checked;
                 } else if v["shopHero"].is_null() {

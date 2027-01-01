@@ -937,7 +937,7 @@ impl Snapshot {
             let gold = b.gold?;
             let left = gold.checked_sub(self.price(id)?)?;
             Some(json!({"弈子":self.name(id),"买后":left,"少息":self.funds().interest(gold)-self.funds().interest(left),
-                "可合星":self.merge_star(id),"保留预算升级还差":self.level_cost().map(|cost|self.level_threshold(gold,cost).saturating_sub(left))}))
+                "可合星":self.merge_star(id),"保留预算升级还差":self.level_cost().and_then(|cost|self.level_threshold(gold,cost)).map(|at|at.saturating_sub(left))}))
         }).collect();
         let chosen: Vec<_> = b
             .augments
@@ -1114,14 +1114,12 @@ impl Snapshot {
                 && !t.hold
                 && (!t.rush || self.rush_allowed())
                 && t.max == 0
-                && self
-                    .b
-                    .gold
-                    .zip(self.level_cost())
-                    .is_some_and(|(g, cost)| g >= self.level_threshold(g, cost))
+                && self.b.gold.zip(self.level_cost()).is_some_and(|(g, cost)| {
+                    self.level_threshold(g, cost).is_some_and(|at| g >= at)
+                })
         })
     }
-    fn level_threshold(&self, gold: u16, cost: u16) -> u16 {
+    fn level_threshold(&self, gold: u16, cost: u16) -> Option<u16> {
         if self.remix()
             && !self.available("7552")
             && self.b.level == Some(8)
@@ -1134,17 +1132,16 @@ impl Snapshot {
                 .and_then(|s| s.parse::<u8>().ok())
                 .is_some_and(|s| s >= 4)
         {
-            return cost
-                + self
-                    .funds()
-                    .protect
-                    .max(smeech::reserve(|id| self.b.units.iter().any(|k| k == id)));
+            let reserve = smeech::reserve(&self.db, |id| self.b.units.iter().any(|k| k == id))?;
+            return cost.checked_add(self.funds().protect.max(reserve));
         }
         if self.rush_allowed() {
-            return cost + self.funds().pressure_floor(gold);
+            return cost.checked_add(self.funds().pressure_floor(gold));
         }
-        self.funds()
-            .threshold(gold, cost, self.b.hp.is_some_and(|h| h <= 35))
+        Some(
+            self.funds()
+                .threshold(gold, cost, self.b.hp.is_some_and(|h| h <= 35)),
+        )
     }
     fn level_cost(&self) -> Option<u16> {
         // A short-lived level fallback cannot attest to the current XP bar.
@@ -1610,7 +1607,7 @@ impl Snapshot {
         let saving = buy.is_empty().then(|| self.saving_target()).flatten();
         let threshold = level_cost
             .filter(|_| saving.is_none())
-            .map(|cost| self.level_threshold(gold, cost));
+            .and_then(|cost| self.level_threshold(gold, cost));
         let mut result = json!({"买入":buy,"花费":price,"剩余":left,"按上限刷新后停手金币":stop,"常规利息":self.funds().interest(left),"建议保留":floor,
           "本店优先牌预留":priority,"保留预算后最多刷新次数":rolls,
           "本轮可升级":self.b.timing.as_ref().map(|_| self.can_level() && buy.is_empty()),

@@ -57,7 +57,7 @@ let result=[],hovered=false,started=false;
 const alias={'阿卡丽·K/DA':'K/DA阿卡丽','阿卡丽·真实伤害':'真伤阿卡丽',烈娜塔戈拉斯克:'烈娜塔',努努和威朗普:'努努',莫德凯撒:'莫德凯撒',蒙多医生:'蒙多',弗拉基米尔:'吸血鬼',厄运小姐:'女枪'};
 const short=n=>alias[n]||n;
 const names=a=>a.map(h=>short(h.heroName)).join('、');
-const accent=Array.from({length:8},(_,index)=>'var(--price-'+index+')');
+const accent=Array.from({length:16},(_,index)=>'var(--price-'+index+',var(--light))');
 const num=x=>x.toLocaleString('zh-CN');
 const baseImage=native?'http://portrait.localhost/':'img/';
 const image=(type,id,cls='')=>'<img class="'+cls+'" draggable="false" src="'+baseImage+db.set+'-'+type+esc(id)+'.png?v='+artRev+'" alt="">';
@@ -371,7 +371,7 @@ const closeBtn=action('close','close','关闭','','icon');
 function pick(kind){
   picker=kind;cost=0;
   showModal('<div class="popupTitle"><h2>'+(kind==='hero'?'持有弈子':'棋盘羁绊')+'</h2><span class="smallnote" id="pickerCount"></span>'+action('close','check','完成','','primary')+'</div>'+
-    '<div class="costs"><input id="pickerInput" maxlength="32" placeholder="'+(kind==='hero'?'输入名称、别名或羁绊':'搜索羁绊')+'">'+(kind==='hero'?[0,1,2,3,4,5].map(n=>action('cost',n?'coins':'grid',n?n+' 费':'全部费用',n,'filter',n||null)).join(''):'')+'</div><div id="choices"></div>');
+    '<div class="costs"><input id="pickerInput" maxlength="32" placeholder="'+(kind==='hero'?'输入名称、别名或羁绊':'搜索羁绊')+'">'+(kind==='hero'?E.priceFilters(db.heroes).map(n=>action('cost',n?'coins':'grid',n?n+' 费':'全部费用',n,'filter',n||null,n?undefined:'全部')).join(''):'')+'</div><div id="choices"></div>');
   $('#pickerInput').oninput=drawPicker;drawPicker();$('#pickerInput').focus();
 }
 function drawPicker(){

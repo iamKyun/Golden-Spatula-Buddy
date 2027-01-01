@@ -58,13 +58,43 @@ pub fn matches(db: &Value, core: &[String], temp: &[String]) -> bool {
         })
 }
 
-// S19 shop prices. The nine-unit reference list is a spending estimate only.
-pub fn reserve(held: impl Fn(&str) -> bool) -> u16 {
-    5 + TEMP
-        .iter()
-        .zip([1, 2, 2, 3, 4, 1, 2, 3, 2])
-        .filter_map(|((id, _), cost)| (!held(id)).then_some(cost))
-        .sum::<u16>()
+// The same season catalog prices the missing temporary units and the final
+// reward. A trait diagram never proves that a temporary unit is already held.
+pub fn reserve(db: &Value, held: impl Fn(&str) -> bool) -> Option<u16> {
+    if db["set"] != 19 {
+        return None;
+    }
+    let price = |id: &str, name: &str| {
+        let card = synergy::hero(db, id)?;
+        let value = card["price"].as_u64()?;
+        (card["name"] == name && (1..=15).contains(&value)).then_some(value as u16)
+    };
+    let reward = price("7552", "史密奇")?;
+    TEMP.iter()
+        .filter(|(id, _)| !held(id))
+        .try_fold(reward, |sum, (id, name)| sum.checked_add(price(id, name)?))
+}
+
+#[test]
+fn reserve_uses_current_catalog_for_missing_cards_only() {
+    let mut db: Value = serde_json::from_str(include_str!("../../tests/smeech.json")).unwrap();
+    assert_eq!(reserve(&db, |_| false), Some(25));
+    let update = |db: &mut Value, id: &str, price: u16| {
+        db["heroes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|h| h["id"] == id)
+            .unwrap()["price"] = price.into();
+    };
+    update(&mut db, "7552", 7);
+    assert_eq!(reserve(&db, |_| false), Some(27));
+    assert_eq!(reserve(&db, |_| true), Some(7));
+    assert_eq!(reserve(&db, |id| id != "4561"), Some(11));
+    update(&mut db, "4561", 3);
+    assert_eq!(reserve(&db, |id| id != "4561"), Some(10));
+    update(&mut db, "7552", 0);
+    assert_eq!(reserve(&db, |_| true), None);
 }
 
 fn count(db: &Value, field: &Field) -> Option<usize> {

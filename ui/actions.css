@@ -77,7 +77,7 @@ button[data-do=scanTarget][aria-pressed=true] {background:var(--tint);color:var(
 #dialog .choice button:hover {background:var(--hover)}
 #dialog .choice button img {width:20px;height:20px}
 #dialog .quick,.quick.categories {gap:7px}
-#dialog .filter:not(:has(.count)) {padding:0;width:36px}
+#dialog .filter:not([data-caption]):not(:has(.count)) {padding:0;width:36px}
 #dialog .coachTabs {gap:8px}
 #dialog .coachTabs button {min-width:44px;height:35px}
 #dialog .coachTabs button.current {color:var(--gold)}

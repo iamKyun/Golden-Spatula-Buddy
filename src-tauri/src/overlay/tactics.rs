@@ -1,5 +1,7 @@
 //! The tactical layer only accepts validated IDs and bounded decisions.
-use super::{BoardCue, Hint, Plan, Strip, Target, Value};
+#[cfg(test)]
+use super::Target;
+use super::{BoardCue, Hint, Plan, Strip, Value};
 use crate::board_mark::BoardMark;
 use crate::coach::economy::Funds;
 use crate::{data::valid_id, reader::Frame};
@@ -758,7 +760,13 @@ pub(super) struct Tactics {
     pub pace: Option<Pace>,
 }
 impl Tactics {
-    pub fn checked(raw: &Value, board: &Board, strip: &Strip, plan: &Plan) -> Option<Self> {
+    pub fn checked(
+        raw: &Value,
+        board: &Board,
+        strip: &Strip,
+        plan: &Plan,
+        db: &Value,
+    ) -> Option<Self> {
         if board.choices || !raw.is_object() || crate::data::list(&raw["gear"]).len() > 3 {
             return None;
         }
@@ -804,14 +812,7 @@ impl Tactics {
                 return false;
             }
             (!matches!(p, Pace::Plan { .. }) || board.round.as_deref() == Some(&plan.round))
-                && p.with_budget(
-                    board,
-                    strip,
-                    &plan.targets,
-                    plan.funds,
-                    plan.next_fill.as_ref(),
-                    plan.pair_reserve,
-                )
+                && p.with_budget(board, strip, plan, db)
         });
         (data != Self::default()).then_some(data)
     }
@@ -819,17 +820,17 @@ impl Tactics {
 impl Pace {
     #[cfg(test)]
     fn allowed(&self, b: &Board, strip: &Strip, targets: &[Target]) -> bool {
-        self.with_budget(b, strip, targets, Funds::default(), None, None)
+        let plan = Plan {
+            targets: targets.to_vec(),
+            ..Plan::default()
+        };
+        self.with_budget(b, strip, &plan, &Value::Null)
     }
-    fn with_budget(
-        &self,
-        b: &Board,
-        strip: &Strip,
-        targets: &[Target],
-        funds: Funds,
-        next_fill: Option<&NextFill>,
-        pair_reserve: Option<u16>,
-    ) -> bool {
+    fn with_budget(&self, b: &Board, strip: &Strip, plan: &Plan, db: &Value) -> bool {
+        let targets = &plan.targets;
+        let funds = plan.funds;
+        let next_fill = plan.next_fill.as_ref();
+        let pair_reserve = plan.pair_reserve;
         let Some(gold) = strip.gold else {
             return false;
         };
@@ -929,6 +930,9 @@ impl Pace {
                     cost + funds.pressure_floor(gold)
                 } else if *remix {
                     if level != 8
+                        || b.hp.is_none_or(|hp| hp <= 35)
+                        || db["set"] != plan.season
+                        || b.owned.iter().any(|id| id == "7552")
                         || b.round
                             .as_deref()
                             .and_then(|r| r.split('-').next()?.parse::<u8>().ok())
@@ -936,9 +940,12 @@ impl Pace {
                     {
                         return false;
                     }
-                    cost + funds.protect.max(crate::smeech::reserve(|id| {
+                    let Some(reserve) = crate::smeech::reserve(db, |id| {
                         b.field.iter().any(|p| p.0 == id) || b.bench.iter().any(|p| p.0 == id)
-                    }))
+                    }) else {
+                        return false;
+                    };
+                    cost + funds.protect.max(reserve)
                 } else {
                     funds.threshold(gold, cost, b.low)
                 };
@@ -976,6 +983,56 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
+    fn level_for_unlock_checks_the_current_reward_price_and_investment() {
+        let mut db: Value =
+            serde_json::from_str(include_str!("../../../tests/smeech.json")).unwrap();
+        let price = &mut db["heroes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|h| h["id"] == "7552")
+            .unwrap()["price"];
+        *price = json!(7);
+        let b = Board {
+            level: Some(8),
+            round: Some("5-2".into()),
+            xp: Some([68, 76]),
+            hp: Some(54),
+            ..Default::default()
+        };
+        let p = Plan {
+            season: 19,
+            ..Default::default()
+        };
+        let allowed = |board: &Board, plan: &Plan, at: u16, gold: u16, now: bool| {
+            let strip = Strip {
+                gold: Some(gold),
+                ..Default::default()
+            };
+            let v = json!({"pace":{"kind":"level","level":9,"remix":true,"at":at,"now":now,"fill":"","seek":"","when":0}});
+            Tactics::checked(&v, board, &strip, plan, &db).is_some()
+        };
+        assert!(!allowed(&b, &p, 33, 34, true));
+        assert!(allowed(&b, &p, 35, 34, false));
+        assert!(!allowed(&b, &p, 35, 34, true));
+        assert!(allowed(&b, &p, 35, 35, true));
+        assert!(!allowed(
+            &Board {
+                hp: None,
+                ..b.clone()
+            },
+            &p,
+            35,
+            35,
+            true
+        ));
+        let mut bank = p;
+        bank.funds.protect = 80;
+        assert!(!allowed(&b, &bank, 35, 87, true));
+        assert!(allowed(&b, &bank, 88, 87, false));
+        assert!(allowed(&b, &bank, 88, 88, true));
+    }
+    #[test]
     fn next_round_is_an_adjacent_level_and_only_a_short_look_ahead() {
         assert!(near_round("2-3", "2-5"));
         assert!(near_round("2-6", "3-2"));
@@ -997,7 +1054,7 @@ mod tests {
         };
         let mut v =
             json!({"pace":{"kind":"plan","round":"2-5","level":6,"mode":"check","fill":""}});
-        let allowed = |v: &Value| Tactics::checked(v, &b, &strip, &p).is_some();
+        let allowed = |v: &Value| Tactics::checked(v, &b, &strip, &p, &Value::Null).is_some();
         assert!(allowed(&v));
         v["pace"]["level"] = json!(9);
         assert!(!allowed(&v));
@@ -1046,7 +1103,7 @@ mod tests {
                 ..Plan::default()
             };
             p.next_fill = b.next_fill(&p, &fill, &db);
-            Tactics::checked(raw, b, strip, &p).is_some_and(|t| t.pace.is_some())
+            Tactics::checked(raw, b, strip, &p, &Value::Null).is_some_and(|t| t.pace.is_some())
         };
         assert!(allowed(&b, &strip, &up));
         let mut no_gain = b.clone();
@@ -1112,8 +1169,9 @@ mod tests {
         // The level projection permits neither an immediate deployment nor
         // one after a guessed ninth slot. Only a new actual level does.
         let deploy = json!({"change":{"add":"9","off":"","slot":4}});
-        let can_deploy =
-            |b: &Board| Tactics::checked(&deploy, b, &strip, &Plan::default()).is_some();
+        let can_deploy = |b: &Board| {
+            Tactics::checked(&deploy, b, &strip, &Plan::default(), &Value::Null).is_some()
+        };
         assert!(!can_deploy(&b));
         b.level = Some(9);
         b.held_level = true;
@@ -1149,7 +1207,7 @@ mod tests {
                 gold: Some(gold),
                 ..Strip::default()
             };
-            Tactics::checked(&json!({"pace":pace}), b, &strip, p).is_some()
+            Tactics::checked(&json!({"pace":pace}), b, &strip, p, &Value::Null).is_some()
         };
         let preview = json!({"kind":"plan","round":"2-5","level":6,"mode":"push","fill":"4569"});
         assert!(!allowed(&b, &p, 99, preview.clone()));
@@ -1219,7 +1277,7 @@ mod tests {
                 ..Strip::default()
             };
             let raw = json!({"pace":{"kind":"roll","id":"4569","star":2,"stabilize":true,"max":max,"keep":gold-2*max}});
-            Tactics::checked(&raw, b, &strip, p).is_some()
+            Tactics::checked(&raw, b, &strip, p, &Value::Null).is_some()
         };
         assert!(allowed(&b, &p, 30, 3));
         assert!(!allowed(&b, &p, 29, 3));
@@ -1242,7 +1300,7 @@ mod tests {
                 ..Strip::default()
             };
             let raw = json!({"pace":{"kind":"bank","at":at}});
-            Tactics::checked(&raw, &Board::default(), &strip, &p).is_some()
+            Tactics::checked(&raw, &Board::default(), &strip, &p, &Value::Null).is_some()
         };
         assert!(allowed(69, 70));
         assert!(!allowed(69, 80));
@@ -1259,7 +1317,9 @@ mod tests {
         let raw = json!({"change":{"off":"1554","add":"4569","slot":2},"gear":[
             {"item":"2010","to":"4558","mode":"give"},{"item":"2028","to":"4569","mode":"after"},
             {"item":"2028","to":"1554","mode":"give"}]});
-        let checked = |b: &Board| Tactics::checked(&raw, b, &Strip::default(), &Plan::default());
+        let checked = |b: &Board| {
+            Tactics::checked(&raw, b, &Strip::default(), &Plan::default(), &Value::Null)
+        };
         let t = checked(&b).unwrap();
         assert_eq!(t.gear.len(), 2);
         assert_eq!(t.change.unwrap().slot, 2);

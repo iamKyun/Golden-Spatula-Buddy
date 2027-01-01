@@ -281,12 +281,12 @@ impl Snapshot {
         };
         let left = gold - cost;
         let wallet = self.funds();
-        let level=self.level_cost().map(|xp|{
-            let threshold=self.level_threshold(gold,xp);
-            json!({"经验花费":xp,"按当前经验还差金币":threshold.saturating_sub(left),
+        let level=self.level_cost().and_then(|xp|{
+            let threshold=self.level_threshold(gold,xp)?;
+            Some(json!({"经验花费":xp,"按当前经验还差金币":threshold.saturating_sub(left),
                 "余钱":left.checked_sub(xp),"保留线":threshold-xp,"补位":self.fill().map(|id|self.name(id)),
                 "现可执行":cost==0&&b.level.is_some_and(|l|(1..10).contains(&l))&&self.can_level()&&left>=threshold
-                    && wallet.spend(left,xp+self.priority_price().unwrap_or(0))})
+                    && wallet.spend(left,xp+self.priority_price().unwrap_or(0))}))
         });
         let roll = b.timing.as_ref().and_then(|t| {
             let (limit, keep) = self.roll_plan(gold)?;

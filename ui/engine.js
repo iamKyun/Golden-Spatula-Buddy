@@ -28,6 +28,10 @@
   function benchFull(b){
     return (b.pieces||[]).filter(p=>p[1]!=null).length>=9;
   }
+  function priceFilters(heroes){
+    const prices=unique(heroes.map(h=>h.price).filter(n=>Number.isInteger(n)&&n>0&&n<=15));
+    return [0,...prices.sort((a,b)=>a-b)];
+  }
   function shopCost(gold,price,funds){
     if(funds?.checking||!Number.isInteger(gold)||!Number.isInteger(price)||price<=0||gold-price<(funds?.protect||0))return null;
     const cap=(funds?.cap??50)/10;
@@ -449,7 +453,7 @@
     const all=rank(db,{}, {sort:sort==='fit'?'pick':sort});
     return {min,rows:all.filter(r=>onChart(r.c,min))};
   }
-  const api={levelCost:tempo.levelCost,leaderboard,onChart,profile:c=>strategy.profile(api,c),splitShares,resolveCode,customTeam,recruits,reconsider,possible,route,age,damage,rivalAge,scoutedCopies,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer,shopCost,shopRates,verifiedPosition,verifiedStar,mergeStar,benchFull};
+  const api={levelCost:tempo.levelCost,leaderboard,onChart,profile:c=>strategy.profile(api,c),splitShares,resolveCode,customTeam,recruits,reconsider,possible,route,age,damage,rivalAge,scoutedCopies,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer,shopCost,priceFilters,shopRates,verifiedPosition,verifiedStar,mergeStar,benchFull};
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   else root.Engine=api;
 })(globalThis);

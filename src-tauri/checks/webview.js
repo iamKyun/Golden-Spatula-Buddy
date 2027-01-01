@@ -958,6 +958,14 @@
     check.coachHomeLayout=check.coachHomeLayout&&!q('#boardDrawer').hidden&&q('#boardToggle').getAttribute('aria-expanded')==='true';
     q('[data-do=pick][data-id=trait]').click();audit();q('[data-do=close]').click();
     q('[data-do=pick][data-id=hero]').click();audit();check.choices=all('#choices .hero').length;await snap('pick');
+    const fees=all('.costs [data-do=cost]');
+    const highest=Math.max(...db.heroes.map(h=>h.price));
+    fees.at(-1).click();
+    check.pickFees=fees.length===new Set(db.heroes.map(h=>h.price)).size+1&&
+      Number(fees.at(-1).dataset.id)===highest&&fees.at(-1).classList.contains('active')&&
+      all('#choices .hero').length===db.heroes.filter(h=>h.price===highest).length;
+    fees[0].click();
+    check.pickFees=check.pickFees&&all('#choices .hero').length===db.heroes.length;
     q('#pickerInput').value='凯尔';q('#pickerInput').dispatchEvent(new Event('input'));
     q('#choices button[data-do=hero]').click();
     check.pickHero=dialog.open&&q('.heroProfile h2').textContent.includes('凯尔');

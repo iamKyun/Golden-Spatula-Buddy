@@ -653,7 +653,7 @@ const Roster=(()=>{
       use?'保存并用于本局':locked?'仅保存':'保存阵容');
     $('#rosterApply').hidden=use||!locked;
     $('#rosterMain').checked=!!saved&&Mains.has(saved);
-    $('#rosterCosts').innerHTML=[0,...new Set(db.heroes.map(h=>h.price).sort((a,b)=>a-b))].map(n=>
+    $('#rosterCosts').innerHTML=E.priceFilters(db.heroes).map(n=>
       '<label style="--price:'+(n?accent[n]:'var(--light)')+'"><input type="radio" name="price" value="'+n+'">'+(n||'全部')+'</label>').join('');
     Studio.reset();
     pick(poster?.notes?'notes':'h');renderBoard();

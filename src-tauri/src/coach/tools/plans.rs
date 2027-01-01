@@ -217,7 +217,7 @@ impl Snapshot {
                         .or(t.fill_formation.as_ref());
                     self.checked_fill(id, formation)?;
                     let xp_cost = self.level_cost()?;
-                    let threshold = self.level_threshold(gold, xp_cost);
+                    let threshold = self.level_threshold(gold, xp_cost)?;
                     if next != level + 1
                         || cost != xp_cost
                         || gold.checked_sub(cost)? != left
