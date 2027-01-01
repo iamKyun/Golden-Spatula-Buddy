@@ -77,6 +77,12 @@ assert.deepEqual(images(list('src-tauri/assets/overlay')).sort(),[...new Set(use
 const sounds=captures(read('src-tauri/src/sound.rs'),/include_bytes!\(\s*"\.\.\/sounds\/([^"]+\.wav)"/g);
 assert.deepEqual(list('src-tauri/sounds').filter(f=>/\.wav$/i.test(f)).sort(),sounds.sort(),
   'Missing, repeated or unused sound effect');
+const verifySounds=require('../tools/verify-sounds.cjs');
+const recordingDir='src-tauri/sounds/voice';
+const recordings=fs.existsSync(path.join(root,recordingDir))?list(recordingDir).filter(f=>/\.wav$/i.test(f)):[];
+const audio=Buffer.concat([...sounds.map(f=>binary('src-tauri/sounds/'+f)),...recordings.map(f=>binary(recordingDir+'/'+f))]);
+assert.deepEqual(verifySounds(audio),{effects:sounds.length,voices:recordings.length});
+assert.throws(()=>verifySounds(audio.subarray(0,audio.length-1)),/Missing or outdated embedded audio/);
 assert.equal(modules.filter(f=>f.endsWith('.js')).at(-1),'app.js','Initialize after the UI modules');
 const nodeIds=captures(html,/\sid=["']([^"']+)["']/g);
 assert.equal(new Set(nodeIds).size,nodeIds.length,'Duplicate HTML IDs');

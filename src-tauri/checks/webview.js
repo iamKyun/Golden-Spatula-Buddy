@@ -282,8 +282,9 @@
     check.soundSettings&&=matchSound.checked&&!matchSound.disabled;
     matchSound.click();
     for(const id of ['uiSoundPreview','cueSoundPreview','voicePreview','corgiVoicePreview'])q('#'+id).click();
+    check.voiceCount=hasVoice?Number(q('#voiceSample').textContent.split('/').pop()):0;
     check.voiceCatalog&&=voice.disabled===!hasVoice&&quickVoice.disabled===!hasVoice&&
-      (hasVoice?/ · 1\/[1-8]$/.test(q('#voiceSample').textContent):!q('#voiceSample').textContent);
+      (hasVoice?/^「.+」 · 1\/[1-8]$/.test(q('#voiceSample').textContent):!q('#voiceSample').textContent);
     check.soundSettings&&=q('#uiSoundSample').textContent.includes('点击按钮')&&
       q('#cueSoundSample').textContent.includes('买牌')&&
       !uiSound.checked&&!corgiVoice.checked&&!matchSound.checked&&!voice.checked;

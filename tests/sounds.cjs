@@ -96,11 +96,11 @@ async function test(){
   assert.ok(!voice.disabled&&!audition.disabled&&!voice.checked);
   assert.equal(element('gameVoiceState').textContent,'');
   await samples('voice',['deploy','hold']);
-  assert.equal(sampleLabel.textContent,'换人 · 1/2');
+  assert.equal(sampleLabel.textContent,'「该上场啦！」 · 1/2');
   catalog(['deploy','hold']);
   await click({},'voicePreview');
   assert.deepEqual(previews.splice(0),[{type:'previewVoice',cue:'hold'}]);
-  assert.equal(sampleLabel.textContent,'停手 · 2/2');
+  assert.equal(sampleLabel.textContent,'「先别刷了。」 · 2/2');
   catalog([]);
   await click({},'voicePreview');
   assert.ok(voice.disabled&&audition.disabled&&!sampleLabel.textContent&&!previews.length);
@@ -116,7 +116,7 @@ async function test(){
   assert.ok(cue.disabled&&cue.checked&&voice.disabled&&!toggle.disabled&&!role.disabled);
   await samples('cueSound',scenes);
   await samples('voice',scenes);
-  assert.equal(sampleLabel.textContent,'买牌 · 1/8');
+  assert.equal(sampleLabel.textContent,'「来牌啦！」 · 1/8');
   assert.ok(!toggle.checked&&voice.checked&&cue.checked);
   change('uiSounds',true);
   run('Settings.init()');

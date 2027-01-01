@@ -13,6 +13,8 @@ if ((Get-Item -LiteralPath $Binary).VersionInfo.ProductVersion -cne $version) {
 }
 node "$PSScriptRoot/verify-icon.cjs" $Binary
 if ($LASTEXITCODE -ne 0) {throw 'The application icon differs from the current artwork'}
+node "$PSScriptRoot/verify-sounds.cjs" $Binary
+if ($LASTEXITCODE -ne 0) {throw 'The application differs from the current sound assets'}
 $release=Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $release | Out-Null
 $notices=Join-Path $release 'THIRD-PARTY-NOTICES.txt'

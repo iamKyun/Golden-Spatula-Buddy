@@ -27,6 +27,9 @@ assert.equal(smoke.previewUpgrade,true,'Preview builds must display their matchi
 assert.equal(smoke.iconArt,true,'Use the local artwork and independent navigation gestures');
 assert.equal(smoke.soundSettings,true,'Restore and preview independent sound preferences');
 assert.equal(smoke.voiceCatalog,true,'Only installed voice clips can be previewed or enabled');
+const voiceDir=path.join(root,'src-tauri/sounds/voice');
+const recorded=fs.existsSync(voiceDir)?fs.readdirSync(voiceDir).filter(file=>file.endsWith('.wav')):[];
+assert.equal(smoke.voiceCount,recorded.length,'WebView preview count must match this build’s packaged lines');
 assert.equal(smoke.corgiTransitions,true,'Pause and resume the knight, salute once and honor reduced motion');
 assert.equal(smoke.versionFits,true);
 assert.equal(smoke.scoutOrder,true,'older scouting frame must not replace newer evidence');
