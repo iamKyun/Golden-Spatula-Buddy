@@ -32,12 +32,15 @@ rustc --version
 | 命令 | 结果 |
 | --- | --- |
 | `./tools/build-rust.ps1 -CheckOnly` | 仓库一致性、样本隔离、JavaScript 语法、合成棋盘和 Rust 常规测试，不覆盖运行目录 |
+| `node tests/rounds.cjs` | 在固定的合成回合上核对本地决策、运营目标、预算和升后落点。也包含在 `node tests/coach.cjs` 中 |
 | `./tools/build-rust.ps1` | 构建 alpha 测试版到 `GoldenSpatulaBuddy/`。启动时按需获取数据 |
 | `./tools/build-rust.ps1 -Test -Package` | 运行测试，生成 alpha 便携包和 SHA-256 |
 | `./tools/build-rust.ps1 -Test -Installer` | 默认生成 alpha 安装版、便携包和各自的 SHA-256。首次构建从 Tauri 二进制发布页下载 NSIS 3.13，校验后缓存在 `.work/installer-tools/` |
 | `./tests/installer.ps1` | 在没有既有安装或同名快捷方式、已安装 WebView2 的测试账户运行。实际写入用户卸载项和快捷方式，校验中文路径安装、占用拦截、拒绝降级、同版修复、保留资料卸载和重装后清理 |
 | `./tools/build-rust.ps1 -SyncData -CheckOnly` | 主动联网验证数据与知识库，并将测试数据写入 .work/sync-test |
 | `./tools/build-rust.ps1 -Test -Smoke` | 使用额外画面和交互桌面跑完整回归，详见下节 |
+
+对照旧版时，给 `node tests/rounds.cjs` 传入含旧版 `ui/` 的本地目录，例如由 `git archive v1.3.5 ui` 导出的目录。带参数时逐盘打印旧决策，不运行新版断言。固定输入见 [rounds.json](../tests/rounds.json)，只测试当时的选择，不测识别耗时和名次。
 
 本地构建与测试默认使用 `-alpha`，候选版在命令后加 `-Channel beta`。例如 `./tools/build-rust.ps1 -Test -Installer -Channel beta`，验收时用 `./tests/installer.ps1 -Channel beta`。直接运行 Cargo 也默认使用 alpha。Rust 的 `--release` 仅选择优化配置。只有发布时才使用 `-Channel stable`，正式包直接写入 `dist/`，不覆盖开发目录的程序。
 

@@ -1,0 +1,110 @@
+'use strict';
+// Synthetic S19 decisions. The reference directory, if supplied on the CLI,
+// contains an archived ui/ folder. Never read a player profile or contact AI.
+const assert=require('node:assert/strict');
+const path=require('node:path');
+const sample=require('./rounds.json');
+const baseline=require.main===module&&process.argv[2];
+const ui=baseline?path.resolve(baseline,'ui'):path.resolve(__dirname,'../ui');
+const E=require(path.join(ui,'engine')),P=require(path.join(ui,'playbook')),T=require(path.join(ui,'tempo'));
+const heroes=sample.heroes.map(([id,name,price,position,traits])=>({id,name,price,position,traits}));
+const comp={compId:'rounds',name:'合成棋盘',sampleCount:200,top4Rate:50,topRate:12,avgPlacement:4.5,
+  heroes:heroes.slice(0,9).map(({id,name,price,position},i)=>({heroId:id,heroName:name,price,position,
+    isCarry:i===0,isCore:i<3,isSubCarry:i===1})),
+  traits:[{name:'五杀乐队',num:7}],conditions:[],augments:[],equips:[],steps:[]};
+const db={set:sample.set,version:sample.version,heroes,comps:[comp],items:[],hex:{'20009':'投资+','30009':'投资++'},
+  traits:Object.entries(sample.tiers).map(([name,numList])=>({name,numList}))};
+function fieldPiece([id,star]){
+  const [row,col]=heroes.find(h=>h.id===id).position.split(',').map(Number);
+  return [id,null,star,500+(col-4)*(57+row*2)+(row%2?-14:14),252+row*65,98];
+}
+function turn(key,options={}){
+  const {level,gold,hp,xp,timer,field,bench,shop=[],round,prior,history=[],pieces,...extra}={...sample.rounds[key],...options};
+  const b={round,shop,goal:'balance',lock:comp.compId,traits:{},choices:[],tasks:{},rivals:[],items:[],augments:[],
+    economy:{level,gold,hp,xp,timer},confirmed:['4558','5557'],pieces:pieces||[
+      ...field.map(fieldPiece),...bench.map(([id,star,slot])=>[id,slot-1,star,261+59*(slot-1),650,98])],...extra};
+  b.units=E.unique(b.pieces.map(p=>p[0]).filter(Boolean));
+  b.funds=T.funds(db,b);
+  const rows=E.rank(db,b),r=rows[0],review=E.transition(db,b,r),route=E.route(b,r,rows,history);
+  const recruits=E.recruits(db,b,r,review,route);
+  r.offer=E.shopOffer(recruits.filter(h=>b.shop.includes(h.heroId)&&(!E.benchFull(b)||h.merge)),gold,b.funds);
+  const play=P.plan(db,b,r,rows,review,route,[],history,new Set(),null,recruits,prior);
+  const hud=P.hudPlan(db,{b,r,play});
+  return {b,r,rows,review,route,recruits,play,hud,tempo:play.tempo,pace:hud?.pace,timing:play.timing};
+}
+function regressions(){
+  const strategy=require('../ui/strategy');
+  for(const goal of ['balance','safe','win']){
+    const level=turn('level',{goal});
+    assert.equal(level.route.target,8);
+    assert.deepEqual([level.pace.kind,level.pace.level,level.pace.now,level.pace.at,level.pace.fill],['level',9,true,48,'5557']);
+    assert.deepEqual([level.tempo.upgrade.cost,level.tempo.upgrade.left,level.tempo.fill.slot],[8,40,3]);
+    assert.match(level.tempo.fill.reason,/7五杀乐队/);
+    assert.equal(level.play.transfer,null);
+    assert.equal(P.deployCell(level.b,level.play,level.hud),undefined);
+    const pair=turn('pair',{goal});
+    if(goal==='win'){
+      assert.deepEqual([pair.timing.max,pair.timing.level,pair.tempo.upgrade.gap,pair.tempo.upgrade.floor],[0,false,4,50]);
+      assert.match(pair.play.immediate,/先不 D.*还差 4 金/);
+      assert.equal(turn('pair',{goal,gold:62}).timing.level,true);
+      assert.equal(turn('pair',{goal,history:[{round:'5-1',hp:57}]}).timing.id,'4569');
+      assert.equal(turn('pair',{goal,bench:[['4569',1,2]]}).timing.id,'4569');
+    }else{
+      assert.deepEqual([pair.timing.id,pair.timing.max,pair.timing.keep],['4569',2,54]);
+      assert.match(pair.tempo.alternative,/空刷后.*还差 8 金/);
+    }
+    for(const t of [level,pair]){
+      const {options,chosen}=t.tempo.compare,before=JSON.stringify(t.tempo);
+      assert.equal(strategy.choosePlan(goal,false,options.slice().reverse()),chosen);
+      assert.equal(JSON.stringify(t.tempo),before);
+      assert.equal(new Set(options.map(o=>o.key)).size,options.length);
+    }
+    const draw=turn('pair',{goal,shop:['','','4569','','4569']});
+    assert.deepEqual([draw.tempo.purchase.left,draw.timing.max,draw.timing.level],[54,0,false]);
+    const buy=turn('buy',{goal});
+    assert.deepEqual([buy.r.offer.targets[0].heroId,buy.tempo.purchase.left,buy.timing.max],['4558',36,0]);
+  }
+  const start=turn('level'),pieces=start.b.pieces;
+  for(const change of [
+    {bench:[]},{bench:[['5557',1,2],['5557',1,3]]},{bench:[['5557',null,4]]},
+    {pieces:pieces.map((p,i)=>i===8?[...p.slice(0,5),81]:p)},
+    {pieces:pieces.map((p,i)=>i===1?['',...p.slice(1)]:p)},
+    {traits:{五杀乐队:7}},{tasks:{'5557':{id:'5557',ready:false}}},{timer:3},{gold:null},{xp:null},
+    {xp:[76,76]},{bench:[],shop:['5557']},{augments:['30009']},{checkingInvestment:true},
+    {shopComplete:false},{combat:true},{rolling:true},{draft:true},{choices:['30009']}]) {
+    const t=turn('level',change);
+    assert.equal(t.timing.level,false,JSON.stringify(change));
+    assert.equal(t.tempo.fill,undefined,JSON.stringify(change));
+    assert.equal(P.deployCell(t.b,t.play,t.hud),undefined);
+  }
+  const after=turn('level',{gold:40,level:9,xp:[0,80]});
+  assert.deepEqual(P.deployCell(after.b,after.play,after.hud),{id:'5557',slot:4,star:1,row:3,col:5});
+  assert.equal(after.pace,undefined);
+  for(const change of [{pieces:[...pieces.slice(0,-1),['5557',7,1,650,650,99]]},
+    {pieces:[...pieces,fieldPiece(['5557',1])]},{economy:{...after.b.economy,levelHeld:true}},
+    {pieces:pieces.map((p,i)=>i===0?['4558',...fieldPiece(['5557',2]).slice(1)]:p)}]){
+    assert.equal(P.deployCell({...after.b,...change},after.play,after.hud),undefined);
+  }
+  assert.equal(turn('early').play.transfer,null);
+  assert.equal(turn('early',{level:5}).play.transfer.add,'3566');
+  const burst=turn('pair',{goal:'safe'}).tempo.window;
+  const next=opts=>turn('pair',{goal:'safe',prior:burst,...opts});
+  assert.equal(next({gold:56}).timing.keep,54);
+  assert.equal(next({gold:54}).tempo.roll.stopped,true);
+  assert.equal(next({gold:54,shop:['','','4569','','4569']}).tempo.purchase.left,50);
+  assert.equal(next({gold:56,shopComplete:false}).timing.max,0);
+  const low=turn('buy',{timer:12,shop:[]});
+  assert.deepEqual([low.timing.id,low.timing.max,low.timing.keep],['4558',3,34]);
+  const merged=turn('buy',{timer:10,gold:36,shop:[],bench:[],prior:low.tempo.window,
+    field:sample.rounds.buy.field.map(([id,n])=>[id,id==='4558'?2:n])});
+  assert.notEqual(merged.timing.id,'4558');
+  assert.ok(!merged.recruits.some(h=>h.heroId==='4558'));
+  console.log('PASS • 关键回合重放，升级补位、目标取舍、断网连 D、合星、预览与落点隔离');
+}
+if(baseline){
+  for(const key of Object.keys(sample.rounds))for(const goal of ['balance','safe','win']){
+    const t=turn(key,{goal});
+    console.log(key,goal,t.play.immediate,t.tempo.budget,t.tempo.fill?.reason||'');
+  }
+}else regressions();
+module.exports={turn,db,sample};

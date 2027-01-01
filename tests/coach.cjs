@@ -21,6 +21,7 @@ const db={
 };
 const E=require('../ui/engine');
 require('./tempo.cjs');
+require('./rounds.cjs');
 {
   const T=require('../ui/tempo'),match={set:19,hex:{'20009':'投资+','30009':'投资++','1003':'花到上头','1713':'对冲基金'}};
   const frame={match:true,round:'2-1',streak:-4,augmentIcons:[['30009','20009']]};

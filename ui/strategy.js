@@ -80,8 +80,27 @@
         x.items.length||x.copies?4:gold>=70?4:3;
     }
     const byId=new Map(evidence.map(x=>[x.id,x]));
-    return {...plan,target,stable,focus:focus?.h,loss,urgent,byId};
+    // Reaching the preferred shop level is not a cap on fielding one more
+    // owned unit. Only a later trial can tell whether that slot is worth it.
+    const nextLevel=Number.isInteger(level)&&level>=1&&level<10&&!b.economy.levelHeld?level+1:null;
+    return {...plan,target,nextLevel,stable,focus:focus?.h,loss,urgent,byId};
   }
-  const api={profile,assess};
+  // Trials are pure and keyed. Changing evaluation order must not change a
+  // choice or advance a pending deployment / roll counter.
+  function choosePlan(goal,danger,options){
+    const up=options.find(o=>o.key==='level'),roll=options.find(o=>o.key==='roll');
+    if(!up)return roll?'roll':'hold';
+    const finishPair=roll?.star===2;
+    if(up.now){
+      if(finishPair&&(goal==='safe'||danger&&goal!=='win'))return 'roll';
+      return 'level';
+    }
+    if(!roll)return 'hold';
+    // Only defer an affordable search for a reachable breakpoint. An
+    // arbitrary high-level plan must not suppress a needed two-star.
+    if(!danger&&goal==='win'&&up.gap<=roll.cost)return 'hold';
+    return 'roll';
+  }
+  const api={profile,assess,choosePlan};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.Strategy=api;
 })(globalThis);

@@ -193,7 +193,12 @@ const Coach=(()=>{
     const fill=play.tempo.fill;
     const nextFill=fill&&hud?.pace?.fill===fill.id?
       {id:fill.id,level:fill.level,slot:fill.slot+1,star:fill.star,row:fill.row,col:fill.col}:undefined;
+    const roll=play.tempo.roll,rollStop=roll?.stopped?{id:roll.id,keep:roll.keep}:undefined;
+    const rollScope=JSON.stringify([r.c.compId,b.lock,b.goal,Mains.stamp(r.c)]);
+    const rollHold=!!(swap||b.combat||quest&&!quest.ready||play.transfer||play.tempo.late||play.tempo.compare?.chosen==='hold');
+    const deployCell=!mark&&$('#fieldMarks').checked?Playbook.deployCell(b,play,hud):undefined;
     return {serial,title:r.c.name,heading:objective,brief,missionId,season:db.set,
+      rollScope,rollHold,rollStop,deployCell,
       augments:b.augments,investmentGroup:b.investmentGroup,fieldMarks:$('#fieldMarks').checked,nextFill,
       ...icon,hud,unlock,mark:mark||undefined,markName:mark?heroes[mark.id].name:undefined,transfer,watchIds,watch:watchLine,rolling:b.rolling,round:b.round,step:action,ai:showAI?ai:'',targets,hints};
   }
@@ -257,6 +262,7 @@ const Coach=(()=>{
     const choice=choices??auto.choices??[];
     if(choice.some(Boolean)||auto.choices?.length||auto.draft)b.shop=[];
     b.draft=!!auto.draft;
+    b.shopComplete=auto.shopComplete;
     Object.assign(b,{round:auto.round,events,combat:!!auto.combat,rolling:!!auto.rolling,economy,pieces,lock,goal:Settings.goal,items:(inventory??auto.items??[]).filter(id=>items[id]),augments,choices:choice,rivals,confirmed:[...confirmed],readings:taskLog.get()});
     Object.assign(b,signals.values(b.round));
     b.funds=Tempo.funds(db,b);
@@ -269,7 +275,7 @@ const Coach=(()=>{
     return b;
   }
   function overlay(f,board){
-    for(const k of ['units','traits','shop','items','pieces','economy','vision','learned','inferred'])if(board[k]!=null)f[k]=board[k];
+    for(const k of ['units','traits','shop','shopComplete','items','pieces','economy','vision','learned','inferred'])if(board[k]!=null)f[k]=board[k];
     if(auto.choices?.join()!=f.choices.join())choices=null;
   }
   function advance(data){
@@ -299,7 +305,7 @@ const Coach=(()=>{
     if(data.source==='clipboard')confirmed.clear();
     if(!data.frame.choices?.length&&auto.choices?.length)choices=null;
   }
-  function plan(b,rows){
+  function plan(b,rows,commit=true){
     if(!rows.length)return null;
     const r={...rows[0]};
     const memory=Notebook.match(r.c,b);
@@ -313,7 +319,7 @@ const Coach=(()=>{
     const previewOnly=source==='replay'||state?.held;
     let synergy=previewOnly?null:Season.synergies(db,b,r.c,review,watch);
     let quest=previewOnly?null:Season.smeech(db,b,r.c,review,synergy);
-    if(!previewOnly&&live&&source==='live'&&!dirty&&!TargetScan.pending){
+    if(commit&&!previewOnly&&live&&source==='live'&&!dirty&&!TargetScan.pending){
       const back=returnPlan.observe(db,b,r.c,quest,review,watch);
       if(back)quest=back;
     }
@@ -385,11 +391,11 @@ const Coach=(()=>{
     const lead=picks[0];
     const current=live&&source==='live'&&!state?.held&&!b.combat&&!b.rolling&&!b.draft&&!b.choices.some(Boolean);
     if(current&&Tempo.turn(b.round)!=null&&state?.board?.match){
-      agenda.start(JSON.stringify([db.set,db.version,b.lock,r.c.compId]),b.round);
+      if(commit)agenda.start(JSON.stringify([db.set,db.version,b.lock,r.c.compId,b.goal,Mains.stamp(r.c)]),b.round);
       b.priorTurns=agenda.previous();
     }
     const play=Playbook.plan(db,b,r,rows,review,route,picks,history,watch,quest,recruits,current?rollWindow:null,synergy);
-    if(current&&play.tempo.window)rollWindow=play.tempo.window;
+    if(commit&&current&&play.tempo.window)rollWindow=play.tempo.window;
     if(quest?.remix&&!quest.transfer&&!r.offer&&!b.combat&&!b.rolling){
       if(quest.ready&&play.tempo.roll?.max)quest.step=play.tempo.focus;
       if(play.tempo.upgrade&&!play.tempo.purchase&&level>=7)quest.step=play.tempo.action;
@@ -575,6 +581,7 @@ const Coach=(()=>{
       Timeline.local('已核对换回位置','');return;
     }
     if(last.b.funds.checking){Timeline.local('核对投资图标','暂缓花钱，下一帧确认');return;}
+    if(last.play.tempo.unclear||last.play.tempo.late){Timeline.local('本地建议','');return;}
     if(!config.enabled){Timeline.local('本地建议','');return;}
     if(busy)return;
     if(!realtime()){Timeline.local('等待更新','等待下一帧棋盘');return;}
@@ -590,6 +597,7 @@ const Coach=(()=>{
     }
     const read=auto.economy?.timer;
     const timer=Number.isInteger(read)&&read>=0&&read<=90?Math.max(0,read-Math.floor((Date.now()-state.time)/1000)):null;
+    if(timer!=null&&timer<5){Timeline.local('本地建议','快开战了，先按本店来牌处理');return;}
     const wait=Playbook.reviewDelay(nextReview,last,newCard,timer,Date.now());
     if(wait>0){
       Timeline.waiting();
@@ -841,7 +849,7 @@ const Coach=(()=>{
           // This exact reply can shorten the burst. Rebind only to this
           // synchronous recomputation, never to an incoming shop or frame.
           rollWindow={...rollWindow,keep:checked.keep};
-          answerFor=lastSent=plan(last.b,last.rows).signature;
+          answerFor=lastSent=plan({...last.b},last.rows,false).signature;
         }
         const used=E.unique(data.tools||[]).map(t=>tools[t]).filter(Boolean);
         responseEffort=Tempo.reasoningLabel(data.reasoningSent,data.reasoningFallback);
