@@ -2285,7 +2285,8 @@
     sendMock({...real,round:'3-2'});
     q('#guideBar [data-coach=lock]')?.click();
     q('#autoArchive').click();
-    const pressure={...real,round:'3-3',units:['2563','2551','2567'],pieces:[],shop:[]};
+    const pressure={...real,round:'3-3',units:['2563','2551','2567'],pieces:[],shop:[],shopComplete:true,
+      economy:{...real.economy,timer:24}};
     sendMock(pressure);
     Guide.open(kayle.compId);q('#guide [data-coach=lock]').click();
     coach('overview');switchPage('rivals');coach('saveRival');
@@ -2294,13 +2295,51 @@
     q('[data-do=close]').click();
     const change=q('#matchPanel [data-do=switchComp]'),alt=change?.dataset.id;
     check.matchPivotOffer=!!alt&&boardNow().lock===kayle.compId&&!!q('.isCurrent .swapNote')&&alt!==kayle.compId;
+    check.matchPivotOffer&&=hasCaption('#matchPanel [data-do=switchComp]','改用这套')&&
+      hasCaption('#matchPanel [data-do=keepTeam]','保持原阵')&&!!q('#matchPanel .matchPivot p')?.textContent;
     audit();await snap('matchPivot');
-    change.click();
+    sendMock({...pressure,economy:{...pressure.economy,gold:37}});
+    Coach.decideTeam(change,true);
+    const currentSwitch=q('#matchPanel [data-do=switchComp]');
+    check.teamStale=boardNow().lock===kayle.compId&&!!currentSwitch&&change.dataset.token!==currentSwitch.dataset.token;
+    currentSwitch.click();
     check.matchSwitch=boardNow().lock===alt&&q('#guide').dataset.comp===alt&&q('.isCurrent').dataset.comp===alt;
     q('#guide [data-coach=lock]').click();
     check.matchUnlock=!boardNow().lock&&!!q('#matchPanel .matchDirections');
     receive({type:'live',data:false});
     check.matchPaused=!q('#matchPanel');
+    {
+      const units=['4558','5557','4569','4560','3566'];
+      const strong={match:true,width:real.width,height:real.height,round:'4-2',units,traits:{},shop:[],shopComplete:true,
+        items:['2010'],choices:[],economy:{level:8,timer:25,hp:72,gold:42},
+        pieces:units.map((name,i)=>({name,slot:null,star:i?1:2,x:350+90*i,y:400,confidence:97}))};
+      const newMatch=()=>{Journal.discard();clearBoard();receive({type:'live',data:true});sendMock(strong);};
+      const offerSelector='#matchPanel [data-do=confirmTeam]';
+      newMatch();
+      check.teamOffered=!boardNow().lock&&q(offerSelector)?.dataset.id===kayle.compId&&
+        hasCaption(offerSelector,'本局锁定')&&hasCaption('#matchPanel [data-do=keepTeam]','继续自动')&&
+        !!q('#matchPanel .matchPivot p')?.textContent.includes('适合');
+      audit();await snap('matchLockOffer');
+      q('#matchPanel [data-do=keepTeam]').click();
+      sendMock(strong);sendMock({...strong,round:'4-3'});
+      check.teamSkip=!boardNow().lock&&!q(offerSelector);
+      newMatch();
+      const expired=q(offerSelector);
+      sendMock({...strong,economy:{...strong.economy,timer:7}});
+      Coach.decideTeam(expired,true);
+      check.teamExpired=!!expired&&!q(offerSelector)&&!boardNow().lock;
+      newMatch();
+      const pending=q(offerSelector);
+      receive({type:'shopDirty',data:''});
+      Coach.decideTeam(pending,true);
+      sendMock(strong);
+      check.teamShopChanged=!!pending&&!boardNow().lock&&pending.dataset.token!==q(offerSelector)?.dataset.token;
+      newMatch();
+      const beforeFixed=Mains.fixed;
+      q(offerSelector).click();
+      check.teamChosen=boardNow().lock===kayle.compId&&!q(offerSelector)&&Mains.fixed===beforeFixed;
+      Journal.discard();clearBoard();receive({type:'live',data:false});
+    }
     // Offline WebView replay. Use actual S19 roster positions and one stable
     // lock. Only a subsequent frame can confirm a merge or allow deployment.
     {

@@ -144,6 +144,8 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 **榜单与自定义阵容**　`node tests/coach.cjs` 检查样本门槛、无码阵容和同出场率顺序。`-Smoke` 逐项核对首页阵容 ID 与全库数量，检查锁定页增删弈子、修改出装、保留原始阶段、仅保存及主动应用到本局。`formationEditor` 以 WebView 指针事件检查 28 个格子的命中、拖入、互换、拖出、装备、跨阶段复制、独立撤销和保存后重开。`formationSplit` 检查九人解锁参考和八人成型组的隔离。手动验收时还应在 800 × 590 窗口用鼠标拖动弈子和装备，检查棋盘、阶段选择和保存按钮能否同时看全。
 
+**锁阵与变阵**　`node tests/lock-offer.cjs` 核对场上与备战席、主 C、成装及专属强化。`node tests/team-choice.cjs` 覆盖换局、忽略、手动记录与过期确认。两项已接入 `node tests/coach.cjs`。桌面回放 `matchLockOffer` 与 `matchPivot` 还检查中文按钮、拒绝后不再追问、换店、预算变化、倒计时和跨局固定。
+
 **阵容码**　`node tests/coach.cjs` 验证分享文字、空标题、换行、重名、多条码、歧义码和自选名单。`-Smoke` 用隔离阵容库模拟剪贴板和游戏详情，检查未开局锁定、旧结果隔离、主 C 调整、名单记忆与删除、主窗口与教练栏同步和换局清除。该测试默认使用模拟 ID，若 `.work/lineup-2k.png` 存在则从图片读取。
 
 单独验证中文 OCR 时，在 `.work/lineup-2k.png` 准备一张 2560 × 1440 的模拟图，包含「S19 阵容详情」标题和从左到右的「凯尔」「凯南」「纳尔」名字。准备好 `.work/sync-test/library.json` 与模拟棋盘 `.work/test-2560-1.png` 后运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::lineup_2k -- --ignored --nocapture`。

@@ -10,7 +10,7 @@ const Sounds=(()=>{
     ['level','升人口','可以升人口了。'],['roll','刷新商店','可以搜牌了。']];
   const cues=new Set(operations.map(([cue])=>cue));
   const actions=new Set(['tab','live','mainToggle','mainFix','starRoster','pinRoster',
-    'useRoster','playComp','switchComp','importCode','scanTarget']);
+    'useRoster','playComp','switchComp','confirmTeam','importCode','scanTarget']);
   const separate=new Set(['rosterSave','rosterApply','lineupApply','uiSounds','cueSounds','speakTips',
     'voicePreview','uiSoundPreview','cueSoundPreview','corgiVoice','corgiVoicePreview']);
   let toggle,character,lockVersion=0,voices=null;

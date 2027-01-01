@@ -1105,8 +1105,8 @@ function positioning(db,b,r,review,swap){
         quest?.dynamic?'场上和备战席读清后，再试算能补羁绊的换法。':tempo.next);
       return finish(quest?.detail||pending?.hint,compare,next);
     }
-    if(turn.swap||title?.startsWith('考虑转向'))return finish(turn.swap?.reason,peers,
-      '先核对备选阵容能复用的牌和装备，再决定是否转阵。');
+    if(turn.swap||title?.startsWith('考虑转向'))return finish(turn.swap?.reason,turn.swap?.detail||peers,
+      '可在「本局助手」确认转阵。未确认前继续原阵。');
     const gear=play.gear.assigned.find(g=>g.receiver&&hud?.gear?.some(x=>x.item===g.equipId&&x.to===g.receiver));
     if(gear&&line===play.equip){
       const owner=card(gear.heroId),holder=card(gear.receiver);

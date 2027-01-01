@@ -270,27 +270,69 @@
     };
     return targets.sort((a,c)=>(c.merge||0)-(a.merge||0)||priority(c)-priority(a)||a.price-c.price);
   }
-  // An advisory never changes the selected comp. Require both a risk and a credible alternative.
-  function reconsider(b,r,rows){
-    if(!b.lock||r.c.compId!==b.lock||b.combat||b.rolling||b.choices?.some(Boolean))return null;
-    const carry=playable(r.c).find(h=>h.isCarry)?.heroId;
-    if(!carry)return null;
-    const gate=b.tasks?.[carry],settled=b.units.includes(carry)&&(b.pieces||[]).some(p=>p[0]===carry&&p[2]>=2);
-    const {hp,level}=b.economy||{};
-    const urgent=hp!=null&&hp<=35&&level>=7&&!b.units.includes(carry);
-    const why=gate?.blocked?'主力互斥':gate?.deadline&&!gate.ready?'选秀已过，主力未解锁':
-      !settled&&r.pressure>=1.5?'已记录 '+r.contested.length+' 家可能同行':urgent?'血量低，主力未到':'';
+  // Only an actual finished item counts. Two available components or a
+  // recommendation for some other unit are not a transferable item.
+  function pivotGear(db,b,c,ids){
+    if(!b.items?.length||!db?.items)return [];
+    const wanted=new Set((c.equips||[]).filter(e=>ids.has(e.heroId)).map(e=>e.equipId));
+    return unique(b.items).filter(id=>wanted.has(id)).sort()
+      .map(id=>db.items.find(i=>i.id===id&&i.type==='成型装备'&&i.name)).filter(Boolean);
+  }
+  function pivotNames(cards){
+    return cards.slice(0,3).map(h=>h.heroName).join('、')+(cards.length>3?'等':'');
+  }
+  // Advisory only. Recompute the price of changing direction from the
+  // current hand, never from a previous ranking, shop or sample build.
+  function reconsider(b,r,rows,db){
+    if(!b.lock||r.c.compId!==b.lock||b.combat||b.rolling||b.draft||b.choices?.some(Boolean))return null;
+    const held=new Set(b.units),team=playable(r.c),main=team.find(h=>h.isCarry),carry=main?.heroId;
+    if(!carry||held.has(carry)&&(b.pieces||[]).some(p=>p[0]===carry&&p[2]>=2))return null;
+    const gate=b.tasks?.[carry],{hp,level}=b.economy||{};
+    const urgent=Number.isInteger(hp)&&hp>0&&hp<=35&&Number.isInteger(level)&&level>=7&&!held.has(carry);
+    const blocked=gate?.blocked||gate?.deadline&&!gate.ready;
+    // A manually recorded composition is a warning, not a counted copy.
+    // A dated observation needs independent card evidence for this carry.
+    const recorded=t=>!t.inferred&&!t.observed;
+    const rivals=competition(r.c,b.rivals,b.round).filter(t=>recorded(t)||t.shared&&scoutedCopies(t,carry)>0);
+    const manual=rivals.filter(recorded).length;
+    const pressure=rivals.reduce((sum,t)=>sum+t.pressure,0)>=1.5;
+    const source=manual===rivals.length?'手动记录有同行':manual?'手动记录和侦察提示同行':'近期侦察见同行';
+    const why=gate?.blocked?'主力形态互斥':blocked?'已过期限，主力未确认':urgent?'血量低，主力未到':pressure?source:'';
     if(!why)return null;
+    const owned=team.filter(h=>held.has(h.heroId));
+    if(!blocked&&owned.length===team.length)return null;
     for(const x of rows.slice(1,5)){
-      const units=playable(x.c),alt=units.find(h=>h.isCarry)?.heroId;
-      if(!alt||alt===carry||x.pressure>=.5||x.required.length||units.some(h=>b.tasks?.[h.heroId]?.blocked))continue;
-      if(b.tasks?.[alt]&&!b.tasks[alt].ready)continue;
-      const gear=x.gears.some(g=>g.type!=='part');
-      if(!x.matched.length&&!gear)continue;
-      if(!gate?.blocked&&!gate?.deadline&&x.matched.length<r.matched.length-1)continue;
-      if(urgent&&(!b.units.includes(alt)||x.matched.length<r.matched.length+2))continue;
-      const keeps=x.matched.length?'可沿用 '+x.matched.length+' 枚弈子':'能复用装备';
-      return {id:x.c.compId,name:x.c.name,reason:why+'，'+keeps};
+      const units=playable(x.c),lead=units.find(h=>h.isCarry),alt=lead?.heroId;
+      if(!alt||alt===carry||x.c.compId===b.lock||x.pressure>=.5||x.required.length||
+        competition(x.c,b.rivals,b.round).reduce((sum,t)=>sum+t.pressure,0)>=.5||
+        x.c.conditions?.some(t=>t.type&&t.type!=='hex'||!b.augments?.includes(String(t.value))))continue;
+      if(units.some(({heroId:id})=>{
+        const t=b.tasks?.[id];
+        return t?t.blocked||!t.ready:!held.has(id)&&db?.heroes?.find(h=>h.id===id)?.unlock;
+      }))continue;
+      const ids=new Set(units.map(h=>h.heroId)),gear=pivotGear(db,b,x.c,ids);
+      const keep=units.filter(h=>held.has(h.heroId)),drop=owned.filter(h=>!ids.has(h.heroId));
+      if(!keep.length&&!gear.length||!blocked&&keep.length<owned.length-1)continue;
+      if(urgent&&(!held.has(alt)||keep.length<owned.length+2))continue;
+      // Shared support alone does not justify chasing a different carry.
+      if(!blocked&&!urgent&&!held.has(alt)&&!gear.length&&keep.every(h=>owned.some(a=>a.heroId===h.heroId)))continue;
+      const partners=keep.filter(h=>h.heroId!==alt);
+      const reuse=partners.length?'可留'+pivotNames(partners):gear.length?'已有成装'+gear[0].name:'';
+      const missing=units.filter(h=>core(h)&&!held.has(h.heroId));
+      const gap=held.has(alt)?'主力'+lead.heroName+'已在手':'还缺主力'+lead.heroName;
+      const need=held.has(alt)&&missing.length?'还缺核心'+pivotNames(missing):'';
+      const cost=drop.length?pivotNames(drop)+'不在新阵名单。':'';
+      const check=!held.has(alt)?'新主力到手前，先别拆现有阵容':
+        gear.length?'如果成装用不上，先别急着转':missing.length?'核心没补齐前，先用现有阵容过渡':'先看看新主力的星级和装备';
+      const detail=[reuse,gap,need].filter(Boolean).join('，')+'。'+cost+check+'。';
+      const risk=!held.has(carry)&&why===source&&main.heroName?why+'，'+main.heroName+'还没到':why;
+      const reason=risk.length<=25?risk:why;
+      // No player identity, time, round, fluctuating balance or sample rank.
+      const facts=cards=>cards.map(h=>h.heroId).sort();
+      const stars=(b.pieces||[]).filter(p=>p[0]===alt).map(p=>verifiedStar(p,b)).filter(Boolean);
+      const signature=JSON.stringify([b.lock,x.c.compId,carry,alt,why,facts(team),facts(units),
+        facts(keep),facts(drop),facts(missing),gear.map(i=>i.id),Math.max(0,...stars)]);
+      return {id:x.c.compId,name:x.c.name,reason,detail,signature};
     }
     return null;
   }

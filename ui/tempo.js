@@ -67,19 +67,26 @@
   // choice on its own never becomes an owned augment, even after a timeout.
   function tracker(){
     let pending=null,icons=[],priorText=[],lastRound='',streak=null,seen=null,manual=null;
-    const blocked=new Set(),confirmed=new Set();
+    const blocked=new Set(),confirmed=new Set(),observed=new Set();
     let shared=[];
     const same=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
     let investmentIds=[],season;
     const investment=g=>g.length>0&&g.every(id=>investmentIds.includes(id));
     const reject=ids=>ids.some(id=>blocked.has(id));
-    function confirm(ids,eligible=false){
-      if(!ids.length||reject(ids)||ids.some(id=>confirmed.has(id)))return;
+    function confirm(ids,eligible=false,fromFrame=true){
+      if(!ids.length||reject(ids))return;
+      // A manual choice never proves its own identity. A later unambiguous
+      // independent observation can still verify it for lock suggestions.
+      if(ids.some(id=>confirmed.has(id))){
+        if(fromFrame&&ids.length===1)observed.add(ids[0]);
+        return;
+      }
       const hit=eligible&&pending?ids.filter(id=>pending.ids.includes(id)):[];
       const key=ids.length===1?ids[0]:hit.length===1?hit[0]:'';
       if(key){
         if(confirmed.size>=8)return;
         confirmed.add(key);
+        if(fromFrame)observed.add(key);
         shared=shared.filter(g=>!g.includes(key));
         if(pending?.ids.includes(key))pending=null;
       }else if(!shared.some(g=>same(g,ids)))shared.push(ids);
@@ -89,7 +96,7 @@
     }
     function observe(db,f){
       if(season!==undefined&&season!==db.set){
-        interrupt();confirmed.clear();blocked.clear();shared=[];manual=null;
+        interrupt();confirmed.clear();observed.clear();blocked.clear();shared=[];manual=null;
       }
       season=db.set;
       investmentIds=reserveGroup(db)?.map(row=>row.id)||[];
@@ -121,7 +128,7 @@
       }
       icons=groups;
     }
-    return {observe,values:round=>{
+    return {observe,observed:()=>[...observed],values:round=>{
       const s=manual?.round===round?manual:streak?.round===round?streak:null;
       const investmentGroup=shared.some(investment);
       const checkingInvestment=!investmentGroup&&!investmentIds.some(id=>confirmed.has(id))&&
@@ -129,9 +136,9 @@
       return {augments:[...confirmed],uncertainHex:shared.map(g=>g.slice()),investmentGroup,checkingInvestment,
         streak:s?.n??null,streakManual:!!s&&s===manual};
     },choose(id){
-      blocked.delete(id);pending=null;confirm([id]);
+      blocked.delete(id);pending=null;confirm([id],false,false);
     },remove(id){
-      confirmed.delete(id);
+      confirmed.delete(id);observed.delete(id);
       for(const g of shared)if(g.includes(id))for(const x of g)blocked.add(x);
       shared=shared.filter(g=>!g.includes(id));
       blocked.add(id);pending=null;

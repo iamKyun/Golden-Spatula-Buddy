@@ -2,6 +2,8 @@
 const strict=require('node:assert/strict');
 require('./roster-file.cjs');
 require('./poster-draft.cjs');
+require('./lock-offer.cjs');
+require('./team-choice.cjs');
 require('./poster-photo.cjs');
 require('./release-notes.cjs');
 // Synthetic rows keep the regression independent of the season and personal game data.
@@ -493,6 +495,70 @@ console.log('PASS • visible missions, actionable counts, shop evidence, correc
   strict.equal(E.reconsider({...urgent,economy:{hp:90,level:8}},options[0],options),null);
   strict.equal(E.choose(db,b,rows[1],['2021','3093','8888'])[0].i,2);
   console.log('PASS • locked recruits, transition units, upgrade evidence, optional pivots and augment positions');
+}
+
+{
+  const first=fixture('old','原阵',['a','b','c','d'],'护卫');
+  const alt=fixture('new','备选',['z','b','c','e','f'],'游侠');
+  const names={a:'晨星',b:'前排甲',c:'前排乙',d:'旧阵辅助',z:'夜羽',e:'副核',f:'替补'};
+  for(const h of [...first.heroes,...alt.heroes])h.heroName=names[h.heroId];
+  first.heroes[2].isCore=true;
+  alt.heroes[3].isSubCarry=true;
+  alt.conditions=[{type:'hex',value:'key'}];
+  alt.equips=[{heroId:'z',equipId:'sword'},{heroId:'z',equipId:'part'}];
+  const data={...db,comps:[first,alt],items:[
+    {id:'sword',name:'成品剑',type:'成型装备',synthesis1:'part',synthesis2:'part'},
+    {id:'part',name:'剑柄',type:'基础装备'}]};
+  const b={round:'4-2',lock:'old',economy:{hp:52,gold:54,level:8},units:['a','b','c','e'],shop:['z'],
+    pieces:[['a',null,1,100,200,96]],items:[],tasks:{},augments:['key'],
+    rivals:[0,1].map(n=>({id:'old',method:'手动记录',units:[],private:'NEVER_SHOW'+n}))};
+  const ranked=E.rank(data,b);
+  const offer=(changes={},catalog=data,rows=ranked)=>E.reconsider({...b,...changes},rows[0],rows,catalog);
+  const turn=offer();
+  strict.deepEqual(Object.keys(turn).sort(),['detail','id','name','reason','signature']);
+  strict.equal(turn.id,'new');
+  strict.ok(turn.reason.length<=25);
+  strict.match(turn.reason,/手动记录/);
+  strict.match(turn.detail,/可留前排甲、前排乙、副核.*还缺主力夜羽。晨星不在新阵名单。新主力到手前，先别拆现有阵容/);
+  strict.doesNotMatch(JSON.stringify(turn),/NEVER_SHOW|已买|已上场|卖掉|换下|掉羁绊|4-2/);
+  strict.equal(b.lock,'old');
+  strict.equal(offer({round:'4-3',economy:{...b.economy,gold:42},units:['e','c','a','b']}).signature,turn.signature);
+  const held=offer({units:['a','b','c','z']});
+  strict.notEqual(held.signature,turn.signature);
+  strict.match(held.detail,/主力夜羽已在手，还缺核心副核。.*过渡/);
+  strict.equal((held.reason+held.detail).split('夜羽').length,2);
+  strict.doesNotMatch(held.reason,/晨星还没到/);
+  const star=offer({units:['a','b','c','z'],pieces:[['z',1,2,1,2,91]]});
+  strict.notEqual(star.signature,held.signature);
+  strict.equal(offer({units:['a','b','c','z'],pieces:[['z',2,2,3,4,91]]}).signature,star.signature);
+  for(const changes of [{units:['b','c']},{units:['a','b','c','d','e']},{units:[]},
+    {rivals:b.rivals.slice(0,1)},{draft:true},{augments:[]},{choices:['key']},
+    {tasks:{z:{ready:false}}},{tasks:{f:{ready:false}}},{tasks:{z:{ready:true,blocked:true}}},
+    {tasks:{a:{blocked:true}},pieces:[['a',null,2,100,200,99]]}]){
+    strict.equal(offer(changes),null);
+  }
+  strict.equal(offer({}, {...data,heroes:[{id:'z',unlock:'未核实'}]}),null);
+  // Match a physical finished item to a playable member. Neither a recipe,
+  // a component nor a stale offer from a previous ranking establishes this.
+  const gearOnly={units:[],shop:[],items:['sword']};
+  const gear=offer(gearOnly);
+  strict.match(gear.detail,/已有成装成品剑，还缺主力夜羽/);
+  strict.doesNotMatch(gear.detail,/交给|已在手|换装/);
+  strict.equal(offer({...gearOnly,items:['part','sword','part']}).signature,gear.signature);
+  strict.equal(offer({...gearOnly,items:['part','part']}),null);
+  strict.equal(offer(gearOnly,{...data,items:[]}),null);
+  strict.equal(offer(gearOnly,data,[ranked[0],{...ranked[1],c:{...alt,equips:[{heroId:'other',equipId:'sword'}]}}]),null);
+  const seen={id:'old',units:['a','c'],copies:{a:1},inferred:true,observed:'4-2'};
+  strict.match(offer({rivals:[seen,{...seen}]}).reason,/近期侦察/);
+  for(const incomplete of [{observed:'5-1'},{observed:'3-2'},{observed:''},{copies:{}},{units:['c']}]){
+    strict.equal(offer({rivals:[seen,{...seen,...incomplete}]}),null);
+  }
+  strict.equal(offer({rivals:[...b.rivals,{id:'new',units:[]}]}),null);
+  const gate={units:['e'],rivals:[],tasks:{a:{deadline:true,ready:false}}};
+  strict.match(offer(gate).reason,/期限/);
+  strict.equal(offer({...gate,tasks:{a:{deadline:true,ready:true}}}),null);
+  strict.equal(offer({...gate,units:[],shop:['e','z']}),null);
+  console.log('PASS • 转阵按实物和原阵成本比较，拒绝无解锁依据、散件、旧店与过期侦察');
 }
 
 {

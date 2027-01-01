@@ -428,6 +428,7 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
             | "studio"
             | "matchPick"
             | "matchPivot"
+            | "matchLockOffer"
             | "decisions"
             | "carousel"
             | "review"

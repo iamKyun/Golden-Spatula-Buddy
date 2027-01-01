@@ -12,7 +12,7 @@ const Coach=(()=>{
   let dirty=false,events=[],history=[],serial=0;
   const watching=id=>watch.has(id);
   let rollWindow=null,observedTraits=null,scoutRequest=0,scoutSession=0;
-  const intel=Tempo.scouting();
+  const intel=Tempo.scouting(),teamChoices=TeamChoice.tracker();
   function clearIntel(){intel.reset(++scoutSession);}
   function recentSightings(){
     const seen=$('#autoScout').checked&&intel.read(auto.round).seen;
@@ -226,7 +226,7 @@ const Coach=(()=>{
   }
   function reset(){
     if(lock)Sounds.stopSalute();
-    Mains.reset();clearIntel();scoutRequest++;
+    Mains.reset();teamChoices.reset();clearIntel();scoutRequest++;
     cancelPending();
     Timeline.clear(true);
     taskLog.clear();
@@ -320,7 +320,7 @@ const Coach=(()=>{
     if(!data.frame.choices?.length&&auto.choices?.length)choices=null;
   }
   function plan(b,rows,commit=true){
-    if(!rows.length)return null;
+    if(!rows.length){if(commit)teamChoices.clear();return null;}
     const r={...rows[0]};
     const memory=Notebook.match(r.c,b);
     const goal=memory.find(n=>['safe','win'].includes(n.effect))?.effect;
@@ -340,7 +340,7 @@ const Coach=(()=>{
     if(quest?.dynamic&&!quest.projection&&synergy?.best)synergy={...synergy,options:[],best:null,hint:''};
     // An explicit unlock round takes precedence over a normal board switch.
     if(quest&&!quest.ready&&(level>=9||review?.index===2))review=null;
-    const recruits=E.recruits(db,b,r,review,route),swap=quest&&(!quest.ready||quest.recovery)?null:E.reconsider(b,r,rows);
+    const recruits=E.recruits(db,b,r,review,route);
     if(review?.personal&&!quest&&!route.focus){
       const finish=r.c.archive.boards[2];
       if(finish?.population)route.target=Math.max(level,Formation.threshold(finish));
@@ -408,6 +408,9 @@ const Coach=(()=>{
       if(commit)agenda.start(JSON.stringify([db.set,db.version,b.lock,r.c.compId,b.goal,Mains.stamp(r.c)]),b.round);
       b.priorTurns=agenda.previous();
     }
+    const proposal=teamCandidate(b,r,rows,quest);
+    const choice=commit?teamChoices.update(proposal):last?.choice?.key===proposal?.key?last?.choice:null;
+    const swap=choice?.kind==='switch'?choice:null;
     const observed=current&&!hasManualInput()&&!swap&&!dirty&&!TargetScan.pending;
     const play=Playbook.plan(db,observed?b:{...b,previewOnly:true},r,rows,review,route,picks,history,watch,quest,recruits,current?rollWindow:null,synergy);
     if(commit&&current&&play.tempo.window)rollWindow=play.tempo.window;
@@ -508,7 +511,7 @@ const Coach=(()=>{
     const team=E.playable(r.c).map(h=>h.heroId);
     const reviewKey=Playbook.reviewKey(context,goals,team);
     const reviewSignal=Playbook.reviewSignal(context,goals,team);
-    return {b,r,rows,route,recruits,swap,play,quest,synergy,traitReview,primary,economy,operate,competition,item,step,records,picks,context,signature,reviewKey,signal:reviewSignal,review,task,outside};
+    return {b,r,rows,route,recruits,swap,choice,play,quest,synergy,traitReview,primary,economy,operate,competition,item,step,records,picks,context,signature,reviewKey,signal:reviewSignal,review,task,outside};
   }
   function hasEvidence(b){
     return !!(b.units.length||Object.keys(b.traits).length||b.items.length||b.augments.length||
@@ -542,6 +545,33 @@ const Coach=(()=>{
   function secondsLeft(){
     const read=auto.economy?.timer;
     return Number.isInteger(read)&&read>=0&&read<=90?Math.max(0,read-Math.floor((Date.now()-state.time)/1000)):null;
+  }
+  function teamCandidate(b,r,rows,quest){
+    if(!live||source!=='live'||!state?.board?.match||state.held||dirty||mismatch||TargetScan.pending||
+      auto.choices?.length||auto.scout||auto.finished||auto.lineupPage||auto.replay||hasManualInput()||
+      Date.now()-state.time>6500||r.offer?.budget)return null;
+    return TeamChoice.candidate(db,{...b,observedItems:auto.items||[],observedAugments:signals.observed()},rows,{
+      seconds:secondsLeft(),live:true,fixed:Mains.pinned(r.c),quest
+    });
+  }
+  function decideTeam(button,apply){
+    const token=Number(button.dataset.token),choice=last?.choice;
+    if(!choice||token!==choice.token||button.dataset.id!==choice.id||tab!=='live'||
+      !button.isConnected||!button.closest('#matchPanel'))return;
+    if(apply&&(button.dataset.do==='switchComp')!==(choice.kind==='switch'))return;
+    // The rank, affordability and unlock ledger are live. Rebuild the preview
+    // without committing a choice, starting an AI call or moving the roll stop.
+    const b=boardNow();
+    const rows=onBoard()&&!mismatch?Mains.rank(b,false).rows:[];
+    const verified=rows.length&&plan(b,rows,false)?.choice;
+    const decision=teamChoices.answer(token,verified);
+    if(!decision){
+      render(true);toast('局势已变，请核对最新建议');return;
+    }
+    if(!apply){
+      render(true);toast(choice.kind==='switch'?'已保持原阵':'继续自动选阵');return;
+    }
+    select(decision.id);
   }
   function accept(id){
     return busy&&inflight===id&&cancelled!==id&&config.enabled&&realtime()&&
@@ -831,10 +861,12 @@ const Coach=(()=>{
       return true;
     }
     if(type==='suspended'||type==='error'||type==='live'||type==='frame'&&data?.frame?.lineupPage){
+      teamChoices.clear();
       agenda.forgetDisplay();
       signals.interrupt();settling=null;
     }
     if(type==='shopDirty'||type==='suspended'){
+      teamChoices.clear();
       Journal.interrupt();
       boardMark=null;askedMarks='';dirty=true;clearTimeout(scheduled);cancelPending();
       if(type==='shopDirty'&&live){
@@ -1101,6 +1133,6 @@ const Coach=(()=>{
   });
   return {matchReady:validFrame,profile:()=>({id:config.profileId,model:config.model}),
     posterProfile:()=>({profileId:config.profileId,name:config.name,base:config.base,model:config.model}),
-    diagnosticPlan,overlayPlan,currentMark,inGame,scouted,refreshing:()=>dirty&&!state?.held,current:()=>last,select,watching,toggleWatch,traitChoices,drawPiece,
+    decideTeam,choiceVisible:teamChoices.visible,diagnosticPlan,overlayPlan,currentMark,inGame,scouted,refreshing:()=>dirty&&!state?.held,current:()=>last,select,watching,toggleWatch,traitChoices,drawPiece,
     guides:()=>book.entries.filter(k=>k.source==='运营参考'),sourceLink,showKnowledge,clearLookup,clearIntel,merge,update,receive,overlay,advance,reset,tick:autoAsk,newGame:Timeline.newGame,hasSession:Timeline.hasSession};
 })();

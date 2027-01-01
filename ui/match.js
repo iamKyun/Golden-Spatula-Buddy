@@ -21,7 +21,18 @@ const Match=(()=>{
         '<b>'+esc(pick?.name||'未读到')+'</b><span>'+esc(pick?.why||'')+'</span></section>';
     }).join('')+'</div>';
   }
-  function moves({b,r,swap,route,recruits,play,quest}){
+  function teamChoice(choice){
+    if(!choice)return '';
+    const pivot=choice.kind==='switch';
+    const control=(key,glyph,caption,cls)=>Actions.button('class="'+cls+'" data-do="'+key+
+      '" data-id="'+esc(choice.id)+'" data-token="'+choice.token+'"',glyph,caption+' · '+choice.name,null,caption);
+    return '<section class="matchPivot" aria-label="本局选阵建议">'+
+      '<div><b>'+(pivot?'考虑转 ':'建议锁定 ')+esc(choice.name)+'</b><span>'+esc(choice.reason)+'</span>'+
+      '<p>'+esc(choice.detail)+'</p></div><div class="teamReplies">'+
+      control('keepTeam',pivot?'shield':'refresh',pivot?'保持原阵':'继续自动','text')+
+      control(pivot?'switchComp':'confirmTeam',pivot?'swap':'lock',pivot?'改用这套':'本局锁定','primary')+'</div></section>';
+  }
+  function moves({b,r,choice,route,recruits,play,quest}){
     const waiting=b.rolling||b.combat,offer=!waiting&&r.offer;
     const changing=quest?.path?.length&&play.transfer;
     if(quest?.dynamic&&(!offer||offer.targets.every(h=>h.heroId===quest.completion))||changing&&!offer)
@@ -43,8 +54,7 @@ const Match=(()=>{
       '<strong>'+esc(next)+'</strong>'+(saving&&pace?'<small>'+icon('coins')+'差 '+(saving-b.economy.gold)+'</small>':up&&pace?'<small>'+icon('coins')+up.threshold+
         (up.gap?' · '+(up.afterBuy?'买后':'')+'差 '+up.gap:' · 可升')+'</small>':'');
     const budget=route.floor==null?'':icon('shield')+(saving?route.floor:up?.floor??route.floor);
-    const pivot=swap?'<div class="matchPivot"><div><b>考虑转 '+esc(swap.name)+'</b><span>'+esc(swap.reason)+'</span></div>'+
-      action('switchComp','swords','改用 '+swap.name,swap.id,'primary')+'</div>':'';
+    const pivot=waiting?'':teamChoice(choice);
     return '<div class="matchBusy">正在读商店</div><div class="matchMove matchShop"><b>'+(offer?'商店':'留意')+'</b><div class="matchUnits">'+(row||'等待下一轮来牌')+'</div></div>'+
       (offer&&!offer.budget?'<div class="matchCost">'+esc(offer.detail)+'</div>':'')+
       (changing||quest?.dynamic?'':'<div class="matchMove"><b>'+(waiting?'下轮':'运营')+'</b>'+operating+((roll?.max||roll?.stopped)&&pace?'':'<small title="计划保留金币">'+budget+'</small>')+'</div>')+pivot;
@@ -276,7 +286,10 @@ const Match=(()=>{
       (choosing?hexes(plan):b.draft?loadout(plan.play,true):decision(plan)+(tactics.childElementCount?tactics.outerHTML:'')+moves(plan)+synergy(plan)+directions(plan)+
         '<div class="matchTools">'+(plan.quest?.dynamic||sea&&(!plan.quest.ready||plan.play.transfer)?'':tracking(plan))+loadout(plan.play,false)+deployment(plan)+'</div>');
     container.classList.toggle('refreshing',Coach.refreshing());
-    if(container._view===html){bindLookup(container,plan);return;}
+    const markShown=()=>{
+      if(plan.choice&&!Coach.refreshing()&&container.querySelector('.teamReplies'))Coach.choiceVisible(plan.choice.token);
+    };
+    if(container._view===html){markShown();bindLookup(container,plan);return;}
     const open=new Set([...container.querySelectorAll('details[data-play][open]')].map(el=>el.dataset.play));
     const focus=container.contains(document.activeElement)?document.activeElement:null;
     container._view=html;
@@ -286,6 +299,9 @@ const Match=(()=>{
       if(focus?.parentElement?.dataset.play===el.dataset.play)el.querySelector('summary')?.focus({preventScroll:true});
     }
     bindLookup(container,plan);
+    markShown();
+    if(plan.choice&&focus?.dataset.token===String(plan.choice.token)&&focus.closest('.teamReplies'))
+      container.querySelector('.teamReplies [data-do="'+focus.dataset.do+'"]')?.focus({preventScroll:true});
     if(focus?.dataset.coach==='trackSmeech')container.querySelector('[data-coach=trackSmeech]')?.focus({preventScroll:true});
     if(focus?.dataset.coach==='trackTrait'){
       const match=[...container.querySelectorAll('[data-coach=trackTrait]')].find(el=>el.dataset.id===focus.dataset.id);

@@ -126,10 +126,10 @@ const Mains=(()=>{
     return Actions.button('class="mainFix" data-do="mainFix" data-id="'+esc(c.compId)+'" aria-pressed="'+pinned(c)+'"',
       pinned(c)?'unlock':'lock',pinned(c)?'恢复自动选阵':'只玩这一套 · 跨局保留',null,pinned(c)?'取消固定':'固定主玩');
   }
-  function rank(b){
+  function rank(b,remember=true){
     const selected=entries(),manual=b.lock&&Lineup.find(b.lock);
     const plan=decide(db,b,selected,state.fixed,manual,previous,c=>Notebook.bias(c,b));
-    if(!manual&&!b.combat&&!b.rolling&&b.round&&live&&source==='live'&&Coach.matchReady())previous=plan.rows[0]?.c.compId||'';
+    if(remember&&!manual&&!b.combat&&!b.rolling&&b.round&&live&&source==='live'&&Coach.matchReady())previous=plan.rows[0]?.c.compId||'';
     const choices=plan.rows.map(r=>r.c);
     const rest=selected.filter(c=>!choices.includes(c)&&!(manual?.archive&&manual.archive.id===c.compId));
     plan.visible=plan.rows.concat(rest.length?Engine.rank(db,b,{pool:rest}):[]);

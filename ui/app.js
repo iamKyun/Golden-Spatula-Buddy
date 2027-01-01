@@ -477,7 +477,7 @@ document.addEventListener('click',e=>{
     case 'cost':cost=Number(id);drawPicker();break;
     case 'close':closeModal();break;
     case 'playComp':LiveDesk.hide();Coach.select(id);break;
-    case 'switchComp':if(Coach.current()?.swap?.id===id)Coach.select(id);break;
+    case 'switchComp':case 'confirmTeam':case 'keepTeam':Coach.decideTeam(el,action!=='keepTeam');break;
     case 'detail':LiveDesk.openLibrary(id);break;
     case 'guideBack':Guide.back();break;
     case 'guideJump':Guide.jump();break;

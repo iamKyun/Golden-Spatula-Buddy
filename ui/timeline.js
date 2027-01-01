@@ -547,7 +547,7 @@ const Timeline=(()=>{
     if(mode!==kind)clear();
     readings(b);
     const replay=mode==='replay';
-    const key=replay?JSON.stringify([b.round,b.combat,b.traits,b.units,b.pieces.map(p=>[p[0],p[1],p[2]]),b.choices]):plan.signature+JSON.stringify([b.events||[],plan.records.map(k=>k.id),plan.outlook,plan.primary]);
+    const key=replay?JSON.stringify([b.round,b.combat,b.traits,b.units,b.pieces.map(p=>[p[0],p[1],p[2]]),b.choices]):plan.signature+JSON.stringify([b.events||[],plan.records.map(k=>k.id),plan.outlook,plan.primary,plan.swap?.signature]);
     if(key===signature&&current){
       if(!current.classList.contains('isCurrent')){
         Motion.coach('match');
@@ -747,7 +747,7 @@ const Timeline=(()=>{
       msg.append(route);
       if(plan.swap&&mode==='live'){
         const row=node('div','swapNote');
-        row.append(node('strong','','考虑转 '+plan.swap.name),node('span','',plan.swap.reason));
+        row.append(node('strong','','考虑转 '+plan.swap.name),node('span','',plan.swap.reason+'。'+plan.swap.detail));
         msg.append(row);
       }
     }

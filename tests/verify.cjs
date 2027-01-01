@@ -161,6 +161,8 @@ for(const field of ['meterHint','historyHeld','jumpBack','briefReview','briefBuy
   assert.equal(smoke[field],true,field);
 assert.deepEqual(smoke.fits,[true,true,true,true,true]);
 for(const key of ['guideCatalog','guideSearch','strictSplit','seaRoster','heldLevel','asheSeen','seaPath','seaHold','seaFinish','seaFlex','rosterGear','routeCatalog','roleFaces','liveRoute','strategyCatalog','strategySearch','strategyMatch','nativePlan','tacticFaces','tacticBudget','tacticItems','tacticHint','tacticDetails','tacticFonts','tacticFits','suppressSwap'])assert.equal(smoke[key],true,key);
+for(const key of ['teamStale','teamOffered','teamSkip','teamExpired','teamShopChanged','teamChosen'])assert.equal(smoke[key],true,key);
+assert.ok(smoke.matchLockOffer.width>=800);
 for(const key of ['readOnlyHints','budgetSimulation','autoPick','autoScout','draftMode','summaries','purge','matchRefresh','oneRival','matchPivotOffer','matchSwitch','matchUnlock','matchEnter','matchLock','matchChoices','matchTaken','matchBrowse','matchReturn','codeBeforeMatch','codeFits','codeLock','codeInvalid','codeBatch','codeSwap','codeRejectBoard','codeScan','codeCarry','codeCustom','codeSeparate','codeRemember','codeForget','matchReset','matchPaused','idle','noPrematch','previewLocal','clipThumbs','clipEdit','previewClosed','readFirst','comparing','done','paused','cleared'])assert.equal(smoke[key],true,key);
 assert.equal(smoke.demoRemoved,true);
 assert.equal(smoke.gearPlus,smoke.gear+1);assert.equal(smoke.rivalCount,1);
