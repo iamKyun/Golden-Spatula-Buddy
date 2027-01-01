@@ -118,6 +118,105 @@
     },setStreak(round,n){manual=Number.isInteger(n)&&Math.abs(n)<=30&&round?{round,n}:null;},
     interrupt};
   }
+  // Auto-scouts are independent of the seven player-managed slots. Never
+  // infer an opponent from a similar team, the current rank or a name.
+  function scouting(){
+    const boards=new Map();
+    const gameId=id=>typeof id==='string'&&/^[1-9][0-9]{0,9}$/.test(id);
+    const opponentToken=n=>Number.isInteger(n)&&n>=1&&n<=7;
+    const indirect=r=>r.fromPaste||r.replay||r.manual||r.roundHeld;
+    let session=0,last=0,seen=null,muted=false,pending=null,goal=0;
+    const shown=[];
+    function reset(next){
+      if(!Number.isSafeInteger(next)||next<=session)return false;
+      session=next;last=0;seen=null;boards.clear();
+      muted=false;pending=null;shown.length=0;goal=0;
+      return true;
+    }
+    function advance(round){
+      const at=turn(round);
+      if(!session||at==null||at<last)return false;
+      last=at;
+      if(pending&&pending.round!==round)pending=null;
+      for(const [key,row] of boards)if(age(round,row.observed)>=7)boards.delete(key);
+      if(seen&&age(round,seen.observed)>=7)seen=null;
+      return true;
+    }
+    function observe(row,info){
+      if(!row||info?.session!==session||row.inferred!==true||row.observed!==info.round||
+        (row.method!=null&&row.method!=='画面推测')||indirect(row)||indirect(info)||
+        !Array.isArray(row.units)||!row.copies||Array.isArray(row.copies)||!advance(info.round))return false;
+      // Playbook.scout only supplies copies for a verified identity, position
+      // and star. A recognized team or a trait match alone proves no cards.
+      const units=[...new Set(row.units)].filter(id=>gameId(id)&&Object.hasOwn(row.copies,id)&&
+        Number.isInteger(row.copies[id])&&row.copies[id]>=1&&row.copies[id]<=27);
+      if(!units.length||units.length>21)return false;
+      const observed=row.observed;
+      if(!opponentToken(info.opponent)){
+        seen={observed,units};
+        return true;
+      }
+      const copies=Object.fromEntries(units.map(id=>[id,row.copies[id]]));
+      const board={observed,units,copies,inferred:true,method:'画面推测'};
+      if(gameId(row.id))board.id=row.id;
+      const {field,known,strong}=row;
+      if([field,known,strong].every(Number.isInteger)&&field<=12&&field>=known&&known>=strong&&strong>=0&&
+          Object.values(copies).reduce((sum,n)=>sum+n,0)>=known+2*strong)
+        Object.assign(board,{field,known,strong});
+      boards.set(info.opponent,board);
+      return true;
+    }
+    function read(round,target){
+      if(!advance(round)){
+        pending=null;
+        return {rivals:[],seen:null};
+      }
+      if(target!==undefined&&target!==goal){
+        pending=null;
+        goal=Number.isSafeInteger(target)&&target>0?target:0;
+      }
+      // No local identity keys, rank, unverified side or source frame escape.
+      const rivals=Array.from(boards.values(),r=>({...r,units:[...r.units],copies:{...r.copies}}));
+      return {rivals,seen:seen&&{observed:seen.observed,units:[...seen.units]}};
+    }
+    // Simulation only. There is no live opponent locator or countdown
+    // evidence yet. This gate cannot select players or issue requests.
+    // target is a local goal revision. clear means no urgent action,
+    // danger, augment selection, roll sequence or pending deployment.
+    function canAsk(q){
+      if(!session||q?.session!==session||muted||shown.length>=2||indirect(q)||
+        q.automatic!==true||q.ownPlanning!==true||q.clear!==true||q.changesPlan!==true||
+        !Number.isSafeInteger(q.seconds)||q.seconds<12||
+        !goal||q.target!==goal||!opponentToken(q.opponent)||
+        q.located!==true||!gameId(q.card)||turn(q.round)!==last)return false;
+      const previous=shown.at(-1);
+      return (!previous||age(q.round,previous.round)>=3)&&
+        !shown.some(p=>p.card===q.card&&p.opponent===q.opponent&&p.target===q.target&&
+          p.round.split('-')[0]===q.round.split('-')[0]);
+    }
+    function displayed(q){
+      if(!canAsk(q))return false;
+      const {target,opponent,card,round}=q;
+      pending={target,opponent,card,round};
+      shown.push(pending);
+      return true;
+    }
+    function dismiss(current,restOfGame=false){
+      if(!session||current!==session)return;
+      pending=null;
+      if(restOfGame===true)muted=true;
+    }
+    // The first board ends the question even if it is the wrong one or
+    // doesn't show the card. Absence never establishes a negative answer.
+    function answer(row,info){
+      if(!pending||info?.session!==session)return false;
+      const q=pending;
+      pending=null;
+      return q.round===info.round&&q.target===info.target&&q.opponent===info.opponent&&
+        observe(row,info)&&boards.get(q.opponent).units.includes(q.card);
+    }
+    return {reset,observe,read,canAsk,displayed,dismiss,answer};
+  }
   // Estimate outside strength from *visible field units* on recent scouting
   // trips. A comp selection or unseen slot cannot supply a star or a result.
   function recentBoards(b){
@@ -199,6 +298,6 @@
       previous(){return prior.map(t=>({...t}));}
     };
   }
-  const api={funds,levelCost,reward,streakLabel,scene,turn,age,damage,checkpoint,tracker,situation,scouts,reasoningLabel,decisionKey,memory};
+  const api={funds,levelCost,reward,streakLabel,scene,turn,age,damage,checkpoint,tracker,situation,scouting,scouts,reasoningLabel,decisionKey,memory};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.Tempo=api;
 })(globalThis);

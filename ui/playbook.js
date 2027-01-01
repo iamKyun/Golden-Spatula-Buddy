@@ -50,11 +50,15 @@
         if(off&&(!certain(off)||off[2]>p[2]||off[2]===3||protectedIds.includes(off[0])||
           watched.has(off[0])||roster.some(u=>u.heroId===off[0]&&E.core(u))))continue;
         const after=counts([...field.filter(v=>v!==off),p],h,db.set),gains=[],lost=[];
+        let tier;
         for(const name of new Set([...Object.keys(before),...Object.keys(after)])){
           const was=b.traits[name]>0?b.traits[name]:before[name]||0;
           const now=Math.max(0,was+(after[name]||0)-(before[name]||0));
           for(const k of tiers[name]||[]){
-            if(was<k&&now>=k)gains.push(k+name);
+            if(was<k&&now>=k){
+              gains.push(k+name);
+              if(!tier||k>tier.count)tier={name,count:k};
+            }
             if(was>=k&&now<k)lost.push(name);
           }
         }
@@ -64,7 +68,7 @@
         const handoff=off&&off[0]===review?.priorCarry&&id===review?.carry;
         const score=Number(!!handoff)*6+Number(planned.has(id))*12+Number(id===review?.carry)*8+gains.length*8+Number(!!member)*3+Number(!!member&&!!E.core(member))*4+
           (p[2]-(off?.[2]||0))*3-(off?h[off[0]].price:0)*.25;
-        plans.push({id,off:off?.[0],slot:p[1],star:p[2],offStar:off?.[2],score,gains,
+        plans.push({id,off:off?.[0],slot:p[1],star:p[2],offStar:off?.[2],score,gains,tier,
           reason:gains.length?'开 '+gains.join('、'):handoff?review.phase+'主 C 接装':planned.has(id)?'按'+review.phase+'棋盘补位':off?'补目标阵容':'补空位'});
       }
     }
@@ -72,7 +76,7 @@
     const sale=bench.length===9&&new Set(bench.map(p=>p[1])).size===9&&safe?bench.filter(p=>usable(p)&&p[5]>=94&&p[2]===1&&!protect.has(p[0])&&
       !b.pieces.some(x=>x!==p&&x[0]===p[0])&&!b.shop.includes(p[0])&&!b.tasks[p[0]]?.fromPanel)
       .sort((a,c)=>h[a[0]].price-h[c[0]].price)[0]:null;
-    return {best,sale:sale?{id:sale[0],slot:sale[1]}:null,bench:bench.map(p=>({
+    return {best,breakpoint:plans.find(p=>p.tier&&!p.off),sale:sale?{id:sale[0],slot:sale[1]}:null,bench:bench.map(p=>({
       slot:p[1],id:usable(p)?p[0]:'',flag:p[1]===best?.slot?'上场':p===sale?'可卖':usable(p)&&protect.has(p[0])?'保留':''
     }))};
   }
@@ -290,14 +294,6 @@ function positioning(db,b,r,review,swap){
     return {id:r.c.compId,units,observed:round,inferred:true,method:'画面推测',copies:seen,
       field:field.length,known:known.length,strong:known.filter(p=>p[2]>=2).length,side:x>550?1:x<450?-1:0};
   }
-  function rivalSlot(rivals,entry){
-    const at=T.turn(entry.observed);
-    if(at==null)return -1;
-    const same=rivals.findIndex(t=>t?.inferred&&t.id===entry.id&&
-      (entry.units.length===0||t.units.filter(id=>entry.units.includes(id)).length>=Math.ceil(Math.min(entry.units.length,t.units.length)*.5)));
-    if(same>=0)return T.turn(rivals[same].observed)>at?-1:same;
-    return rivals.findIndex(t=>!t||t.inferred&&(T.turn(t.observed)??-Infinity)<=at-7);
-  }
   function reroll(picks){
     if(picks.length!==3||picks[0].score>=33)return null;
     const last=picks.at(-1);
@@ -385,16 +381,16 @@ function positioning(db,b,r,review,swap){
   // one additional occupied slot independently, without changing that level.
   function comparePlans(b,route,tempo,fill,name){
     const {gold,level,hp}=b.economy,{funds,situation,plan}=route;
-    if(!fill||level<route.target||!Number.isInteger(gold)||!Number.isInteger(hp)||
+    if(!fill||level<route.target||!Number.isInteger(gold)||!Number.isInteger(hp)||b.economy.levelHeld||
       !plan?.nextLevel||funds?.checking||funds?.protect>gold||tempo.hold||tempo.roll?.stopped||
       route.levelReserve!=null||route.cost==null||!T.turn(b.round)||b.shopComplete===false)return tempo;
     const up=levelBudget(b.economy,{...route,target:plan.nextLevel});
     if(!up||up.left<0||funds?.protect&&up.left<funds.protect)return tempo;
     const {roll}=tempo,options=[{key:'hold',cost:0,left:gold},
       {key:'level',id:fill.id,level:up.level,cost:up.cost,left:up.left,now:up.gap===0,gap:up.gap,floor:up.floor}];
-    if(roll?.max)options.push({key:'roll',id:roll.id,star:roll.star,max:roll.max,cost:gold-roll.keep,left:roll.keep});
+    if(roll?.max)options.push({key:'roll',id:roll.id,star:roll.star,max:roll.max,cost:gold-roll.keep,left:roll.keep,...(tempo.stabilize?{stabilize:true}:{})});
     const chosen=Strategy.choosePlan(b.goal,situation.danger,options);
-    const compare={options,chosen};
+    const compare={options,chosen,fill,upgrade:up,roll};
     const step='升 '+up.level+' 级',benefit='补'+name(fill.id)+'，'+fill.reason;
     const saving=step+'留 '+up.floor+' 金还差 '+up.gap+' 金';
     if(chosen==='roll'){
@@ -662,7 +658,8 @@ function positioning(db,b,r,review,swap){
       info.known===info.level&&info.count===info.level){
       const after={...b,economy:{...b.economy,level:info.level+1}};
       const stage=E.transition(db,after,r);
-      const next=swaps(db,after,r,stage,watch,protect).best;
+      const candidates=swaps(db,after,r,stage,watch,protect);
+      const next=info.level<route.target?candidates.best:candidates.breakpoint;
       if(next&&!next.off){
         if(stage?.planned&&stage.ids.includes(next.id)&&!review?.ids.includes(next.id)){
           route.fillFormation=stage.planned;
@@ -670,7 +667,7 @@ function positioning(db,b,r,review,swap){
         const cell=positioning(db,b,r,stage,next).positions.find(p=>p.id===next.id);
         const used=occupiedCells(b);
         const free=cell&&used.length===info.count&&!used.some(([a,c])=>a===cell.row&&c===cell.col);
-        const fill={id:next.id,slot:next.slot,star:next.star,reason:next.reason,level:info.level+1,
+        const fill={id:next.id,slot:next.slot,star:next.star,reason:next.reason,level:info.level+1,tier:next.tier,
           ...(free?{row:cell.row,col:cell.col}:{})};
         if(info.level<route.target)route.fill=fill;
         else if(next.gains.length&&route.plan?.nextLevel===fill.level)opportunity=fill;
@@ -679,7 +676,7 @@ function positioning(db,b,r,review,swap){
     const key=b.round&&seek?JSON.stringify([b.round,r.c.compId,b.lock,b.economy.level,seek.id,E.playable(r.c).map(h=>h.heroId).sort()]):'';
     const prior=key&&priorRoll?.key===key?priorRoll:null;
     const stop=prior&&(prior.done||seek.have>prior.have)?Math.max(prior.keep,b.economy.gold??0):prior?.keep;
-    const baseline=transfer&&!quest&&!r.offer&&!b.funds?.checking&&!((b.funds?.protect||0)>b.economy.gold)?
+    const baseline=transfer&&!transfer.remove&&!quest&&!r.offer&&!b.funds?.checking&&!((b.funds?.protect||0)>b.economy.gold)?
       {action:transfer.step,budget:transfer.reason,next:'上场后再核对羁绊和花费'}:
       operatingAdvice(b,route,b.tasks[carry.heroId],quest,seek,r.offer,stop);
     const tempo=comparePlans(b,route,baseline,opportunity,name);
@@ -1130,6 +1127,6 @@ function positioning(db,b,r,review,swap){
       turn.play.layout.positions.some(p=>p.id!==mark.id&&p.row===row&&p.col===col))return;
     return {...option,row,col};
   }
-  const api={reviewSignal,reviewSchedule,reviewDelay,boardMarks,occupiedCells,deployCell,checkedMark,plan,hudPlan,checkedRoll,operatingAdvice,levelBudget,transitionPlan,reviewKey,overlayFocus,odds,finishChance,scout,rivalSlot,reroll,chase,positioning,equipment,swaps,brief,reviewProgress};
+  const api={reviewSignal,reviewSchedule,reviewDelay,boardMarks,occupiedCells,deployCell,checkedMark,plan,hudPlan,checkedRoll,operatingAdvice,levelBudget,transitionPlan,reviewKey,overlayFocus,odds,finishChance,scout,reroll,chase,positioning,equipment,swaps,brief,reviewProgress};
   if(typeof module==='object'&&module.exports)module.exports=api;else root.Playbook=api;
 })(globalThis);

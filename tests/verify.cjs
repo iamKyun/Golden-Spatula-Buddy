@@ -56,6 +56,17 @@ for(const field of ['fromList','guideOpen','stageHero','hexHero','keepGuide','eq
   assert.equal(smoke[field],true,field);
 }
 const kayle=live.comps.find(c=>c.name==='五杀摇滚');
+assert.equal(smoke.decisionReplay,true,'one critical decision per match, separate display and board evidence');
+assert.equal(smoke.m1LateReply,true,'a late mark cannot follow a card into a different shop slot');
+{
+  const m=smoke.m1Rounds;
+  assert.deepEqual(m.burst,[['roll','4569',2,54],['roll','4569',1,54]]);
+  for(const key of ['withdrawn','once','cleared','noBuy','stop','preview','revoke','confirmed','quiet'])
+    assert.equal(m[key],true,'M1 WebView replay · '+key);
+  const target={id:'5557',slot:4,star:1,row:3,col:5};
+  assert.deepEqual(m.next,{...target,level:9},'level preview must wait for the next real level');
+  assert.deepEqual(m.deploy,target,'confirmed level allows the one verified bench position');
+}
 assert.deepEqual(smoke.kayleItems,kayle.equips.filter(e=>e.heroId==='4558').map(e=>e.equipId));
 assert.equal(smoke.recipes,6);
 assert.equal(smoke.popular,5);

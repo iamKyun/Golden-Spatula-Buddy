@@ -168,6 +168,11 @@
 .reviewTurns h3 {font-size:15px;display:flex;align-items:center;gap:10px;margin:1px 0 10px}
 .reviewTurns h3 small {color:var(--buy);font-size:12px;font-weight:500;line-height:1.7;border-radius:8px;padding:1px 8px;background:var(--tint)}
 .reviewDetail {position:sticky;top:0;min-width:0;overflow-wrap:anywhere;user-select:text}
+.reviewDecision {padding:12px 18px;margin-bottom:12px;background:linear-gradient(115deg,var(--tint),var(--surface,transparent));border:1px solid var(--frame);border-radius:16px;line-height:1.65;font-size:13px}
+.reviewDecision>div {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 10px}
+.reviewDecision b {color:var(--buy);font-size:14px}
+.reviewDecision small {font-size:12px;color:var(--muted)}
+.reviewDecision p {margin:4px 0 0}
 .reviewFocus {padding:18px 21px;border:1px solid var(--frame);border-radius:20px;box-shadow:var(--lift);
   background:radial-gradient(ellipse 75% 180px at 10% 0%,color-mix(in srgb,var(--swatch) 10%,transparent),transparent 95%),linear-gradient(148deg,transparent 60%,color-mix(in srgb,var(--peach,var(--warning)) 4%,transparent)),var(--surface)}
 .reviewTurnHead {display:flex;gap:8px 12px;flex-wrap:wrap;justify-content:space-between;align-items:center}

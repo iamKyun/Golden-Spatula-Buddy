@@ -166,7 +166,13 @@ impl State {
             || raw["rollHold"] == true
         {
             if matches!(plan.tactics.pace, Some(Pace::Roll { .. })) {
-                plan.clear_actions();
+                if plan.tactics.change.is_some() {
+                    // A real swap takes priority. Its independently checked
+                    // deploy and gear must survive withdrawal of the roll.
+                    plan.tactics.pace = None;
+                } else {
+                    plan.clear_actions();
+                }
             }
             return;
         }

@@ -22,6 +22,8 @@ const db={
 const E=require('../ui/engine');
 require('./tempo.cjs');
 require('./rounds.cjs').regressions();
+require('./decision.cjs');
+require('./scouting.cjs');
 {
   const T=require('../ui/tempo'),match={set:19,hex:{'20009':'投资+','30009':'投资++','1003':'花到上头','1713':'对冲基金'}};
   const frame={match:true,round:'2-1',streak:-4,augmentIcons:[['30009','20009']]};
@@ -601,8 +603,6 @@ console.log('PASS • visible missions, actionable counts, shop evidence, correc
   const uncertain=P.scout(fixtureDb,{units:['a','b'],pieces:[observed,{...observed},{...observed,slot:2},
     {...observed,slot:3,confidence:62}]},'4-2');
   strict.deepEqual([uncertain.copies.a,uncertain.known,uncertain.side],[3,0,0]);
-  strict.equal(P.rivalSlot([{...enemy,inferred:false},null],enemy),1);
-  strict.equal(P.rivalSlot([enemy,null],enemy),0);
   strict.equal(P.scout(fixtureDb,{units:[],shop:['a','b']},'4-2'),null);
   const decide=(state,active=row,review=null,prior=null,history=[])=>P.plan(fixtureDb,state,active,[active],review,E.route(state,active,[active],history),[],history,new Set(),null,E.recruits(fixtureDb,state,active,review),prior);
   const hud=(state,play=decide(state),title='')=>P.hudPlan(fixtureDb,{b:state,r:row,play},title);

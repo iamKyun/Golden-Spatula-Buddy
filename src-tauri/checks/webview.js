@@ -907,9 +907,13 @@
     const held=JSON.stringify(boardNow());
     check.previewLocal=q('#railState').textContent==='本地预览'&&!!q('.roundGroup .local')&&!q('.roundGroup .ai');
     await snap('preview');
-    coach('overview');switchPage('rivals');coach('scoutPaste');
+    coach('overview');switchPage('rivals');
+    coach('scout');coach('cancelScout');
+    receive({type:'rival',data:{request:0,units:auto.units,traits:auto.traits,round:auto.round}});
+    const noLateScout=!q('[data-coach="dropRival"]');
+    coach('scoutPaste');
     for(let n=0;n<30&&!q('[data-coach="dropRival"]');n++)await pause(80);
-    check.scoutSeparated=all('[data-coach="dropRival"]').length===1&&JSON.stringify(boardNow().units)===JSON.stringify(JSON.parse(held).units);
+    check.scoutSeparated=noLateScout&&all('[data-coach="dropRival"]').length===1&&JSON.stringify(boardNow().units)===JSON.stringify(JSON.parse(held).units);
     q('[data-do=close]').click();
     q('[data-do=clear]').click();
     const fixture=await new Promise((ok,fail)=>{
@@ -1455,6 +1459,21 @@
     sendMock({...cheaper,shop:[...cheaper.shop].reverse()});
     await pause(150);
     check.noExtraReview=window.__calls===beforeReview&&!q('.isCurrent .ai')&&all('.roundGroup').length===2;
+    // The same card exists at a different position. A delayed, once-valid
+    // mark_shop reply cannot be rebound to that slot, even in the same round.
+    {
+      const changed={...cheaper,shop:[...cheaper.shop].reverse()},row=q('.roundGroup.isCurrent');
+      const previous=replies[1];
+      sendMock(changed);sendMock(changed);
+      receive({type:'coachProgress',data:{request:previous.request,stage:'purchase',details:{name:'凯尔',cost:4,left:48,interest:4}}});
+      receive({type:'coachReply',data:{...previous,text:'拿下凯尔 · 4 金\n过期店位复核'}});
+      await pause(90);
+      check.m1LateReply=previous.mark?.kind==='shop'&&previous.mark.id==='4558'&&
+        changed.shop.indexOf('4558')!==real.shop.indexOf('4558')&&window.__calls===beforeReview&&
+        row===q('.roundGroup.isCurrent')&&!q('.isCurrent .ai,.isCurrent .boardCue')&&
+        !Coach.overlayPlan()?.mark&&!q('#railLog').textContent.includes('过期店位复核')&&
+        q('.isCurrent .shopTarget .afterBuy')?.textContent.includes('47');
+    }
     receive({type:'live',data:false});
     check.paused=q('#railState').textContent==='已暂停'&&all('.roundGroup').length===2&&!q('.isCurrent');
     await submit({type:'disableCoach'});await pause(150);
@@ -2003,8 +2022,6 @@
         Coach.current().context.buyable.join()===originalBuy&&trace?.missionId==='4567'&&
         trace.step.includes('佛耶戈')&&originalMove?.add==='3566'&&originalMove.slot===4&&
         JSON.stringify(trace.hud?.change)===JSON.stringify(originalMove)&&trace.unlock?.kind==='assist';
-      check.otherProof={focused:document.activeElement===watchTask(),pressed:watchTask()?.getAttribute('aria-pressed'),
-        goal:Coach.current().synergy.goal,task:trace?.missionId,prior:originalMove,after:trace?.hud?.change,kind:trace?.unlock?.kind};
       watchTask()?.click();
       check.trackOther=check.trackOther&&!boardNow().traitFocus&&Coach.current().b.lock===kayle.compId&&lookup().open;
       const sideShop={...sideFrame,shop:['3566'],units:sideUnits.slice(0,7),pieces:sideFrame.pieces.slice(0,7)};
@@ -2193,6 +2210,83 @@
     check.matchUnlock=!boardNow().lock&&!!q('#matchPanel .matchDirections');
     receive({type:'live',data:false});
     check.matchPaused=!q('#matchPanel');
+    // Offline WebView replay. Use actual S19 roster positions and one stable
+    // lock. Only a subsequent frame can confirm a merge or allow deployment.
+    {
+      Journal.discard();clearBoard();receive({type:'live',data:true});
+      const mage='5557',target='4569',calls=window.__calls;
+      const field=E.playable(kayle).filter(h=>h.heroId!==mage).map(({heroId:name,position})=>{
+        const [row,col]=position.split(',').map(Number);
+        return {name,star:2,slot:null,confidence:98,x:500+(col-4)*(57+row*2)+(row%2?-14:14),y:252+row*65};
+      });
+      const bench={name:mage,star:1,slot:3,x:438,y:650,confidence:98};
+      const merged=[...field,bench];
+      const pair=[...field.map(p=>p.name===target?{...p,star:1}:p),bench,{...bench,name:target,slot:1,x:320}];
+      let localSerial=41000;
+      const feed=(pieces,gold,shop=[],round='5-2',level=8)=>{
+        receive({type:'frame',data:{source:'live',serial:++localSerial,frame:{match:true,width:real.width,height:real.height,round,pieces,units:E.unique(pieces.map(p=>p.name)),
+          items:[],traits:{},missions:[],events:[],choices:[],shop,shopComplete:true,
+          economy:{level,gold,hp:round==='5-2'?45:54,xp:level===9?[0,80]:round==='5-2'?[64,76]:[68,76],timer:18}}}});
+        return Coach.overlayPlan();
+      };
+      feed(pair,58);Coach.select(kayle.compId);
+      const roll=()=>{const p=Coach.overlayPlan()?.hud?.pace;return [p?.kind,p?.id,p?.max,p?.keep];};
+      const burst=[roll()];
+      receive({type:'shopDirty',data:''});
+      const withdrawn=!Coach.overlayPlan();
+      feed(pair,56,['2550']);burst.push(roll());
+      const draw=['','',target,'',target];
+      const offer=feed(pair,54,draw),line=q('.roundGroup.isCurrent');
+      feed(pair,54,draw);
+      const once=!!line&&q('.roundGroup.isCurrent')===line&&all('.isCurrent .shopTarget').length===1&&
+        q('.isCurrent .shopTarget .merge')?.textContent==='2'&&Coach.current().play.tempo.purchase?.left===50&&
+        !Coach.current().play.timing.max&&offer?.shopHero===target&&!offer.hud?.pace;
+      receive({type:'shopDirty',data:''});
+      const cleared=!Coach.overlayPlan();
+      const skipped=feed(pair,54,['4550','3559']);
+      const noBuy=skipped?.rollStop?.id===target&&skipped.rollStop.keep===54&&!skipped.shopHero&&
+        !q('.isCurrent .shopTarget')&&E.mergeStar(boardNow(),target)===2;
+      const again=feed(pair,54,[target]);
+      const bought=feed(merged,50,[target]);
+      const stop=again?.shopHero===target&&!bought?.shopHero&&E.mergeStar(boardNow(),target)===0&&
+        !Coach.current().recruits.some(h=>h.heroId===target)&&!q('.isCurrent .shopTarget')&&
+        !Coach.current().context.buyable.includes(target)&&!Coach.current().play.timing.max;
+      const up=feed(merged,48,[],'6-1');
+      const {timing,tempo}=Coach.current().play;
+      const preview=timing.level&&tempo.upgrade?.cost===8&&tempo.upgrade.left===40&&
+        /7五杀乐队/.test(tempo.fill?.reason)&&up?.hud?.pace?.now&&up.hud.pace.level===9&&
+        !up.deployCell&&!up.hud.change&&!Coach.current().context.deployment;
+      const receipt={token:up.decisionToken,serial:localSerial,round:'6-1',kind:'level',id:mage,level:9,cost:8};
+      receive({type:'decisionShown',data:{...receipt,serial:localSerial-1}});
+      const staleReceipt=!!Journal.token();
+      receive({type:'decisionShown',data:receipt});
+      const absent=feed(field,48,[],'6-1');
+      const revoke=!absent?.nextFill&&!absent?.deployCell&&!Coach.current().play.timing.level;
+      feed(merged,48,[],'6-1');
+      const raised=feed(merged,40,[],'6-1',9);
+      check.m1Rounds={burst,withdrawn,once,cleared,noBuy,stop,preview,revoke,
+        next:up?.nextFill,deploy:raised?.deployCell,
+        confirmed:raised?.hud?.change?.add===mage&&!raised.hud.change.off&&!raised.nextFill&&
+          Coach.current().context.deployment?.[0]===mage&&Coach.current().b.lock===kayle.compId,
+        quiet:window.__calls===calls};
+      await pause(20);
+      feed([...field,{...bench,slot:null,x:562,y:447}],40,[],'6-1',9);
+      sendMock({finished:true,place:2});
+      const replay=JSON.parse(localStorage.getItem('buddyRounds2'))[0];
+      showTab('review');
+      // Earlier checks deliberately left another match selected. The review
+      // must preserve that choice until the reader selects the latest result.
+      const picker=q('#reviewSelect');
+      picker.value='0';picker.dispatchEvent(new Event('change',{bubbles:true}));
+      const highlight=q('.reviewDecision');
+      check.decisionReplay=!!(staleReceipt&&replay.decision?.shown==='level'&&replay.decision.upgraded&&
+        replay.decision.deployed&&replay.decision.estimated&&!replay.decision.activated&&
+        !('serial' in replay.decision)&&!('token' in replay.decision)&&
+        highlight?.textContent.includes('莫德凯撒')&&highlight.textContent.includes('7 五杀乐队')&&
+        highlight.scrollWidth<=highlight.clientWidth+1);
+      showTab('live');
+      receive({type:'live',data:false});
+    }
     Journal.clear();
     clearBoard();receive({type:'live',data:true});
     const deployed=E.playable(kayle).slice(0,4).map(u=>u.heroId);
@@ -2247,12 +2341,15 @@
     sendMock({...localGame,round:'4-2',choices:['2021','3093','20834']});
     sendMock({...localGame,round:'4-2',picked:['3093']});
     check.autoPick=boardNow().augments.includes('3093')&&boardNow().augments.length===1;
-    sendMock({...pressure,round:'4-2',scout:true});
-    check.autoScout=boardNow().rivals.filter(Boolean).length===1&&boardNow().units.join()===deployed.join()&&state.held;
-    sendMock({...pressure,round:'4-1',scout:true});
-    check.scoutOrder=boardNow().rivals.filter(Boolean).length===1&&boardNow().rivals.find(Boolean).observed==='4-2';
+    const sighting={...pressure,round:'4-2',scout:true,pieces:pressure.units.map((name,i)=>({
+      name,slot:null,star:1,x:300+60*i,y:380,confidence:98}))};
+    sendMock(sighting);sendMock(sighting);
+    check.autoScout=!boardNow().rivals.some(Boolean)&&boardNow().units.join()===deployed.join()&&state.held;
+    sendMock({...sighting,round:'4-1'});
+    check.scoutOrder=!boardNow().rivals.some(Boolean);
     sendMock({...localGame,round:'4-3',economy:{...real.economy,hp:55}});
-    check.scoutOrder=check.scoutOrder&&Coach.current().context.scouts.length===1&&Coach.current().context.scouts[0].round==='4-2';
+    check.scoutOrder=check.scoutOrder&&!Coach.current().context.scouts.length&&
+      Coach.current().competition.includes('4-2 看到')&&Coach.current().competition.includes('还不能确认是哪一家');
     sendMock({width:2560,height:1440,match:false,draft:true,round:'4-4'});
     check.draftMode=!!q('.draftView')&&!q('.matchShop')&&boardNow().units.join()===deployed.join();
     await snap('carousel');

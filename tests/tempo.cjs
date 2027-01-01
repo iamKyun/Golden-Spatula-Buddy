@@ -61,7 +61,7 @@ function turn({economy,history=[],prior,...state}={}){
   strict.match(now.play.immediate,/3 连胜.*存到 50 金/);
   strict.deepEqual(now.pace,{kind:'plan',round:'2-5',mode:'push',level:6,fill:'106'});
   strict.deepEqual(now.hud('先留钱，不刷新').pace,now.pace);
-  strict.deepEqual(now.tempo.fill,{id:'106',slot:2,star:1,level:6,row:4,col:6,reason:'开 2护卫'});
+  strict.deepEqual(now.tempo.fill,{id:'106',slot:2,star:1,level:6,row:4,col:6,tier:{name:'护卫',count:2},reason:'开 2护卫'});
   strict.match(now.tempo.next,/2-5.*20 金.*升 6.*弈子6/);
   strict.doesNotMatch(now.play.immediate+now.tempo.next,/9 级|升 9/);
   const losing=turn({streak:-3});
@@ -130,8 +130,6 @@ function turn({economy,history=[],prior,...state}={}){
   strict.equal(E.age('10-1','9-7'),1);
   strict.equal(E.age('2-2','2-2'),0);
   strict.equal(E.competition(comp,[{id:comp.compId,units:[]}],'').length,1);
-  strict.equal(P.rivalSlot([{...rival,observed:'2-5'},null],{...rival,observed:'2-3'}),-1);
-  strict.equal(P.rivalSlot([null],{...rival,observed:''}),-1);
   console.log('PASS • scouting freshness agrees across competition, shop odds, pressure, positioning and AI context');
 }
 

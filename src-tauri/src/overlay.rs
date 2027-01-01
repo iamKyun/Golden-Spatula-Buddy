@@ -60,6 +60,7 @@ struct Plan {
     // A verified, short-lived decision can take the place of the roster heading.
     banner: String,
     pending_shop: bool,
+    decision_token: Option<u64>,
     progress: Option<mission::Progress>,
     cue: Option<mission::Cue>,
     season: u16,
@@ -384,6 +385,14 @@ impl Hub {
                             if shared.log.enabled() {
                                 shared.log.event(serial, "hud", display_log(&v));
                             }
+                            if hud.anchor.is_some()
+                                && shared.live.load(std::sync::atomic::Ordering::SeqCst)
+                                && unsafe { GetForegroundWindow() == HWND(v.hwnd as _) }
+                            {
+                                if let Some(receipt) = decision_receipt(&v, serial) {
+                                    crate::post(&app, "decisionShown", receipt);
+                                }
+                            }
                         }
                         ok
                     });
@@ -643,6 +652,7 @@ impl Hub {
             heading: short(&v["heading"], 32),
             banner: String::new(),
             pending_shop: false,
+            decision_token: v["decisionToken"].as_u64().filter(|t| *t > 0),
             transfer: v["transfer"] == true,
             watch: short(&v["watch"], 32),
             watch_ids: Vec::new(),
@@ -1316,6 +1326,7 @@ impl Plan {
         self.cue = None;
         self.banner.clear();
         self.pending_shop = false;
+        self.decision_token = None;
         self.brief = Brief::default();
         self.step.clear();
         self.ai.clear();
@@ -1383,6 +1394,45 @@ impl Plan {
 
 // Record only the accepted, presented action. The heading can contain a
 // private roster title, so it is deliberately excluded.
+// A mark on the board alone is not proof that the pinned action was visible.
+// Return structured, checked fields only, never the model text or the board.
+fn decision_receipt(v: &View, serial: u64) -> Option<Value> {
+    use tactics::Pace;
+    let p = &v.plan;
+    let token = p.decision_token?;
+    if v.combat
+        || p.pending_shop
+        || p.progress.is_some()
+        || p.cue.is_some()
+        || p.focus.offer.is_some()
+        || p.tactics.change.is_some()
+        || !p.tactics.gear.is_empty()
+    {
+        return None;
+    }
+    let mut data = match p.tactics.pace.as_ref()? {
+        Pace::Level {
+            level,
+            now: true,
+            fill,
+            ..
+        } => {
+            let n = p
+                .next_fill
+                .as_ref()
+                .filter(|n| n.level == *level && n.id == *fill)?;
+            serde_json::json!({"kind":"level","id":fill,"level":level,"cost":n.cost?})
+        }
+        Pace::Roll { id, keep, .. } => serde_json::json!({"kind":"roll","id":id,"keep":keep}),
+        Pace::Hold => serde_json::json!({"kind":"hold"}),
+        _ => return None,
+    };
+    data["round"] = Value::from(p.round.as_str());
+    data["token"] = Value::from(token);
+    data["serial"] = Value::from(serial);
+    Some(data)
+}
+
 fn display_log(v: &View) -> Value {
     let p = &v.plan;
     let mut at = Vec::new();

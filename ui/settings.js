@@ -586,7 +586,8 @@ const Settings=(()=>{
       el.onchange=()=>{
         save(id,el.checked?'yes':'no');
         if(id==='autoArchive')Roster.sync();
-        if(id==='recordGames'&&!el.checked)Journal.finish();
+        if(id==='autoScout'&&!el.checked)Coach.clearIntel();
+        if(id==='recordGames'&&!el.checked){Journal.discard();Journal.paint(true);}
         if(db)render(true);
       };
     }

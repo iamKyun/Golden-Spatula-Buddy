@@ -1,7 +1,7 @@
 'use strict';
 // Only small summaries are persisted. Never store OCR strings, account/player names, pixels or API replies.
 const Journal=(()=>{
-  const key='buddyRounds2',patchKey='buddyPatch2';
+  const key='buddyRounds2',patchKey='buddyPatch2',decision=DecisionReview.tracker();
   const read=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d;}catch{return d;}};
   let warned=false;
   function write(k,v){
@@ -66,6 +66,16 @@ const Journal=(()=>{
     }
     return [...groups.values()].sort((a,b)=>b.games-a.games);
   }
+  function track(plan,frame){
+    if(!$('#recordGames').checked)return;
+    const {b,r}=plan;
+    decision.observe(plan,db,JSON.stringify([db.set,db.version,b.goal,b.lock,r.c.compId,Mains.stamp(r.c)]),frame);
+  }
+  function shown(message){
+    if(!session||!$('#recordGames').checked||!decision.shown(message,Date.now()))return;
+    dirty=true;
+    if(tab==='review')paint();
+  }
   function observe(plan){
     const {b,r,play,route}=plan;
     if(!$('#recordGames').checked||!b.round||!/^([1-9])-[1-7]$/.test(b.round)||b.combat||b.draft||b.rolling)return;
@@ -97,18 +107,20 @@ const Journal=(()=>{
     arr.push(row);if(arr.length>64)arr.shift();dirty=true;
   }
   function finish(place){
-    if(!session)return;
+    if(!session||!$('#recordGames').checked){discard();return;}
+    const opportunity=decision.snapshot();
+    if(opportunity&&session.turns.some(t=>t.round===opportunity.round))session.decision=opportunity;
     const valid=Number.isInteger(place)&&place>=1&&place<=8;
     if(valid||session.turns.length>=2){
       saved=[{...session,place:valid?place:null},...saved].slice(0,40);
       write(key,saved);refresh(session.set);
     }
-    session=null;dirty=true;
+    discard();
   }
-  function discard(){session=null;dirty=true;}
+  function discard(){decision.clear();session=null;dirty=true;}
   function clear(){
     Notebook.invalidate();
-    session=null;saved=[];personal.clear();write(key,[]);focus=null;turn='';dirty=true;
+    discard();saved=[];personal.clear();write(key,[]);focus=null;turn='';dirty=true;
   }
   const pct=v=>v.places.length?Math.round(v.places.filter(n=>n<=4).length/v.places.length*100)+'% 前四 · '+v.places.length+' 局有名次':'暂无名次';
   function paint(force=false){
@@ -141,6 +153,12 @@ const Journal=(()=>{
       icon(game.place<=4?'medal':'flag')+'第 '+esc(game.place)+' 名</span>':'';
     const metrics=[['level',point.level,'级'],['coins',point.gold,'金'],['heart',point.hp,'血']].map(([glyph,value,unit])=>
       '<span>'+icon(glyph)+esc(value??'–')+' '+unit+'</span>').join(' ');
+    const opportunity=game===session?decision.snapshot():game.decision;
+    const card=DecisionReview.describe(opportunity);
+    const jump=card?rounds.findIndex(r=>r.round===opportunity.round):-1;
+    const highlight=jump<0?'':'<aside class="reviewDecision"><div><b>关键决策 · '+esc(card.title)+'</b>'+
+      (jump===index?'':action('reviewTurn','route','查看关键回合',String(jump),'text',null,'回看这轮'))+
+      '</div><p>'+esc(card.offer)+'</p><small>'+esc(card.display)+'</small><p>'+esc(card.result)+'</p></aside>';
     const detail='<section class="reviewFocus" aria-labelledby="reviewTurnTitle">'+
       '<div class="reviewTurnHead"><div><small>S'+esc(game.set)+' · '+esc(game.version)+' '+place+'</small>'+
       '<h2 id="reviewTurnTitle"><span>'+esc(point.round)+'</span> '+esc(point.team)+'</h2></div>'+
@@ -156,7 +174,7 @@ const Journal=(()=>{
     const focusedRound=active?.closest('.reviewRow')?.querySelector('b').textContent;
     pane.innerHTML=header+versions+'<div class="reviewPicker">'+statsView+'<select id="reviewSelect" aria-label="本机对局">'+recent+'</select></div>'+
       '<div class="reviewLayout"><section class="reviewTurns"><h3>回合记录 <small>'+rounds.length+' 回合</small></h3>'+list+'</section>'+
-      '<div class="reviewDetail">'+detail+(notes.length?'<p class="reviewNotes"><b>其他回合</b>'+esc(notes.join(' · '))+'</p>':'')+'</div></div>';
+      '<div class="reviewDetail">'+highlight+detail+(notes.length?'<p class="reviewNotes"><b>其他回合</b>'+esc(notes.join(' · '))+'</p>':'')+'</div></div>';
     $('.reviewRow.current button').setAttribute('aria-current','true');
     $('#reviewSelect').onchange=e=>{focus=all[+e.target.value].date;turn='';paint(true);$('#reviewSelect').focus({preventScroll:true});};
     pane.scrollTop=at;
@@ -182,5 +200,5 @@ const Journal=(()=>{
     else if(step)current.scrollIntoView({block:'nearest'});
     Motion.enter(panel,0,step==='prev'?-6:6);
   }
-  return {observe,finish,discard,library,paint,preference,memories,clear,select,active:()=>!!session};
+  return {track,shown,token:decision.token,interrupt:decision.interrupt,observe,finish,discard,library,paint,preference,memories,clear,select,active:()=>!!session};
 })();

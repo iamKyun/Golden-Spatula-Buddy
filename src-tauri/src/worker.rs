@@ -44,6 +44,7 @@ pub enum Task {
     },
     Opponent {
         epoch: u64,
+        request: u64,
         paste: bool,
     },
     Stop,
@@ -269,7 +270,11 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 post(app, "lineupRead", data);
                 continue;
             }
-            Task::Opponent { epoch, paste } => {
+            Task::Opponent {
+                epoch,
+                request,
+                paste,
+            } => {
                 let read = (|| -> Result<Frame> {
                     if paste {
                         return import_picture(state, get_picture()?);
@@ -290,14 +295,18 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                         Ok(frame) => post(
                             app,
                             "rival",
-                            json!({"traits":frame.traits,"units":frame.units,"round":frame.round,
+                            json!({"request":request,"traits":frame.traits,"units":frame.units,"round":frame.round,
                                 "fromPaste":paste,
                                 "pieces":frame.pieces.iter().map(|p|json!({
                                     "name":p.name,"slot":p.slot,"x":p.x,"y":p.y,
                                     "confidence":p.confidence,"star":p.star
                                 })).collect::<Vec<_>>()}),
                         ),
-                        Err(e) => post(app, "rival", json!({"error":e.to_string()})),
+                        Err(e) => post(
+                            app,
+                            "rival",
+                            json!({"request":request,"error":e.to_string()}),
+                        ),
                     }
                 }
                 continue;

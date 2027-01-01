@@ -11,19 +11,25 @@ const Coach=(()=>{
   const taskLog=Season.tracker(),returnPlan=Smeech.returns(),watch=new Set();
   let dirty=false,events=[],history=[],serial=0;
   const watching=id=>watch.has(id);
-  let rollWindow=null;
+  let rollWindow=null,observedTraits=null,scoutRequest=0,scoutSession=0;
+  const intel=Tempo.scouting();
+  function clearIntel(){intel.reset(++scoutSession);}
+  function recentSightings(){
+    const seen=$('#autoScout').checked&&intel.read(auto.round).seen;
+    return seen?seen.observed+' 看到'+unitList(seen.units.slice(0,4))+'，还不能确认是哪一家。':'';
+  }
   let signals,agenda,settling=null,beforeScout=false;
   function scouted(f){
     if(!state?.board?.match||!live||source!=='live')return;
     signals.interrupt();cancelPending();clearTimeout(scheduled);
     dirty=true;beforeScout=true;state.held=true;signal='正在查看对手 · 暂留己方棋盘';
-    if($('#autoScout').checked){
-      const row=Playbook.scout(db,f,f.round||auto.round);
-      const n=row?Playbook.rivalSlot(rivals,row):-1;
-      if(n>=0){
-        rivals[n]=row;
-        signal='侦察 · '+(valid(row.id)?.name||'待核对')+' · 推测';
-      }
+    Journal.interrupt();
+    if($('#autoScout').checked&&f.round===auto.round&&!f.replay&&!f.fromPaste&&!f.seasonMismatch){
+      // Until the owner can be verified independently, a roster and a rank
+      // cannot prove which player we saw, or whether this is another player.
+      const row=Playbook.scout(db,f,f.round);
+      if(intel.observe(row,{round:auto.round,session:scoutSession}))
+        signal='正在查看对手 · '+recentSightings();
     }
     render();Timeline.stale('查看对手');
   }
@@ -147,7 +153,7 @@ const Coach=(()=>{
     const watchNames=watchIds.map(label);
     const watchLine=!b.combat&&watchNames.length?'留意 · '+watchNames.join('、'):'';
     const important=swap||b.combat||b.rolling;
-    const local=!saving&&seek&&play.immediate===play.tempo.action&&!r.offer&&play.immediate.length+seek.length<=17?
+    const local=!saving&&seek&&!play.transfer&&!play.tempo.compare&&play.immediate===play.tempo.action&&!r.offer&&play.immediate.length+seek.length<=17?
       play.immediate+' · 看'+seek:play.immediate;
     const trial=!important&&!quest&&!ai&&!r.offer?.budget&&!play.transfer&&!play.sell&&
       (b.traitFocus||local===play.mission)&&Synergy.reminder(db,b,last.synergy,task);
@@ -198,7 +204,7 @@ const Coach=(()=>{
     const rollHold=!!(swap||b.combat||quest&&!quest.ready||play.transfer||play.tempo.late||play.tempo.compare?.chosen==='hold');
     const deployCell=!mark&&$('#fieldMarks').checked?Playbook.deployCell(b,play,hud):undefined;
     return {serial,title:r.c.name,heading:objective,brief,missionId,season:db.set,
-      rollScope,rollHold,rollStop,deployCell,
+      rollScope,rollHold,rollStop,deployCell,decisionToken:Journal.token(),
       augments:b.augments,investmentGroup:b.investmentGroup,fieldMarks:$('#fieldMarks').checked,nextFill,
       ...icon,hud,unlock,mark:mark||undefined,markName:mark?heroes[mark.id].name:undefined,transfer,watchIds,watch:watchLine,rolling:b.rolling,round:b.round,step:action,ai:showAI?ai:'',targets,hints};
   }
@@ -213,14 +219,14 @@ const Coach=(()=>{
   }
   function reset(){
     if(lock)Sounds.stopSalute();
-    Mains.reset();
+    Mains.reset();clearIntel();scoutRequest++;
     cancelPending();
     Timeline.clear(true);
     taskLog.clear();
     returnPlan.clear();
     beforeScout=false;signals=Tempo.tracker();agenda=Tempo.memory();settling=null;
     boardMark=null;askedSerial=undefined;askedMarks='';reviewProgress=null;
-    watch.clear();traitFocus='';dirty=false;history=[];events=[];rollWindow=null;
+    watch.clear();traitFocus='';dirty=false;history=[];events=[];rollWindow=null;observedTraits=null;
     custom={};lock='';inventory=null;augments=[];choices=null;rivals=Array(7).fill(null);confirmed=new Set();
     runInfo='';calls=0;nextReview=null;errCount=0;answer='';last=null;report='';answerFor='';lastSent='';lastAiKey='';reviewedCards.clear();sample=[];chosenHero=-1;
     clearTimeout(scheduled);clearTimeout(scoutTimer);scout=0;inflight=0;busy=false;
@@ -284,6 +290,7 @@ const Coach=(()=>{
     dirty=false;
     const f=data.frame;
     f.rolling=!!data.rolling;
+    observedTraits=data.source==='live'&&!data.held?{...f.traits}:null;
     if(data.source==='live'&&f.match){
       if(beforeScout){beforeScout=false;lastBoard='';}
       if(!data.held)signals.observe(db,f);else signals.interrupt();
@@ -435,7 +442,7 @@ const Coach=(()=>{
     const step=transition.temporary&&transition.temporary+'（'+transition.source+'）';
     const competition=contested?'可能有 '+contested+' 家同行。'+(spare?'备选 '+spare.c.name+'，可以复用'+(spare.matched.length?names(spare.matched.slice(0,2)):'现有装备')+'。':'观察主力来牌，必要时先保两星。'):
       rivals.some(t=>t&&E.rivalAge(b.round,t)<7)?'已记录的对手里未发现明显同行。':
-      rivals.some(Boolean)?'暂无有效侦察，重新查看对手后再判断。':'还没有记录对手。';
+      rivals.some(Boolean)?'暂无有效侦察，重新查看对手后再判断。':recentSightings()||'还没有记录对手。';
     const part=r.gears.find(g=>g.type==='part');
     const item=play.gear.assigned[0]?.tip||(part?'选秀留意 '+pickName(part.need)+'，可合 '+pickName(part.equipId):'');
     const guide=book.entries.filter(k=>k.source==='运营参考'&&(!k.id||k.id===r.c.compId))
@@ -516,6 +523,10 @@ const Coach=(()=>{
   }
   // Identity, budget and actions only. Never send the player's roster title,
   // API configuration, saved notes, opponent observations or screenshots.
+  function hasManualInput(){
+    return !!(Object.keys(custom).length||inventory||choices||manual.units.length||excluded.units.length||
+      excluded.shop.length||Object.keys(manual.traits).length||Object.keys(excluded.traits).length);
+  }
   function diagnosticPlan({b,r,route,play,quest,context}){
     const {upgrade,roll,budget,next}=play.tempo;
     const task=quest&&b.tasks['7552'];
@@ -532,13 +543,14 @@ const Coach=(()=>{
       ready:!!quest?.ready,confirm:!!task?.marked,estimated:quest?Season.activeTraits(db,Object.keys(stars),stars).length:undefined,
       goal:quest?.display||[],tenth:quest?.tenth,moves:chosen.map(t=>[t.add,t.remove??null,t.count??null,t.gain||[],t.lose||[]]),
       gear:play.gear.assigned.map(g=>[g.equipId,g.heroId,g.receiver??null,g.mode]),
-      manual:!!(Object.keys(custom).length||inventory||choices||manual.units.length||excluded.units.length||excluded.shop.length||
-        Object.keys(manual.traits).length||Object.keys(excluded.traits).length),ai:!!config.enabled};
+      manual:hasManualInput(),ai:!!config.enabled};
   }
   function update(b,rows){
     last=plan(b,rows);
     if(boardMark&&(!onBoard()||!currentMark()))boardMark=null;
     if(onBoard()&&!b.combat&&!b.rolling&&answer&&answerFor!==last.signature){answer='';answerFor='';}
+    if(last&&onBoard()&&!hasManualInput())Journal.track(last,{serial,at:state.time,traits:observedTraits});
+    else Journal.interrupt();
     updateOverlay();
     if(!onBoard()||b.combat||b.rolling||b.draft||lastSent!==last?.signature)cancelPending();
     if(!last){Timeline.idle(source==='paused'?'paused':'',config.enabled);return;}
@@ -736,7 +748,7 @@ const Coach=(()=>{
       tip(scout?'即将读取对手画面，请切到游戏里对应的棋盘。':'切到对方棋盘前先暂停识别。重复记录会覆盖原位置。')+
       (scout?act('cancelScout','取消本次读取'):'')+
       '<div class="opponents">'+rivals.map((x,i)=>x?'<div class="cRow"><b>'+(i+1)+' 号</b><span>'+esc(valid(x.id)?.name||'暂不能确定')+'</span><small>'+esc(x.method+when(x)+' '+unitList(x.units.slice(0,4)))+'</small>'+act('dropRival','移除',i,'text')+'</div>':'').join('')+'</div>'+
-      (rivals.some(Boolean)?'':tip('暂无记录。'));
+      (rivals.some(Boolean)&&recentSightings()?tip(recentSightings()):rivals.some(Boolean)||recentSightings()?'':tip('暂无记录。'));
   }
   function clearLookup(){
     clearTimeout(lookupTimer);
@@ -768,10 +780,15 @@ const Coach=(()=>{
     render(true);if(dialog.open&&$('.coachPane'))open(key);
   }
   function receive(type,data){
+    if(type==='decisionShown'){
+      if(onBoard()&&data?.serial===serial&&last.b.round===data.round)Journal.shown(data);
+      return true;
+    }
     if(type==='suspended'||type==='error'||type==='live'||type==='frame'&&data?.frame?.lineupPage){
       signals.interrupt();settling=null;
     }
     if(type==='shopDirty'||type==='suspended'){
+      Journal.interrupt();
       boardMark=null;askedMarks='';dirty=true;clearTimeout(scheduled);cancelPending();
       if(type==='shopDirty'&&live){
         $('#matchPanel')?.classList.add('refreshing');
@@ -782,7 +799,7 @@ const Coach=(()=>{
     if(type==='live'&&data){
       dirty=false;
       if(source==='once'||source==='clipboard'){taskLog.clear();confirmed.clear();}
-      clearTimeout(scoutTimer);scout=0;
+      clearTimeout(scoutTimer);scout=0;scoutRequest++;
       return false;
     }
     if(type==='library'){
@@ -797,14 +814,15 @@ const Coach=(()=>{
         $('#lookupHits').innerHTML=data.rows.map(sourceRow).join('')||tip('没有找到相关资料');
       }
     }else if(type==='rival'){
-      if(!scout)return true;
+      if(!scout||data.request!==scoutRequest)return true;
       const idx=scout-1;scout=0;
       if(data.error){toast(data.error);redraw('rivals');return true;}
       if(!data.units.length&&!Object.keys(data.traits).length){toast('对手画面缺少弈子或羁绊，请手动记录');redraw('rivals');return true;}
       const out=E.rank(db,{...data,shop:[]})[0];
       if(!out?.matched.length&&!out?.overlap.length){toast('缺少可靠线索');redraw('rivals');return true;}
-      const round=data.round||(!data.fromPaste&&auto.round);
-      // An undated paste stays visible for manual review only.
+      // A pasted board can be from another game. A player-selected slot is
+      // not evidence that this is a current live board with a known round.
+      const round=!data.fromPaste&&data.round;
       const evidence=round&&Playbook.scout(db,data,round);
       rivals[idx]={...evidence,id:out.c.compId,observed:round||'',inferred:true,
         method:(data.fromPaste?'截图':'侦察')+'推测 · 待核对',units:data.units};
@@ -1005,13 +1023,22 @@ const Coach=(()=>{
         case 'rivalSlot':slot=+id;open('rivals');break;
         case 'saveRival':rivals[slot]={id:$('#rivalComp').value,units:[],method:'手动记录'};redraw();break;
         case 'dropRival':rivals[+id]=null;redraw();break;
-        case 'scout':case 'scoutPaste':
+        case 'scout':case 'scoutPaste':{
           if(scout)return;
-          if(live)await invoke({type:'stop'});
-          scout=slot+1;open('rivals');
-          scoutTimer=setTimeout(()=>{invoke({type:'scout',paste:k==='scoutPaste'}).catch(e=>{scout=0;toast(String(e));});},k==='scout'?3000:0);
+          const request=++scoutRequest;
+          scout=slot+1;
+          if(live)try{await invoke({type:'stop'});}catch(e){
+            if(request===scoutRequest){scout=0;toast(String(e));}
+            break;
+          }
+          if(request!==scoutRequest)break;
+          open('rivals');
+          scoutTimer=setTimeout(()=>{invoke({type:'scout',request,paste:k==='scoutPaste'}).catch(e=>{
+            if(request===scoutRequest){scout=0;toast(String(e));}
+          });},k==='scout'?3000:0);
           break;
-        case 'cancelScout':clearTimeout(scoutTimer);scout=0;open('rivals');break;
+        }
+        case 'cancelScout':clearTimeout(scoutTimer);scoutRequest++;scout=0;open('rivals');break;
         case 'ref':
           if(id.startsWith('https://www.dataj.cc/comp'))send('source',{id:id.split('/').at(-1)});
           else send('reference',{url:id});break;
@@ -1020,5 +1047,5 @@ const Coach=(()=>{
     }catch(error){toast(String(error));}
   });
   return {matchReady:validFrame,profile:()=>({id:config.profileId,model:config.model}),diagnosticPlan,overlayPlan,currentMark,inGame,scouted,refreshing:()=>dirty&&!state?.held,current:()=>last,select,watching,toggleWatch,traitChoices,drawPiece,
-    guides:()=>book.entries.filter(k=>k.source==='运营参考'),sourceLink,showKnowledge,clearLookup,merge,update,receive,overlay,advance,reset,tick:autoAsk,newGame:Timeline.newGame,hasSession:Timeline.hasSession};
+    guides:()=>book.entries.filter(k=>k.source==='运营参考'),sourceLink,showKnowledge,clearLookup,clearIntel,merge,update,receive,overlay,advance,reset,tick:autoAsk,newGame:Timeline.newGame,hasSession:Timeline.hasSession};
 })();

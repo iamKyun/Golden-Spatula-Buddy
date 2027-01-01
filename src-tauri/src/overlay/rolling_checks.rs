@@ -301,3 +301,24 @@ fn level_preview_only_becomes_a_landing_after_a_new_board_confirms_space() {
     f.pieces.last_mut().unwrap().star = 2;
     assert!(full(&hub, &f, &db, &mut raw).plan.hints.is_empty());
 }
+
+#[test]
+fn review_receipt_only_reports_the_verified_visible_action() {
+    let (hub, f, db, mut raw) = scene("level");
+    assert!(decision_receipt(&full(&hub, &f, &db, &mut raw), 8).is_none());
+    raw["decisionToken"] = json!(14);
+    let mut v = full(&hub, &f, &db, &mut raw);
+    assert_eq!(
+        decision_receipt(&v, 8),
+        Some(json!({"kind":"level","level":9,"id":"5557","cost":8,
+        "round":"6-1","serial":8,"token":14}))
+    );
+    v.plan.pending_shop = true;
+    assert!(decision_receipt(&v, 8).is_none());
+    v.plan.pending_shop = false;
+    v.combat = true;
+    assert!(decision_receipt(&v, 8).is_none());
+    v.combat = false;
+    v.plan.clear_actions();
+    assert!(decision_receipt(&v, 8).is_none());
+}

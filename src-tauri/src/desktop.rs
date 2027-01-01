@@ -300,6 +300,7 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                 .tx
                 .send(Task::Opponent {
                     epoch,
+                    request: msg["request"].as_u64().unwrap_or(0),
                     paste: msg["paste"] == true,
                 })
                 .map_err(|_| anyhow!("识别服务不可用"))?;
