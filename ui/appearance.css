@@ -81,12 +81,18 @@ header {
 }
 footer {background:transparent;border-top-color:transparent}
 .brand .tag {border-radius:20px;background:var(--frost);border-color:var(--rim)}
-header nav,header #settingsButton,.settingsSide {
+header nav,header #settingsButton,.windowButtons::before,.settingsSide {
   background:var(--glass);border:1px solid var(--rim);box-shadow:var(--panel-edge)
 }
 header nav {border-radius:26px;padding:3px;gap:3px}
 header nav button[data-glyph],header #settingsButton {border-radius:21px}
-header #settingsButton {box-shadow:var(--lift)}
+header #settingsButton,.windowButtons::before {box-shadow:var(--lift)}
+.windowButtons button:is(:hover,:focus-visible) {color:var(--buy)}
+.windowButtons button:is(:hover,:focus-visible)::before {background:var(--hover);box-shadow:inset 0 1px var(--rim)}
+.windowButtons button:active::before {background:var(--accent-line)}
+#closeWindow:is(:hover,:focus-visible) {color:#fff}
+#closeWindow:is(:hover,:focus-visible)::before {background:#d63b50;box-shadow:inset 0 1px #ffffff42,0 2px 6px #c9203833}
+#closeWindow:active::before {background:#b91e38}
 header nav button.on[data-glyph]::before,.settingsSide button[data-pane][aria-current] {
   color:var(--buy);background:var(--focus-pane);box-shadow:var(--lip),inset 0 0 0 1px var(--rim)
 }
@@ -147,6 +153,54 @@ button.filter:not(.active),#heading button.outline,#searchBox,#libraryQuery sele
 }
 #lineupRemember {accent-color:var(--swatch)}
 option {color:var(--text);background:var(--s)}
+#aiModels {
+  color:var(--text);background:linear-gradient(145deg,var(--frost),transparent 65%),var(--s);
+  box-shadow:var(--panel-edge),0 9px 24px var(--bloom)
+}
+/* Keep the browser's selection, scrolling, focus and placement behaviour.
+   Older WebViews and forced-colour mode keep their platform picker. */
+@supports (appearance:base-select) and selector(select::picker(select)) {
+  @media (forced-colors:none) {
+    select,select::picker(select) {appearance:base-select}
+    select {justify-content:space-between;gap:10px;overflow:hidden;text-overflow:ellipsis}
+    select>button {
+      display:block;flex:1 1 0;min-width:0;width:auto;height:auto;text-align:left;
+      overflow:hidden;white-space:nowrap;text-overflow:ellipsis;pointer-events:none;color:inherit
+    }
+    select:disabled {color:var(--muted);cursor:default}
+    select:enabled:is(:hover,:open),#libraryQuery select:enabled:is(:hover,:open) {border-color:var(--accent-line);color:var(--buy)}
+    select::picker-icon {
+      content:"";flex:none;width:7px;height:7px;margin:0 3px 3px 1px;
+      border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:rotate(45deg)
+    }
+    select:open::picker-icon {transform:translateY(3px) rotate(225deg)}
+    select::picker(select) {
+      box-sizing:border-box;margin-block:6px;padding:5px;border:1px solid var(--edge);border-radius:16px;
+      background:linear-gradient(145deg,var(--frost),transparent 65%),var(--s);
+      color:var(--text);font:400 13px/1.5 var(--font);box-shadow:var(--panel-edge),0 9px 24px var(--bloom);
+      min-width:max(anchor-size(width),132px);max-width:calc(100vw - 24px);max-height:min(380px,44vh);
+      overflow:auto;overscroll-behavior:contain;scroll-padding:5px
+    }
+    select option {
+      position:relative;display:flex;align-items:center;min-height:34px;padding:7px 34px 7px 11px;
+      border-radius:10px;background:transparent;color:var(--text);font:inherit;
+      white-space:normal;overflow-wrap:anywhere;cursor:pointer
+    }
+    select option::checkmark {
+      content:"";position:absolute;right:13px;width:5px;height:10px;transform:translateY(-1px) rotate(45deg);
+      border:solid currentColor;border-width:0 2px 2px 0
+    }
+    select option:enabled:is(:hover,:focus) {background:var(--mist);color:var(--light)}
+    select option:enabled:checked {background:var(--tint);color:var(--buy);font-weight:600}
+    select option:enabled:checked:hover {background:var(--hover)}
+    select option:focus-visible {outline:2px solid var(--swatch);outline-offset:-2px}
+    select option:disabled {color:var(--dim);cursor:default;opacity:.65}
+    .choice select {gap:3px}
+    .choice select::picker(select) {min-width:80px}
+    select:has(>button)::picker(select) {width:max(280px,anchor-size(width))}
+    #rosterLevel::picker(select) {min-width:110px}
+  }
+}
 .releaseNotesBody th {color:var(--buy);background:var(--tint)}
 .releaseNotesBody tbody tr:nth-child(even) {background:var(--lead)}
 .releaseNotesBody code {color:var(--gold)}
@@ -176,7 +230,7 @@ option {color:var(--text);background:var(--s)}
 
 /* Menus and tooltips must not reveal text through the surface underneath. */
 dialog,#lineupForm {border-color:var(--frame);box-shadow:var(--lip),0 16px 52px var(--shade)}
-#buttonTip,#toast,#aiModels {
+#buttonTip,#toast {
   color:var(--light);background:var(--s);border-color:var(--edge);
   box-shadow:var(--lift),0 6px 24px var(--bloom)
 }

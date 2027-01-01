@@ -112,6 +112,7 @@ const Lineup=(()=>{
     const shares=E.splitShares(text),picker=$('#lineupChoices');
     if(shares.length>1){
       picker.hidden=false;
+      picker.insertAdjacentHTML('afterbegin',Actions.selectLabel);
       picker.add(new Option('选择一套阵容 · 共 '+shares.length+' 条',''));
       for(const share of shares)picker.add(new Option((share.split('#')[1]||'玩家分享')+' · …'+share.slice(-6),share));
       code().value='';

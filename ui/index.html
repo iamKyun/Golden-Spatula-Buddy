@@ -70,10 +70,10 @@
   <div class="tools">
     <button id="settingsButton" data-do="settings" aria-controls="settingsPage" aria-expanded="false" data-glyph="cog" data-caption aria-label="设置"></button>
   </div>
-  <div class="windowButtons" hidden data-tauri-drag-region="false">
-    <button id="minWindow" aria-label="最小化"><svg viewBox="0 0 16 16"><path d="M2 8.5H14"/></svg></button>
-    <button id="maxWindow" aria-label="最大化"><svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="1"/></svg></button>
-    <button id="closeWindow" aria-label="关闭应用"><svg viewBox="0 0 16 16"><path d="M2.5 2.5 13.5 13.5M13.5 2.5 2.5 13.5"/></svg></button>
+  <div class="windowButtons" role="group" aria-label="窗口控制" hidden data-tauri-drag-region="false">
+    <button id="minWindow" aria-label="最小化"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M3 8h10"/></svg></button>
+    <button id="maxWindow" aria-label="最大化"><svg aria-hidden="true" viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="10" rx="2.4"/></svg></button>
+    <button id="closeWindow" aria-label="关闭应用"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg></button>
   </div>
 </header>
 <form id="rosterForm" popover="auto" aria-label="自定义阵容" autocomplete="off">

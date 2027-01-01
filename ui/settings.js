@@ -93,7 +93,7 @@ const AIProfiles=(()=>{
     const note=creating&&stored?'保存后切换 · 当前使用 '+esc(c.name):stored?'选择后立即切换':'保存后可添加其他接口';
     $('#aiForm').innerHTML='<div class="prefHeading"><h3>'+heading+'</h3><small id="profileHint">'+note+'</small></div>'+
       '<div class="aiProfile" data-new="'+creating+'">'+
-      (stored?'<div class="aiPicker">'+(creating?'<span>新接口</span>':'<select id="aiProfile" aria-label="切换 AI 接口">'+selector+'</select>')+controls+'</div>':'')+
+      (stored?'<div class="aiPicker">'+(creating?'<span>新接口</span>':'<select id="aiProfile" aria-label="切换 AI 接口">'+Actions.selectLabel+selector+'</select>')+controls+'</div>':'')+
       '<div class="aiFields">'+
       '<label>名称<input id="aiName" maxlength="40" autocomplete="off" placeholder="可选，默认使用模型 ID" value="'+esc(draft.name||'')+'"></label>'+
       '<label>URL<input id="aiBase" type="url" autocomplete="off" spellcheck="false" placeholder="https://你的服务商地址/v1" value="'+esc(draft.base||'')+'"></label>'+

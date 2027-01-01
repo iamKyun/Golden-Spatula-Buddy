@@ -844,7 +844,7 @@ const Coach=(()=>{
       '<h2>'+last.r.contested.length+' 家可能同行</h2><p>'+esc(last.competition)+'</p></div>'+
       '<div class="cRow sectionTitle"><b>选择对手位置</b>'+act('pause','先暂停己方识别','','text')+'</div>'+
       '<div class="quick rivals">'+rivals.map((x,i)=>act('rivalSlot',(i+1)+' 号'+(x?' · 已记录':''),i,'filter '+(i===slot?'active':''),x?'personOK':'person',i+1)).join('')+'</div>'+
-      '<div class="cRow"><select id="rivalComp">'+db.comps.map(c=>'<option value="'+c.compId+'" '+(c.compId===(rivals[slot]?.id||target.compId)?'selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select>'+act('saveRival','记录阵容','','primary')+act('scout','3 秒后读对手')+act('scoutPaste','粘贴对手截图')+'</div>'+
+      '<div class="cRow"><select id="rivalComp" aria-label="对手阵容">'+Actions.selectLabel+db.comps.map(c=>'<option value="'+c.compId+'" '+(c.compId===(rivals[slot]?.id||target.compId)?'selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select>'+act('saveRival','记录阵容','','primary')+act('scout','3 秒后读对手')+act('scoutPaste','粘贴对手截图')+'</div>'+
       tip(scout?'即将读取对手画面，请切到游戏里对应的棋盘。':'切到对方棋盘前先暂停识别。重复记录会覆盖原位置。')+
       (scout?act('cancelScout','取消本次读取'):'')+
       '<div class="opponents">'+rivals.map((x,i)=>x?'<div class="cRow"><b>'+(i+1)+' 号</b><span>'+esc(valid(x.id)?.name||'暂不能确定')+'</span><small>'+esc(x.method+when(x)+' '+unitList(x.units.slice(0,4)))+'</small>'+act('dropRival','移除',i,'text')+'</div>':'').join('')+'</div>'+

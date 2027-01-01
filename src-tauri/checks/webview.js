@@ -23,6 +23,12 @@
     const name=el=>el.getAttribute('aria-label');
     const audit=()=>{
       for(const b of all('button')){
+        // A selectedcontent button is the browser's inert value display.
+        if(b.matches('select>button:first-child:has(>selectedcontent)')){
+          const selected=b.parentElement.selectedOptions[0];
+          if(b.type!=='button'||b.textContent!==(selected?.textContent||''))throw Error('Incorrect picker label '+b.parentElement.id);
+          continue;
+        }
         const glyph=b.querySelector('svg,img,canvas');
         const invalidText=b.id==='aboutShortcut'?!b.querySelector('#appVersion')?.textContent:
           b.matches('.settingsSide button[data-pane]')?b.textContent.trim()!==name(b):
@@ -150,6 +156,19 @@
     check.first=q('article h2').textContent;
     const win=window.__TAURI__.window.getCurrentWindow();
     check.caption=all('.windowButtons button').length;
+    const captionControls=()=>{
+      const bar=q('header').getBoundingClientRect(),group=q('.windowButtons');
+      const buttons=all('.windowButtons button');
+      return group.getAttribute('data-tauri-drag-region')==='false'&&
+        q('#settingsButton').getBoundingClientRect().right<=group.getBoundingClientRect().left&&
+        buttons.every(b=>{
+          const box=b.getBoundingClientRect();
+          return name(b)&&box.width>=36&&box.top===bar.top&&box.bottom>=bar.bottom-2&&
+            b.querySelector('svg[aria-hidden=true]')&&
+            document.elementFromPoint(box.left+box.width/2,box.top+2)===b;
+        })&&document.elementFromPoint(innerWidth-2,2)===q('#closeWindow');
+    };
+    check.captionControls=captionControls();
     check.visibleRows=all('article').filter(el=>el.getBoundingClientRect().bottom<=q('#list').getBoundingClientRect().bottom+1).length;
     q('[data-do=closeMains]').click();
     check.gameFirst&&=!shelfOpen()&&q('#openMains').getAttribute('aria-expanded')==='false';
@@ -340,9 +359,11 @@
     q('#maxWindow').click();
     await pause(530);
     check.maximized=[await win.isMaximized(),name(q('#maxWindow')),innerWidth,innerHeight,getComputedStyle(q('.cards')).gridTemplateColumns];
+    check.captionControls&&=captionControls()&&!!q('#maxWindow path');
     q('#maxWindow').click();
     await pause(530);
     check.restoredSize=[innerWidth,innerHeight,name(q('#maxWindow'))];
+    check.captionControls&&=captionControls()&&!q('#maxWindow path')&&!!q('#maxWindow rect');
     q('#minWindow').click();
     await submit({type:'smokeRestore'});
     await pause(600);
@@ -1699,13 +1720,21 @@
       q('#list .rosterRow .customTag')?.textContent==='自定义'&&!!q('#list .rosterRow .traits')&&
       !q('#list .rosterRow .stat')&&!q('#list .card:not(.rosterRow) [data-do=deleteRoster]');
     check.libraryMerged=libraryTools()&&mixed();
+    const pickerLayout=()=>all('#libraryQuery select').map(el=>[el.offsetLeft,el.offsetWidth]).join();
+    const pickerBaseline=pickerLayout();
+    const supportsPicker=CSS.supports('appearance:base-select')&&CSS.supports('selector(select::picker(select))')&&matchMedia('(forced-colors:none)').matches;
+    check.libraryPickers=all('#libraryQuery select').length===2&&all('#libraryQuery select').every(el=>
+      name(el)&&el.options.length===6&&(!supportsPicker||getComputedStyle(el).appearance==='base-select'));
     for(const [name,predicate] of [['recommended',c=>!c.archive],['code',c=>!!c.gameCode],['large',c=>c.sampleCount>=50],
       ['other',c=>!c.gameCode],['mine',c=>!!c.archive],['all',()=>true]]){
       filterLibrary(name);
+      check.libraryPickers&&=pickerLayout()===pickerBaseline;
       const expected=[...db.comps,...Roster.all()].filter(predicate).map(c=>c.compId).sort();
       check.libraryMerged&&=libraryTools()&&all('#list .card').map(el=>el.dataset.id).sort().join()===expected.join();
     }
     const orderBy=value=>{q('#sort').value=value;q('#sort').dispatchEvent(new Event('change'));};
+    orderBy('top4');
+    check.libraryPickers&&=pickerLayout()===pickerBaseline;
     orderBy('avg');
     check.libraryMerged&&=q('#list .card:last-child')?.classList.contains('rosterRow')&&mixed();
     filterLibrary('mine');
@@ -2675,6 +2704,8 @@
     filterLibrary('all');
     check.libraryFull&&=tabFits('library')&&libraryTools()&&q('#list').scrollWidth<=q('#list').clientWidth+1;
     audit();await snap('librarySmall');
+    check.captionControls&&=captionControls();
+    check.libraryPickers&&=Math.abs(q('#libraryQuery').getBoundingClientRect().top-q('#filters').getBoundingClientRect().top)<2;
     check.libraryFull&&=libraryTools(true);
     q('nav [data-id=review]').click();
     check.reviewLayout&&=reviewSelected();

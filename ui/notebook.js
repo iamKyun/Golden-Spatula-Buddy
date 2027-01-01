@@ -146,6 +146,7 @@ const Notebook=(()=>{
     $('#memoryHeading').textContent=n.id?'编辑策略':'新建策略';
     const candidates=[...new Set([...Mains.entries(),...Roster.all(),...db.comps])];
     $('#memoryTeam').replaceChildren(new Option('全部阵容',''),...candidates.map(c=>new Option((c.archive?'自定义 · ':'')+c.name,c.compId)));
+    $('#memoryTeam').insertAdjacentHTML('afterbegin',Actions.selectLabel);
     $('#memoryTeam').value=n.team||'';
     $('#memoryName').value=(n.title||'').slice(0,50);$('#memoryBody').value=(n.text||'').slice(0,1400);
     $('#memoryWhen').value=n.when||'';$('#memoryEffect').value=n.effect||'';

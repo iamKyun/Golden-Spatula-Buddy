@@ -172,7 +172,7 @@ const Journal=(()=>{
     // even when a new entry has shifted all the numeric button indices.
     const active=!force&&pane.contains(document.activeElement)?document.activeElement:null;
     const focusedRound=active?.closest('.reviewRow')?.querySelector('b').textContent;
-    pane.innerHTML=header+versions+'<div class="reviewPicker">'+statsView+'<select id="reviewSelect" aria-label="本机对局">'+recent+'</select></div>'+
+    pane.innerHTML=header+versions+'<div class="reviewPicker">'+statsView+'<select id="reviewSelect" aria-label="本机对局">'+Actions.selectLabel+recent+'</select></div>'+
       '<div class="reviewLayout"><section class="reviewTurns"><h3>回合记录 <small>'+rounds.length+' 回合</small></h3>'+list+'</section>'+
       '<div class="reviewDetail">'+highlight+detail+(notes.length?'<p class="reviewNotes"><b>其他回合</b>'+esc(notes.join(' · '))+'</p>':'')+'</div></div>';
     $('.reviewRow.current button').setAttribute('aria-current','true');

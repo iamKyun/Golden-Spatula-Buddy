@@ -145,11 +145,11 @@ label.prefRow {cursor:pointer}
 .modelCombo [data-coach=toggleModels] svg {transform:rotate(90deg);width:15px}
 #aiModels {position:absolute;top:calc(100% + 5px);left:0;right:0;max-height:min(204px,32vh,var(--model-room,204px));z-index:6;
   overflow:auto;overscroll-behavior:contain;background:var(--s2);color:var(--text);border:1px solid var(--edge);
-  padding:4px;border-radius:10px;box-shadow:0 8px 22px #0006}
+  padding:5px;border-radius:16px;scroll-padding:5px}
 #aiModels.above {top:auto;bottom:calc(100% + 5px)}
-#aiModels [role=option] {padding:7px 10px;border-radius:6px;line-height:1.55;cursor:pointer;overflow-wrap:anywhere}
+#aiModels [role=option] {padding:7px 11px;min-height:34px;border-radius:10px;line-height:1.55;cursor:pointer;overflow-wrap:anywhere}
 #aiModels [role=option][aria-selected=true] {background:var(--tint);color:var(--buy)}
-#aiModels [role=option]:hover {background:var(--hover);color:var(--light)}
+#aiModels [role=option]:hover {background:var(--mist);color:var(--light)}
 #aiForm .aiFields input,#aiForm .aiFields select {height:37px;width:100%;min-width:0}
 #aiForm .prefHeading h3 {flex:none}
 #profileHint {overflow-wrap:anywhere}

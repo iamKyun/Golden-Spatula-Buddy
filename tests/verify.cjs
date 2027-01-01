@@ -235,6 +235,8 @@ assert.doesNotMatch(fs.readFileSync(path.join(root,'src-tauri/Cargo.lock'),'utf8
 assert.equal(smoke.caption,3);
 assert.equal(smoke.draggable,'deep');
 assert.equal(smoke.captionVisible,true);
+assert.equal(smoke.captionControls,true,'title bar targets stay reachable at the window edge');
+assert.equal(smoke.libraryPickers,true,'native selectors stay aligned across filters and sizes');
 assert.equal(smoke.captionAfterPin,true);
 assert.equal(smoke.decoration,'false');
 assert.equal(smoke.minimized,'true');

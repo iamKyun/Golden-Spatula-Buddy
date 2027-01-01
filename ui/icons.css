@@ -31,6 +31,12 @@ button:is([data-do=starRoster],[data-do=watch]):is(.watching,[aria-pressed=true]
     animation:var(--gesture,none)
   }
   :root[data-motion=on] button:enabled:is(:hover,:focus-visible)>.actionArt {animation:iconLift .42s ease-out}
+  :root[data-motion=on] .windowButtons button::before {transition:background-color .14s,box-shadow .14s}
+  :root[data-motion=on] .windowButtons button:is(:hover,:focus-visible) svg {animation:captionGesture .32s ease-out}
+  #minWindow {--caption-gesture:translateY(2px)}
+  #maxWindow {--caption-gesture:scale(1.18)}
+  #closeWindow {--caption-gesture:rotate(12deg)}
+  @keyframes captionGesture {45% {transform:var(--caption-gesture)}}
 }
 
 /* The hilts separate, both blades swing in together, then recoil. */

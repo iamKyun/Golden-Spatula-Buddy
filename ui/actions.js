@@ -136,5 +136,9 @@ const Actions=(()=>{
     const text=caption==null?'':' data-caption="'+esc(caption)+'"';
     return '<button '+attrs+' data-glyph="'+glyph+'" aria-label="'+esc(label)+'"'+text+'>'+content(glyph,label,caption)+badge+'</button>';
   }
-  return {icon,install,set,button,hint,hide};
+  // The native select owns this inert label. Only its collapsed text can
+  // ellipsize. Long profile and lineup names stay readable in the picker.
+  const selectLabel=typeof HTMLSelectedContentElement==='function'?
+    '<button type="button"><selectedcontent></selectedcontent></button>':'';
+  return {icon,install,set,button,hint,hide,selectLabel};
 })();

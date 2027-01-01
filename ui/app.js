@@ -14,7 +14,7 @@ if(native){
   const buttons=$('.windowButtons');
   const max=$('#maxWindow');
   const maximizeGlyph=max.innerHTML;
-  const restoreGlyph='<svg viewBox="0 0 16 16"><path d="M5.5 5V2.5h8v8H11"/><rect x="2.5" y="5.5" width="8" height="8" rx=".5"/></svg>';
+  const restoreGlyph='<svg aria-hidden="true" viewBox="0 0 16 16"><path d="M5.5 5V4a2 2 0 0 1 2-2H12a2 2 0 0 1 2 2v4.5a2 2 0 0 1-2 2h-1"/><rect x="2" y="5" width="9" height="9" rx="2"/></svg>';
   buttons.hidden=false;
   async function updateCaption(){
     const maximized=await frame.isMaximized();
@@ -341,6 +341,9 @@ function closeModal(force=false){
 $('#shade').onclick=closeModal;
 document.addEventListener('keydown',event=>{
   if(event.key!=='Escape'||event.isComposing||event.defaultPrevented)return;
+  // A customizable native picker dispatches Escape inside the document.
+  // Let it dismiss its own list before the surrounding page or dialog.
+  if(CSS.supports('selector(select:open)')&&document.querySelector('select:open'))return;
   if(document.querySelector(':popover-open')||$('#posterDialog').open)return;
   if(event.target.id==='lookup'&&event.target.value)return;
   if(dialog.open){event.preventDefault();closeModal();}

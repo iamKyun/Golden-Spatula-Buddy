@@ -69,7 +69,6 @@ nav .rosterNew::before {content:"";position:absolute;right:5px;top:6px;backgroun
 .formationLegend b {font-weight:600;font-size:14px;color:var(--light);font-variant-numeric:tabular-nums}
 #rosterBoardHint {margin-left:auto}
 #rosterLevel {min-width:0;padding:3px 6px;border-radius:7px;font-size:12px;font-weight:500;background:var(--lead);border:1px solid var(--line);color:var(--muted)}
-#rosterLevel option {background:var(--ink)}
 #rosterBoardEditor {display:flex;flex-direction:column;justify-content:center;align-items:center;container-type:size;min-height:0;user-select:none;isolation:isolate}
 .formationRow {--size:min(12.85cqw,25.3cqh,87px);display:flex;flex:none;margin-right:calc(.5 * var(--size))}
 .formationRow:nth-child(even) {margin:0 0 0 calc(.5 * var(--size))}
