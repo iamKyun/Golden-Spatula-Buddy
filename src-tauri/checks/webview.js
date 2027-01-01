@@ -109,6 +109,26 @@
       if(importing)throw Error('Clipboard import stuck');
       return q('#toast').textContent;
     };
+    {
+      // Only a freshly delivered image should change, even inside a popover.
+      const target=new Image(), untouched=new Image(), holder=document.createElement('span');
+      holder.hidden=true;
+      holder.append(target,untouched);
+      document.body.append(holder);
+      const file=id=>db.set+'-h'+id+'.png', key=file(db.heroes[0].id);
+      target.src=baseImage+key+'?v=0';target.hidden=true;
+      untouched.src=baseImage+file(db.heroes[1].id)+'?v=0';
+      const rev=artRev, original=untouched.src;
+      const update=(set,version,names)=>receive({type:'art',data:{set,version,names}});
+      update(db.set+1,db.version,[key]);
+      update(db.set,'wrong',[key]);
+      update(db.set,db.version,['../other.png']);
+      check.iconResume=artRev===rev&&target.hidden;
+      update(db.set,db.version,[key]);
+      check.iconResume&&=artRev===rev+1&&!target.hidden&&target.src.endsWith(key+'?v='+artRev)&&
+        untouched.src===original&&holder.isConnected;
+      holder.remove();
+    }
     const shelfOpen=()=>q('#teamShelf').matches(':popover-open');
     const mainList=()=>q('#openMains').click();
     const scheme=mode=>q('#appearanceModes [value="'+mode+'"]').click();

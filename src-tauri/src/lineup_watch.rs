@@ -402,6 +402,15 @@ impl Watch {
             ..Self::default()
         }
     }
+    pub(crate) fn refresh_art(&mut self) {
+        self.bank = None;
+        self.cards = None;
+        self.stamp.clear();
+        self.last = None;
+        // Always confirm twice against the same set of reference images.
+        self.candidate = None;
+        self.ready = None;
+    }
     pub(crate) fn reset(&mut self) {
         self.stamp.clear();
         self.last = None;
@@ -598,6 +607,10 @@ mod tests {
         let offer = Some(data);
         watch.confirm(offer.clone());
         assert!(watch.pending());
+        watch.refresh_art();
+        assert!(!watch.pending());
+        watch.confirm(offer.clone());
+        assert!(watch.pending() && watch.take().is_none());
         watch.reset();
         watch.confirm(offer.clone());
         watch.confirm(None);
@@ -605,6 +618,7 @@ mod tests {
         assert!(watch.take().is_none());
         watch.confirm(offer.clone());
         assert_eq!(watch.take(), offer);
+        watch.refresh_art();
         watch.confirm(offer.clone());
         watch.confirm(offer);
         assert!(!watch.pending() && watch.take().is_none());

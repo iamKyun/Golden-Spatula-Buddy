@@ -329,7 +329,8 @@ mod tests {
                 .count(),
             list(&next["heroes"]).len()
         );
-        icons(dir, &next, |msg| println!("{msg}"))?;
+        let art = icons(dir, &next, |n, total, _| println!("补充图标 {n}/{total}"))?;
+        println!("新增 {} 张图标，待补 {} 张", art.added, art.missing);
         Ok(())
     }
 }

@@ -50,7 +50,7 @@ fn page_manifest(html: &str) -> Result<(u64, String)> {
     Ok((season, path))
 }
 
-fn patch_for<'a>(set: u64, rank: &'a V) -> Result<&'a str> {
+fn patch_for(set: u64, rank: &V) -> Result<&str> {
     static PATCH: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^([1-9][0-9]{0,2})\.[0-9]{1,3}[a-z]?$").unwrap());
     let patch = strval(&rank["version"]);

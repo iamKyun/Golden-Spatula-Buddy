@@ -62,6 +62,22 @@ const num=x=>x.toLocaleString('zh-CN');
 const baseImage=native?'http://portrait.localhost/':'img/';
 const image=(type,id,cls='')=>'<img class="'+cls+'" draggable="false" src="'+baseImage+db.set+'-'+type+esc(id)+'.png?v='+artRev+'" alt="">';
 document.addEventListener('error',e=>{if(e.target.tagName==='IMG'){e.target.hidden=true;}},true);
+function refreshArt(batch){
+  if(!db||batch?.set!==db.set||batch.version!==db.version||!Array.isArray(batch.names))return;
+  const keys=new Set(batch.names.filter(s=>typeof s==='string'&&s.startsWith(db.set+'-')&&/^\d{1,3}-[hti]\d{1,12}\.png$/.test(s)));
+  if(!keys.size)return;
+  artRev++;
+  // Repaint only newly delivered assets. Keep the current selection, editor,
+  // focused controls and scroll positions intact while the cache fills.
+  for(const img of document.images){
+    const src=img.getAttribute('src')||'';
+    if(!src.startsWith(baseImage))continue;
+    const file=src.slice(baseImage.length).split('?')[0];
+    if(!keys.has(file))continue;
+    img.hidden=false;
+    img.src=baseImage+file+'?v='+artRev;
+  }
+}
 function toast(text){
   clearTimeout(timer);
   const el=$('#toast');
@@ -667,7 +683,7 @@ function receive(msg){
       Guide.diagramReady(team);
       break;
     }
-    case 'art':artRev++;render();break;
+    case 'art':refreshArt(data);break;
     case 'coachDetailed':Settings.coachDetailed(data);break;
     case 'coachPosition':Settings.coachPosition(data);break;
     case 'diagnostics':

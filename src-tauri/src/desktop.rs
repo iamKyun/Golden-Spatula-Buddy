@@ -50,6 +50,34 @@ fn read(app: &AppHandle, mode: &str) {
         Task::Read { epoch, force: true }
     });
 }
+fn complete_art(app: &AppHandle, state: &Shared, db: &Arc<Value>) {
+    let result = data::icons(&state.dir, db, |done, total, names| {
+        post(app, "progress", format!("补充图标 {done}/{total}"));
+        if !names.is_empty() {
+            post(
+                app,
+                "art",
+                json!({"set":db["set"],"version":db["version"],"names":names}),
+            );
+        }
+    });
+    let Ok(result) = result else {
+        post(app, "toast", "图标缓存暂不可用，稍后可在「数据」重新同步");
+        return;
+    };
+    if result.added > 0 && Arc::ptr_eq(db, &state.lib.read().unwrap()) {
+        let tables = crate::reader::Artwork::load(db, &state.dir.join("img"));
+        let _ = state.tx.send(Task::Artwork(db.clone(), tables));
+    }
+    if result.missing > 0 {
+        post(
+            app,
+            "toast",
+            format!("还有 {} 张图标待补齐，下次启动时继续", result.missing),
+        );
+    }
+}
+
 fn sync(app: AppHandle) {
     let state = app.state::<StateRef>().inner().clone();
     if state.busy.swap(true, Ordering::SeqCst) {
@@ -81,11 +109,7 @@ fn sync(app: AppHandle) {
                     post(&app, "toast", "知识库更新失败，保留本地资料");
                 }
                 post(&app, "toast", note);
-                let _ = data::icons(&state.dir, &db, |line| {
-                    post(&app, "progress", line);
-                    post(&app, "art", true);
-                });
-                post(&app, "art", true);
+                complete_art(&app, &state, &db);
             }
             Err(e) => {
                 let _ = state.model_checks.try_send(());
@@ -225,6 +249,19 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                 sync(app.clone());
             } else if !lib.is_null() {
                 let _ = state.model_checks.try_send(());
+                // A previous first run may have closed mid-download. Resume only
+                // missing images without hitting the ranking or guide APIs.
+                #[cfg(not(feature = "smoke"))]
+                if lib["provider"] == data::PROVIDER && !state.busy.swap(true, Ordering::SeqCst) {
+                    let state = state.inner().clone();
+                    let client = app.clone();
+                    thread::spawn(move || {
+                        low_priority();
+                        complete_art(&client, &state, &lib);
+                        state.busy.store(false, Ordering::SeqCst);
+                        post(&client, "progress", "");
+                    });
+                }
             }
             #[cfg(feature = "smoke")]
             crate::smoke::ready(&app);
@@ -610,9 +647,7 @@ pub fn run(base: PathBuf) {
         ])
         .register_uri_scheme_protocol("portrait", move |_, req| {
             let key = req.uri().path().trim_start_matches('/');
-            let response = tauri::http::Response::builder()
-                .header("Content-Type", "image/png")
-                .header("Cache-Control", "private, max-age=3600");
+            let response = tauri::http::Response::builder().header("Content-Type", "image/png");
             #[cfg(feature = "smoke")]
             if key == "fixture.png" {
                 return response
@@ -621,10 +656,17 @@ pub fn run(base: PathBuf) {
             }
             if data::is_icon(key) {
                 if let Ok(bytes) = std::fs::read(dir.join("img").join(key)) {
-                    return response.body(bytes).unwrap();
+                    return response
+                        .header("Cache-Control", "private, max-age=3600")
+                        .body(bytes)
+                        .unwrap();
                 }
             }
-            response.status(404).body(Vec::new()).unwrap()
+            response
+                .status(404)
+                .header("Cache-Control", "no-store")
+                .body(Vec::new())
+                .unwrap()
         })
         .setup(move |app| {
             let handle = app.handle().clone();

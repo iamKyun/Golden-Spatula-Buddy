@@ -49,6 +49,7 @@ pub enum Task {
     },
     Stop,
     Library,
+    Artwork(Arc<serde_json::Value>, crate::reader::Artwork),
     Vision,
     Interval(u64),
     RefreshOverlay,
@@ -233,6 +234,14 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 capture = None;
                 reader = None;
                 next = None;
+                continue;
+            }
+            Task::Artwork(db, tables) => {
+                if let Some(r) = &mut reader {
+                    if Arc::ptr_eq(&db, &state.lib.read().unwrap()) {
+                        r.update_art(tables);
+                    }
+                }
                 continue;
             }
             Task::Library => {

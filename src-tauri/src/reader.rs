@@ -470,6 +470,20 @@ fn one_purchase_after_a_roll_preserves_duplicates() {
         Some((2, "3".into()))
     );
 }
+// Build these reference tables on the download thread, away from fast shop OCR.
+pub(crate) struct Artwork {
+    symbols: Bank,
+    items: readouts::Items,
+}
+impl Artwork {
+    pub fn load(db: &Value, icons: &Path) -> Self {
+        Self {
+            symbols: Bank::load(db, icons),
+            items: readouts::Items::load(db, icons),
+        }
+    }
+}
+
 pub struct Reader {
     library_set: u64,
     mismatch: Option<u64>,
@@ -496,6 +510,17 @@ pub struct Reader {
     pub(crate) archive: lineup::Watch,
 }
 impl Reader {
+    pub(crate) fn update_art(&mut self, data: Artwork) {
+        self.symbols = data.symbols;
+        self.items = data.items;
+        // A refresh of the catalogue must not throw away the shop baseline,
+        // replay isolation, opponent state or a pending one-shot target scan.
+        self.cache.stamps[1] = None;
+        self.cache.stamps[7] = None;
+        self.cache.icon_rows.clear();
+        self.archive.refresh_art();
+    }
+
     pub fn new(db: &Value, icons: &Path) -> Result<Self> {
         let lang = Language::CreateLanguage(h!("zh-Hans-CN"))?;
         let engine = OcrEngine::TryCreateFromLanguage(&lang)
