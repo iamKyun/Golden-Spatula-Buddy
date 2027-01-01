@@ -8,7 +8,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from classifiers import sha, verified_model
-from register import MAX_ZIP, PINNED, ROOT as ZIP_ROOT, SOURCE_V2, UPSTREAM, V2, validate_archive
+from register import MAX_ZIP, PINNED, ROOT as ZIP_ROOT, SOURCE_V2, UPSTREAM, V2, package_guide, validate_archive
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -105,7 +105,7 @@ def build(work, output, identity=None, augments=None, check_only=False):
         ),
         "Apache-2.0.txt": (ROOT / "models/LICENSE-Apache-2.0.txt").read_bytes().replace(b"\r\n", b"\n"),
         "MIT.txt": (ROOT / "LICENSE").read_bytes().replace(b"\r\n", b"\n"),
-        "README.md": (HERE / "PACK.md").read_bytes().replace(b"\r\n", b"\n"),
+        "README.md": package_guide(VERSION),
         **verified_model("identity", identity),
         **verified_model("augments", augments),
         **training_source(work, check_only),

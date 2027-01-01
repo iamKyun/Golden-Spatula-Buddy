@@ -13,6 +13,7 @@ param(
   [switch]$EvaluateIdentity,
   [switch]$IdentityCoverage,
   [string]$IdentityViews,
+  [string]$IdentityBase,
   [string]$IdentityOutput,
   [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$')][string]$IdentityTrial,
   [ValidateRange(1,50)][int]$IdentitySyntheticPercent = 30,
@@ -52,6 +53,9 @@ if ($CheckVision -and ($PackageVision -or $Deploy -or $InstallDependencies -or $
 if (($IdentityRecipe -ne 'classic' -or $PSBoundParameters.ContainsKey('IdentitySeed') -or
      $PSBoundParameters.ContainsKey('IdentitySyntheticPercent')) -and !$IdentityTrial) {
   throw 'Use -IdentityRecipe, -IdentitySeed or -IdentitySyntheticPercent only for a named validation trial.'
+}
+if ($IdentityBase -and !$IdentityTrial) {
+  throw 'Use -IdentityBase only with a named identity trial.'
 }
 if ($IdentityTrial -and (!$IdentityRecords -or $EvaluateIdentity -or $IdentityCoverage -or $IdentityModel -or $AugmentModel -or
     $AugmentsOnly -or $AugmentsOffline -or $AugmentCatalog -or $OfficialAugmentCatalog -or $Deploy -or
@@ -200,6 +204,13 @@ try {
     if ($IdentityTrial) {
       $out="$workDir/identity-trials/$IdentityTrial"
       if (Test-Path -LiteralPath $out) {throw 'The identity trial already exists. Choose a new trial name.'}
+      if ($IdentityBase) {
+        $primary=(Get-Item -LiteralPath ([IO.Path]::GetFullPath($IdentityBase,$root))).FullName
+        if (!$primary.StartsWith("$root\.work\", [StringComparison]::OrdinalIgnoreCase)) {
+          throw 'Keep reviewed classifier inputs inside the ignored .work folder.'
+        }
+        $options+=@('--base',$primary)
+      }
       $fraction=($IdentitySyntheticPercent / 100).ToString([Globalization.CultureInfo]::InvariantCulture)
       $options+=@('--validation-only','--seed',$IdentitySeed,'--recipe',$IdentityRecipe.ToLowerInvariant(),'--synthetic-fraction',$fraction)
     }

@@ -242,6 +242,7 @@ def main():
     ap.add_argument("--records", type=Path, required=True)
     ap.add_argument("--library", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--base", type=Path, help="Reviewed identity model for validation-only supplemental training")
     ap.add_argument("--epochs", type=int, default=54)
     ap.add_argument("--pause", type=float, default=.012)
     ap.add_argument("--seed", type=int, default=1923)
@@ -251,6 +252,8 @@ def main():
     ap.add_argument("--validation-only", action="store_true", help="Export a candidate without predicting on test crops")
     ap.add_argument("--device", choices=["cpu", "cuda", "auto"], default="cpu")
     args = ap.parse_args()
+    if args.base and (not args.validation_only or args.out.exists()):
+        ap.error("A supplemental run needs a new, validation-only output directory")
     if args.recipe != "classic" and not args.validation_only:
         ap.error("Experimental recipes are restricted to validation-only trials")
     if args.epochs < 1 or args.pause < 0:
@@ -294,6 +297,10 @@ def main():
     yt = torch.tensor(y[tr], device=dev)
     x = downsample_filter(x)
     xv = torch.tensor(x[valid], device=dev)
+    supplement = None
+    if args.base:
+        from identity_supplement import SupplementPlan
+        supplement = SupplementPlan(args.base, lib, rows, ids, x[valid])
     weights = training_weights(y[tr], zone[tr], args.balance_zones, wide, synthetic, args.synthetic_fraction)
     opt = torch.optim.AdamW(net.parameters(), lr=.0025, weight_decay=.015)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(opt, args.epochs)
@@ -317,7 +324,7 @@ def main():
         net.eval()
         with torch.inference_mode():
             logits = torch.cat([candidate(u) for u in xv.split(64)]).cpu().numpy()
-        merit = valid_checkpoint(logits, y[valid])
+        merit = supplement.rank(logits) if supplement else valid_checkpoint(logits, y[valid])
         if merit is not None and (best is None or merit > best):
             best, best_epoch = merit, ep + 1
             torch.save(candidate.state_dict(), out/"identity.pt")
@@ -328,6 +335,15 @@ def main():
         raise ValueError("No checkpoint retained correct names without validation errors")
     net = net.cpu().eval()
     net.load_state_dict(torch.load(out/"identity.pt", map_location="cpu", weights_only=True))
+    if supplement:
+        # Recompute gates on CPU, then audit the actual combined ONNX output.
+        with torch.inference_mode():
+            scores = torch.cat([net(batch.cpu()) for batch in xv.split(64)]).numpy()
+        net = supplement.freeze(net, scores)
+        ids = net.ids
+        mapping = {key: i for i, key in enumerate(ids)}
+        y = np.array([mapping.get(row["label"], len(ids)) for row in rows], dtype=np.int64)
+        torch.save(net.state_dict(), out/"identity.pt")
     path = out/"identity.onnx"
     torch.onnx.export(net, torch.zeros(1, 3, 48, 40), path, input_names=["rgb"],
                       output_names=["scores"], dynamic_axes={"rgb": {0: "n"}, "scores": {0: "n"}},
@@ -342,12 +358,14 @@ def main():
     logits = predict(x[valid])
     with torch.inference_mode():
         np.testing.assert_allclose(logits[:16], net(xv[:16].cpu()).numpy(), atol=1e-4, rtol=1e-4)
-    threshold = validation_threshold(logits, y[valid])
+    threshold = supplement.threshold if supplement else validation_threshold(logits, y[valid])
     report = {"by_id": dict(counts), "epochs": args.epochs, "seed": args.seed,
               "balance_zones": args.balance_zones, "best_epoch": best_epoch,
               "records_sha256": hashlib.sha256(args.records.read_bytes()).hexdigest(),
               "threshold": threshold, "splits": split_summary(rows),
               "model_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    if supplement:
+        report["supplement"] = supplement.audit(logits, ids)
     report["recipe"] = args.recipe
     report["synthetic_fraction"] = args.synthetic_fraction if synthetic.any() else 0
     report["recorded_by_id"] = dict(Counter(rows[i]["label"] for i in tr if not rows[i].get("synthetic")))

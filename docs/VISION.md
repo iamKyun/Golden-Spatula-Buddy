@@ -167,6 +167,14 @@ $dir = '.work/ml/ident19'
 
 新标注请带上匿名整局编号 `game`、近重复分组 `cluster` 与视角 `view`（`own`、`opponent` 或 `unknown`）。同一录像、整局、近重复组和相同像素不得分到不同集合。旧样本缺视角时只计入未知组。己方训练拒绝明确标为对手的裁片，对手画面只作独立复测。不要将旧模型的输出当成真值。
 
+要在已有识别结果上补充新弈子，可以把原始训练目录传给 [补充识别试验](../tools/vision/identity_supplement.py)。旧目录需有审核过的权重、ONNX、名单和带录像划分的训练报告。单独安装的增强包不含私人训练记录。
+
+```powershell
+./tools/vision/train.ps1 -Python $python -Library $lib -IdentityRecords .work/ml/ident19/records.json -IdentityTrial extra01 -IdentityBase .work/ml/identity -IdentityRecipe wide-ema -BalanceZones
+```
+
+试验先核对原有录像的训练、验证和测试分组。原模型认出的弈子保留原结果，只有空缺位置可以补名。新名字至少要在两段训练录像中出现，合计八个不同画面。模拟图不计入这个数。每个新名字从 99% 起单独选择阈值，在可补名的验证位置上至少认对两次，且没有错报，才会进入候选名单。导出后再用 CPU 核对原结果和新增命中。报告中的 `supplement` 列出本次补充的类别和阈值。这些门槛用于筛选候选，能否发布还要看留出录像、整盘回放、运行耗时和实战检查。
+
 可选的 `-BalanceZones` 只调整同一类内部场上和备战席的抽样权重，输出到独立的 `.work/ml/identity-balanced/`。在训练前固定样本划分、标签和随机种子。每轮只在验证集上选择权重和拒识阈值。没有可用阈值、全部拒识或仍有误认的轮次不参加比较。候选报告的 `validation_by_id` 分开记录每个弈子在场上和备战席的识别结果，未知样本单列。最后才给选定的模型运行留出测试。用错例修改过模型后须准备新的留出录像。
 
 ```powershell
@@ -275,7 +283,7 @@ $badge = @{Python=$python; BadgeRecords='.work/ml/ident19/records.json'; Experim
 
 ## 发布增强包
 
-维护者在隔离目录中验证训练结果后，核对[打包脚本](../tools/vision/package.py)中的 `REVIEWED` 输入摘要、[包内说明](../tools/vision/PACK.md)中的适用版本与赛季，以及[第三方许可](THIRD_PARTY.md)。脚本读取程序版本和卡名表赛季。重新训练后要先审核模型和对应检查点，再更新摘要。只加载来源可核验的检查点。
+维护者在隔离目录中验证训练结果后，核对[打包脚本](../tools/vision/package.py)中的 `REVIEWED` 输入摘要、[包内说明](../tools/vision/PACK.md)中的适用赛季和覆盖范围，以及[第三方许可](THIRD_PARTY.md)。脚本读取程序版本和卡名表赛季，自动在增强包的使用说明中写入版本号。重新训练后要先审核模型和对应检查点，再更新摘要。只加载来源可核验的检查点。
 
 格式 2 同时审核两组分类器、可编辑权重、名单和拒识阈值。默认工作目录为 `.work/ml/identity` 和 `.work/ml/augments`。也可用 `-IdentityModel` 和 `-AugmentModel` 指向已审核的训练输出。下面以 S19 的工作目录为例。
 

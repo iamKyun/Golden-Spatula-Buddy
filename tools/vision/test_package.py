@@ -7,7 +7,6 @@ import io
 import json
 from contextlib import redirect_stdout
 from pathlib import Path
-import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -46,8 +45,8 @@ class VisionTests(unittest.TestCase):
         for script in register.SOURCE_V2:
             path = Path(__file__).with_name(script)
             self.files["source/tools/vision/" + script] = path.read_bytes().replace(b"\r\n", b"\n")
-        self.files["README.md"] = self.files["source/tools/vision/PACK.md"]
-        self.version = re.search(rb"([0-9]+\.[0-9]+\.[0-9]+) Windows x64", self.files["README.md"])[1].decode()
+        self.version = package.VERSION
+        self.files["README.md"] = register.package_guide(self.version)
         self.files["names.json"] = encode(self.names)
         self.files["identity.json"] = encode(dict(
             format=1, set=19, roster=labels, ids=["1000", "1020"], threshold=.95,
@@ -78,10 +77,22 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(row["manifest"], fields["manifest"])
         self.assertEqual(row["augments"], register.sha('[["10","甲"],["2","乙"],["3","丙"]]'.encode()))
         self.assertEqual(row["roster"], classifiers.fingerprint(self.names["labels"]))
-        self.assertEqual(len(register.V2), 34)
+        self.assertEqual(len(register.V2), 38)
+        for script in ("identity_views.py", "identity_coverage.py", "eval_identity.py", "identity_supplement.py"):
+            self.assertIn("source/tools/vision/" + script, register.V2)
         self.assertTrue({"identity.json", "augments.onnx", "source/identity.safetensors",
                          "source/augments.safetensors", "source/tools/vision/train_augments.py"} <= register.V2)
         self.assertFalse(any(name.endswith((".pt", ".png", ".jpg", ".npz")) for name in register.V2))
+
+    def test_guide_version_follows_build_and_content_is_still_checked(self):
+        for version in ("1.4.1", "2.0.0"):
+            guide = register.package_guide(version)
+            self.assertIn(f"{version} Windows x64".encode(), guide)
+            package.archive_bytes({**self.files, "README.md": guide}, version)
+            with self.assertRaises(ValueError):
+                package.archive_bytes({**self.files, "README.md": guide + b"changed"}, version)
+        with self.assertRaises(ValueError):
+            register.package_guide("dev")
 
     def test_preserve_old_release_require_monotonic_revision_and_new_tag(self):
         v1 = {k: self.files[k] for k in register.V1}

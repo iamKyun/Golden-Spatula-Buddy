@@ -16,7 +16,8 @@ UPSTREAM = "ultralytics-8.4.260.tar.gz"
 SOURCE_V1 = frozenset(("train_board.py", "train_names.py", "eval_board.py", "install_local.py",
                        "package.py", "restore_board.py", "train.ps1", "requirements.txt", "PACK.md"))
 SOURCE_V2 = SOURCE_V1 | {"train_identity.py", "train_augments.py", "official_catalog.py",
-                         "register.py", "classifiers.py"}
+                         "register.py", "classifiers.py", "eval_identity.py", "identity_coverage.py",
+                         "identity_views.py", "identity_supplement.py"}
 BASE = {
     "board.onnx", "names.onnx", "names.json", "rec.onnx", "onnxruntime.dll",
     "ORT-LICENSE.txt", "ORT-ThirdPartyNotices.txt", "ORT-Privacy.md",
@@ -43,6 +44,17 @@ PINNED = {
 }
 PRIVATE = re.compile(rb"(?i)[a-z]:[\\/](users|workspace|documents and settings)[\\/]|"
                      rb"[\\/]\.work[\\/]ml[\\/]|sk-[a-zA-Z0-9]{24,}|github_pat_[a-zA-Z0-9_]{20,}")
+
+
+def package_guide(version):
+    """Stamp the application version on the visible guide. Keep the original in source/."""
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("Invalid application version")
+    raw = (HERE / "PACK.md").read_bytes().replace(b"\r\n", b"\n")
+    marker = "适用于金铲铲搭子 Windows x64".encode()
+    if raw.count(marker) != 1:
+        raise ValueError("Missing or repeated package header")
+    return raw.replace(marker, f"适用于金铲铲搭子 {version} Windows x64".encode())
 
 
 def validate_archive(archive, season, version):
@@ -88,7 +100,8 @@ def validate_archive(archive, season, version):
                 expected = (HERE / name.rsplit("/", 1)[1]).read_bytes().replace(b"\r\n", b"\n")
                 if data != expected:
                     raise ValueError(f"Source differs from the release checkout: {name}")
-        if hashes["README.md"] != hashes["source/tools/vision/PACK.md"]:
+        guide_hash = sha(package_guide(version)) if fmt == 2 else hashes["source/tools/vision/PACK.md"]
+        if hashes["README.md"] != guide_hash:
             raise ValueError("Inconsistent package documentation")
         if (set(labels) != {"set", "labels"} or type(labels["set"]) is not int
                 or labels["set"] != season or not isinstance(labels["labels"], list)

@@ -1,0 +1,140 @@
+"""Offline identity trials that can add names only after the reviewed model abstains."""
+from collections import defaultdict
+import io
+
+import numpy as np
+import torch
+from torch import nn
+
+
+def eligible_ids(rows, existing):
+    # Repeated renderings of one sprite cannot stand in for another recording.
+    frames = defaultdict(set)
+    for row in rows:
+        key = row["label"]
+        if row["split"] == "train" and not row.get("synthetic") and key != "?" and key not in existing:
+            frame = row.get("time", row["path"])
+            frames[key].add((row["source"].strip().casefold(), frame))
+    return {key for key, samples in frames.items()
+            if len(samples) >= 8 and len({source for source, _ in samples}) >= 2}
+
+
+def predictions(logits):
+    if logits.ndim != 2 or not np.isfinite(logits).all():
+        raise ValueError("Invalid identity scores")
+    probabilities = torch.softmax(torch.as_tensor(logits), 1).numpy()
+    return probabilities.argmax(1), probabilities.max(1)
+
+
+def calibrate(logits, ids, expected, available, eligible, floor):
+    """Only score rejected validation positions. Do not trade a wrong name for more hits."""
+    if logits.shape != (len(expected), len(ids)) or available.shape != expected.shape:
+        raise ValueError("Mismatched validation rows")
+    top, scores = predictions(logits)
+    gates, hits = {}, 0
+    for i, key in enumerate(ids):
+        if key not in eligible:
+            continue
+        selected = available & (top == i)
+        for level in (.99, .995, .998, .999, .9995, .9999):
+            accepted = selected & (scores >= max(level, floor))
+            n = int(accepted.sum())
+            if n < 2:
+                break
+            if (expected[accepted] == key).all():
+                gates[key] = max(level, floor)
+                hits += n
+                break
+    return gates, hits
+
+
+class SupplementalClassifier(nn.Module):
+    """One graph, one CPU session. The output contains only approved classes."""
+    def __init__(self, base, extra, base_ids, extra_ids, threshold, gates):
+        super().__init__()
+        self.base, self.extra = base, extra
+        if not gates or not set(gates) <= set(extra_ids) - set(base_ids) - {"?"}:
+            raise ValueError("No independent extra classes")
+        if not .95 <= threshold < 1 or not all(threshold <= level < 1 for level in gates.values()):
+            raise ValueError("Invalid supplemental threshold")
+        self.ids = ["?"] + sorted(set(base_ids[1:]) | set(gates))
+
+        def indices(name, data):
+            self.register_buffer(name, torch.tensor(data, dtype=torch.long))
+
+        self.register_buffer("threshold", torch.tensor(threshold, dtype=torch.float32))
+        # Values above 1 leave unverified and primary classes permanently disabled.
+        self.register_buffer("gates", torch.tensor([gates.get(k, 2.) for k in extra_ids], dtype=torch.float32))
+        indices("base_ix", [base_ids.index(k) if k in base_ids else 0 for k in self.ids])
+        self.register_buffer("base_mask", torch.tensor([k in base_ids for k in self.ids]))
+        indices("extra_ix", [extra_ids.index(k) if k in gates else 0 for k in self.ids[1:]])
+        self.register_buffer("extra_mask", torch.tensor([k in gates for k in self.ids[1:]]))
+        indices("discard", [i for i, k in enumerate(extra_ids) if k not in gates])
+
+    def forward(self, x):
+        original, candidate = self.base(x), self.extra(x)
+        confidence, index = torch.softmax(original, dim=1).max(dim=1)
+        score, picked = torch.softmax(candidate, dim=1).max(dim=1)
+        # Keep the primary decision even in the roundoff band around the Rust threshold.
+        use = ((index == 0) | (confidence < self.threshold - 1e-5)) & (score >= self.gates.index_select(0, picked))
+        primary = torch.where(self.base_mask, original.index_select(1, self.base_ix), -10000.)
+        # Discarded logits still count against the new name's confidence.
+        unknown = torch.logsumexp(candidate.index_select(1, self.discard), 1, keepdim=True)
+        kept = torch.where(self.extra_mask, candidate.index_select(1, self.extra_ix), -10000.)
+        return torch.where(use[:, None], torch.cat([unknown, kept], 1), primary)
+
+
+class SupplementPlan:
+    def __init__(self, path, library, rows, ids, validation):
+        from classifiers import checked, export
+        from eval_identity import checked_spec
+        from train_identity import build, read, session
+        for ext in (".json", ".onnx"):
+            name = "identity" + ext
+            checked(name, (path / name).read_bytes())
+        spec = checked_spec(path, library)
+        primary = read(path / "metrics.json")
+        sources = {r["source"].strip().casefold(): r["split"] for r in rows if not r.get("synthetic")}
+        if not primary.get("sources") or any(sources.get(k.strip().casefold()) != group
+                                             for k, group in primary["sources"].items()):
+            raise ValueError("Primary and supplemental recordings must retain their original split")
+        raw = checked("identity.pt", (path / "identity.pt").read_bytes())
+        self.base = build(len(spec["ids"]) + 1).eval()
+        self.base.load_state_dict(torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True))
+        if export("identity", self.base) != (path / "identity.onnx").read_bytes():
+            raise ValueError("Primary checkpoint and runtime model differ")
+        self.ids, self.original = ids, ["?"] + spec["ids"]
+        self.digest, self.threshold = spec["sha256"], spec["threshold"]
+        self.eligible = eligible_ids(rows, set(spec["ids"]))
+        self.expected = np.array([r["label"] for r in rows if r["split"] == "valid"])
+        if len(self.expected) != len(validation) or not self.eligible:
+            raise ValueError("Missing validation positions or real training evidence")
+        run = session(path / "identity.onnx")
+        logits = np.concatenate([run.run(None, {"rgb": validation[i:i+32]})[0]
+                                 for i in range(0, len(validation), 32)])
+        index, score = predictions(logits)
+        self.available = (index == 0) | (score < self.threshold - 1e-5)
+        self.old = np.where(score >= self.threshold, np.array(self.original)[index], "?")
+
+    def fit(self, scores):
+        return calibrate(scores, self.ids, self.expected, self.available, self.eligible, self.threshold)
+
+    def rank(self, scores):
+        gates, hits = self.fit(scores)
+        return (hits, len(gates)) if hits else None
+
+    def freeze(self, net, scores):
+        self.gates, self.hits = self.fit(scores)
+        return SupplementalClassifier(self.base, net, self.original, self.ids, self.threshold, self.gates).eval()
+
+    def audit(self, logits, ids):
+        index, score = predictions(logits)
+        now = np.where(score >= self.threshold, np.array(ids)[index], "?")
+        if len(now) != len(self.old) or np.any((self.old != "?") & (self.old != now)):
+            raise ValueError("Export changed a primary decision")
+        added = (self.old == "?") & (now != "?")
+        if (int(added.sum()) != self.hits or (now[added] != self.expected[added]).any()
+                or set(now[added]) != set(self.gates)):
+            raise ValueError("Export changed supplemental validation results")
+        return {"primary_sha256": self.digest, "class_thresholds": self.gates,
+                "validation_added": self.hits, "primary_names": int((self.old != "?").sum())}
