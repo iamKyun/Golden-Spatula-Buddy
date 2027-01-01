@@ -126,6 +126,11 @@ button[data-glyph=reset]>.glyphArt>image {--gesture:iconTurn .58s ease-in-out re
   --gesture:iconLift .42s ease-out
 }
 .glyphArt[data-art=sword]>image {--gesture:singleSword .5s ease-out}
+.glyphArt[data-art=back]>image {--gesture:iconBack .42s ease-out}
+@keyframes iconBack {
+  34% {transform:translateX(-15%)}
+  66% {transform:translateX(4%)}
+}
 @keyframes singleSword {
   35% {transform:rotate(-9deg) scale(1.04)}
   60% {transform:rotate(60deg) scale(1.13)}

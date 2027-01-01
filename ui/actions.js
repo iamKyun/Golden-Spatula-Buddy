@@ -1,9 +1,9 @@
 'use strict';
 // One accessible name per control, shared with the visible hover / focus hint.
 const Actions=(()=>{
-  // Only directional and binary marks are drawn in the current text color.
+  // Keep compact disclosure and binary marks in the current text color.
   const marks={
-    back:'M20 12H4m7-7-7 7 7 7',arrow:'M9 5l7 7-7 7',arrowDown:'M12 4v15m-7-7 7 7 7-7',
+    arrow:'M9 5l7 7-7 7',arrowDown:'M12 4v15m-7-7 7 7 7-7',
     close:'M6 6l12 12M6 18 18 6',plus:'M12 5v14M5 12h14',minus:'M4 12h16',check:'M4 12l6 6L20 6'
   };
   const assets=[
@@ -11,7 +11,7 @@ const Actions=(()=>{
     'balance','shield','medal','shop','volume','pause','play','pin','lock','unlock',
     'star','coins','heart','level','flag','moon','sun','display','settings','info',
     'gear','hex','person','people','folder','edit','erase','trash','save','paste',
-    'copy','link','search','calibrate','route','refresh','swap','layers','plug','timer'
+    'copy','link','search','calibrate','route','refresh','swap','layers','plug','timer','back'
   ];
   // Build once from local names. Inline SVG preserves the different icon sizes
   // used in the timeline, toolbars and narrow layouts without adding a wrapper.
