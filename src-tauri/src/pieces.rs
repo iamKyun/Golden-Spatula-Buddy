@@ -2,6 +2,9 @@ use super::{readouts::rgb, Pixels};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 
+#[path = "pieces/pc_stars.rs"]
+mod pc_stars;
+
 #[derive(Debug, Serialize, Clone, PartialEq)]
 pub struct Piece {
     pub x: u16,
@@ -59,7 +62,7 @@ fn crop(b: &Pixels, cx: usize, cy: usize, bench: bool) -> (String, Vec<u8>) {
 }
 // The PC client draws a narrow metal strip between the chevron and the
 // health bar. Sampling the whole chevron also picks up the arena behind it.
-fn pc_badge(b: &Pixels, x: usize, y: usize) -> Option<u8> {
+fn strip_votes(b: &Pixels, x: usize, y: usize) -> [usize; 3] {
     let mut votes = [0_usize; 3];
     let rows = b.height * 5 / 1440;
     for v in y + 1..=y + rows {
@@ -74,6 +77,11 @@ fn pc_badge(b: &Pixels, x: usize, y: usize) -> Option<u8> {
             }
         }
     }
+    votes
+}
+
+fn strip_winner(votes: [usize; 3], height: usize) -> Option<u8> {
+    let rows = height * 5 / 1440;
     let best = (0..3).max_by_key(|&i| votes[i])?;
     (votes[best] >= rows.max(2) && votes[best] * 2 > votes.iter().sum::<usize>())
         .then_some(best as u8 + 1)
@@ -136,7 +144,10 @@ fn scaled_player_plate(b: &Pixels, x: usize, y: usize) -> bool {
             total += 1;
         }
     }
-    total > 0 && 3 * dark >= 2 * total && 12 * digit >= total
+    // A highly compressed plate can bleed into the edges of the digit.
+    // Accept the lighter corners only on a uniformly bright player bar.
+    let flat = min >= 190 * rows && max - min <= 12 * rows;
+    total > 0 && (3 * dark >= 2 * total || (flat && 5 * dark >= 3 * total)) && 12 * digit >= total
 }
 
 // A green movement marker can resemble a full bar at one scan line. It has
@@ -254,17 +265,17 @@ pub(super) fn detect(b: &Pixels, style: BarStyle) -> Vec<Piece> {
             if dark < 7 {
                 continue;
             }
+            let mut votes = [0; 3];
             let mark = if desktop && w >= 1280 && h >= 720 {
                 if decoration(b, start, y) {
                     continue;
                 }
-                pc_badge(b, start, y)
+                votes = strip_votes(b, start, y);
+                strip_winner(votes, h)
             } else {
                 badge(b, start, y)
             };
-            let star = if let Some(n) = mark {
-                n
-            } else {
+            if mark.is_none() {
                 if !pc {
                     continue;
                 }
@@ -283,7 +294,11 @@ pub(super) fn detect(b: &Pixels, style: BarStyle) -> Vec<Piece> {
                 if above < 7 {
                     continue;
                 }
-                0
+            }
+            let star = if desktop {
+                pc_stars::verified(b, start, y, votes, mark)
+            } else {
+                mark.unwrap_or(0)
             };
             bars.push((cx, y, star));
             if bars.len() >= 24 {
@@ -551,7 +566,10 @@ fn pc_star_strip_and_player_plate() {
             stride: width * 4,
             bgra: false,
         };
-        (pc_badge(&b, x, 10), player_bar(&b, x, 10))
+        (
+            strip_winner(strip_votes(&b, x, 10), height),
+            player_bar(&b, x, 10),
+        )
     };
     // A green arena and a brightly colored plant flank the thin badge.
     paint(&mut bytes, 470, 495, [115, 185, 245]);

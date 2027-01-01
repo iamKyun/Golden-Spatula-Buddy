@@ -3,7 +3,7 @@
 Run prepare, then read the numbered train and valid sheets. Numbers restart at
 zero for each split. In labels.json enter star (1, 2, 3 or 0 for unreadable /
 no unit) and reviewer ("human" or "assistant-visual"). Leave unreviewed cells
-null. Never generate ground truth from pc_badge. Run fit before opening the
+null. Never derive labels from the detector. Run fit before opening the
 test sheets, then review the holdout and run evaluate once. Keep the output
 directory private. Do not package these weights or run them in the reader.
 """
@@ -209,7 +209,7 @@ def review_set(records, out, include_test=False, *, data=None):
 
 
 def baseline(x, height=1080):
-    """Emulate pieces.rs pc_badge at the native JPEG size, not a full scan."""
+    """Reference metal strip only. Native bar borders and crest checks require an intact frame."""
     w = height * 16 // 9
     y = round(w * .005)
     v = x[y].astype(int)
