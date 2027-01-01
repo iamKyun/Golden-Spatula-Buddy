@@ -92,7 +92,10 @@ fn selected(profiles: &Profiles, msg: &Value) -> Result<Config> {
         .filter(|&n| n > 0)
         .context("请先在大模型 API 设置中保存一个支持图片的接口")?;
     ensure!(
-        (msg["profileId"].as_u64() == Some(id) || msg["profileId"] == id.to_string())
+        (msg["profileId"].as_u64() == Some(id)
+            || msg["profileId"]
+                .as_str()
+                .is_some_and(|s| s == id.to_string()))
             && msg["base"] == c.base
             && msg["model"] == c.model
             && !c.base.is_empty()

@@ -172,7 +172,7 @@ fn tile(img: &RgbImage, x: f32, y: f32, side: f32) -> Option<Tile> {
     // anti-aliased resized copies comparable to the local catalogue.
     let mut out = [0; N];
     let step = side / SIDE as f32;
-    for (k, pixel) in out.chunks_exact_mut(3).enumerate() {
+    for (k, pixel) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
         let cx = x - side * 0.5 + (k % SIDE) as f32 * step - 0.5;
         let cy = y - side * 0.5 + (k / SIDE) as f32 * step - 0.5;
         let mut sum = [0u16; 3];

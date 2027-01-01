@@ -89,8 +89,10 @@ impl Row {
                 let start = v * stride + 4 * x;
                 let offset = start + top * stride;
                 for (src, dest) in self.bytes[offset..offset + 4 * w]
-                    .chunks_exact(4)
-                    .zip(bytes[start..start + 4 * w].chunks_exact_mut(4))
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(bytes[start..start + 4 * w].as_chunks_mut::<4>().0)
                 {
                     // Green is byte 1 in both BGRA and RGBA.
                     let value = src[1].saturating_sub(112).saturating_mul(2);

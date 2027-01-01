@@ -215,7 +215,7 @@ fn measure(reader: &mut Reader, target: &Reference, cnn: bool, queue: &Supplemen
         let (x, y, w, h) = name_region(true, frame.strip.rail, 2, true).bounds(&band);
         for row in y..y + h {
             let start = row * band.stride + x * 4;
-            for pixel in data[start..start + w * 4].chunks_exact_mut(4) {
+            for pixel in data[start..start + w * 4].as_chunks_mut::<4>().0 {
                 pixel.copy_from_slice(&[30, 34, 43, 255]);
             }
         }
