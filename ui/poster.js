@@ -319,10 +319,10 @@ const Poster=(()=>{
       const token=generation,value=draft();
       saving=true;sync();status('正在保存到本机…');
       try{
-        const ok=await Roster.savePoster(value);
+        const id=await Roster.savePoster(value);
         if(token!==generation)return;
-        if(!ok)throw new Error('阵容保存失败，请检查本机阵容文件。');
-        close();showSavedPoster();toast('已保存 · '+value.title);
+        if(!id)throw new Error('阵容保存失败，请检查本机阵容文件。');
+        close();showSavedRoster(id);toast('已保存 · '+value.title);
       }catch(e){
         if(token===generation){saving=false;sync();status(e.message,true);}
       }

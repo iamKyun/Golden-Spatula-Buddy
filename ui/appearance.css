@@ -108,14 +108,11 @@ header nav button:not(.on)[data-glyph]:hover:not(:disabled) {background:var(--fr
   box-shadow:var(--panel-edge);border-color:var(--rim)
 }
 .prefBlock button.outline,.card .cta button.outline,#guideBar button.outline,
-button.filter:not(.active),#heading button.outline,#searchBox,#sort {
+button.filter:not(.active),#heading button.outline,#searchBox,#libraryQuery select {
   background:var(--glass);border-color:var(--frame);box-shadow:var(--lift);border-radius:13px
 }
 #searchBox:focus-within {outline:2px solid var(--swatch);outline-offset:1px}
-#list .quick .filter,#list .card .cta button[data-caption] {border-radius:13px}
-#list .quick .filter.active {
-  color:var(--buy);background:var(--focus-pane);box-shadow:var(--lip);border-color:var(--accent-line)
-}
+#list .card .cta button[data-caption] {border-radius:13px}
 .prefBlock button.outline:not(:disabled):hover,.card .cta button.outline:not(:disabled):hover,
 #guideBar button.outline:not(:disabled):hover,button.filter:not(.active):hover,#heading button.outline:hover {
   background:var(--focus-pane);border-color:var(--accent-line)

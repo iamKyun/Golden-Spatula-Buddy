@@ -87,7 +87,7 @@ async function editor(){
     image:()=>'',icon:()=>'',accent:[],Actions:{button:()=>'',set:noop},Studio:{reset:noop,cancel:noop},
     Lineup:{custom:target,useRoster:()=>actions.push('lock')},boardNow:()=>({lock:'imported'}),
     Mains:main,Notebook:{invalidate:noop},Motion:{pulse:noop},Sounds:{play:noop},toast:noop,render:noop,
-    renderList:()=>paints++,showSavedPoster:()=>shown++
+    renderList:()=>paints++,showSavedRoster:id=>{assert.equal(id,writes.at(-1).seasons[db.set].records[0].id);shown++;}
   });
   for(const f of ['formation','poster-draft','roster-file','roster'])
     vm.runInContext(fs.readFileSync(require.resolve('../ui/'+f+'.js'),'utf8'),ctx);
@@ -155,8 +155,8 @@ async function editor(){
   let uuid=0;
   ctx.crypto.randomUUID=()=>String(++uuid);
   const both=await Promise.all([roster.savePoster(direct),roster.savePoster(direct)]);
-  assert.deepEqual(both,[true,true]);
-  assert.equal(await roster.savePoster(direct),true);
+  assert.deepEqual(both,['mine-1','mine-1']);
+  assert.equal(await roster.savePoster(direct),'mine-1');
   assert.equal(writes.length,2);
   const [fresh,prior]=writes[1].seasons[db.set].records;
   assert.deepEqual(prior,row);
@@ -179,7 +179,7 @@ async function editor(){
   const stale=roster.savePoster(clone(draft));
   ctx.db.version='23.1b';
   release();
-  assert.equal(await saving,true);
+  assert.equal(await saving,'mine-2');
   await assert.rejects(stale,/版本/);
   assert.equal(file.pending,false);
   ctx.db.version=db.version;

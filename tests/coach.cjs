@@ -1,6 +1,7 @@
 'use strict';
 const strict=require('node:assert/strict');
 require('./roster-file.cjs');
+require('./library.cjs');
 require('./poster-draft.cjs');
 require('./lock-offer.cjs');
 require('./team-choice.cjs');

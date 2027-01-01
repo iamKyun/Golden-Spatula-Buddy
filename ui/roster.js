@@ -7,13 +7,8 @@ const Roster=(()=>{
   const deleted=new Set();
   let season,records=[],teams=[],draft=null,unreadable='';
   const phase=Formation.names;
-  let incoming,opened=false;
+  let incoming;
   function prepare(data){incoming=data;}
-  function firstPinned(){
-    if(opened)return false;
-    opened=true;
-    return !!teams[0]?.archive.pinned;
-  }
   const latest=a=>a?.stages?.[2]||a?.stages?.[1]||a?.stages?.[0];
   const slotFor=(row,id)=>{
     const stage=row?.boards?.[2]||latest(row);
@@ -64,7 +59,7 @@ const Roster=(()=>{
   const canonical=value=>JSON.stringify(value,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)?
     Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
   function load(){
-    if(db.set!==season){deleted.clear();opened=false;}
+    if(db.set!==season)deleted.clear();
     season=db.set;
     if(draft&&draft.set!==season)form().hidePopover();
     unreadable=RosterFile.problem;
@@ -261,8 +256,9 @@ const Roster=(()=>{
     if(old&&canonical(row)===canonical({...old,updated:undefined}))return;
     row.updated=Date.now();
     if(!await store(row)||row.set!==season||!find(row.id))return;
-    if(tab!=='library'||mode!=='mine')$('nav [data-id="library"]').classList.add('rosterNew');
-    toast((old?'已补充':'已收录')+' · '+row.title+'　阵容库 / 自定义阵容');
+    if(tab!=='library'||Guide.active()||Settings.visible()||!$('#list .rosterRow[data-id="'+CSS.escape(row.id)+'"]'))
+      $('nav [data-id="library"]').classList.add('rosterNew');
+    toast((old?'已更新':'已存入阵容库')+' · '+row.title);
   }
   // A scan always snapshots the current game. User edits in the library
   // and omissions from the collection preview cannot substitute a different team.
@@ -300,9 +296,12 @@ const Roster=(()=>{
     return team;
   }
   function search(text){
-    if(tab==='library'&&mode==='mine'&&!Guide.active()&&!Settings.visible())$('nav [data-id="library"]').classList.remove('rosterNew');
-    return !text?teams:teams.filter(c=>[c.name,Season.blueprint95(db,c)?'史密斯95 史密奇95 卡奇丽95'+(Season.isRemix(c)?' 卡奇丽2.0 海之歌 芸阿娜 艾希 史密奇 十五 九五':''):'',...Object.values(c.archive.notes),...c.traits.map(t=>t.name),
-      ...c.heroes.flatMap(h=>[h.heroName,short(h.heroName),...(heroes[h.heroId].aliases||[])])].join(' ').toLowerCase().includes(text));
+    if(!text)return teams;
+    return teams.filter(c=>{
+      const aliases=Season.blueprint95(db,c)?'史密斯95 史密奇95 卡奇丽95'+
+        (Season.isRemix(c)?' 卡奇丽2.0 海之歌 芸阿娜 艾希 史密奇 十五 九五':''):'';
+      return TeamLibrary.matches(c,text,heroes,short,aliases);
+    });
   }
   function flags(c,showText=false){
     const a=c.archive;
@@ -310,25 +309,17 @@ const Roster=(()=>{
       Actions.button('class="text rosterFlag" data-do="'+type+'" data-id="'+esc(c.compId)+'" aria-pressed="'+!!on+'"',
         glyph,(on?'取消':'')+label+' · '+c.name,null,showText?(on?'已':'')+label:undefined)).join('');
   }
-  function html(rows,query){
-    if(!rows.length){
-      const hint=unreadable?esc(unreadable):query?'试试弈子名或运营关键词':
-        '直接粘贴攻略图，或点右上角「一图流导入」。'+
-        ($('#autoArchive').checked&&live?'也可以在游戏里打开阵容详情，停留几秒即可自动收录。':'');
-      return '<div class="blank"><h2>'+(query?'未找到阵容':'自定义阵容')+'</h2>'+hint+'</div>';
-    }
-    return (unreadable?'<p class="smallnote" role="alert">'+esc(unreadable)+'</p>':'')+'<div class="rosterTable">'+rows.map(c=>{
-      const a=c.archive,n=Object.keys(a.notes).length;
-      const stages=stagesFor(a).map(s=>phase[s.index]).join(' / ');
-      const meta=[a.version,c.heroes.length+' 人',stages||(a.local?'手动创建':'游戏识别'),n?n+' 条思路':'',a.edited?'已编辑':'',!a.carry?'主 C 待核对':''];
-      return '<article class="rosterRow'+(a.pinned?' pinned':'')+'" data-do="detail" tabindex="0" data-comp="'+c.compId+'" data-id="'+c.compId+'">'+
-        '<div class="rosterBar"><div><h3>'+esc(c.name)+'</h3><small>'+esc(meta.filter(Boolean).join(' · '))+'</small></div>'+
-        Mains.button(c)+flags(c,true)+action('editRoster','edit','编辑阵容和思路',c.compId,'text',null,'编辑')+
-        action('deleteRoster','trash','删除本机阵容',c.compId,'text',null,'删除')+
-        action('useRoster','swords','本局使用 · '+c.name,c.compId,'copy',null,'本局使用')+'</div>'+
-        '<div class="lineup">'+c.heroes.map(h=>face(h,false,false,h.isCarry)).join('')+'</div>'+
-        (n?'<p>'+esc(a.notes['运营思路']||a.notes['我的备注']||Object.values(a.notes)[0])+'</p>':'')+'</article>';
-    }).join('')+'</div>';
+  function summary(c){
+    const a=c.archive;
+    const role=a.carry?(a.estimated?'推测主 C ':'主 C ')+short(c.heroes[0].heroName):'主 C 待核对';
+    const memo=a.notes['运营思路']||a.notes['我的备注']||Object.values(a.notes)[0];
+    const info=memo||stagesFor(a).map(s=>phase[s.index]).join(' / ')||a.version;
+    return esc([role,c.heroes.length+' 人',info].filter(Boolean).join(' · '));
+  }
+  function actions(c){
+    return action('editRoster','edit','编辑阵容和思路',c.compId,'text',null,'编辑')+
+      action('deleteRoster','trash','删除本机阵容',c.compId,'text',null,'删除')+
+      action('useRoster','swords','本局使用 · '+c.name,c.compId,'copy',null,'本局使用');
   }
   function notes(c,section){
     const a=c.archive;
@@ -612,10 +603,10 @@ const Roster=(()=>{
     const {boards,title,notes}=checkedPoster(value);
     const row=editedRow({boards},title,[['我的备注',notes]]);
     // The preview stays put until the native write succeeds. Its caller then
-    // opens the personal list once, without an optimistic coach refresh.
+    // reveals that exact record, even when another team has the same name.
     const write=store(row,false,undefined,{paint:false,report(message){throw new Error(message);}});
     if(!await write)throw new Error(fileError());
-    return true;
+    return row.id;
   }
   async function savePoster(value){
     if(!value||typeof value!=='object')throw new Error('请先识别阵容');
@@ -833,7 +824,7 @@ const Roster=(()=>{
       if(use&&!mismatch&&Lineup.custom===prior&&boardNow().lock===lock)Lineup.useRoster(saved);
       else{
         Sounds.play(cue);
-        if(tab==='library'&&editing.posterVersion)showSavedPoster();else render(true);
+        if(tab==='library'&&!editing.id)showSavedRoster(row.id);else render(true);
         toast(active?'已保存到阵容库，本局仍用原阵容':'已保存 · '+row.title);
       }
     };
@@ -873,7 +864,7 @@ const Roster=(()=>{
     pick('notes');validate();$('#rosterInfo').textContent=plan.keep?'已更新运营，棋盘不变':'三阶段已摆好，切换棋盘核对后保存';
     return true;
   }
-  return {init,sync,load,prepare,snapshot,applyPlan,editPoster,savePoster,all:()=>teams.slice(),firstPinned,flags,receive,observation,target,find,source,search,html,notes,positions,showStage,handle,get count(){return teams.length;}};
+  return {init,sync,load,prepare,snapshot,applyPlan,editPoster,savePoster,all:()=>teams.slice(),flags,receive,observation,target,find,source,search,summary,actions,notes,positions,showStage,handle,get count(){return teams.length;},get problem(){return unreadable;}};
 })();
 
 // One player action authorizes one change. Ordinary collection events can

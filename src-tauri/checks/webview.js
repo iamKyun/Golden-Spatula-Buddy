@@ -57,6 +57,23 @@
       const b=q(selector),label=b?.querySelector('.actionLabel');
       return !!label?.clientWidth&&label.textContent===caption&&b.scrollWidth<=b.clientWidth+1;
     };
+    const filterLibrary=value=>{
+      const filter=q('#libraryFilter');
+      filter.value=value;filter.dispatchEvent(new Event('change'));
+    };
+    const libraryTools=(settled=false)=>{
+      // An arriving tab translates the whole workspace by 12 px. Test the
+      // controls against that surface, then the settled surface against the window.
+      const surface=q('#content').getBoundingClientRect();
+      if(settled&&(surface.left < -1||surface.right>innerWidth+1))return false;
+      const fits=selector=>{
+        const node=q(selector),box=node.getBoundingClientRect();
+        return box.width>0&&box.left>=surface.left-1&&box.right<=surface.right+1&&node.scrollWidth<=node.clientWidth+1;
+      };
+      return ['#heading','#libraryQuery','#filters','#searchBox','#libraryFilter','#sort','#libraryCount'].every(fits)&&
+        hasCaption('#openPoster','一图流导入')&&hasCaption('#openStudio','AI 构筑')&&hasCaption('#newRoster','新建阵容')&&
+        q('#libraryCount').textContent===all('#list .card').length+' 套'&&!q('#shelfTitle').clientWidth&&!q('#mainActions').clientWidth;
+    };
     const tabFits=id=>{
       const main=q('main'),rail=q('#coachRail'),content=q('#content');
       return q('nav [aria-current=page]')?.dataset.id===id&&
@@ -99,7 +116,7 @@
     const fullShelfHeight=q('#teamShelf').clientHeight;
     check.loaded=all('article').length;
     check.boardOrder=all('#list .card').map(el=>el.dataset.id);
-    check.datajList=q('#title').textContent==='主玩阵容'&&q('#sort').hidden&&q('#searchBox').hidden&&!!q('.mainIntro');
+    check.datajList=q('#title').textContent==='主玩阵容'&&q('#libraryQuery').hidden&&q('#filters').hidden&&!!q('.mainIntro');
     check.mainCaptions=hasCaption('#scanTarget','识别阵容')&&hasCaption('#importCode','导入码')&&
       hasCaption('.assistantBtn','对局工具')&&hasCaption('#mainActions [data-do=buildTeam]','AI 构筑')&&
       hasCaption('#list .card [data-do=mainToggle]','加入主玩')&&hasCaption('#settingsButton','设置');
@@ -823,8 +840,9 @@
     q('[data-do=tab][data-id=library]').click();
     check.libraryFull=tabFits('library');
     check.motionFeedback&&=animating(q('#content'),'arrival')===(moving&&!document.hidden);
-    check.mainCaptions&&=hasCaption('[data-do=filter][data-id=mine]','自定义阵容')&&hasCaption('#list .card [data-do=mainToggle]','加入主玩');
+    check.mainCaptions&&=libraryTools()&&hasCaption('#list .card [data-do=mainToggle]','加入主玩');
     await snap('libraryView');
+    check.libraryFull&&=libraryTools(true);
     audit();check.library=all('article').length;
     {
       const [a,b]=all('#list .card').map(el=>el.dataset.id).filter(id=>!Lineup.find(id).conditions.length);
@@ -857,7 +875,7 @@
     check.restoreLibrary=tab==='library'&&q('#search').value==='烈娜塔'&&all('article').length===check.search;
     check.libraryFull&&=tabFits('library');
     q('#search').value=''; q('#search').dispatchEvent(new Event('input'));
-    q('[data-do=filter][data-id=other]').click();check.noCode=all('article').length;
+    filterLibrary('other');check.noCode=all('article').length;
     q('article').click();check.noCodeGuide=guideOpen()&&!!q('#guideBar button[disabled]')&&!!q('#guideBar [data-do=mainToggle]')&&!q('#guideBar [data-coach=lock]');
     const reference=Lineup.find(q('#guide').dataset.comp),beforeEdit=Roster.count;
     q('#guideBar [data-do=editRoster]').click();
@@ -1674,7 +1692,38 @@
     await savedRosters();
     showTab('library');
     if(Guide.active())guideBack();
-    q('.filter[data-id=mine]').click();
+    filterLibrary('all');
+    const librarySearch=value=>{q('#search').value=value;q('#search').dispatchEvent(new Event('input'));};
+    const mixed=()=>all('#list .cards').length===1&&all('#list .card').length===db.comps.length+Roster.count&&
+      all('#list .card.rosterRow').length===Roster.count&&all('#list .customTag').length===Roster.count&&
+      q('#list .rosterRow .customTag')?.textContent==='自定义'&&!!q('#list .rosterRow .traits')&&
+      !q('#list .rosterRow .stat')&&!q('#list .card:not(.rosterRow) [data-do=deleteRoster]');
+    check.libraryMerged=libraryTools()&&mixed();
+    for(const [name,predicate] of [['recommended',c=>!c.archive],['code',c=>!!c.gameCode],['large',c=>c.sampleCount>=50],
+      ['other',c=>!c.gameCode],['mine',c=>!!c.archive],['all',()=>true]]){
+      filterLibrary(name);
+      const expected=[...db.comps,...Roster.all()].filter(predicate).map(c=>c.compId).sort();
+      check.libraryMerged&&=libraryTools()&&all('#list .card').map(el=>el.dataset.id).sort().join()===expected.join();
+    }
+    const orderBy=value=>{q('#sort').value=value;q('#sort').dispatchEvent(new Event('change'));};
+    orderBy('avg');
+    check.libraryMerged&&=q('#list .card:last-child')?.classList.contains('rosterRow')&&mixed();
+    filterLibrary('mine');
+    check.libraryMerged&&=q('#sort').disabled&&q('#sort').value==='fit';
+    filterLibrary('all');
+    check.libraryMerged&&=!q('#sort').disabled&&q('#sort').value==='avg';
+    orderBy('fit');
+    librarySearch('优先留攻速装');
+    check.libraryMerged&&=libraryTools()&&all('#list .card').length===1&&!!q('#list .rosterRow');
+    librarySearch('没有这套阵容');
+    check.libraryMerged&&=libraryTools()&&!q('#list .card')&&!!q('#list .blank');
+    librarySearch('');
+    check.libraryMerged&&=mixed()&&boardNow().lock===priorTarget;
+    for(const [button,tool] of [['openStudio','ai'],['newRoster','h']]){
+      q('#'+button).click();
+      check.libraryMerged&&=q('#rosterForm').matches(':popover-open')&&q('#rosterTools input:checked')?.value===tool;
+      q('#rosterClose').click();
+    }
     check.rosterCaptions=!!q('#newRoster [data-art=rosterAdd] image')&&hasCaption('#newRoster','新建阵容')&&hasCaption('.rosterRow [data-do=useRoster]','本局使用')&&
       hasCaption('.rosterRow [data-do=deleteRoster]','删除')&&hasCaption('.rosterRow [data-do=editRoster]','编辑');
     audit();await snap('myRosters');
@@ -1714,7 +1763,7 @@
       q('#posterCrop').click();
       await submit({type:'smokeResize',width:800});await pause(330);
       const fits=selector=>q(selector).scrollWidth<=q(selector).clientWidth+1;
-      check.posterNarrow=['#heading','#filters','#posterDialog','#posterWork','#posterPreview','#posterFoot'].every(fits)
+      check.posterNarrow=libraryTools()&&['#heading','#filters','#posterDialog','#posterWork','#posterPreview','#posterFoot'].every(fits)
         &&hasCaption('#newRoster','新建阵容')&&hasCaption('#openPoster','一图流导入');
       await snap('posterSmall');
       await submit({type:'smokeResize',width:check.initial[0]});await pause(330);
@@ -1747,6 +1796,7 @@
       q('#rosterClose').click();await pause(60);
       check.posterDraft&&=before===rosterText()&&initialLock===boardNow().lock&&!Roster.snapshot();
       const file=q('#posterFile');
+      filterLibrary('code');
       q('#openPoster').click();
       file.files=guideFiles().files;file.dispatchEvent(new Event('change',{bubbles:true}));
       await waitGuide(()=>!q('#posterSave').disabled);
@@ -1754,8 +1804,9 @@
       await waitGuide(()=>!q('#posterDialog').open);
       await savedRosters();
       const prior=JSON.parse(before),rows=JSON.parse(rosterText()),added=rows.filter(row=>!prior.some(p=>p.id===row.id));
-      check.posterSave=mode==='mine'&&Roster.count===prior.length+1&&all('.rosterRow').length===Roster.count&&
+      check.posterSave=q('#libraryFilter').value==='all'&&libraryTools()&&Roster.count===prior.length+1&&all('.rosterRow').length===Roster.count&&
         rows.length===Roster.count&&added.length===1&&added[0].boards[2].slots.length===8&&
+        document.activeElement?.dataset.id===added[0].id&&
         added[0].loadouts['4558']?.join()==='2016,2038,2010'&&boardNow().lock===initialLock&&
         !q('#posterImage').hasAttribute('src')&&window.__calls===liveCalls;
       putRosters(prior,[]);await savedRosters();renderList(boardNow(),true);
@@ -1765,7 +1816,7 @@
       q('#posterClose').click();
       check.posterCancel=!q('#posterDialog').open&&!file.files.length&&!q('#posterImage').hasAttribute('src')&&before===rosterText();
     }
-    check.rosterList=q('#title').textContent==='自定义阵容'&&all('.rosterRow').length===1&&all('.rosterRow .hero').length===9&&
+    check.rosterList=libraryTools()&&all('.rosterRow').length===1&&all('.rosterRow .hero').length===9&&
       q('.rosterRow').scrollWidth<=q('.rosterRow').clientWidth;
     const star=()=>q('.rosterRow [data-do=starRoster]');
     star().focus({preventScroll:true});star().click();await savedRosters();await pause(45);
@@ -1834,7 +1885,7 @@
       !JSON.stringify(Coach.current().context).includes('个人笔记')&&Roster.count===1;
     showTab('library');
     if(Guide.active())guideBack();
-    q('.filter[data-id=mine]').click();
+    filterLibrary('mine');
     q('[data-do=deleteRoster]').click();q('[data-do=deleteRoster]').click();await savedRosters();
     observePage(finalPage);
     check.rosterRemove=Roster.count===0&&boardNow().lock==='imported'&&Lineup.custom.heroes.length===9;
@@ -1846,7 +1897,7 @@
     Roster.prepare({...localPlan,set:16});Roster.load();
     const rejected=Roster.count===0;
     Roster.prepare([localPlan,localPlan]);Roster.load();Roster.load();render(true);
-    check.rosterPin=rejected&&Roster.count===1&&q('.rosterRow.pinned h3')?.textContent==='置顶阵容'&&
+    check.rosterPin=rejected&&Roster.count===1&&q('.rosterRow.pinned h2')?.textContent==='置顶阵容'&&
       all('.rosterRow .rosterFlag[aria-pressed=true]').length===2&&Coach.current().context.lineup[0]==='5560';
     const revise=(before,id)=>{Roster.prepare({...localPlan,title:'不可覆盖',pages:[gearPage(id)],
       gearFixes:[{index:1,id:'2551',before:[before]}]});Roster.load();};
@@ -1943,7 +1994,7 @@
     check.formationEditor=emptyStart&&swapped&&removed&&restored&&teamOnly&&lateOnly&&!!savedEarly&&
       onHex('2551')===hexAt(3,3)&&!onHex('2551').querySelector('.unitGear img')&&Object.keys(built.archive.stages).length===0;
     q('#rosterClose').click();
-    check.rosterCreate=Roster.count===2&&q('.rosterRow h3')?.textContent==='置顶阵容'&&Roster.search('临时自选')[0].archive.carry==='4558';
+    check.rosterCreate=Roster.count===2&&q('.rosterRow h2')?.textContent==='置顶阵容'&&Roster.search('临时自选')[0].archive.carry==='4558';
     q('.rosterRow [data-do=pinRoster]').click();q('.rosterRow [data-do=starRoster]').click();
     Roster.load();render(true);
     check.rosterUnpin=!q('.rosterRow.pinned')&&!q('.rosterFlag[aria-pressed=true]')&&Roster.count===2;
@@ -1959,7 +2010,7 @@
       bucket.imported.includes('mine-regression')&&disk.data.seasons[db.set-1].imported[0]==='mine-reload'&&
       localStorage.getItem(rosterKey)==='{'&&!q('#importRosters,#transferRow');
     Roster.prepare(null);putRosters(rosterBackup.records,rosterBackup.imported);
-    Roster.load();mode='all';showTab('live');Guide.open('imported');
+    Roster.load();resetLibrary();showTab('live');Guide.open('imported');
     q('#guideBar [data-coach=lock]')?.click();
     // Arm explicitly, keep the old target until the requested roster is complete.
     const targetBtn=q('#scanTarget');
@@ -2586,7 +2637,7 @@
     sendMock({...localGame,round:'4-5'});
     q('nav [data-id=library]').click();
     if(Guide.active())guideBack();
-    q('#search').value='';q('.filter[data-id=all]').click();
+    q('#search').value='';filterLibrary('all');
     q('article [data-do=detail]').click();
     const libraryTeam=guideName();
     q('#guideScroll').scrollTop=190;
@@ -2621,9 +2672,10 @@
     audit();await snap('reviewSmall');
     q('nav [data-id=library]').click();
     if(Guide.active())guideBack();
-    q('.filter[data-id=all]').click();
-    check.libraryFull&&=tabFits('library')&&q('#list').scrollWidth<=q('#list').clientWidth+1;
+    filterLibrary('all');
+    check.libraryFull&&=tabFits('library')&&libraryTools()&&q('#list').scrollWidth<=q('#list').clientWidth+1;
     audit();await snap('librarySmall');
+    check.libraryFull&&=libraryTools(true);
     q('nav [data-id=review]').click();
     check.reviewLayout&&=reviewSelected();
     await submit({type:'smokeResize',width:check.initial[0]});await pause(320);

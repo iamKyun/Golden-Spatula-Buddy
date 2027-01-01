@@ -34,9 +34,15 @@ const LiveDesk=(()=>{
     else {shelf.removeAttribute('popover');shelf.removeAttribute('role');}
     shelf.hidden=tab==='review';
     byId('gameBar').hidden=!game;
-    byId('mainActions').hidden=!game;
-    byId('sort').hidden=game||!db;
-    byId('searchBox').hidden=game||!db;
+    byId('mainActions').hidden=byId('shelfTitle').hidden=!game;
+    byId('libraryQuery').hidden=byId('filters').hidden=tab!=='library';
+    if(game){
+      shelf.removeAttribute('aria-label');
+      shelf.setAttribute('aria-labelledby','title');
+    }else{
+      shelf.removeAttribute('aria-labelledby');
+      shelf.setAttribute('aria-label','阵容库');
+    }
     standby.hidden=!game;
   }
   function guide(selected){

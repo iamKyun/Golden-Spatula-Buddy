@@ -110,8 +110,6 @@
 .webResults>div {margin-top:10px;padding:8px 12px;border-top:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}
 @media(max-width:1050px){
   .mainIntro {padding:12px;gap:9px}
-  .rosterRow .rosterBar {flex-wrap:wrap}
-  .rosterRow .rosterBar>div {flex-basis:100%}
   .card .cta {flex-wrap:wrap}
   .bookTabs label {font-size:13px}
 }
