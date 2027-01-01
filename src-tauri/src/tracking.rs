@@ -34,23 +34,27 @@ impl Anchor {
                 || self.x.abs_diff(other.x) <= 8 && self.y.abs_diff(other.y) <= 12)
     }
 
+    fn from_direct(p: &Piece) -> Option<Self> {
+        if p.recovered
+            || p.confidence < 82
+            || !(1..=3).contains(&p.star)
+            || p.slot.is_some_and(|s| s >= 9)
+        {
+            return None;
+        }
+        Some(Self {
+            id: p.name.as_deref().filter(|s| !s.is_empty())?.to_owned(),
+            star: p.star,
+            slot: p.slot,
+            x: p.x,
+            y: p.y,
+        })
+    }
+
     fn read(pieces: &[Piece]) -> Option<Vec<Self>> {
         let mut anchors = Vec::with_capacity(pieces.len());
         for p in pieces {
-            if p.recovered
-                || p.confidence < 82
-                || !(1..=3).contains(&p.star)
-                || p.slot.is_some_and(|s| s >= 9)
-            {
-                return None;
-            }
-            let a = Self {
-                id: p.name.as_deref().filter(|s| !s.is_empty())?.to_owned(),
-                star: p.star,
-                slot: p.slot,
-                x: p.x,
-                y: p.y,
-            };
+            let a = Self::from_direct(p)?;
             if anchors.iter().any(|b| a.same_position(b)) {
                 return None;
             }
@@ -215,6 +219,61 @@ fn moved(a: &Piece, b: &Piece) -> bool {
     a.slot != b.slot || a.slot.is_none() && (a.x.abs_diff(b.x) > 40 || a.y.abs_diff(b.y) > 44)
 }
 impl Tracks {
+    // A new occupied bench slot may contain a displaced unit. Never teach
+    // its appearance from a payment when the original pieces may have moved.
+    // Compare only directly observed identities, before tracking or ONNX fill.
+    pub(super) fn purchase_slot(&self, f: &Frame, slot: usize, id: &str) -> Option<usize> {
+        let old = self.observed.as_ref()?;
+        if slot >= 9
+            || id.is_empty()
+            || self.round.is_none()
+            || self.round != f.round
+            || self.level != f.economy.level
+            || self.at?.elapsed() > Duration::from_secs(7)
+            || old.len() + 1 != f.pieces.len()
+            || old.iter().any(|a| a.slot == Some(slot))
+            || f.draft
+            || f.replay
+            || f.scout
+            || f.finished
+            || f.combat
+            || !f.choices.is_empty()
+            || f.season_mismatch.is_some()
+            || f.lineup_page.is_some()
+        {
+            return None;
+        }
+        let mut added = None;
+        let mut matched = vec![false; old.len()];
+        for (i, p) in f.pieces.iter().enumerate() {
+            if p.recovered {
+                return None;
+            }
+            if p.slot == Some(slot) {
+                if added.is_some() || p.star != 1 || p.name.as_ref().is_some_and(|n| n != id) {
+                    return None;
+                }
+                added = Some(i);
+                continue;
+            }
+            let now = Anchor::from_direct(p)?;
+            let mut found = old
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| a.same_position(&now));
+            let (j, before) = found.next()?;
+            if found.next().is_some()
+                || matched[j]
+                || now.id != before.id
+                || now.star != before.star
+            {
+                return None;
+            }
+            matched[j] = true;
+        }
+        added
+    }
+
     pub(super) fn unchanged_pair(&self, pieces: &[Piece], id: &str) -> bool {
         let Some(old) = &self.observed else {
             return false;
@@ -460,6 +519,49 @@ mod tests {
         let mut next = after.clone();
         advance(&mut t, before, &mut next);
         next.events
+    }
+
+    #[test]
+    fn payment_does_not_label_a_displaced_piece_of_the_same_star() {
+        let (before, _) = pair();
+        let mut tracks = Tracks::default();
+        tracks.update(&mut before.clone(), None, &BTreeMap::new());
+        let mut after = before.clone();
+        let slot = (0..9)
+            .find(|s| !before.pieces.iter().any(|p| p.slot == Some(*s)))
+            .unwrap();
+        let mut added = piece("unused", 220, 601);
+        added.star = 1;
+        added.slot = Some(slot);
+        added.name = None;
+        added.confidence = 0;
+        after.pieces.push(added);
+        let id = "4558";
+        assert_eq!(
+            tracks.purchase_slot(&after, slot, id),
+            Some(before.pieces.len())
+        );
+        // Identical health bars do not prove that the units are the same.
+        for i in 0..before.pieces.len() {
+            let mut swapped = after.clone();
+            swapped.pieces[i].name = Some("another".into());
+            assert_eq!(tracks.purchase_slot(&swapped, slot, id), None);
+            swapped.pieces[i].name = None;
+            assert_eq!(tracks.purchase_slot(&swapped, slot, id), None);
+            swapped.pieces[i] = before.pieces[i].clone();
+            swapped.pieces[i].recovered = true;
+            assert_eq!(tracks.purchase_slot(&swapped, slot, id), None);
+        }
+        let mut duplicate = after.clone();
+        duplicate.pieces[0] = before.pieces[1].clone();
+        assert_eq!(tracks.purchase_slot(&duplicate, slot, id), None);
+        after.pieces.last_mut().unwrap().name = Some("displaced".into());
+        assert_eq!(tracks.purchase_slot(&after, slot, id), None);
+        after.pieces.last_mut().unwrap().name = Some(id.into());
+        after.pieces.reverse();
+        assert_eq!(tracks.purchase_slot(&after, slot, id), Some(0));
+        after.round = None;
+        assert_eq!(tracks.purchase_slot(&after, slot, id), None);
     }
 
     #[test]

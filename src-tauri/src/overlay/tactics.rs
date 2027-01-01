@@ -232,6 +232,12 @@ impl Board {
         let (&name, &level) = after
             .iter()
             .filter(|(k, n)| before.get(**k).is_none_or(|old| old < *n))
+            .filter(|(name, tier)| {
+                let added = if **name == "K/DA" { fill.star } else { 1 };
+                self.traits.get(**name).is_none_or(|&read| {
+                    read == 0 || read < **tier && read.saturating_add(added) >= **tier
+                })
+            })
             .max_by_key(|(_, n)| **n)?;
         Some(format!("{level} {name}"))
     }
@@ -578,7 +584,7 @@ impl Tactics {
         if let Some(m) = &data.change {
             if board.benched(&m.add) != Some(m.slot)
                 || if m.off.is_empty() {
-                    board.field.len() >= usize::from(board.level?)
+                    board.held_level || board.field.len() >= usize::from(board.level?)
                 } else {
                     !board.deployed(&m.off) || board.bench.iter().any(|p| p.0 == m.off)
                 }
@@ -597,6 +603,9 @@ impl Tactics {
                 }
         });
         data.pace = data.pace.filter(|p| {
+            if board.low && matches!(p, Pace::Level { rush: false, .. }) && data.change.is_some() {
+                return false;
+            }
             if matches!(
                 p,
                 Pace::Roll { .. }
@@ -738,9 +747,19 @@ impl Pace {
                 } else {
                     funds.threshold(gold, cost, b.low)
                 };
+                // A full bench-to-board projection can already prove a
+                // breakpoint. Keep the normal budget and never chain a roll.
+                let immediate_gain = *now
+                    && !*remix
+                    && seek.is_empty()
+                    && *when == 0
+                    && matches!(b.hp, Some(1..=35))
+                    && strip.fully_read()
+                    && matched(fill)
+                    && next_fill.is_some_and(|n| n.cost == Some(cost) && !n.gain.is_empty());
                 *next == level + 1
                     && *next <= 10
-                    && (*rush || !b.low)
+                    && (*rush || !b.low || immediate_gain)
                     && (*rush || *remix || funds.saving(gold, cost, b.low).is_none())
                     && *at == threshold
                     && *now == (gold >= *at)
@@ -794,6 +813,119 @@ mod tests {
         assert!(!allowed(&v));
         v["pace"]["fill"] = json!("4569");
         assert!(!allowed(&v), "商店目标不能冒充在手补位");
+    }
+    #[test]
+    fn low_health_level_requires_a_live_bench_breakpoint_then_a_real_slot() {
+        let mut b = Board {
+            round: Some("5-2".into()),
+            level: Some(8),
+            hp: Some(30),
+            low: true,
+            xp: Some([64, 76]),
+            field: (1..=8).map(|i| (i.to_string(), 1)).collect(),
+            bench: vec![("9".into(), 4, 1)],
+            ..Board::default()
+        };
+        let heroes: Vec<_> = (1..=9)
+            .map(|i| {
+                let traits = if i <= 6 || i == 9 {
+                    vec!["五杀乐队"]
+                } else {
+                    vec![]
+                };
+                json!({"id":i.to_string(),"name":format!("弈子{i}"),"traits":traits})
+            })
+            .collect();
+        let db = json!({"set":19,"heroes":heroes,"traits":[{"name":"五杀乐队","numList":"3|5|7"}]});
+        let fill = json!({"id":"9","level":9,"slot":4,"star":1});
+        let up = json!({"pace":{"kind":"level","level":9,"at":22,"now":true,"fill":"9","seek":"","when":0}});
+        let strip = Strip {
+            gold: Some(40),
+            empty: [true; 5],
+            ..Strip::default()
+        };
+        let allowed = |b: &Board, strip: &Strip, raw: &Value| {
+            let mut p = Plan {
+                round: "5-2".into(),
+                season: 19,
+                ..Plan::default()
+            };
+            p.next_fill = b.next_fill(&p, &fill, &db);
+            Tactics::checked(raw, b, strip, &p).is_some_and(|t| t.pace.is_some())
+        };
+        assert!(allowed(&b, &strip, &up));
+        let mut no_gain = b.clone();
+        no_gain.field[5].0 = "7".into();
+        assert!(!allowed(&no_gain, &strip, &up));
+        let mut swap = up.clone();
+        swap["change"] = json!({"add":"9","off":"1","slot":4});
+        assert!(!allowed(&b, &strip, &swap));
+        for (key, value) in [
+            ("at", json!(32)),
+            ("level", json!(10)),
+            ("rush", json!(true)),
+            ("now", json!(false)),
+            ("fill", json!("")),
+            ("seek", json!("1")),
+        ] {
+            let mut bad = up.clone();
+            bad["pace"][key] = value;
+            assert!(!allowed(&b, &strip, &bad), "{key}");
+        }
+        let mut changed = strip.clone();
+        changed.gold = Some(21);
+        assert!(!allowed(&b, &changed, &up));
+        changed.gold = Some(40);
+        changed.empty[3] = false;
+        assert!(!allowed(&b, &changed, &up));
+        for changed in [
+            Board {
+                xp: None,
+                ..b.clone()
+            },
+            Board {
+                held_level: true,
+                ..b.clone()
+            },
+            Board {
+                closing: true,
+                ..b.clone()
+            },
+            Board {
+                round: Some("5-3".into()),
+                ..b.clone()
+            },
+            Board {
+                traits: [("五杀乐队".into(), 7)].into(),
+                ..b.clone()
+            },
+            Board {
+                bench: vec![("9".into(), 4, 2)],
+                ..b.clone()
+            },
+            Board {
+                bench: vec![("9".into(), 3, 1)],
+                ..b.clone()
+            },
+            Board {
+                bench: vec![],
+                ..b.clone()
+            },
+        ] {
+            assert!(!allowed(&changed, &strip, &up));
+        }
+        // The level projection permits neither an immediate deployment nor
+        // one after a guessed ninth slot. Only a new actual level does.
+        let deploy = json!({"change":{"add":"9","off":"","slot":4}});
+        let can_deploy =
+            |b: &Board| Tactics::checked(&deploy, b, &strip, &Plan::default()).is_some();
+        assert!(!can_deploy(&b));
+        b.level = Some(9);
+        b.held_level = true;
+        assert!(!can_deploy(&b));
+        b.held_level = false;
+        assert!(can_deploy(&b));
+        assert!(!allowed(&b, &strip, &up));
     }
     #[test]
     fn investment_stays_protected_through_full_and_emergency_spending() {

@@ -1485,20 +1485,6 @@ impl Reader {
                 units.clear();
             }
             let board = &mut self.cache.data;
-            let purchase = purchase.filter(|(slot, id)| {
-                board.pieces.iter().any(|p| {
-                    p.slot == Some(*slot) && p.star == 1 && p.name.as_ref().is_none_or(|k| k == id)
-                })
-            });
-            if let Some((slot, ref id)) = purchase {
-                if let Some(p) = board
-                    .pieces
-                    .iter_mut()
-                    .find(|p| p.slot == Some(slot) && p.star == 1)
-                {
-                    self.recognizer.remember(p, id);
-                }
-            }
             if !board.combat {
                 if !scout && !replay {
                     self.recognizer.observe_labels(&mut board.pieces);
@@ -1506,6 +1492,16 @@ impl Reader {
                 self.recognizer.classify(&mut board.pieces);
             }
             if own_board {
+                // Resolve existing names first. A payment must not train the
+                // new bench portrait when a same-star swap occurred in place.
+                let purchase = purchase.filter(|(slot, id)| {
+                    let Some(index) = self.tracks.purchase_slot(board, *slot, id) else {
+                        return false;
+                    };
+                    let piece = &mut board.pieces[index];
+                    self.recognizer.remember(piece, id);
+                    piece.name.as_ref() == Some(id)
+                });
                 if self
                     .previous
                     .pending
