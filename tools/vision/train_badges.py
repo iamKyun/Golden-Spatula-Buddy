@@ -1,4 +1,4 @@
-"""Independent offline PC star-badge experiment on 1080p identity review views.
+"""Independent offline PC star-badge experiment on native identity review views.
 
 Run prepare, then read the numbered train and valid sheets. Numbers restart at
 zero for each split. In labels.json enter star (1, 2, 3 or 0 for unreadable /
@@ -12,6 +12,7 @@ from collections import Counter, defaultdict
 import hashlib
 import json
 from pathlib import Path
+from typing import NamedTuple
 import random
 import re
 import time
@@ -27,6 +28,18 @@ HEIGHT, WIDTH = 26, 40
 PAGE = 100
 SCHEMA = 1
 THRESHOLDS = (.90, .95, .97, .98, .99, .995, .999)
+SIZES = ((1280, 720), (1920, 1080), (2560, 1440))
+
+
+class Review(NamedTuple):
+    split: str
+    source: str
+    zone: str
+    star: int
+    reviewer: str
+    height: int
+    rule: int
+    patch: np.ndarray
 
 
 def read(path):
@@ -67,13 +80,23 @@ def index(records):
     return result
 
 
-def crop(view, zone):
-    # The 1080p collector stores the top row of the health bar at y=10.
-    # A 40x26 patch covers the badge and bar boundary, not the character.
+def badge_view(view, zone):
+    # Match the review layout of the collector. Keep the native pixels for
+    # the rule comparison and resize only the badge patch for the CNN.
     with Image.open(view) as im:
-        if im.size != (127, 150 if zone == "f" else 145):
-            raise ValueError("Expected 1080p review geometry")
-        return np.asarray(im.convert("RGB").crop((0, 0, WIDTH, HEIGHT)))
+        for w, h in SIZES:
+            margin = round(w * .005)
+            size = w * 56 // 1000 + 2 * margin, h * (121 if zone == "f" else 116) // 1000 + h // 100 + margin
+            if zone not in ZONES or im.size != size:
+                continue
+            native = im.crop((0, 0, round(WIDTH*h/1080), round(HEIGHT*h/1080))).convert("RGB")
+            patch = native.resize((WIDTH, HEIGHT), Image.Resampling.BILINEAR)
+            return np.asarray(patch), h, np.asarray(native)
+    raise ValueError("Expected 720p, 1080p or 1440p PC review geometry")
+
+
+def crop(view, zone):
+    return badge_view(view, zone)[0]
 
 
 def digest(x):
@@ -160,7 +183,7 @@ def review_set(records, out, include_test=False, *, data=None):
         # Fit must not read test labels or test pixels. When scoring, check
         # all of the selected views, including the training/validation ones.
         if split != "test" or include_test:
-            x = crop(path, zone)
+            x, height, native = badge_view(path, zone)
             if digest(x) != sig:
                 raise ValueError("View changed after review")
         if split == "test":
@@ -177,24 +200,26 @@ def review_set(records, out, include_test=False, *, data=None):
             raise ValueError("Star labels must be integers 0 through 3")
         if row["reviewer"] not in ("human", "assistant-visual"):
             raise ValueError("Require visual labels independent of the classifier")
-        selected.append((split, source, zone, row["star"], row["reviewer"], x))
+        selected.append(Review(split, source, zone, row["star"], row["reviewer"],
+                               height, baseline(native, height), x))
     if not selected:
         raise ValueError("Review samples before running this step")
     frozen = hashlib.sha256(json.dumps([data["seed"], data["caps"], signature]).encode()).hexdigest()
     return frozen, selected
 
 
-def baseline(x):
-    """Emulate pieces.rs pc_badge on a 1080p RGB JPEG crop, not a full scan."""
-    # The collector places the first green row at y=10. A JPEG and a full
-    # native frame may have different colors and detected bar endpoints.
-    v = x[10].astype(int)
+def baseline(x, height=1080):
+    """Emulate pieces.rs pc_badge at the native JPEG size, not a full scan."""
+    w = height * 16 // 9
+    y = round(w * .005)
+    v = x[y].astype(int)
     green = (v[:, 1] > 175) & (v[:, 1] - v[:, 0] > 40) & (v[:, 1] - v[:, 2] > 50)
-    start = next((i for i in range(25, 39) if green[i:i+2].all()), None)
+    start = next((i for i in range(25 * height // 1080, len(v) - 1) if green[i:i+2].all()), None)
     if start is None:
         return 0
     votes = [0, 0, 0]
-    for r, g, b in x[11:14, start-5:start-1].reshape(-1, 3).astype(int):
+    n = height * 5 // 1440
+    for r, g, b in x[y+1:y+1+n, start-w*7//2560:start-w*2//2560].reshape(-1, 3).astype(int):
         if r > 164 and g >= 147 and b < 120:
             votes[2] += 1
         elif r > 125 and r - g > 25 and g - b > 18:
@@ -202,7 +227,7 @@ def baseline(x):
         elif r > 105 and b - r > 20 and g - r > 14:
             votes[1] += 1
     best = max(votes)
-    return 1 + votes.index(best) if best >= 3 and 2 * best > sum(votes) else 0
+    return 1 + votes.index(best) if best >= max(n, 2) and 2 * best > sum(votes) else 0
 
 
 def masked(x, seed):
@@ -248,21 +273,25 @@ def metrics(y, pred):
 
 def summary(rows, pred, rejected):
     pred, rejected = np.asarray(pred), np.asarray(rejected)
-    truth = np.array([r[3] for r in rows])
-    zones = np.array([r[2] for r in rows])
+    truth = np.array([r.star for r in rows])
+    zones = np.array([r.zone for r in rows])
+    heights = np.array([r.height for r in rows])
     controls = np.zeros_like(truth)
-    old = np.array([baseline(r[-1]) for r in rows])
+    old = np.array([r.rule for r in rows])
     result = {}
-    for key in ("all", *ZONES):
-        keep = np.ones(len(rows), dtype=bool) if key == "all" else zones == key
+    groups = {"all": np.ones(len(rows), dtype=bool), **{z: zones == z for z in ZONES}}
+    for h in sorted(set(heights)):
+        for z in ("all", *ZONES):
+            groups[f"{h}p_{z}"] = (heights == h) & groups[z]
+    for key, keep in groups.items():
         subset = [r for r, use in zip(rows, keep) if use]
-        counts = [len({r[1] for r in subset if r[3] == i}) for i in LABELS]
+        counts = [len({r.source for r in subset if r.star == i}) for i in LABELS]
         result[key] = dict(
             recordings_by_star=counts,
             less_than_two_recordings=[i for i in LABELS if counts[i] < 2],
             natural_rejection_unverified=counts[0] == 0,
-            human_review_pending=sum(r[4] != "human" for r in subset),
-            reviewers=dict(Counter(r[4] for r in subset)),
+            human_review_pending=sum(r.reviewer != "human" for r in subset),
+            reviewers=dict(Counter(r.reviewer for r in subset)),
             rule_on_jpeg=metrics(truth[keep], old[keep]),
             candidate=metrics(truth[keep], pred[keep]),
             synthetic_mask=metrics(controls[keep], rejected[keep]),
@@ -298,11 +327,11 @@ def fit(records, out, seed, epochs):
     torch.manual_seed(seed)
     prepared, _ = load_reviews(out)
     signature, reviews = review_set(records, out, data=prepared)
-    train, valid = ([r for r in reviews if r[0] == split] for split in SPLITS[:2])
+    train, valid = ([r for r in reviews if r.split == split] for split in SPLITS[:2])
     if not train or not valid:
         raise ValueError("Both training and validation reviews are required")
-    x, y = np.stack([r[-1] for r in train]), np.array([r[3] for r in train])
-    recordings = [len({r[1].casefold() for r in train if r[3] == i}) for i in LABELS]
+    x, y = np.stack([r.patch for r in train]), np.array([r.star for r in train])
+    recordings = [len({r.source.casefold() for r in train if r.star == i}) for i in LABELS]
     supported = {k for k in LABELS[1:] if recordings[k] >= 2}
     if not supported:
         raise ValueError("Need positive examples from at least two training recordings")
@@ -311,8 +340,8 @@ def fit(records, out, seed, epochs):
     t = torch.from_numpy(normalize(np.concatenate((x, masked(x, seed)))))
     labels = torch.from_numpy(np.concatenate((y, np.zeros_like(y)))).long()
     weights = torch.bincount(labels, minlength=4).float().clamp(min=1).rsqrt()
-    xv = np.stack([r[-1] for r in valid])
-    yv = np.array([r[3] for r in valid])
+    xv = np.stack([r.patch for r in valid])
+    yv = np.array([r.star for r in valid])
     control = masked(xv, seed + 1)
     inputs = torch.from_numpy(normalize(np.concatenate((xv, control))))
     model = nn.Sequential(
@@ -362,7 +391,7 @@ def fit(records, out, seed, epochs):
                   sampling_seed=prepared["seed"], caps=prepared["caps"],
                   threshold=selected[1], records=prepared["records"], manifest=signature, model=sha(path),
                   weights_sha256=sha(out / "candidate.pt"), labels=list(LABELS),
-                  train_counts=np.bincount([r[3] for r in train], minlength=4).tolist(),
+                  train_counts=np.bincount([r.star for r in train], minlength=4).tolist(),
                   training_recordings=recordings,
                   supported=sorted(supported), valid=summary(valid, pred[:len(valid)], pred[len(valid):]))
     run_files.freeze(out / "frozen.json", report)
@@ -408,7 +437,7 @@ def evaluate(records, out):
 
 
 def measure(out, frozen, holdout, run, reviews, unreviewed):
-    x = np.stack([r[-1] for r in holdout])
+    x = np.stack([r.patch for r in holdout])
     controls = masked(x, frozen["seed"] + 2)
     preds = predict(run(np.concatenate((x, controls))), frozen["threshold"], frozen["supported"])
     timing = []
@@ -417,7 +446,8 @@ def measure(out, frozen, holdout, run, reviews, unreviewed):
         run(patch[None, ...])
         timing.append((time.perf_counter_ns() - start) / 1000)
     report = dict(experiment_only=True, frozen=sha(out / "frozen.json"), reviews=reviews,
-                  views="1920x1080 PC JPEG", labels=list(LABELS), recordings=len({r[1] for r in holdout}),
+                  views=[f"{h}p PC JPEG" for h in sorted({r.height for r in holdout})],
+                  labels=list(LABELS), recordings=len({r.source for r in holdout}),
                   unreviewed=unreviewed,
                   crop_cpu_us_p50_p95=np.percentile(timing, [50, 95]).round(2).tolist(),
                   test=summary(holdout, preds[:len(x)], preds[len(x):]))

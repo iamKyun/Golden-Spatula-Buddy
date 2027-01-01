@@ -73,6 +73,20 @@ class BadgeReview(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(badges.selection({}, 140, [0, -1, 0]))
 
+    def test_native_badge_views_keep_geometry_and_split(self):
+        for height, width, f, b, raw_size in [(720, 83, 100, 96, (17, 27, 3)),
+                                              (1080, 127, 150, 145, (26, 40, 3)),
+                                              (1440, 169, 201, 194, (35, 53, 3))]:
+            for zone, size in (("f", f), ("b", b)):
+                p = self.views / "check.jpg"
+                Image.new("RGB", (width, size), (68, 109, 110)).save(p)
+                patch, h, native = badges.badge_view(p, zone)
+                self.assertEqual(h, height)
+                self.assertEqual(native.shape, raw_size)
+                self.assertEqual(patch.shape, (26, 40, 3))
+                with self.assertRaisesRegex(ValueError, "geometry"):
+                    badges.crop(p, "b" if zone == "f" else "f")
+
     def test_reject_duplicate_pixels_across_recordings(self):
         (self.views / "clip3-0-0.jpg").write_bytes((self.views / "clip0-0-0.jpg").read_bytes())
         with self.assertRaisesRegex(ValueError, "Duplicate badge"):
@@ -221,9 +235,14 @@ class BadgeScoring(unittest.TestCase):
 
     def test_known_miss_wrong_unknown_and_synthetic_are_separate(self):
         patch = np.zeros((badges.HEIGHT, badges.WIDTH, 3), dtype=np.uint8)
-        rows = [("test", "private-clip", zone, star, "assistant-visual", patch)
+        rows = [badges.Review("test", "private-clip", zone, star, "assistant-visual",
+                              720 if zone == "b" else 1080, 0, patch)
                 for zone, star in (("b", 1), ("f", 2), ("f", 3), ("f", 0))]
         report = badges.summary(rows, [1, 0, 2, 1], [1, 1, 0, 0])
+        self.assertEqual(report["720p_all"]["candidate"]["known"], 1)
+        self.assertEqual(report["720p_b"]["candidate"]["correct"], 1)
+        self.assertEqual(report["1080p_f"]["candidate"]["wrong"], 1)
+        self.assertEqual(report["1080p_b"]["candidate"]["known"], 0)
         self.assertNotIn("private-clip", str(report))
         self.assertEqual(report["all"]["human_review_pending"], 4)
         counts = report["all"]["candidate"]
