@@ -121,6 +121,7 @@ const Lineup=(()=>{
       if(await chosen||token!==generation)return;
     }
     if(!form().matches(':popover-open'))form().showPopover();
+    if(auto)Sounds.play('tap');
     $('#importCode').setAttribute('aria-expanded','true');
     if(!picker.hidden)picker.focus();
     else {const box=names().hidden?code():names();box.focus();box.select();}

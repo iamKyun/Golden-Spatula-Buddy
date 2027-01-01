@@ -1,0 +1,123 @@
+'use strict';
+// Route synthetic button clicks through the real action handlers. No WebView,
+// audio device, player data or network requests are involved.
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const clicks=new Set(),messages=[],previews=[],elements=new Map(),storage=new Map();
+const noop=()=>{};
+function element(id){
+  if(!elements.has(id))elements.set(id,{id,checked:false,dataset:{},classList:{toggle:noop,contains:()=>false},
+    addEventListener:noop,setAttribute:noop,replaceChildren:noop,matches:()=>false,reset:noop,
+    showPopover:noop,focus:noop,select:noop,options:[],getAttribute:()=>''});
+  return elements.get(id);
+}
+const sample={id:'mine-test',set:19,title:'收藏测试',units:[['1','测试甲'],['2','测试乙']],
+  carry:'1',stages:{},tasks:{},notes:{},changed:[]};
+const data={set:19,heroes:[{id:'1',name:'测试甲',traits:[]},{id:'2',name:'测试乙',traits:[]}],items:[],
+  comps:[{compId:'A',name:'主玩测试',gameCode:'test-code',heroes:[{heroId:'1'},{heroId:'2'}],conditions:[]}]};
+let write,blocked=false;
+const context=vm.createContext({
+  document:{documentElement:{dataset:{}},querySelector:s=>element(s.slice(1)),querySelectorAll:()=>[],getElementById:element,
+    addEventListener(name,fn){if(name==='click')clicks.add(fn);}},
+  window:{chrome:{webview:{addEventListener:noop,postMessage(msg){
+    if(msg.type==='sound')messages.push(msg.cue);
+    if(msg.type==='previewSound'||msg.type==='previewVoice')previews.push({...msg});
+  }}}},
+  localStorage:{getItem:key=>storage.get(key)??null,setItem(key,value){
+    if(blocked)throw Error('Storage unavailable');
+    storage.set(key,value);
+  }},
+  Engine:require('../ui/engine'),Formation:{...require('../ui/formation'),bindDrag:noop},
+  Season:require('../ui/season'),Smeech:require('../ui/smeech'),Tempo:require('../ui/tempo'),data,noop,clearTimeout,
+  RosterFile:{season:()=>({records:[sample]}),save:()=>{write=Promise.withResolvers();return write.promise;}},
+  Guide:{open:noop,followTarget:noop,active:()=>false,suspend:noop},Journal:{paint:noop},
+  Actions:{install:noop,set:noop,button:noop},Motion:{init:noop,reward:noop,navigate:noop},
+  LiveDesk:{init:noop,remember:noop,restore:noop,section:noop,hide:noop},
+  Studio:{init:noop},Notebook:{init:noop,invalidate:noop},
+  Timeline:{clear:noop,setVisible:noop,resized:noop,pinHint:noop}
+});
+const run=code=>vm.runInContext(code,context);
+element('settingsPage').hidden=true;
+for(const name of ['sounds','lineup','roster','mains','coach','settings','app']){
+  run(fs.readFileSync(require.resolve('../ui/'+name+'.js'),'utf8'));
+}
+run(`
+  db=data;heroes=Object.fromEntries(db.heroes.map(h=>[h.id,h]));
+  render=renderList=boardNow=toast=noop;
+  Mains.read();Roster.load();
+`);
+const expect=(...cues)=>assert.deepEqual(messages.splice(0),cues);
+async function click(dataset={},id='',disabled=false){
+  const button={dataset,id,disabled,tagName:'BUTTON',closest:()=>null};
+  const icon={closest:s=>((s==='[data-do]'&&dataset.do)||(s==='[data-coach]'&&dataset.coach))?button:null};
+  const event={target:icon,composedPath:()=>[icon,button]};
+  if(id&&!disabled)element(id).onclick?.(event);
+  await Promise.all([...clicks].map(fn=>fn(event)));
+}
+function change(id,checked){
+  const el=element(id);
+  el.checked=checked;el.onchange({target:el});
+  assert.equal(storage.get(id),checked?'yes':'no');
+}
+async function samples(prefix,cues){
+  for(const [index,cue] of [...cues,cues[0]].entries()){
+    await click({},prefix+'Preview');
+    assert.deepEqual(previews.splice(0),[{type:'previewSound',cue}]);
+    assert.ok(element(prefix+'Sample').textContent.endsWith((index%cues.length+1)+'/'+cues.length));
+    expect();
+  }
+}
+async function finishWrite(ok){
+  write.resolve(ok);
+  await new Promise(setImmediate); // Include the WebView handler's continuation.
+}
+async function test(){
+  const toggle=element('uiSounds'),cue=element('cueSounds'),voice=element('speakTips');
+  assert.ok(!toggle.checked&&!cue.checked&&!voice.checked);
+  await click();run("Sounds.play('lock')");expect();
+  await samples('uiSound',['tap','switch','main','star','lock','release']);
+  change('cueSounds',true);change('hudEnabled',false);
+  assert.ok(cue.disabled&&cue.checked&&!voice.disabled&&!toggle.disabled);
+  await samples('cueSound',['buy','deploy','restore','equip','position','hold','level','roll']);
+  await click({},'voicePreview');
+  assert.deepEqual(previews.splice(0),[{type:'previewVoice'}]);
+  assert.equal(element('voiceSample').textContent,'血量危险，先稳血。');
+  assert.ok(!toggle.checked&&!voice.checked&&cue.checked);
+  change('uiSounds',true);change('speakTips',true);
+  run('Settings.init()');
+  assert.ok(toggle.checked&&voice.checked&&cue.checked&&cue.disabled);
+  change('hudEnabled',true);
+  assert.ok(!cue.disabled&&cue.checked);
+  change('cueSounds',false);
+  assert.ok(!cue.disabled&&!cue.checked&&voice.checked);
+  await samples('uiSound',['tap','switch','main','star','lock','release']);
+  await click();expect('tap');
+  await click({},'',true);
+  for(const id of ['uiSounds','cueSounds','rosterSave','rosterApply','lineupApply'])await click({},id);
+  await click({pref:'cueSounds'});run("Sounds.play('unknown')");expect();
+  await click({do:'tab',id:'review'});expect('switch');
+  await click({do:'tab',id:'review'});expect();
+  await click({do:'tab',id:'live'});expect('switch');
+  const main={do:'mainToggle',id:'A'},fixed={do:'mainFix',id:'A'};
+  blocked=true;await click(main);expect();
+  blocked=false;await click(main);expect('main');
+  await click(fixed);expect('lock');await click(fixed);expect('release');
+  await click(main);expect('release');
+  const star={do:'starRoster',id:sample.id};
+  await click(star);expect();
+  await finishWrite(true);expect('star');
+  await click(star);await finishWrite(true);expect('release');
+  await click(star);await finishWrite(false);expect();
+  await click(star);toggle.checked=false;await finishWrite(true);expect();toggle.checked=true;
+  await click({do:'playComp',id:'A'});expect(); // No live match.
+  await click({coach:'lock',id:'missing'});expect();
+  await click({coach:'lock',id:'A'});expect('lock');
+  await click({coach:'lock',id:'A'});expect('release');
+  await click({do:'importCode'});await new Promise(setImmediate);expect('tap');
+  await run("Lineup.open('test-code')");expect('lock');
+  run("Coach.select('A',true)");expect();
+  await click({do:'useRoster',id:sample.id});expect('lock');
+  run('Mains.read();Roster.load();Lineup.release()');expect();
+  toggle.checked=false;await click(main);await click();expect();
+  console.log('PASS • 独立音效与语音开关、试听轮换、点击去重、主玩、收藏写入、切页与锁阵');
+}
+test().catch(error=>{console.error(error);process.exitCode=1;});

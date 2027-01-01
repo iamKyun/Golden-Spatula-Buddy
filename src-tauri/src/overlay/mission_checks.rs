@@ -345,11 +345,11 @@ pub(crate) fn preview(icons: &Path, file: &Path) -> anyhow::Result<usize> {
 }
 
 #[cfg(test)]
-fn catalog() -> Value {
+pub(super) fn catalog() -> Value {
     serde_json::from_str(include_str!("../../../tests/smeech.json")).unwrap()
 }
 #[cfg(test)]
-fn linked_scene(stage: usize) -> (Frame, Value) {
+pub(super) fn linked_scene(stage: usize) -> (Frame, Value) {
     let (mut f, mut v) = scene(stage);
     f.round = Some("4-3".into());
     v["round"] = json!("4-3");

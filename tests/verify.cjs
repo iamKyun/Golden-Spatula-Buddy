@@ -25,6 +25,7 @@ assert.ok(['alpha','beta'].includes(channel));
 assert.equal(smoke.appVersion,'v'+read('src-tauri/tauri.conf.json').version+'-'+channel);
 assert.equal(smoke.previewUpgrade,true,'Preview builds must display their matching stable release');
 assert.equal(smoke.iconArt,true,'Use the local artwork and independent navigation gestures');
+assert.equal(smoke.soundSettings,true,'Restore and preview independent sound preferences');
 assert.equal(smoke.versionFits,true);
 assert.equal(smoke.scoutOrder,true,'older scouting frame must not replace newer evidence');
 assert.deepEqual(smoke.settingsLabels,['通用','AI 教练','知识库','数据','使用说明','关于']);

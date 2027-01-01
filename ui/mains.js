@@ -85,6 +85,9 @@ const Mains=(()=>{
     LiveDesk.restore(mark);
     if(kind==='fix'?next.fixed:!exists)Motion.reward(kind==='fix'?'mainFix':'mainToggle',id,mark?.point);
     toast(kind==='fix'?(next.fixed?'只玩 · '+c.name:'已恢复自动选阵'):exists?'已从主玩阵容移除':'已加入主玩阵容 · '+c.name);
+    // A roster save may also lock the team. Let the caller pick one cue.
+    if(kind==='fix')return next.fixed?'lock':'release';
+    return exists?'release':'main';
   }
   function button(c){
     if(!c||c.compId==='imported')return '';

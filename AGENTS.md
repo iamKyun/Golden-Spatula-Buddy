@@ -9,6 +9,7 @@
 | 任务 | 优先阅读 | 修改时一起检查 |
 | --- | --- | --- |
 | 桌面与窗口 | `src-tauri/src/desktop.rs` | `ui/app.js` 的 dispatch 消息、窗口恢复与单实例行为 |
+| 操作音效、局内提示音与语音 | `ui/sounds.js`、`overlay/cues.rs`、`sound.rs`、`voice.rs` | `ui/settings.js`、`ui/coach.js`、`tests/sounds.cjs`、`tools/sounds.cjs`、`src-tauri/sounds/` 和 AI 置顶的显示时机 |
 | 阵容存储 | `src-tauri/src/roster_file.rs`、`ui/roster-file.js`、`ui/roster.js` | 同目录旧键迁移、赛季隔离、模板删除保护、`tests/roster-file.cjs` |
 | AI 置顶与浮层 | `overlay.rs`、`overlay/canvas.rs`、`overlay/glass.rs`、`overlay/wing.rs`、`overlay/briefing.rs`、`overlay/control.rs`、`overlay/tactics.rs`、`overlay/mission.rs`、`overlay/mission_checks.rs`、`board_mark.rs`、`overlay/paint.rs`、`shop.rs`、`shop/rail.rs`、`worker.rs`、`voice.rs` | `ui/coach.js` 的目标与时效、`settings.js`、`smoke.rs` 的多尺寸抓窗、定位与穿透验证 |
 | 应用升级 | `app_update.rs`、`app_update/auto.rs`、`app_update/release.rs`、`tools/installer.ps1`、`tools/installer.nsi` | `desktop.rs`、`worker.rs`、`ui/settings.js`、`ui/release-notes.js`、`tests/release-notes.cjs`、`tests/installer-update.ps1`、`tests/installer.ps1` 和[发布附件与下载验证](docs/DEVELOPMENT.md#应用更新测试) |
@@ -21,6 +22,7 @@
 
 ## 产品行为
 
+- **声音**　操作音效、局内提示音和 Windows 本机语音分开设置，默认关闭。试听不改变开关。操作按成功结果反馈，锁阵和收藏不叠加普通点击声。局内音效由原生端根据当前己方棋盘、已核验动作和实际显示的 AI 置顶决定。同轮相同动作去重，普通存钱、仅关注来牌和快速读店保持安静。禁止让模型直接指定音频，或在客户端联网合成声音。测试和桌面回归不出声。
 - **主玩阵容**　`ui/mains.js` 调用 `ui/engine.js` 统一选阵。「对局」右上角的「主玩阵容」按需打开列表，和阵容库共用卡片与选阵逻辑。主玩顺序只在这个列表中显示和调整。阵容库、详情与自定义列表只提供加入和移除主玩的操作。收起时不重画卡片，开关列表不触发额外分析。手动本局锁定优先于跨局固定，固定优先于自动匹配。专属强化只看已确认选择，自动选阵仅在无可用主玩时看热门。主玩和个人知识按赛季隔离。
 - **个人知识与构筑**　`ui/notebook.js` 联动 `ui/journal.js` 管理本机策略和复盘记忆。资料可另存编辑，原始笔记、历史原文与身份信息不得带入模型或搜索。`ui/studio.js` 与 `ui/studio.css` 配合自定义编辑器。`src-tauri/src/coach/builder.rs` 只处理玩家主动提交的构筑草稿。`coach/formation.rs` 与 `ui/formation.js` 同步校验三阶段启用等级、弈子、坐标、主 C、星级和装备。三张棋盘须完整采纳，选择只优化运营时保留原棋盘。`coach/search.rs` 的联网工具独立于实战，按赛季、公开关键词和限定分类搜索。引用只认检索到的来源。过期结果丢弃，先预览再采纳，保存前不得持久化或改锁阵。
 

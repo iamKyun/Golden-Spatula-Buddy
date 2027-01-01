@@ -47,7 +47,7 @@ clipboard-win = "5.5"
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 windows = { version = "0.61.3", features = [
- "Win32_Media_Speech", "AI_MachineLearning", "Win32_Security_Cryptography",
+ "Win32_Media_Speech", "Win32_Media_Audio", "AI_MachineLearning", "Win32_Security_Cryptography",
  "Foundation", "Foundation_Metadata", "Globalization", "Graphics_Capture",
  "Graphics_DirectX_Direct3D11", "Graphics_Imaging", "Media_Ocr", "Storage_Streams",
  "Win32_Foundation", "Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi",

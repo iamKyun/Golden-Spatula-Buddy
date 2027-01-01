@@ -250,6 +250,16 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
             let db = state.lib.read().unwrap().clone();
             state.hud.apply_targets(&msg, &db);
         }
+        "sound" | "previewSound" => {
+            if let Some(cue) = crate::sound::from_ui(&msg, kind == "previewSound") {
+                crate::sound::play(cue);
+            }
+        }
+        "previewVoice" => {
+            if !cfg!(any(test, feature = "smoke")) {
+                state.voice.say(&app, "血量危险，先稳血。");
+            }
+        }
         "voice" => {
             let line = msg["line"].as_str().unwrap_or_default();
             if line.is_empty() {

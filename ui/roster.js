@@ -603,6 +603,7 @@ const Roster=(()=>{
       LiveDesk.restore(mark,true);
       const committed=await saved&&row.set===season&&find(id);
       if(committed&&!!committed.archive[prop]===on){
+        if(el)Sounds.play(on?'star':'release');
         if(on&&mark?.tab===tab)Motion.reward(action,c.compId,mark.point);
         toast((on?'已':'已取消')+(prop==='favorite'?'收藏':'置顶')+' · '+c.name);
       }
@@ -629,6 +630,7 @@ const Roster=(()=>{
     if(use&&mismatch)return toast('赛季不符，当前目标未更改');
     if(use&&c.archive.carry)return Lineup.useRoster(c);
     edit(c,use);
+    if(use)Sounds.play('tap');
   }
   function init(){
     $('#rosterClose').onclick=()=>form().hidePopover();
@@ -755,7 +757,7 @@ const Roster=(()=>{
       if(!ok){validate();return;}
       const saved=find(row.id);
       if(!saved)return;
-      if(Mains.has(saved)!==$('#rosterMain').checked)Mains.change(row.id,'toggle');
+      const cue=Mains.has(saved)!==$('#rosterMain').checked?Mains.change(row.id,'toggle'):'tap';
       if(draft.proposal&&$('#saveKnowledge').checked){
         const fields=Object.keys(draft.proposal.notes).filter(k=>notes[k]);
         if(fields.length)Notebook.remember(saved,{...draft.proposal,notes:Object.fromEntries(fields.map(k=>[k,notes[k]]))});
@@ -763,6 +765,7 @@ const Roster=(()=>{
       form().hidePopover();
       if(use&&!mismatch&&Lineup.custom===prior&&boardNow().lock===lock)Lineup.useRoster(saved);
       else{
+        Sounds.play(cue);
         render(true);
         toast(active?'已保存到阵容库，本局仍用原阵容':'已保存 · '+row.title);
       }
@@ -825,7 +828,7 @@ const TargetScan=(()=>{
     lastBoard='';
   }
   function toggle(){
-    if(request){cancel();render(true);toast('已取消，目标未变');return;}
+    if(request){cancel();render(true);Sounds.play('tap');toast('已取消，目标未变');return;}
     if(!db||mismatch||source==='replay')return toast('请在当前赛季的实时对局中识别');
     Lineup.close();
     request=++sequence;

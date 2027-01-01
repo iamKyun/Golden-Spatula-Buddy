@@ -183,6 +183,7 @@ struct State {
     until: Option<Instant>,
     enabled: bool,
     fast: bool,
+    cues: cues::Feedback,
 }
 impl State {
     fn can_show(&self, view: &View) -> bool {
@@ -192,6 +193,7 @@ impl State {
     }
 
     fn invalidate(&mut self) {
+        self.cues.invalidate();
         self.until = None;
         self.board = None;
         self.anchors.clear();
@@ -321,14 +323,22 @@ impl Hub {
                                 || old.combat != v.combat
                         });
                         let mut report = changed;
+                        let mut cue = None;
                         let ok = match hud.present(&v, cursor) {
                             Ok(true) => {
                                 // The next publication already signalled a repaint.
                                 // A new shop on this same surface should not tear
                                 // down the button, abort a drag or log stale marks.
-                                let current = state.lock().unwrap();
+                                let mut current = state.lock().unwrap();
                                 report &= current.serial == serial;
-                                current.can_show(&v)
+                                let ok = current.can_show(&v);
+                                cue = current.take_cue(
+                                    serial,
+                                    &v,
+                                    ok && report && hud.anchor.is_some(),
+                                    Instant::now(),
+                                );
+                                ok
                             }
                             Ok(false) => {
                                 if state.lock().unwrap().lost_surface(serial, publication, &v) {
@@ -345,6 +355,15 @@ impl Hub {
                             // A temporary paint failure should not discard a valid decision.
                             Err(_) => false,
                         };
+                        if let Some(cue) = cue {
+                            let shared = app.state::<crate::StateRef>();
+                            if !cfg!(any(test, feature = "smoke"))
+                                && shared.live.load(std::sync::atomic::Ordering::SeqCst)
+                                && unsafe { GetForegroundWindow() == HWND(v.hwnd as _) }
+                            {
+                                crate::sound::play(cue);
+                            }
+                        }
                         if ok && report {
                             let shared = app.state::<crate::StateRef>();
                             if shared.log.enabled() {
@@ -390,6 +409,7 @@ impl Hub {
             s.invalidate();
         }
         s.enabled = enabled;
+        s.cues.configure(v["cueSounds"] == true);
         if let Some(detailed) = v["detailed"].as_bool() {
             s.view.set_detailed(detailed);
         }
@@ -440,6 +460,9 @@ impl Hub {
             || frame.season_mismatch.is_some()
         {
             let mut s = self.state.lock().unwrap();
+            if s.serial == serial {
+                s.cues.invalidate();
+            }
             if s.serial == serial && s.view.plan.next_fill.is_some() {
                 s.serial = s.serial.wrapping_add(1);
                 s.view.plan.clear_actions();
@@ -492,6 +515,8 @@ impl Hub {
             }
             s.anchors = anchors;
         }
+        let serial = s.serial;
+        s.cues.prime(serial, &board);
         s.board = Some(board);
         if !s.view.plan.title.is_empty() || frame.draft {
             return s.serial;
@@ -710,6 +735,7 @@ impl Hub {
             }
         }
         s.view.plan = plan;
+        s.prepare_cue(v, db);
         self.signal();
     }
     #[cfg(any(test, feature = "smoke"))]
@@ -744,6 +770,7 @@ impl Hub {
         if (s.view.hwnd, s.view.pid) != game || s.view.viewport != viewport || expired {
             s.invalidate();
         } else if s.view.strip != strip || s.view.combat != combat {
+            s.cues.invalidate();
             s.serial = s.serial.wrapping_add(1);
             // Keep the objective and names. Re-evaluate the new shop from scratch.
             // In particular, a sale or buy from the last frame is no longer safe.
@@ -1098,6 +1125,7 @@ pub(crate) fn tactics_preview(
 mod briefing;
 mod canvas;
 mod control;
+mod cues;
 mod glass;
 mod mission;
 #[cfg(any(test, feature = "smoke"))]

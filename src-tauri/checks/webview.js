@@ -170,6 +170,8 @@
       !q('#mini,#autoMini,#dockPeek,.railFoot,[data-do=mini],[data-do=dock],[data-do=fold],[data-do=dockOpen]');
     const rosterKey='buddyGameRosters1:'+db.set;
     if(!sessionStorage.getItem('buddySettingsReload')){
+      if(['uiSounds','cueSounds','speakTips'].some(id=>q('#'+id).checked))throw Error('首次运行默认静音');
+      q('#uiSounds').click();q('#cueSounds').click();
       if(!q('#autoAppUpdate').checked)throw Error('首次运行应开启自动检查');
       q('#autoAppUpdate').click();
       // An existing file wins on reload, even over a damaged legacy key.
@@ -235,6 +237,10 @@
     check.singleGlass=glassStyle()&&localStorage.getItem('yikeTheme')==='jade';
     check.glassPrimary=getComputedStyle(q('#start')).backgroundImage;
     check.hudRestored=hudSynced(false)&&q('#rapidShop').disabled&&q('#fieldMarks').disabled;
+    const uiSound=q('#uiSounds'),matchSound=q('#cueSounds');
+    check.soundSettings=uiSound.checked&&matchSound.checked&&matchSound.disabled&&
+      !q('#speakTips').checked&&q('[data-pref=cueSounds]').disabled;
+    uiSound.click();
     check.modeRestored=localStorage.getItem('coachDetailed')==='yes';
     check.dragRestored=JSON.parse(localStorage.getItem('coachPosition'))?.x===12000;
     check.coachScale=coachSize.value==='91'&&localStorage.getItem('coachScale')==='91'&&
@@ -268,6 +274,12 @@
     check.overlayOff=hudSynced(false)&&rapid.disabled&&q('#fieldMarks').disabled&&localStorage.getItem('hudEnabled')==='no';
     overlaySwitch.click();rapid.click();rapid.click();
     check.overlayOn=hudSynced(true)&&!rapid.disabled&&!q('#fieldMarks').disabled&&rapid.checked&&localStorage.getItem('rapidShop')==='yes';
+    check.soundSettings&&=matchSound.checked&&!matchSound.disabled;
+    matchSound.click();
+    for(const id of ['uiSoundPreview','cueSoundPreview','voicePreview'])q('#'+id).click();
+    check.soundSettings&&=q('#uiSoundSample').textContent.includes('点击按钮')&&
+      q('#cueSoundSample').textContent.includes('买牌')&&q('#voiceSample').textContent.includes('稳血')&&
+      !uiSound.checked&&!matchSound.checked&&!q('#speakTips').checked;
     check.settingsLabels=all('.settingsSide [data-pane]').map(b=>b.textContent.trim());
     check.versionFits=check.versionFits&&versionFits();
     await snap('preferences');

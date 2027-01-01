@@ -431,8 +431,8 @@ document.addEventListener('click',e=>{
   if(!db&&!['sync','settings','tab','source','close','hud'].includes(action))return;
   switch(action){
     case 'rosterStage':Roster.showStage(+id);break;
-    case 'mainToggle':Mains.change(id,'toggle',el);break;
-    case 'mainFix':Mains.change(id,'fix',el);break;
+    case 'mainToggle':Sounds.play(Mains.change(id,'toggle',el));break;
+    case 'mainFix':Sounds.play(Mains.change(id,'fix',el));break;
     case 'mainMove':Mains.move(id,Number(el.dataset.dir),el);break;
     case 'openMains':case 'closeMains':LiveDesk.toggle();break;
     case 'showMine':case 'showLibrary':
@@ -447,7 +447,12 @@ document.addEventListener('click',e=>{
     case 'hud':$('#hudEnabled').click();break;
     case 'watch':Coach.toggleWatch(id,el);break;
     case 'settings':if(Settings.visible())Settings.close();else Settings.open();break;
-    case 'tab':showTab(id);break;
+    case 'tab':{
+      const previous=tab;
+      showTab(id);
+      if(previous!==tab)Sounds.play('switch');
+      break;
+    }
     case 'live':TargetScan.cancel();if(live)send('stop');else start();break;
     case 'reviewTurn':Journal.select(+id,el.dataset.step);break;
     case 'clearReview':

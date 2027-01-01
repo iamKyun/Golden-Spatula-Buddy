@@ -75,6 +75,7 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 ## 测试范围
 
+- `node tests/sounds.cjs` 随仓库检查运行，覆盖试听、偏好、操作去重和保存失败。用 `cargo test --manifest-path src-tauri/Cargo.toml --release --locked -- sound::tests overlay::cues::tests` 检查内嵌 WAV、局内动作、失效和限频。单元测试和 `smoke` 不调用音频设备，试听效果请用预发布版「设置 → 通用 → 声音」核对。
 - `node tests/repository.cjs` 离线核对版本号、前端入口、原生与 WebView 共用的字体、桌面截图名称和本地文档链接。它还会运行 `tests/appearance.cjs`，模拟系统外观变化，检查手动固定、重开恢复和偏好保存失败时的行为。无需安装 npm 依赖。
 - `./tests/fixtures.ps1` 用合成文件检查跨季图标、旧配置、可选模型缺件和完整模型组的隔离。两个检查都随 `-CheckOnly` 和 `-Test` 运行。
 

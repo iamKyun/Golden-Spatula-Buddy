@@ -24,6 +24,7 @@
 <link rel="stylesheet" href="icons.css">
 <script src="actions.js" defer></script>
 <script src="motion.js" defer></script>
+<script src="sounds.js" defer></script>
 <script src="strategy.js" defer></script>
 <script src="tempo.js" defer></script>
 <script src="formation.js" defer></script>
@@ -248,8 +249,9 @@
         <h2>局内提醒</h2>
         <label class="gameSwitch"><i data-icon="shop"></i><span>快速 D 牌提示</span><input class="prefSwitch" data-pref="rapidShop" type="checkbox" role="switch"></label>
         <label class="gameSwitch"><i data-icon="board"></i><span>棋盘与商店浮层</span><input class="prefSwitch" data-pref="fieldMarks" type="checkbox" role="switch"></label>
+        <label class="gameSwitch"><i data-icon="spark"></i><span>局内提示音</span><input class="prefSwitch" data-pref="cueSounds" type="checkbox" role="switch"></label>
         <label class="gameSwitch"><i data-icon="volume"></i><span>语音提示</span><input class="prefSwitch" data-pref="speakTips" type="checkbox" role="switch"></label>
-        <small id="gamePrefsHint" hidden>开启 AI 置顶后可用商店和棋盘标记</small>
+        <small id="gamePrefsHint" hidden>开启 AI 置顶后可用快速提示、浮层和局内提示音</small>
       </div>
     </section>
     <section id="teamShelf" popover="auto" aria-labelledby="title">
@@ -316,6 +318,27 @@
           <input id="motion" class="prefSwitch" type="checkbox" role="switch" checked>
         </label>
       </div>
+      <h3 class="prefHeading">声音</h3>
+      <div class="prefBlock">
+        <div class="prefRow soundRow">
+          <span><label for="uiSounds">操作音效</label><span id="uiSoundSample" class="soundSample" role="status"></span>
+            <small id="uiSoundHint">点击按钮、收藏、加入主玩和锁定阵容时播放不同音效</small></span>
+          <button type="button" class="outline" id="uiSoundPreview" data-glyph="volume" data-caption="试听" aria-label="试听操作音效，再次点击切换样例"></button>
+          <input id="uiSounds" class="prefSwitch" type="checkbox" role="switch" aria-describedby="uiSoundHint">
+        </div>
+        <div class="prefRow soundRow">
+          <span><label for="cueSounds">局内提示音</label><span id="cueSoundSample" class="soundSample" role="status"></span>
+            <small id="cueSoundHint"></small></span>
+          <button type="button" class="outline" id="cueSoundPreview" data-glyph="volume" data-caption="试听" aria-label="试听局内提示音，再次点击切换样例"></button>
+          <input id="cueSounds" class="prefSwitch" type="checkbox" role="switch" aria-describedby="cueSoundHint">
+        </div>
+        <div class="prefRow soundRow">
+          <span><label for="speakTips">关键语音</label><span id="voiceSample" class="soundSample" role="status"></span>
+            <small id="voiceHint">使用 Windows 本机语音，仅播报重要变化</small></span>
+          <button type="button" class="outline" id="voicePreview" data-glyph="volume" data-caption="试听" aria-label="试听 Windows 本机语音"></button>
+          <input id="speakTips" class="prefSwitch" type="checkbox" role="switch" aria-describedby="voiceHint">
+        </div>
+      </div>
       <h3 class="prefHeading">对局与识别</h3>
       <div class="prefBlock">
         <div class="prefRow">
@@ -356,10 +379,6 @@
         <label class="prefRow" for="fieldMarks">
           <span>棋盘与商店浮层<small>跟随 AI 置顶标出买牌、换人和解锁后换回，也可提示站位与分装</small></span>
           <input id="fieldMarks" class="prefSwitch" type="checkbox" role="switch" checked>
-        </label>
-        <label class="prefRow" for="speakTips">
-          <span>关键语音<small>使用 Windows 本机语音，仅播报重要变化</small></span>
-          <input id="speakTips" class="prefSwitch" type="checkbox" role="switch">
         </label>
       </div>
       <h3 class="prefHeading">侦察与记录</h3>
@@ -453,7 +472,8 @@
         <h3>局内提示</h3>
         <p>AI 置顶显示任务缺口、商店格位和换人顺序，可在「设置 → 通用 → 置顶窗口大小」将整个窗口调至 50%–150%。开启实时 AI 和浮层后，按商店的「买」、棋盘的「换下」和备战席的「上场」或「换回」操作。</p>
         <p>点英雄资料中的 <i data-icon="star"></i> 可额外关注。金翼标主力和关注牌，青色菱形标其他目标。商店标记带勾时，AI 已复核这次购买。D 牌时见到目标或到停手金额就停。</p>
-        <p>站位标记按已知棋子推算。备战席满时查看可卖提示，先核对装备。选秀与强化会自动切换。需要语音时在通用设置开启。</p>
+        <p>站位标记按已知棋子推算。备战席满时查看可卖提示，先核对装备。选秀与强化会自动切换。</p>
+        <p>在「设置 → 通用 → 声音」分别开启操作音效、局内提示音和 Windows 语音。局内提示音跟随 AI 置顶。反复点「试听」可轮流听各个音效，不改变开关。</p>
         <h3>查看建议</h3>
         <p>在「复盘」查看本机对局记录与版本变化。名次未知的对局不计入前四率。</p>
         <p>S19 备战时展开游戏的解锁任务，露出弈子名和进度。展开本局棋盘可查看读数，教练会提醒下一步。满进度需等游戏结算。识别有误可在英雄资料中撤销。</p>

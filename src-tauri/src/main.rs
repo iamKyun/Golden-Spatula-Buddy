@@ -16,6 +16,7 @@ mod roster_file;
 mod smeech;
 #[cfg(feature = "smoke")]
 mod smoke;
+mod sound;
 mod symbols;
 mod synergy;
 mod viewport;

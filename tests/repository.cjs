@@ -5,6 +5,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 require('./appearance.cjs');
+require('./sounds.cjs');
 const root=path.resolve(__dirname,'..');
 const read=file=>fs.readFileSync(path.join(root,file),'utf8').replace(/\r\n/g,'\n');
 const list=dir=>fs.readdirSync(path.join(root,dir));
@@ -66,6 +67,9 @@ const overlays=list('src-tauri/src/overlay').filter(f=>f.endsWith('.rs')).map(f=
 const used=captures([read('src-tauri/src/overlay.rs'),...overlays].join('\n'),/include_bytes!\(\s*"[^"]*assets\/overlay\/([^"]+)"/g);
 assert.deepEqual(images(list('src-tauri/assets/overlay')).sort(),[...new Set(used)].sort(),
   'Missing or unused native overlay artwork');
+const sounds=captures(read('src-tauri/src/sound.rs'),/include_bytes!\(\s*"\.\.\/sounds\/([^"]+\.wav)"/g);
+assert.deepEqual(list('src-tauri/sounds').filter(f=>/\.wav$/i.test(f)).sort(),sounds.sort(),
+  'Missing, repeated or unused sound effect');
 assert.equal(modules.filter(f=>f.endsWith('.js')).at(-1),'app.js','Initialize after the UI modules');
 const nodeIds=captures(html,/\sid=["']([^"']+)["']/g);
 assert.equal(new Set(nodeIds).size,nodeIds.length,'Duplicate HTML IDs');

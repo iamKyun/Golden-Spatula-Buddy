@@ -24,6 +24,12 @@ label.prefRow {cursor:pointer}
 #loggingRow {gap:12px}
 #loggingRow>span {flex:1;min-width:0}
 #loggingRow:has(:checked) small {color:var(--primary)}
+.soundRow {gap:12px}
+.soundRow>span {flex:1}
+.soundRow label {cursor:pointer}
+.soundRow:has(:disabled) :is(label,.prefSwitch) {opacity:.65;cursor:default}
+.soundSample:not(:empty) {display:inline-block;margin-left:10px;font-size:12px;color:var(--buy);font-weight:500;line-height:1.55}
+.soundRow .outline {height:32px}
 .prefRow+.prefRow {border-top:1px solid var(--line)}
 .coachPrefs .prefRow:has(input:disabled) {opacity:.55;cursor:default}
 .coachPrefs :is(.coachScaleRow,[for=rapidShop],[for=fieldMarks]) {padding-left:22px;position:relative}

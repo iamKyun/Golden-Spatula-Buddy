@@ -2172,7 +2172,7 @@ impl Tools {
         let mark = tool(
             trace,
             "mark_board",
-            "标一组棋盘或备战席动作。只选棋盘标记中的完整弈子名。deploy 只填上场弈子，自动关联场上换下者，解锁后换回同样使用。position 填 row 和 col，equip 填装备全名 item。最终动作校验通过后显示。",
+            "标一组棋盘或备战席动作。只选棋盘标记中的完整弈子名。deploy 只填上场弈子，自动关联场上换下者，解锁后换回同样使用。position 填 row 和 col，equip 填装备全名 item。最终动作校验通过后显示，AI 置顶按玩家设置配合换人、换回、站位或装备提示音。",
             json!({"type":"object","required":["kind","hero"],"additionalProperties":false,"properties":{
                 "kind":{"type":"string","enum":["position","equip","deploy"]},
                 "hero":{"type":"string","maxLength":32},"row":{"type":"integer","minimum":1,"maximum":4},
@@ -2193,7 +2193,7 @@ impl Tools {
         let proposal = pending.clone();
         let s = state.clone();
         let shop=tool(trace,"mark_shop",
-            "在本轮商店标出要买的牌，只填 shop 候选的弈子原名。最终 buy 同一张牌时才显示。可一步完成任务时联动标出买后换下者，买到后另行核对备战席。",
+            "在本轮商店标出要买的牌，只填 shop 候选的弈子原名。最终 buy 同一张牌时才显示。可一步完成任务时联动标出买后换下者，买到后另行核对备战席。AI 置顶按玩家设置配合买牌提示音。",
             json!({"type":"object","required":["hero"],"properties":{"hero":{"type":"string","maxLength":32}},"additionalProperties":false}),
             move |a|{
                 let mut value=proposal.lock().unwrap();
