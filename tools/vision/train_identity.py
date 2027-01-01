@@ -138,15 +138,46 @@ def metrics(logits, y, selected, threshold):
             "blank": int(selected.sum() - accept.sum())}
 
 
-def validation_threshold(logits, labels):
-    selected = np.ones(len(labels), dtype=bool)
+def valid_checkpoint(logits, labels):
+    """Rank only checkpoints that can pass the exported model's rejection gate."""
     if not np.any(labels == 0) or not np.any(labels > 0):
         raise ValueError("Independent validation needs positives and negatives")
+    if not np.isfinite(logits).all():
+        raise ValueError("Non-finite classifier output")
+    probabilities = torch.softmax(torch.tensor(logits), 1).numpy()
+    predicted = probabilities.argmax(1)
+    scores = probabilities.max(1)
     for threshold in (.95, .97, .98, .99, .995, .998, .999, .9995, .9999):
-        calibrated = metrics(logits, labels, selected, threshold)
-        if calibrated["wrong"] == 0 and calibrated["correct"] > 0:
-            return threshold
-    raise ValueError("No validation threshold retained correct names without errors")
+        keep = (predicted != 0) & (scores >= threshold)
+        if keep.any() and (predicted[keep] == labels[keep]).all():
+            # Higher coverage first. Prefer a lower threshold on ties.
+            return int(keep.sum()), -threshold
+    return None
+
+
+def validation_threshold(logits, labels):
+    best = valid_checkpoint(logits, labels)
+    if best is None:
+        raise ValueError("No validation threshold retained correct names without errors")
+    return -best[1]
+
+
+def validation_breakdown(rows, ids, logits, threshold):
+    """Keep validation coverage and misses separate from unlabelled tiles."""
+    samples = [r for r in rows if r["split"] == "valid"]
+    if logits.shape != (len(samples), len(ids)) or not np.isfinite(logits).all():
+        raise ValueError("Incomplete validation predictions")
+    prediction = torch.softmax(torch.tensor(logits), 1).numpy()
+    result = {}
+    for row, p in zip(samples, prediction):
+        label = row["label"]
+        top = int(p.argmax())
+        guess = ids[top] if p[top] >= threshold else "?"
+        sides = result.setdefault(label, {})
+        cell = sides.setdefault(row["zone"], {"samples": 0, "correct": 0, "miss": 0, "wrong": 0})
+        cell["samples"] += 1
+        cell["correct" if guess == label else "miss" if guess == "?" else "wrong"] += 1
+    return result
 
 
 def session(path):
@@ -222,7 +253,7 @@ def main():
     opt = torch.optim.AdamW(net.parameters(), lr=.0025, weight_decay=.015)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(opt, args.epochs)
     print("train", len(tr), "validation", len(xv), "classes", len(ids)-1, "device", dev)
-    best, best_epoch = -1, 0
+    best, best_epoch = None, 0
     for ep in range(args.epochs):
         net.train()
         for _ in range(max(24, len(tr)//64)):
@@ -239,13 +270,15 @@ def main():
         net.eval()
         with torch.inference_mode():
             logits = torch.cat([net(u) for u in xv.split(64)]).cpu().numpy()
-        m = metrics(logits, y[valid], np.ones(valid.sum(), bool), .95)
-        merit = m["correct"] - 4 * m["wrong"]
-        if merit > best or ep == 0:
+        merit = valid_checkpoint(logits, y[valid])
+        if merit is not None and (best is None or merit > best):
             best, best_epoch = merit, ep + 1
             torch.save(net.state_dict(), out/"identity.pt")
         if ep % 5 == 0:
-            print(ep+1, m, flush=True)
+            m = metrics(logits, y[valid], np.ones(valid.sum(), bool), .95)
+            print(ep+1, m, "calibrated", merit[0] if merit else "rejected", flush=True)
+    if best is None:
+        raise ValueError("No checkpoint retained correct names without validation errors")
     net = net.cpu().eval()
     net.load_state_dict(torch.load(out/"identity.pt", map_location="cpu", weights_only=True))
     path = out/"identity.onnx"
@@ -269,6 +302,7 @@ def main():
               "threshold": threshold, "splits": split_summary(rows),
               "model_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
     report["validation_only"] = args.validation_only
+    report["validation_by_id"] = validation_breakdown(rows, ids, logits, threshold)
     for split in (("valid",) if args.validation_only else ("valid", "test")):
         subset = splits == split
         if split == "test":

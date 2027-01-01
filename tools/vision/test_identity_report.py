@@ -124,6 +124,38 @@ class IdentityReport(unittest.TestCase):
 @unittest.skipUnless(all(importlib.util.find_spec(x) for x in ("cv2", "torch", "onnxruntime", "numpy")),
                      "Optional local vision dependencies not installed")
 class IdentityInputs(unittest.TestCase):
+    def test_epoch_ranking_requires_a_working_rejection_threshold(self):
+        import numpy as np
+        from train_identity import valid_checkpoint, validation_threshold
+        truth = np.array([0, 1, 2])
+        bad = np.array([[0., 30., 0.], [0., 25., 0.], [0., 0., 20.]])
+        noisy = np.array([[0., 4., 0.], [0., 25., 0.], [0., 0., 20.]])
+        good = noisy.copy()
+        good[0] = [5., 0., 0.]
+        self.assertIsNone(valid_checkpoint(bad, truth))
+        self.assertGreater(valid_checkpoint(good, truth), valid_checkpoint(noisy, truth))
+        self.assertEqual(valid_checkpoint(good, truth)[0], 2)
+        self.assertGreater(validation_threshold(noisy, truth), .95)
+        with self.assertRaises(ValueError):
+            valid_checkpoint(good * np.nan, truth)
+
+    def test_validation_breakdown_never_uses_test_classes_or_paths(self):
+        import numpy as np
+        from train_identity import validation_breakdown
+        rows = [dict(split=part, label=key, zone=zone, path="private") for part, key, zone in
+                [("train", "1", "b"), ("valid", "2", "f"), ("valid", "3", "b"),
+                 ("test", "test-only", "b"), ("valid", "?", "f"), ("valid", "1", "f")]]
+        logits = np.array([[0., 0., 10.], [10., 0., 0.], [0., 10., 0.], [0., 1., 0.]])
+        report = validation_breakdown(rows, ["?", "1", "2"], logits, .95)
+        self.assertEqual(set(report), {"1", "2", "3", "?"})
+        self.assertEqual(report["2"]["f"]["correct"], 1)
+        self.assertEqual(report["3"]["b"]["miss"], 1)
+        self.assertEqual(report["1"]["f"]["miss"], 1)
+        self.assertEqual(report["?"]["f"]["wrong"], 1)
+        self.assertNotIn("private", json.dumps(report))
+        with self.assertRaises(ValueError):
+            validation_breakdown(rows, ["?", "1", "2"], logits[1:], .95)
+
     def test_held_out_only_labels_are_positive_but_never_training_outputs(self):
         import cv2
         import numpy as np

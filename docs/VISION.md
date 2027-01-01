@@ -149,7 +149,7 @@ cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml ben
 
 新标注请带上匿名整局编号 `game`、近重复分组 `cluster` 与视角 `view`（`own`、`opponent` 或 `unknown`）。同一录像、整局、近重复组和相同像素不得分到不同集合。旧样本缺视角时只计入未知组。己方训练拒绝明确标为对手的裁片，对手画面只作独立复测。不要将旧模型的输出当成真值。
 
-可选的 `-BalanceZones` 只调整同一类内部场上和备战席的抽样权重，输出到独立的 `.work/ml/identity-balanced/`。在训练前固定样本划分、标签和随机种子。验证集选择权重和拒识阈值，最后运行留出测试。用错例修改过模型后须准备新的留出录像。
+可选的 `-BalanceZones` 只调整同一类内部场上和备战席的抽样权重，输出到独立的 `.work/ml/identity-balanced/`。在训练前固定样本划分、标签和随机种子。每轮只在验证集上选择权重和拒识阈值。没有可用阈值、全部拒识或仍有误认的轮次不参加比较。候选报告的 `validation_by_id` 分开记录每个弈子在场上和备战席的识别结果，未知样本单列。最后才给选定的模型运行留出测试。用错例修改过模型后须准备新的留出录像。
 
 ```powershell
 $common = @{
