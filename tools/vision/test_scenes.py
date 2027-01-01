@@ -7,6 +7,7 @@ import numpy as np
 from PIL import Image
 
 import train_scenes as scenes
+import frozen_run
 
 
 def tile(index):
@@ -138,8 +139,36 @@ class SceneTests(unittest.TestCase):
         self.assertFalse((self.out / "scenes-test.json").exists())
         with self.assertRaisesRegex(ValueError, "fresh directory"):
             scenes.main(self.args)
+        self.doc["label_version"] = "test-2"
+        scenes.write(self.file, self.doc)
+        with self.assertRaisesRegex(ValueError, "Dataset"):
+            scenes.main(self.args + ["--evaluate"])
+        self.doc["label_version"] = "test-1"
+        scenes.write(self.file, self.doc)
+        for name in ("scenes.onnx", "scenes.pt", "scenes.json.sha256"):
+            path = self.out / name
+            saved = path.read_bytes()
+            path.write_bytes(saved + b"bad")
+            with self.assertRaisesRegex(ValueError, "model|threshold"):
+                scenes.main(self.args + ["--evaluate"])
+            path.unlink()
+            with self.assertRaisesRegex(ValueError, "backup"):
+                scenes.main(self.args + ["--evaluate"])
+            path.write_bytes(saved)
+        path = self.out / "scenes.json"
+        saved = path.read_bytes()
+        frozen = scenes.read(path)
+        self.assertEqual(frozen["validation"]["combined"]["unnecessary"]["numerator"], 0)
+        self.assertEqual(frozen["validation"]["frames"], 6)
+        for key, value in (("threshold", 0.001), ("seed", 42), ("heads", {})):
+            scenes.write(path, {**frozen, key: value})
+            with self.assertRaisesRegex(ValueError, "threshold"):
+                scenes.main(self.args + ["--evaluate"])
+        path.write_bytes(saved)
+        report_path = self.out / "scenes-test.json"
+        self.assertFalse(frozen_run.pending(report_path).exists())
         scenes.main(self.args + ["--evaluate"])
-        report = scenes.read(self.out / "scenes-test.json")
+        report = scenes.read(report_path)
         self.assertEqual(report["policy"], "withdraw-only")
         self.assertTrue(report["simulation_only"])
         self.assertEqual(report["groups"]["synthetic"]["frames"], 6)
@@ -148,26 +177,45 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(report["onnx_cpu_single_tile_ms"]["count"], 6)
         self.assertGreater(report["onnx_cpu_single_tile_ms"]["p95"], 0)
         self.assertNotIn(self.rows[0]["path"], str(report))
-        self.doc["label_version"] = "test-2"
-        scenes.write(self.file, self.doc)
-        with self.assertRaisesRegex(ValueError, "Dataset"):
+        original = report_path.read_bytes()
+        self.assertEqual(scenes.digest(report_path), frozen_run.sidecar(report_path).read_text().strip())
+        with self.assertRaisesRegex(ValueError, "already evaluated"):
             scenes.main(self.args + ["--evaluate"])
-        self.doc["label_version"] = "test-1"
-        scenes.write(self.file, self.doc)
-        path = self.out / "scenes.onnx"
-        saved = path.read_bytes()
-        path.write_bytes(saved + b"bad")
-        with self.assertRaisesRegex(ValueError, "model"):
+        self.assertEqual(original, report_path.read_bytes())
+        report_path.unlink()
+        with self.assertRaisesRegex(ValueError, "already evaluated"):
             scenes.main(self.args + ["--evaluate"])
-        path.write_bytes(saved)
-        path = self.out / "scenes.json"
-        frozen = scenes.read(path)
-        self.assertEqual(frozen["validation"]["combined"]["unnecessary"]["numerator"], 0)
-        self.assertEqual(frozen["validation"]["frames"], 6)
-        frozen["threshold"] = 0.001
-        scenes.write(path, frozen)
-        with self.assertRaisesRegex(ValueError, "threshold"):
+
+    def test_interrupted_evaluation_requires_recovery_instead_of_another_look(self):
+        self.out.mkdir()
+        path = self.out / "scenes-test.json"
+
+        def interrupted():
+            with self.assertRaisesRegex(ValueError, "in progress"):
+                frozen_run.evaluate_once(path, lambda: self.fail("Second evaluation started"))
+            raise RuntimeError("simulated inference failure")
+
+        with self.assertRaisesRegex(RuntimeError, "simulated"):
+            frozen_run.evaluate_once(path, interrupted)
+        self.assertTrue(frozen_run.pending(path).exists())
+        self.assertFalse(path.exists())
+        with self.assertRaisesRegex(ValueError, "interrupted.*new independent holdout"):
             scenes.main(self.args + ["--evaluate"])
+        with self.assertRaisesRegex(ValueError, "interrupted"):
+            scenes.main(self.args)
+
+    def test_completed_pending_report_can_be_recovered_without_a_second_inference(self):
+        self.out.mkdir()
+        report = self.out / "scenes-test.json"
+        pending = frozen_run.pending(report)
+        frozen_run.write_new(pending, frozen_run.encoded({"report": "complete"}))
+        frozen_run.write_new(frozen_run.sidecar(report), scenes.digest(pending).encode("ascii"))
+        with self.assertRaisesRegex(ValueError, "renaming scenes-test.json.pending"):
+            scenes.main(self.args + ["--evaluate"])
+        pending.write_bytes(b"partial")
+        with self.assertRaisesRegex(ValueError, "Incomplete holdout report.*backup"):
+            scenes.main(self.args + ["--evaluate"])
+        self.assertEqual(pending.read_bytes(), b"partial")
 
 
 if __name__ == "__main__":

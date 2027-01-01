@@ -32,11 +32,34 @@ def check_groups(row, groups):
         value = row.get(field)
         if not isinstance(value, str) or not value.strip():
             raise ValueError("Missing recording, match or near-duplicate group")
-        if groups.setdefault((field, value.strip()), row["split"]) != row["split"]:
+        if groups.setdefault((field, value.strip().casefold()), row["split"]) != row["split"]:
             raise ValueError(f"{field} split across sets")
 
 
-def dataset(file, ids):
+def split_summary(rows):
+    """Keep local recording and game identifiers out of metrics and stdout."""
+    result = {}
+    for split in ("train", "valid", "test"):
+        part = [r for r in rows if r["split"] == split]
+        result[split] = {
+            "recordings": len({r["source"].strip().casefold() for r in part}),
+            "games": len({r["game"].strip().casefold() for r in part})
+            if part and all(r.get("game") for r in part) else None,
+            "clusters": len({r["cluster"].strip().casefold() for r in part})
+            if part and all(r.get("cluster") for r in part) else None,
+            "by_view": dict(Counter(r.get("view", "unknown") for r in part)),
+        }
+    return result
+
+
+def dataset(file, ids, season_ids=None):
+    # Output classes are fixed from training only. A season champion absent
+    # from training remains a known positive in validation and test. Give
+    # it an unreachable index so no prediction can falsely match it.
+    classes = {key: i for i, key in enumerate(ids)}
+    roster = set(ids) if season_ids is None else set(season_ids) | {"?"}
+    if not ids or ids[0] != "?" or len(classes) != len(ids) or not set(ids) <= roster:
+        raise ValueError("Invalid training classes or season roster")
     rows = read(file)
     images, targets, groups, seen = [], [], {}, {}
     root = file.resolve().parent
@@ -46,16 +69,18 @@ def dataset(file, ids):
             raise ValueError("Bad split or board zone")
         check_groups(row, groups)
         path = (root / row["path"]).resolve()
-        if not path.is_relative_to(root) or key not in ids:
+        if not path.is_relative_to(root) or not path.is_file() or key not in roster:
             raise ValueError("Bad crop path or unknown season ID")
+        if split == "train" and key not in classes:
+            raise ValueError("Training label missing from model classes")
         crop = cv2.imread(str(path), cv2.IMREAD_COLOR)
         if crop is None or crop.shape != (48, 40, 3):
-            raise ValueError(f"Expected a 40 by 48 RGB crop at {path.name}")
+            raise ValueError(f"Expected a 40 by 48 RGB crop at row {len(images) + 1}")
         digest = hashlib.sha256(crop.tobytes()).hexdigest()
         if seen.setdefault(digest, (split, key)) != (split, key):
             raise ValueError("Identical crop in separate sets or with conflicting labels")
         images.append(crop[:, :, ::-1])
-        targets.append(ids.index(key))
+        targets.append(classes.get(key, len(ids)))
     x = np.ascontiguousarray(np.stack(images).transpose(0, 3, 1, 2), np.float32) / 127.5 - 1
     return rows, x, np.array(targets, dtype=np.int64)
 
@@ -96,14 +121,32 @@ def augment(x):
 
 
 def metrics(logits, y, selected, threshold):
+    if not np.isfinite(logits).all():
+        raise ValueError("Non-finite classifier output")
     probabilities = torch.softmax(torch.tensor(logits), 1).numpy()
     preds = probabilities.argmax(1)
     scores = probabilities.max(1)
     accept = (preds != 0) & (scores >= threshold) & selected
     right = accept & (preds == y)
-    return {"total": int(selected.sum()), "known": int((selected & (y > 0)).sum()),
+    known, negative = selected & (y > 0), selected & (y == 0)
+    return {"total": int(selected.sum()), "known": int(known.sum()),
             "correct": int(right.sum()), "wrong": int(accept.sum() - right.sum()),
+            "uncovered": int((selected & (y >= logits.shape[1])).sum()),
+            "miss": int((known & ~accept).sum()), "wrong_id": int((known & accept & ~right).sum()),
+            "negative": int(negative.sum()), "false_name": int((negative & accept).sum()),
+            "status": "measured" if known.any() and negative.any() else "unverified",
             "blank": int(selected.sum() - accept.sum())}
+
+
+def validation_threshold(logits, labels):
+    selected = np.ones(len(labels), dtype=bool)
+    if not np.any(labels == 0) or not np.any(labels > 0):
+        raise ValueError("Independent validation needs positives and negatives")
+    for threshold in (.95, .97, .98, .99, .995, .998, .999, .9995, .9999):
+        calibrated = metrics(logits, labels, selected, threshold)
+        if calibrated["wrong"] == 0 and calibrated["correct"] > 0:
+            return threshold
+    raise ValueError("No validation threshold retained correct names without errors")
 
 
 def session(path):
@@ -154,7 +197,7 @@ def main():
     ids = ["?"] + sorted(set(counts) - {"?"})
     if counts["?"] < 20 or len(ids) < 3 or not set(ids[1:]) <= keys:
         raise ValueError("Missing rejection examples, classes or matching heroes")
-    rows, x, y = dataset(args.records, ids)
+    rows, x, y = dataset(args.records, ids, keys)
     if any(r.get("view") == "opponent" for r in rows):
         raise ValueError("Opponent crops require a separate evaluation, not the player model")
     splits = np.array([r["split"] for r in rows])
@@ -218,14 +261,12 @@ def main():
     logits = predict(x[valid])
     with torch.inference_mode():
         np.testing.assert_allclose(logits[:16], net(xv[:16].cpu()).numpy(), atol=1e-4, rtol=1e-4)
-    threshold = next((v for v in [.95, .97, .98, .99, .995, .998, .999, .9995, .9999]
-                      if metrics(logits, y[valid], np.ones(valid.sum(), bool), v)["wrong"] == 0), 1.0)
-    if threshold == 1.0:
-        raise ValueError("Cannot reject validation errors, review the training examples")
+    threshold = validation_threshold(logits, y[valid])
     report = {"by_id": dict(counts), "epochs": args.epochs, "seed": args.seed,
               "balance_zones": args.balance_zones, "best_epoch": best_epoch,
               "records_sha256": hashlib.sha256(args.records.read_bytes()).hexdigest(),
-              "threshold": threshold, "sources": {r["source"]: r["split"] for r in rows}}
+              "threshold": threshold, "splits": split_summary(rows),
+              "model_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
     for split in ("valid", "test"):
         subset = splits == split
         if split == "test":

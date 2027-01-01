@@ -40,6 +40,7 @@ class Events(unittest.TestCase):
         self.assertEqual((current["excluded"], current["required"], current["correct"]), (1, 4, 2))
         self.assertEqual((current["missed"], current["late"], current["wrong_slot"]), (1, 1, 1))
         self.assertEqual((current["recovered"], current["new_harm"], current["clean"]), (1, 1, 1))
+        self.assertEqual((current["clean_rate"], current["timely_rate"]), (0.25, 0.5))
         self.assertEqual(current["latency_ms"], {"n": 3, "p50": 140, "p95": 400})
         self.assertEqual(current["remaining_ms"], {"n": 2, "p50": 260, "p95": 330})
         self.assertEqual(stats["duration_ms"]["under_250"][NEW]["missed"], 1)
@@ -48,8 +49,8 @@ class Events(unittest.TestCase):
     def test_purchase_merge_swap_and_withdrawal(self):
         stats = grouped(
             example(1, "buy", ["buy:4558:3"], after=[[130, "buy:4558:3"], [130, "buy:4558:3"]]),
-            example(2, "merge", ["merge:4558:2"], after=[[130, "buy:4558:3"]]),
-            example(3, "swap", [], after=[[180, "merge:4558:2"]]),
+            example(2, "merge", ["merge:4558:2"], after=[[131, "buy:4558:3"]]),
+            example(3, "swap", [], after=[[179, "merge:4558:2"]]),
             example(4, "swap", []),
             example(5, "clear", ["withdraw"], after=[[240, "withdraw"]]),
             example(6, "switch", ["withdraw"], after=[[90, "withdraw"], [290, "withdraw"]]),
@@ -78,6 +79,16 @@ class Events(unittest.TestCase):
         self.assertEqual((stats["new_misleading"], stats["disturbance"], stats["new_harm"]), (1, 1, 2))
         self.assertEqual((stats["lost"], stats["recovered"], stats["requests"]), (1, 1, 1))
         self.assertEqual(stats["wrong_roll"], 1)
+
+    def test_same_observation_cannot_credit_two_opportunities(self):
+        def shop(index, **kwargs):
+            return example(index, "shop", ["mark:3"], after=[[138, "mark:3"]], **kwargs)
+
+        with self.assertRaisesRegex(ValueError, "already assigned"):
+            report.score(document(shop(1), shop(2, at=110)))
+        result = report.score(document(shop(1), shop(2, game=2), shop(3, mode="timeout"), shop(4, origin="public")))
+        self.assertEqual(result["unique_events"], 4)
+        self.assertEqual(grouped(example(1, "plan", []))["plan"]["clean_rate"], None)
 
     def test_source_modes_and_builds_never_pool(self):
         rows = [example(i, "shop", ["mark:2"], origin=origin, mode=mode)

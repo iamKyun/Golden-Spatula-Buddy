@@ -53,7 +53,7 @@ def unique_events(doc):
             not all(isinstance(v, str) and BUILD.fullmatch(v) for v in builds) or
             len(set(builds)) != len(builds)):
         raise ValueError("Use distinct numbered builds, baseline first")
-    events = {}
+    events, assigned = {}, {}
     for index, row in enumerate(doc["events"], 1):
         error = ValueError(f"Invalid anonymous event or inconsistent annotation at row {index}")
         if (not isinstance(row, dict) or set(row) - {"mode"} != FIELDS or
@@ -91,6 +91,12 @@ def unique_events(doc):
                 if (not isinstance(pair, list) or len(pair) != 2 or not action(pair[1]) or
                         not (pair[0] is None if untimed else number(pair[0]))):
                     raise error
+                if not untimed:
+                    # IDs label opportunities, not actions. One observed event
+                    # cannot make two stores look successful in the same run.
+                    stamp = (row["origin"], mode, row["game"], version, *pair)
+                    if assigned.setdefault(stamp, key) != key:
+                        raise ValueError(f"Observation already assigned to another event at row {index}")
                 observations[version].add(tuple(pair))
     return list(events.values())
 
@@ -149,6 +155,7 @@ def summary(results, baseline):
                             "misleading", "disturbance", "premature", "wrong_slot", "wrong_roll",
                             "requests", "clean", "repeated_confirmation", "quiet")}
     return dict(events=len(results), excluded=len(results)-len(valid), **counts,
+                clean_rate=counts["clean"]/counts["required"] if counts["required"] else None,
                 timely_rate=counts["correct"]/counts["required"] if counts["required"] else None,
                 latency_ms=distribution(item["latency_ms"] for item, _ in valid),
                 remaining_ms=distribution(item["remaining_ms"] for item, _ in valid),

@@ -1,4 +1,5 @@
-"""No model downloads or training environment required."""
+"""Synthetic reports and optional local-array checks. No model or training."""
+import importlib.util
 import json
 from pathlib import Path
 import tempfile
@@ -6,6 +7,14 @@ import unittest
 
 from classifiers import sha
 from eval_identity import checked_spec, compare, counts, summarize
+
+
+def report(field, bench, view="unknown"):
+    return dict(set=19, records_sha256="labels", crops_sha256="crops", roster_sha256="ids",
+                field=counts(field), bench=counts(bench),
+                by_view={key: {"f": counts(field if key == view else []),
+                               "b": counts(bench if key == view else [])}
+                         for key in ("own", "opponent", "unknown")})
 
 
 class IdentityReport(unittest.TestCase):
@@ -31,6 +40,11 @@ class IdentityReport(unittest.TestCase):
         self.assertEqual(report["bench"]["precision"], [1, 2])
         self.assertEqual(report["tested_classes"], 1)
         self.assertIsNone(report["by_id"]["2"]["correct"])
+        self.assertEqual(report["by_id"]["2"]["status"], "unverified")
+        self.assertEqual(report["by_id"]["1"]["zones"]["b"]["recordings"], 1)
+        self.assertIsNone(report["by_id"]["1"]["zones"]["b"]["games"])
+        self.assertEqual(report["by_view"]["own"]["b"]["status"], "unverified")
+        self.assertEqual(report["all"]["uncovered"], 1)
         self.assertFalse(report["by_id"]["3"]["covered"])
         self.assertEqual(report["by_id"]["3"]["miss"], 1)
         self.assertEqual([r["index"] for r in report["review"]], [2, 3])
@@ -54,9 +68,6 @@ class IdentityReport(unittest.TestCase):
                     self.assertEqual(checked_spec(path, library), manifest)
 
     def test_replay_gate_rejects_trading_one_zone_for_another(self):
-        def report(a, b):
-            return dict(set=19, records_sha256="labels", crops_sha256="crops", roster_sha256="ids",
-                        field=counts(a), bench=counts(b))
         weak = [("a", "a"), ("b", "?"), ("?", "?")]
         good = [("a", "a"), ("b", "b"), ("?", "?")]
         bad = [("a", "a"), ("b", "b"), ("?", "b")]
@@ -68,6 +79,107 @@ class IdentityReport(unittest.TestCase):
         self.assertFalse(compare(report([("a", "?"), ("b", "?"), ("?", "?")], good), old))
         with self.assertRaises(ValueError):
             compare(report(good, good), dict(old, crops_sha256="different"))
+        with self.assertRaises(ValueError):
+            compare(report(good, good), dict(old, by_view={}))
+
+    def test_false_names_must_not_replace_wrong_ids_or_vice_versa(self):
+        fixed = [("a", "a"), ("?", "?")]
+        for before, after in (([("b", "a"), ("?", "?")], [("b", "?"), ("?", "a")]),
+                              ([("b", "?"), ("?", "a")], [("b", "a"), ("?", "?")])):
+            old = report(fixed + before + [("a", "?")], fixed)
+            new = report(fixed + after + [("a", "a")], fixed)
+            self.assertFalse(compare(new, old))
+
+    def test_stronger_unknown_data_cannot_hide_regression_on_an_owned_board(self):
+        fixed = [("a", "a"), ("?", "?")]
+        for view in ("own", "opponent"):
+            for other in ([("a", "b"), ("?", "?")], [("a", "a"), ("?", "b")], [("a", "?"), ("?", "?")]):
+                def aggregate(explicit, unknown):
+                    result = report(explicit + unknown, fixed)
+                    result["by_view"][view]["f"] = counts(explicit)
+                    result["by_view"]["unknown"]["f"] = counts(unknown)
+                    return result
+                old = aggregate(fixed, [("a", "b"), ("b", "?"), ("?", "b")])
+                new = aggregate(other, [("a", "a"), ("b", "b"), ("?", "?")])
+                self.assertFalse(compare(new, old))
+
+    def test_per_hero_independent_games_and_confusions(self):
+        rows = [dict(source="private-recording", game=game, split="test", label=label, zone="f")
+                for game, label in [("private-one", "1"), ("private-one", "1"),
+                                    ("private-two", "1"), ("private-two", "?")]]
+        spec = dict(ids=["1", "2"], roster=[["1", "A"], ["2", "B"]], set=19,
+                    sha256="hash", threshold=.97)
+        result = summarize(spec, rows, ["1", "2", "?", "2"])
+        self.assertNotIn("private", json.dumps(result))
+        self.assertTrue(result["experiment_only"])
+        one, two = result["by_id"].values()
+        self.assertEqual(one["zones"]["f"], {
+            "games": 2, "recordings": 1, "samples": 3, "status": "measured"})
+        self.assertEqual((one["miss"], one["wrong_id"]), (1, 1))
+        self.assertEqual((two["false_name"], two["confused_for"]), (1, 1))
+        self.assertEqual(result["by_view"]["unknown"]["f"]["status"], "measured")
+        self.assertEqual(result["by_view"]["own"]["f"]["status"], "unverified")
+
+
+@unittest.skipUnless(all(importlib.util.find_spec(x) for x in ("cv2", "torch", "onnxruntime", "numpy")),
+                     "Optional local vision dependencies not installed")
+class IdentityInputs(unittest.TestCase):
+    def test_held_out_only_labels_are_positive_but_never_training_outputs(self):
+        import cv2
+        import numpy as np
+        from train_identity import dataset, metrics, split_summary
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            rows = []
+            for i, (split, label) in enumerate((("train", "1"), ("valid", "3"),
+                                                  ("test", "3"), ("test", "?"))):
+                name = str(i) + ".png"
+                self.assertTrue(cv2.imwrite(str(root / name), np.full((48, 40, 3), i, dtype=np.uint8)))
+                rows.append(dict(source="private-" + split, split=split, label=label, zone="f", path=name))
+            file = root / "records.json"
+            file.write_text(json.dumps(rows))
+            classes = ["?", "1", "2"]
+            data, _, y = dataset(file, classes, {"1", "2", "3"})
+            self.assertEqual(classes, ["?", "1", "2"])
+            self.assertEqual(y.tolist(), [1, 3, 3, 0])
+            self.assertNotIn("private", json.dumps(split_summary(data)))
+            self.assertIsNone(split_summary(data)["test"]["games"])
+            logits = np.array([[0., 10., 0.], [10., 0., 0.], [0., 10., 0.], [0., 10., 0.]])
+            result = metrics(logits, y, np.ones(4, dtype=bool), .95)
+            self.assertEqual((result["known"], result["uncovered"], result["correct"]), (3, 2, 1))
+            self.assertEqual((result["miss"], result["wrong_id"], result["false_name"]), (1, 1, 1))
+            with self.assertRaises(ValueError):
+                dataset(file, classes, {"1", "2"})
+            rows[0]["label"] = "3"
+            file.write_text(json.dumps(rows))
+            with self.assertRaises(ValueError):
+                dataset(file, classes, {"1", "2", "3"})
+
+    def test_source_game_and_cluster_groups_are_case_insensitive(self):
+        from train_identity import check_groups
+        for key in ("source", "game", "cluster"):
+            groups = {}
+            check_groups(dict(source="one", game="first", cluster="sample", split="train"), groups)
+            test = dict(source="two", game="second", cluster="other", split="test")
+            test[key] = {"source": " ONE ", "game": "First", "cluster": "Sample"}[key]
+            with self.assertRaisesRegex(ValueError, "split across sets"):
+                check_groups(test, groups)
+
+    def test_validation_cannot_pass_by_rejecting_everything(self):
+        import numpy as np
+        from train_identity import validation_threshold
+
+        logits = np.array([[10., 0.], [0., 10.]])
+        self.assertEqual(validation_threshold(logits, np.array([0, 1])), .95)
+        # Index 2 is a real hero outside the two-column model, not the
+        # unknown category. Even blanking it leaves no correct names.
+        with self.assertRaises(ValueError):
+            validation_threshold(logits, np.array([0, 2]))
+        with self.assertRaises(ValueError):
+            validation_threshold(logits[[0, 0]], np.array([0, 1]))
+        with self.assertRaises(ValueError):
+            validation_threshold(logits, np.array([1, 1]))
 
 
 if __name__ == "__main__":

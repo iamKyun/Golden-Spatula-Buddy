@@ -16,6 +16,7 @@ import time
 
 import numpy as np
 from PIL import Image
+import frozen_run as run_files
 
 SPLITS = ("train", "valid", "test")
 HEADS = {
@@ -317,8 +318,11 @@ def development(rows):
 
 
 def fit(records, out, rows, info, seed, epochs):
-    if any((out / f"scenes.{ext}").exists() for ext in ("json", "pt", "onnx")):
-        raise ValueError("Train in a fresh directory to preserve frozen weights")
+    run_files.require_unused(out / "scenes-test.json")
+    if any((out / f"scenes.{ext}").exists() for ext in ("json", "json.sha256", "pt", "onnx")):
+        raise ValueError("Train in a fresh directory to preserve frozen weights. " + run_files.RECOVER)
+    if not 1 <= epochs <= 500 or not 0 <= seed < 2**32:
+        raise ValueError("Expected 1..500 epochs and an unsigned 32-bit seed")
     train, valid, real = development(rows)
     import torch
     import torch.nn.functional as F
@@ -355,7 +359,8 @@ def fit(records, out, rows, info, seed, epochs):
 
     weights, onnx = out / "scenes.pt", out / "scenes.onnx"
     net.load_state_dict(best[2])
-    torch.save(net.state_dict(), weights)
+    with weights.open("xb") as weights_file:
+        torch.save(net.state_dict(), weights_file)
     with torch.no_grad():
         torch.onnx.export(net, torch.from_numpy(vx[:1]), str(onnx), opset_version=17,
                           dynamo=False, input_names=["rgb"], output_names=["logits"],
@@ -374,25 +379,27 @@ def fit(records, out, rows, info, seed, epochs):
               "decision": "softmax(logits[0:2])[1] > threshold",
               "threshold": threshold, "onnx_sha256": digest(onnx), "weights_sha256": digest(weights),
               "validation": report(valid_sequence, actual, threshold)}
-    write(out / "scenes.json", frozen)
-    (out / "scenes.json.sha256").write_text(digest(out / "scenes.json") + "\n", encoding="ascii")
+    run_files.freeze(out / "scenes.json", frozen)
     print(f"Frozen epoch {best[1]}, threshold {threshold:.6f}, simulation only: {not real}")
 
 
 def frozen_run(out, info):
-    path = out / "scenes.json"
-    if digest(path) != (out / "scenes.json.sha256").read_text(encoding="ascii").strip():
-        raise ValueError("Frozen experiment or decision threshold changed")
-    frozen = read(path)
-    if (any(frozen.get(k) != v for k, v in info.items()) or
-            digest(out / "scenes.pt") != frozen["weights_sha256"] or
-            digest(out / "scenes.onnx") != frozen["onnx_sha256"] or
-            not 0.5 <= frozen["threshold"] <= 1):
-        raise ValueError("Dataset, label version or model differs from the frozen run")
+    frozen = run_files.load_frozen(out / "scenes.json")
+    heads = {"withdraw": ["abstain", "withdraw"], **{k: list(v) for k, v in HEADS.items()}}
+    if (any(frozen.get(k) != v for k, v in info.items())
+            or frozen.get("heads") != heads or type(frozen.get("simulation_only")) is not bool
+            or type(frozen.get("seed")) is not int or not 0 <= frozen["seed"] < 2**32
+            or type(frozen.get("threshold")) not in (float, int)
+            or not 0.5 <= frozen["threshold"] <= 1):
+        raise ValueError("Dataset, label version or model differs from the frozen run. " + run_files.RECOVER)
+    run_files.verify_file(out / "scenes.pt", frozen.get("weights_sha256"))
+    run_files.verify_file(out / "scenes.onnx", frozen.get("onnx_sha256"))
     return frozen
 
 
 def evaluate(records, out, rows, info):
+    result = out / "scenes-test.json"
+    run_files.require_unused(result)
     frozen = frozen_run(out, info)
     test = [r for r in rows if r["split"] == "test"]
     reviewed = [r for r in test if r["reviewed"]]
@@ -400,6 +407,11 @@ def evaluate(records, out, rows, info):
         raise ValueError("No independently reviewed test frames")
     x, _ = data(records, reviewed)
     runtime = session(out / "scenes.onnx")
+    summary = run_files.evaluate_once(result, lambda: measure(out, info, frozen, test, reviewed, x, runtime))
+    print(f"Scored {len(x)} held-out tiles, real live: {summary['real_live']['status']}")
+
+
+def measure(out, info, frozen, test, reviewed, x, runtime):
     runtime.run(None, {"rgb": x[:1]})
     timings, logits = [], []
     for image in x:
@@ -427,8 +439,7 @@ def evaluate(records, out, rows, info):
                "groups": groups,
                "real_live": subset(lambda r: r["origin"] in REAL and r["mode"] == "live"),
                "physical_including_replay": subset(lambda r: r["origin"] in REAL)}
-    write(out / "scenes-test.json", summary)
-    print(f"Scored {len(x)} held-out tiles, real live: {summary['real_live']['status']}")
+    return summary
 
 
 def main(argv=None):
@@ -443,6 +454,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not 0 < args.epochs <= 500 or not 0 <= args.seed < 2**32:
         parser.error("Expected 1..500 epochs and an unsigned 32-bit seed")
+    if args.evaluate:
+        run_files.require_unused(args.out / "scenes-test.json")
     rows, version, fingerprint = manifest(args.records)
     info = inventory(rows, version, fingerprint)
     args.out.mkdir(exist_ok=True, parents=True)

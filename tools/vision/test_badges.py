@@ -9,6 +9,7 @@ import numpy as np
 from PIL import Image
 
 import train_badges as badges
+import frozen_run
 
 
 class BadgeReview(unittest.TestCase):
@@ -108,9 +109,15 @@ class BadgeReview(unittest.TestCase):
         self.assertEqual([r[0] for r in hold], ["test"] * 3)
         path = self.out / "candidate.onnx"
         path.write_bytes(b"synthetic test")
+        weights = self.out / "candidate.pt"
+        weights.write_bytes(b"synthetic weights")
         frozen = dict(records=badges.sha(self.records), manifest=sig, model=badges.sha(path),
-                      schema=badges.SCHEMA)
-        badges.write(self.out / "frozen.json", frozen)
+                      schema=badges.SCHEMA, experiment_only=True, seed=140, threshold=0.95,
+                      sampling_seed=data["seed"], caps=data["caps"],
+                      training_recordings=[0, 2, 0, 0], supported=[1], labels=list(badges.LABELS),
+                      weights_sha256=badges.sha(weights))
+        frozen_run.freeze(self.out / "frozen.json", frozen)
+        self.assertEqual(badges.frozen_candidate(self.records, self.out), frozen)
         path.write_bytes(b"modified")
         with self.assertRaisesRegex(ValueError, "Frozen"):
             badges.evaluate(self.records, self.out)
@@ -121,6 +128,86 @@ class BadgeReview(unittest.TestCase):
             badges.evaluate(self.records, self.out)
         badges.write(self.out / "test.json", {})
         with self.assertRaisesRegex(ValueError, "already evaluated"):
+            badges.evaluate(self.records, self.out)
+
+    def test_frozen_selection_includes_sampling_options_and_development_pixels(self):
+        data = self.review()
+        original, _ = badges.review_set(self.records, self.out)
+        for row in data["rows"]:
+            if row["split"] == "test":
+                row.update(star=1, reviewer="human")
+        # Raising a cap above the number sampled is still a protocol change.
+        changed = dict(data, caps=[1, 1, 100])
+        badges.write(self.labels, changed)
+        self.assertNotEqual(original, badges.review_set(self.records, self.out, include_test=True)[0])
+        badges.write(self.labels, data)
+        target = self.views / (data["rows"][0]["key"] + ".jpg")
+        Image.new("RGB", (127, 145 if data["rows"][0]["zone"] == "b" else 150)).save(target)
+        with self.assertRaisesRegex(ValueError, "View changed"):
+            badges.review_set(self.records, self.out, include_test=True)
+
+    def test_badge_seal_guards_threshold_classes_seed_and_both_models(self):
+        from unittest.mock import patch
+
+        data = self.review()
+        signature, _ = badges.review_set(self.records, self.out)
+        for row in data["rows"]:
+            if row["split"] == "test":
+                row.update(star=1, reviewer="human")
+        badges.write(self.labels, data)
+        onnx = self.out / "candidate.onnx"
+        weights = self.out / "candidate.pt"
+        onnx.write_bytes(b"example export")
+        weights.write_bytes(b"example weights")
+        path = self.out / "frozen.json"
+        frozen = dict(records=badges.sha(self.records), manifest=signature, model=badges.sha(onnx),
+                      schema=badges.SCHEMA, experiment_only=True, seed=140, threshold=0.95,
+                      sampling_seed=data["seed"], caps=data["caps"],
+                      training_recordings=[0, 2, 0, 0], supported=[1], labels=list(badges.LABELS),
+                      weights_sha256=badges.sha(weights))
+        frozen_run.freeze(path, frozen)
+        saved = path.read_bytes()
+        for key, value in (("threshold", 0.90), ("seed", 0), ("supported", [1, 2]),
+                           ("labels", [0, 2, 1, 3]), ("manifest", "replaced")):
+            badges.write(path, {**frozen, key: value})
+            with self.assertRaisesRegex(ValueError, "Frozen"):
+                badges.evaluate(self.records, self.out)
+        path.write_bytes(saved)
+        for artifact in (onnx, weights, frozen_run.sidecar(path), path):
+            saved = artifact.read_bytes()
+            artifact.write_bytes(b"incomplete")
+            with self.assertRaisesRegex(ValueError, "Frozen"):
+                badges.evaluate(self.records, self.out)
+            artifact.unlink()
+            with self.assertRaisesRegex(ValueError, "backup"):
+                badges.evaluate(self.records, self.out)
+            artifact.write_bytes(saved)
+        with self.assertRaisesRegex(ValueError, "Already frozen"):
+            badges.fit(self.records, self.out, 140, 1)
+        result = self.out / "test.json"
+        self.assertFalse(frozen_run.pending(result).exists())
+        with patch.object(badges, "ort_runner", return_value=lambda x: np.tile([0, 1, 0, 0], (len(x), 1))):
+            with contextlib.redirect_stdout(io.StringIO()):
+                badges.evaluate(self.records, self.out)
+        self.assertEqual(badges.read(result)["test"]["all"]["candidate"]["correct"], 3)
+        self.assertEqual(badges.sha(result), frozen_run.sidecar(result).read_text().strip())
+        original = result.read_bytes()
+        with self.assertRaisesRegex(ValueError, "already evaluated"):
+            badges.evaluate(self.records, self.out)
+        self.assertEqual(original, result.read_bytes())
+        result.unlink()
+        with self.assertRaisesRegex(ValueError, "already evaluated"):
+            badges.evaluate(self.records, self.out)
+
+    def test_partial_training_and_report_do_not_allow_overwrite(self):
+        self.review()
+        partial = self.out / "candidate.pt"
+        partial.write_bytes(b"partial")
+        with self.assertRaisesRegex(ValueError, "fresh directory"):
+            badges.fit(self.records, self.out, 140, 1)
+        self.assertEqual(partial.read_bytes(), b"partial")
+        frozen_run.pending(self.out / "test.json").touch()
+        with self.assertRaisesRegex(ValueError, "interrupted"):
             badges.evaluate(self.records, self.out)
 
 

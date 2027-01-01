@@ -18,6 +18,7 @@ import time
 
 import numpy as np
 from PIL import Image, ImageDraw
+import frozen_run as run_files
 
 SPLITS = ("train", "valid", "test")
 ZONES = ("f", "b")
@@ -25,6 +26,7 @@ LABELS = (0, 1, 2, 3)
 HEIGHT, WIDTH = 26, 40
 PAGE = 100
 SCHEMA = 1
+THRESHOLDS = (.90, .95, .97, .98, .99, .995, .999)
 
 
 def read(path):
@@ -53,7 +55,7 @@ def index(records):
             if field in row:
                 group = row[field]
                 if (not isinstance(group, str) or not group.strip()
-                        or groups.setdefault((field, group.strip()), split) != split):
+                        or groups.setdefault((field, group.strip().casefold()), split) != split):
                     raise ValueError("Recording or sample group crosses splits")
         if (key in result or row["path"] != f"raw/{key}.png"
                 or not re.fullmatch(rf"{source}-[0-9]+-[0-9]+", key)):
@@ -98,8 +100,10 @@ def selection(items, seed, caps):
 
 
 def prepare(records, out, seed, caps):
+    run_files.require_unused(out / "test.json")
     if (out / "labels.json").exists():
         raise ValueError("Would overwrite existing reviews")
+    require_new_candidate(out)
     out.mkdir(exist_ok=True, parents=True)
     rows, seen, items = [], set(), index(records)
     for split, keys in selection(items, seed, caps):
@@ -123,21 +127,42 @@ def prepare(records, out, seed, caps):
     write(out / "labels.json", dict(schema=SCHEMA, records=sha(records), seed=seed, caps=caps, rows=rows))
 
 
-def review_set(records, out, include_test=False):
-    data = read(out / "labels.json")
-    if data["schema"] != SCHEMA or data["records"] != sha(records):
+def load_reviews(out):
+    try:
+        raw = (out / "labels.json").read_bytes()
+        return json.loads(raw.decode("utf-8-sig")), hashlib.sha256(raw).hexdigest()
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("Incomplete labels.json. " + run_files.RECOVER) from exc
+
+
+def review_set(records, out, include_test=False, *, data=None):
+    if data is None:
+        data, _ = load_reviews(out)
+    if (not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != SCHEMA
+            or data.get("records") != sha(records)
+            or type(data.get("seed")) is not int or not 0 <= data["seed"] < 2**32
+            or not isinstance(data.get("caps"), list) or not isinstance(data.get("rows"), list)):
         raise ValueError("Wrong manifest version or recording list")
     items, seen, selected, signature = index(records), set(), [], []
     expected = [key for _, group in selection(items, data["seed"], data["caps"]) for key in group]
-    if [row["key"] for row in data["rows"]] != expected:
+    columns = {"key", "split", "zone", "sha256", "star", "reviewer"}
+    if (any(not isinstance(row, dict) or set(row) != columns for row in data["rows"])
+            or [row["key"] for row in data["rows"]] != expected):
         raise ValueError("Do not remove or substitute individual review cells")
     for row in data["rows"]:
         split, source, zone, path = items[row["key"]]
         sig = row["sha256"]
-        if row["split"] != split or row["zone"] != zone or sig in seen:
+        if (row["split"] != split or row["zone"] != zone or not isinstance(sig, str)
+                or not re.fullmatch("[a-f0-9]{64}", sig) or sig in seen):
             raise ValueError("Split, zone or duplicate crop mismatch")
         seen.add(sig)
         fixed = (row["key"], split, zone, sig)
+        # Fit must not read test labels or test pixels. When scoring, check
+        # all of the selected views, including the training/validation ones.
+        if split != "test" or include_test:
+            x = crop(path, zone)
+            if digest(x) != sig:
+                raise ValueError("View changed after review")
         if split == "test":
             signature.append(fixed)
             if not include_test:
@@ -152,13 +177,10 @@ def review_set(records, out, include_test=False):
             raise ValueError("Star labels must be integers 0 through 3")
         if row["reviewer"] not in ("human", "assistant-visual"):
             raise ValueError("Require visual labels independent of the classifier")
-        x = crop(path, zone)
-        if digest(x) != sig:
-            raise ValueError("View changed after review")
         selected.append((split, source, zone, row["star"], row["reviewer"], x))
     if not selected:
         raise ValueError("Review samples before running this step")
-    frozen = hashlib.sha256(json.dumps(signature).encode()).hexdigest()
+    frozen = hashlib.sha256(json.dumps([data["seed"], data["caps"], signature]).encode()).hexdigest()
     return frozen, selected
 
 
@@ -202,7 +224,8 @@ def normalize(x):
 
 def predict(scores, threshold, supported):
     """Low confidence, no badge, and unsupported classes all abstain."""
-    if scores.ndim != 2 or scores.shape[1] != len(LABELS) or not 0 < threshold <= 1:
+    if (scores.ndim != 2 or scores.shape[1] != len(LABELS) or not 0 < threshold <= 1
+            or not np.isfinite(scores).all() or not ((scores >= 0) & (scores <= 1)).all()):
         raise ValueError("Invalid classifier output or threshold")
     winner = scores.argmax(axis=1)
     accept = (scores.max(axis=1) >= threshold) & np.isin(winner, list(supported))
@@ -258,21 +281,29 @@ def ort_runner(model):
     return run
 
 
+def require_new_candidate(out):
+    if any((out / name).exists() for name in ("candidate.pt", "candidate.onnx", "frozen.json",
+                                              "frozen.json.sha256")):
+        raise ValueError("Already frozen or partially trained. Use a fresh directory. " + run_files.RECOVER)
+
+
 def fit(records, out, seed, epochs):
+    run_files.require_unused(out / "test.json")
+    require_new_candidate(out)
     import torch
     from torch import nn
-    if epochs < 1:
-        raise ValueError("epochs must be positive")
-    if (out / "frozen.json").exists():
-        raise ValueError("Already frozen. Do not tune a model against the holdout")
+    if not 1 <= epochs <= 500 or not 0 <= seed < 2**32:
+        raise ValueError("Expected 1..500 epochs and an unsigned 32-bit seed")
     torch.set_num_threads(2)
     torch.manual_seed(seed)
-    signature, reviews = review_set(records, out)
+    prepared, _ = load_reviews(out)
+    signature, reviews = review_set(records, out, data=prepared)
     train, valid = ([r for r in reviews if r[0] == split] for split in SPLITS[:2])
     if not train or not valid:
         raise ValueError("Both training and validation reviews are required")
     x, y = np.stack([r[-1] for r in train]), np.array([r[3] for r in train])
-    supported = {k for k in LABELS[1:] if len({r[1] for r in train if r[3] == k}) >= 2}
+    recordings = [len({r[1].casefold() for r in train if r[3] == i}) for i in LABELS]
+    supported = {k for k in LABELS[1:] if recordings[k] >= 2}
     if not supported:
         raise ValueError("Need positive examples from at least two training recordings")
     # Unsupported star classes are never made part of the accepted output.
@@ -306,7 +337,7 @@ def fit(records, out, seed, epochs):
         model.eval()
         with torch.inference_mode():
             scores = model(inputs).numpy()
-        for threshold in (.90, .95, .97, .98, .99, .995, .999):
+        for threshold in THRESHOLDS:
             pred = predict(scores, threshold, supported)
             stats = metrics(yv, pred[:len(yv)])
             mistakes = stats["wrong"] + stats["false_accept"] + int((pred[len(yv):] > 0).sum())
@@ -314,8 +345,10 @@ def fit(records, out, seed, epochs):
             if best is None or merit > best:
                 best = merit
                 selected = (epoch + 1, threshold)
-                torch.save(model.state_dict(), out / "candidate.pt")
-    model.load_state_dict(torch.load(out / "candidate.pt", map_location="cpu", weights_only=True))
+                state = {k: v.clone() for k, v in model.state_dict().items()}
+    model.load_state_dict(state)
+    with (out / "candidate.pt").open("xb") as weights_file:
+        torch.save(model.state_dict(), weights_file)
     model.eval()
     path = out / "candidate.onnx"
     torch.onnx.export(model, inputs[:1], path, input_names=["rgb"], output_names=["probability"],
@@ -326,40 +359,69 @@ def fit(records, out, seed, epochs):
         np.testing.assert_allclose(scores, model(inputs).numpy(), atol=1e-5, rtol=1e-4)
     pred = predict(scores, selected[1], supported)
     report = dict(schema=SCHEMA, experiment_only=True, seed=seed, epochs=epochs, epoch=selected[0],
-                  threshold=selected[1], records=sha(records), manifest=signature, model=sha(path),
+                  sampling_seed=prepared["seed"], caps=prepared["caps"],
+                  threshold=selected[1], records=prepared["records"], manifest=signature, model=sha(path),
+                  weights_sha256=sha(out / "candidate.pt"), labels=list(LABELS),
                   train_counts=np.bincount([r[3] for r in train], minlength=4).tolist(),
-                  training_recordings=[len({r[1] for r in train if r[3] == i}) for i in LABELS],
+                  training_recordings=recordings,
                   supported=sorted(supported), valid=summary(valid, pred[:len(valid)], pred[len(valid):]))
-    write(out / "frozen.json", report)
+    run_files.freeze(out / "frozen.json", report)
     print("Frozen", report["epoch"], report["threshold"], "valid", report["valid"]["all"]["candidate"])
 
 
+def frozen_candidate(records, out):
+    frozen = run_files.load_frozen(out / "frozen.json")
+    recordings = frozen.get("training_recordings")
+    supported = frozen.get("supported")
+    caps = frozen.get("caps")
+    if (frozen.get("schema") != SCHEMA or frozen.get("experiment_only") is not True
+            or frozen.get("records") != sha(records) or frozen.get("labels") != list(LABELS)
+            or type(frozen.get("seed")) is not int or not 0 <= frozen["seed"] < 2**32
+            or type(frozen.get("sampling_seed")) is not int or not 0 <= frozen["sampling_seed"] < 2**32
+            or not isinstance(caps, list) or len(caps) != len(SPLITS)
+            or any(type(n) is not int or n < 0 for n in caps)
+            or frozen.get("threshold") not in THRESHOLDS
+            or not isinstance(recordings, list) or len(recordings) != len(LABELS)
+            or any(type(n) is not int or n < 0 for n in recordings)
+            or not isinstance(supported, list) or not supported or any(type(k) is not int for k in supported)
+            or supported != [k for k in LABELS[1:] if recordings[k] >= 2]):
+        raise ValueError("Frozen settings, classes or recording manifest changed. " + run_files.RECOVER)
+    run_files.verify_file(out / "candidate.pt", frozen.get("weights_sha256"))
+    run_files.verify_file(out / "candidate.onnx", frozen.get("model"))
+    return frozen
+
+
 def evaluate(records, out):
-    if (out / "test.json").exists():
-        raise ValueError("Holdout already evaluated. Keep the original result")
-    frozen = read(out / "frozen.json")
-    signature, holdout = review_set(records, out, include_test=True)
-    path = out / "candidate.onnx"
-    if (signature != frozen["manifest"] or sha(records) != frozen["records"]
-            or sha(path) != frozen["model"] or frozen["schema"] != SCHEMA):
-        raise ValueError("Frozen weights or review selection changed")
+    result = out / "test.json"
+    run_files.require_unused(result)
+    frozen = frozen_candidate(records, out)
+    data, reviews = load_reviews(out)
+    signature, holdout = review_set(records, out, include_test=True, data=data)
+    if (signature != frozen.get("manifest") or data["seed"] != frozen["sampling_seed"]
+            or data["caps"] != frozen["caps"]):
+        raise ValueError("Frozen weights or review selection changed. " + run_files.RECOVER)
+    run = ort_runner(out / "candidate.onnx")
+    unreviewed = sum(r["split"] == "test" and r["star"] is None for r in data["rows"])
+    report = run_files.evaluate_once(result, lambda: measure(out, frozen, holdout, run, reviews, unreviewed))
+    print("Held out", report["test"]["all"])
+    print("Crop-only CPU µs P50/P95", report["crop_cpu_us_p50_p95"])
+
+
+def measure(out, frozen, holdout, run, reviews, unreviewed):
     x = np.stack([r[-1] for r in holdout])
     controls = masked(x, frozen["seed"] + 2)
-    run = ort_runner(path)
     preds = predict(run(np.concatenate((x, controls))), frozen["threshold"], frozen["supported"])
     timing = []
     for patch in x:
         start = time.perf_counter_ns()
         run(patch[None, ...])
         timing.append((time.perf_counter_ns() - start) / 1000)
-    report = dict(experiment_only=True, frozen=sha(out / "frozen.json"), reviews=sha(out / "labels.json"),
+    report = dict(experiment_only=True, frozen=sha(out / "frozen.json"), reviews=reviews,
                   views="1920x1080 PC JPEG", labels=list(LABELS), recordings=len({r[1] for r in holdout}),
-                  unreviewed=sum(r["split"] == "test" and r["star"] is None for r in read(out / "labels.json")["rows"]),
+                  unreviewed=unreviewed,
                   crop_cpu_us_p50_p95=np.percentile(timing, [50, 95]).round(2).tolist(),
                   test=summary(holdout, preds[:len(x)], preds[len(x):]))
-    write(out / "test.json", report)
-    print("Held out", report["test"]["all"])
-    print("Crop-only CPU µs P50/P95", report["crop_cpu_us_p50_p95"])
+    return report
 
 
 def main():
@@ -384,4 +446,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        raise SystemExit(str(error)) from error

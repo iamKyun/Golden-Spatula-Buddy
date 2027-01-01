@@ -10,6 +10,9 @@ from pathlib import Path
 
 from classifiers import check_labels, decode, sha
 
+VIEWS = ("own", "opponent", "unknown")
+ZONES = ("f", "b")
+
 
 def checked_spec(model, library):
     spec = decode((model / "identity.json").read_bytes())
@@ -52,27 +55,47 @@ def summarize(spec, rows, predictions):
         label = row["label"]
         if (label != "?" and label not in roster) or (pred != "?" and pred not in spec["ids"]):
             raise ValueError("Unexpected season ID or output")
-        cases.append((row.get("view", "unknown"), row["zone"], label, pred))
+        view = row.get("view", "unknown")
+        if view not in VIEWS or row["zone"] not in ZONES:
+            raise ValueError("Invalid view or zone")
+        cases.append((view, row["zone"], label, pred))
         if label != pred:
             review.append({"index": i, "expected": label, "predicted": pred})
 
     def subset(view=None, zone=None):
-        return counts([(label, pred) for v, z, label, pred in cases
-                       if (view is None or v == view) and (zone is None or z == zone)])
+        pairs = [(label, pred) for v, z, label, pred in cases
+                 if (view is None or v == view) and (zone is None or z == zone)]
+        result = counts(pairs)
+        result["uncovered"] = sum(y != "?" and y not in spec["ids"] for y, _ in pairs)
+        result["status"] = "measured" if result["known"] and result["negative"] else "unverified"
+        return result
 
     by_id = {}
     for key in roster:
         actual = [p for _, _, y, p in cases if y == key]
+        zones = {}
+        for zone in ZONES:
+            part = [r for _, r in test if r["label"] == key and r["zone"] == zone]
+            zones[zone] = {
+                "status": "measured" if part else "unverified",
+                "samples": len(part),
+                "recordings": len({r["source"].strip().casefold() for r in part}),
+                "games": len({r["game"].strip().casefold() for r in part})
+                if part and all(r.get("game") for r in part) else None,
+            }
         by_id[key] = {"covered": key in spec["ids"], "train": train[key],
+                      "status": "measured" if actual else "unverified", "zones": zones,
                       "test": len(actual), "correct": actual.count(key) if actual else None,
-                      "miss": actual.count("?"), "false_name": sum(y != key and p == key for _, _, y, p in cases)}
+                      "miss": actual.count("?"), "wrong_id": sum(p not in ("?", key) for p in actual),
+                      "false_name": sum(y == "?" and p == key for _, _, y, p in cases),
+                      "confused_for": sum(y not in ("?", key) and p == key for _, _, y, p in cases)}
     return {"set": spec["set"], "model_sha256": spec["sha256"], "threshold": spec["threshold"],
             "classes": len(spec["ids"]), "roster": len(roster),
+            "experiment_only": True,
             "tested_classes": sum(by_id[k]["test"] > 0 for k in spec["ids"]),
-            "test_sources": len({r["source"] for _, r in test}),
+            "test_sources": len({r["source"].strip().casefold() for _, r in test}),
             "all": subset(), "field": subset(zone="f"), "bench": subset(zone="b"),
-            "by_view": {view: {zone: subset(view, zone) for zone in ("f", "b")}
-                        for view in ("own", "opponent", "unknown")},
+            "by_view": {view: {zone: subset(view, zone) for zone in ZONES} for view in VIEWS},
             "by_id": by_id, "review": review}
 
 
@@ -81,16 +104,29 @@ def compare(current, baseline):
     for field in ("set", "records_sha256", "crops_sha256", "roster_sha256"):
         if not current.get(field) or current[field] != baseline.get(field):
             raise ValueError("Compare only the same held-out split, images and roster")
-    better = False
-    for group in ("field", "bench"):
-        now, prev = current[group], baseline[group]
+    def changes(now, prev):
         if (now["known"], now["negative"]) != (prev["known"], prev["negative"]):
             raise ValueError("Different evaluation counts")
-        diff = now["correct"] - prev["correct"]
-        wrong = now["wrong_id"] + now["false_name"] - prev["wrong_id"] - prev["false_name"]
-        if not now["known"] or not now["negative"] or not now["correct"] or diff < 0 or wrong > 0:
+        # A wrong champion and a false acceptance are different failures.
+        return (now["correct"] - prev["correct"], prev["wrong_id"] - now["wrong_id"],
+                prev["false_name"] - now["false_name"])
+
+    better = False
+    for zone, group in zip(ZONES, ("field", "bench")):
+        now = current[group]
+        delta = changes(now, baseline[group])
+        if not now["known"] or not now["negative"] or not now["correct"] or min(delta) < 0:
             return False
-        better |= diff > 0 or wrong < 0
+        better |= max(delta) > 0
+        # Do not let a gain in unidentified recordings hide a regression on
+        # an explicitly observed board. Empty strata are not evidence.
+        for view in VIEWS:
+            try:
+                delta = changes(current["by_view"][view][zone], baseline["by_view"][view][zone])
+            except KeyError as error:
+                raise ValueError("Missing view or zone in comparison report") from error
+            if min(delta) < 0:
+                return False
     return better
 
 
@@ -100,7 +136,12 @@ def main():
         parser.add_argument("--" + arg, required=True, type=Path)
     parser.add_argument("--baseline", type=Path)
     args = parser.parse_args()
-    from train_identity import dataset, downsample_filter, read, session, write
+    protected = [args.records, args.library, args.model / "identity.json", args.model / "identity.onnx"]
+    if args.baseline:
+        protected.append(args.baseline)
+    if args.out.resolve() in {path.resolve() for path in protected}:
+        parser.error("Use a separate output file")
+    from train_identity import dataset, downsample_filter, read, session, split_summary, write
     import cv2
     import numpy as np
     cv2.setNumThreads(1)
@@ -123,7 +164,7 @@ def main():
         predictions.extend(ids[k] if prob >= spec["threshold"] else "?"
                            for k, prob in zip(logits.argmax(axis=1), p))
     report = summarize(spec, rows, predictions)
-    report.update(records_sha256=sha(args.records.read_bytes()), crops_sha256=sha(x.tobytes()),
+    report.update(splits=split_summary(rows), records_sha256=sha(args.records.read_bytes()), crops_sha256=sha(x.tobytes()),
                   roster_sha256=sha(json.dumps(spec["roster"], ensure_ascii=False).encode()))
     if args.baseline:
         report["improved_for_replay"] = compare(report, read(args.baseline))
