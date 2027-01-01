@@ -44,6 +44,10 @@ for(const glyph of captures(html,/data-(?:glyph|icon)="([a-zA-Z]+)"/g)){
 }
 assert.equal(captures(html,/<img\b[^>]*?src="(mark\.png)"/g).length,2,'Use the same mark for the header and About');
 const readme=read('README.md');
+const sections=new Set(captures(readme,/^## (.+)$/gm).map(title=>title.trim().toLowerCase().replaceAll(' ','-')));
+for(const id of captures(readme,/<a href="#([^"]+)"/g)){
+  assert.ok(sections.has(id),'README navigation points to a missing heading: '+id);
+}
 const guide=readme.match(/!\[.*?\]\((docs\/assets\/coach-guide[^)]+\.svg)\)/)?.[1];
 assert.ok(guide&&read(guide).includes('data:image/png;base64,'+binary('ui/corgi.png').toString('base64')),
   'README illustration must show the current coach');

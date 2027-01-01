@@ -7,7 +7,7 @@
   <a href="https://github.com/iamKyun/Golden-Spatula-Buddy/releases/latest"><strong>下载 Windows x64 版</strong></a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#局内怎么用">局内怎么用</a> ·
-  <a href="#接入实时-ai">接入实时 AI</a> ·
+  <a href="#设置-ai-教练">设置 AI 教练</a> ·
   <a href="CHANGELOG.md">更新记录</a> ·
   <a href="docs/DEVELOPMENT.md">开发指南</a>
 </p>
