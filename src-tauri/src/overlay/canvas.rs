@@ -106,7 +106,7 @@ impl Canvas {
         p.close();
         p.finish()
     }
-    // A width of two radii gives a circle for the spatula bezel.
+    // A width of two radii gives a circle.
     pub fn pill(&mut self, [x, y, w, r]: [f32; 4], fill: [Ink; 2], edge: [Ink; 2], stroke: f32) {
         let mut p = PathBuilder::new();
         let a = x + r;

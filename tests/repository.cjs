@@ -56,6 +56,16 @@ for(const name of ['march','study','hop','cheer','study-small','hop-small']){
 }
 const modules=refs.filter(f=>/\.(js|css)$/.test(f));
 assert.deepEqual(modules.slice().sort(),files.filter(f=>/\.(js|css)$/.test(f)).sort(),'Load each UI module once');
+// Tauri embeds the entire UI folder, including decorations left behind by a redesign.
+const uiSource=[html,...modules.map(file=>read('ui/'+file))].join('\n');
+const images=names=>names.filter(name=>/\.(png|svg|ico|webp|jpe?g|gif)$/i.test(name));
+for(const name of images(files)){
+  assert.ok(uiSource.includes('"'+name+'"')||uiSource.includes("'"+name+"'"),'Unused UI image: '+name);
+}
+const overlays=list('src-tauri/src/overlay').filter(f=>f.endsWith('.rs')).map(f=>read('src-tauri/src/overlay/'+f));
+const used=captures([read('src-tauri/src/overlay.rs'),...overlays].join('\n'),/include_bytes!\(\s*"[^"]*assets\/overlay\/([^"]+)"/g);
+assert.deepEqual(images(list('src-tauri/assets/overlay')).sort(),[...new Set(used)].sort(),
+  'Missing or unused native overlay artwork');
 assert.equal(modules.filter(f=>f.endsWith('.js')).at(-1),'app.js','Initialize after the UI modules');
 const nodeIds=captures(html,/\sid=["']([^"']+)["']/g);
 assert.equal(new Set(nodeIds).size,nodeIds.length,'Duplicate HTML IDs');
