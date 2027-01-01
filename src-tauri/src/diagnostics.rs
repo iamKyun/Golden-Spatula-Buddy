@@ -212,7 +212,7 @@ impl Log {
             s.version = version.into();
             s.set = set;
             s.serial = Some(serial);
-            self.emit(&s,"start",json!({"schema":1,"app":env!("CARGO_PKG_VERSION"),"set":set,"version":version,"size":[f.width,f.height]}));
+            self.emit(&s,"start",json!({"schema":1,"app":env!("BUDDY_APP_VERSION"),"set":set,"version":version,"size":[f.width,f.height]}));
         }
         if stage > 0 {
             s.stage = stage;

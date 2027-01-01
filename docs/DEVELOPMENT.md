@@ -31,13 +31,15 @@ rustc --version
 
 | 命令 | 结果 |
 | --- | --- |
-| `./build-rust.ps1 -CheckOnly` | 仓库一致性、样本隔离、JavaScript 语法、合成棋盘和 Rust 常规测试，不覆盖运行目录 |
-| `./build-rust.ps1` | 构建正式版到 `GoldenSpatulaBuddy/`。启动时按需获取数据 |
-| `./build-rust.ps1 -Test -Package` | 运行测试、构建正式版、生成干净便携包和 SHA-256 |
-| `./build-rust.ps1 -Test -Installer` | 同时生成安装版、便携包和各自的 SHA-256。首次构建从 Tauri 二进制发布页下载 NSIS 3.13，校验后缓存在 `.work/installer-tools/` |
+| `./tools/build-rust.ps1 -CheckOnly` | 仓库一致性、样本隔离、JavaScript 语法、合成棋盘和 Rust 常规测试，不覆盖运行目录 |
+| `./tools/build-rust.ps1` | 构建 alpha 测试版到 `GoldenSpatulaBuddy/`。启动时按需获取数据 |
+| `./tools/build-rust.ps1 -Test -Package` | 运行测试，生成 alpha 便携包和 SHA-256 |
+| `./tools/build-rust.ps1 -Test -Installer` | 默认生成 alpha 安装版、便携包和各自的 SHA-256。首次构建从 Tauri 二进制发布页下载 NSIS 3.13，校验后缓存在 `.work/installer-tools/` |
 | `./tests/installer.ps1` | 在没有既有安装或同名快捷方式、已安装 WebView2 的测试账户运行。实际写入用户卸载项和快捷方式，校验中文路径安装、占用拦截、拒绝降级、同版修复、保留资料卸载和重装后清理 |
-| `./build-rust.ps1 -SyncData -CheckOnly` | 主动联网验证数据与知识库，并将测试数据写入 .work/sync-test |
-| `./build-rust.ps1 -Test -Smoke` | 使用额外画面和交互桌面跑完整回归，详见下节 |
+| `./tools/build-rust.ps1 -SyncData -CheckOnly` | 主动联网验证数据与知识库，并将测试数据写入 .work/sync-test |
+| `./tools/build-rust.ps1 -Test -Smoke` | 使用额外画面和交互桌面跑完整回归，详见下节 |
+
+本地构建与测试默认使用 `-alpha`，候选版在命令后加 `-Channel beta`。例如 `./tools/build-rust.ps1 -Test -Installer -Channel beta`，验收时用 `./tests/installer.ps1 -Channel beta`。直接运行 Cargo 也默认使用 alpha。Rust 的 `--release` 仅选择优化配置。只有发布时才使用 `-Channel stable`，正式包直接写入 `dist/`，不覆盖开发目录的程序。
 
 关闭正在占用输出文件的金铲铲搭子后再覆盖构建。仅检查代码时可保留主程序。脚本不自动下载或安装 Rust。如果你日常使用的是另一份助手，注意单实例机制可能激活已经运行的窗口。
 
@@ -49,7 +51,7 @@ rustc --version
 
 ### 应用更新测试
 
-运行 `./tests/installer-update.ps1` 检查安装版无向导升级。先运行一次 `./build-rust.ps1 -Installer` 准备已校验的 NSIS 缓存。脚本用两版同名测试程序、临时目录和独立的 HKCU 测试项，覆盖更新交接、自动重启一次、个人阵容保留、对局中撤回、路径不符、版本降级、文件占用和暂存文件损坏。加 `-TestTimeout` 另测旧进程 30 秒不退出时取消更新。`./tests/installer.ps1` 会在完整安装测试后运行此隔离检查，完整安装测试仍需独立的干净账户。
+运行 `./tests/installer-update.ps1` 检查安装版无向导升级。先运行一次 `./tools/build-rust.ps1 -Installer` 准备已校验的 NSIS 缓存。脚本用多版同名测试程序、临时目录和独立的 HKCU 测试项，覆盖更新交接、自动重启一次、个人阵容保留、对局中撤回、路径不符、alpha 和 beta 升级到同号正式版、版本降级、文件占用和暂存文件损坏。加 `-TestTimeout` 另测旧进程 30 秒不退出时取消更新。`./tests/installer.ps1` 会在完整安装测试后运行此隔离检查，完整安装测试仍需独立的干净账户。
 
 `cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml app_update::` 使用合成版本和本地文件，覆盖版本顺序、下载中断、错误摘要、注册标记、重复点击与实战拦截。自动检查另核对默认开启、启动检查、6 小时间隔、失败 15 分钟后重试和对局中推迟。确认失败不会改写最近成功时间，关闭自动检查或跳过当前版本提醒后仍能手动检查。
 
@@ -96,8 +98,8 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 1. 在 `.work/sync-test` 准备匹配版本的 library.json、knowledge.sqlite3 与 img 目录。
 2. 提供 12 张基线图，文件名格式为 `.work/test-{宽度}-{序号}.png`。宽度为 1280、1920、2560，每组序号 0 到 3 依次验证护卫、五杀摇滚、高能流行和非棋盘画面。另需提供 `.work/full-sim.png`。
-3. 如需生成 2K 模拟图，在 `.work/research/jinchan-tft-assistant/tests/images` 放入有权使用的 board_ingame、reward_balls、bench_forge、augment_choose 四个 PNG。开发辅助脚本通过 `npm install --prefix .work sharp@0.35.6` 安装图像处理依赖。运行 `node tools/game-2k.cjs`。再用 `./tools/task-fixtures.ps1` 在模拟图上生成左、右、中间任务栏、缩放、数字变化、遮挡和干扰图。它们用于测试 OCR 和去重，不能代替当前客户端实拍。样本齐全时 `./build-rust.ps1 -Test -CheckOnly` 会自动执行这两步并跑离线识别测试，不会覆盖正在使用的程序。
-4. 关闭助手，在可用的 2560 × 1440 桌面运行 `./build-rust.ps1 -Test -Smoke`。每次在 `.work/temp/buddy-test-*` 新建空目录，包括测试专用的 WebView 和接口配置。验证使用当次生成的报告、图片与阵容库。成功后将报告和图片复制到 `.work/smoke/`，再移除当次临时目录。失败时控制台会给出保留目录，可以运行 `node tests/verify.cjs <目录>` 定位失败的断言。不要把之前的成功报告当成本次结果。
+3. 如需生成 2K 模拟图，在 `.work/research/jinchan-tft-assistant/tests/images` 放入有权使用的 board_ingame、reward_balls、bench_forge、augment_choose 四个 PNG。开发辅助脚本通过 `npm install --prefix .work sharp@0.35.6` 安装图像处理依赖。运行 `node tools/game-2k.cjs`。再用 `./tools/task-fixtures.ps1` 在模拟图上生成左、右、中间任务栏、缩放、数字变化、遮挡和干扰图。它们用于测试 OCR 和去重，不能代替当前客户端实拍。样本齐全时 `./tools/build-rust.ps1 -Test -CheckOnly` 会自动执行这两步并跑离线识别测试，不会覆盖正在使用的程序。
+4. 关闭助手，在可用的 2560 × 1440 桌面运行 `./tools/build-rust.ps1 -Test -Smoke`。每次在 `.work/temp/buddy-test-*` 新建空目录，包括测试专用的 WebView 和接口配置。验证使用当次生成的报告、图片与阵容库。成功后将报告和图片复制到 `.work/smoke/`，再移除当次临时目录。失败时控制台会给出保留目录，可以运行 `node tests/verify.cjs <目录>` 定位失败的断言。不要把之前的成功报告当成本次结果。
 
 **PC 客户端回放**　单独运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml bench::pc_replay -- --ignored --exact`。在上述资料外，还需本机的 `.work/pc_replay/s12.png`（原生 2560 × 1440，1-2，100 血，花式射手和五杀乐队各 1，倍速按钮可见）与 `.work/pc-reference-2.png`（PC 商店 4-2）。此用例离线核对正常画面切入回放、时间轴遮挡、返回正常商店、重复帧缓存和缩放画面。
 
@@ -137,9 +139,9 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 有上述素材时，`cargo test --release --locked --manifest-path src-tauri/Cargo.toml preview_hud_2k -- --ignored` 在屏幕外创建原生分层窗口，在 `.work/` 生成 `hud-preview-sim.png` 和 `hud-preview-board_ingame.png`。`bench::more::season_boundary` 将模拟的 S19 棋盘换成 S16 羁绊，再遮挡羁绊并恢复原图，检查隔离与自动恢复。
 
-**自定义阵容文件**　运行 `node tests/roster-file.cjs` 和 `./build-rust.ps1 -CheckOnly`。用合成记录检查多赛季隔离、同目录旧键迁移和模板删除保护。首次成功创建或打开 `profile/rosters.json` 后，检查 `buddyRosterFile1Migrated` 标记。分别用空列表、损坏文件和迁移后移走文件验证旧键都不会回填。已有文件时只核验已登记模板的更正，不额外添加目标目录的模板。另检查手改棋盘、明确清空的出装、收藏和置顶能在重启后保留。
+**自定义阵容文件**　运行 `node tests/roster-file.cjs` 和 `./tools/build-rust.ps1 -CheckOnly`。用合成记录检查多赛季隔离、同目录旧键迁移和模板删除保护。首次成功创建或打开 `profile/rosters.json` 后，检查 `buddyRosterFile1Migrated` 标记。分别用空列表、损坏文件和迁移后移走文件验证旧键都不会回填。已有文件时只核验已登记模板的更正，不额外添加目标目录的模板。另检查手改棋盘、明确清空的出装、收藏和置顶能在重启后保留。
 
-跨目录验收请使用两个隔离测试目录。先在来源目录启动新版生成文件，退出两边，备份目标同名文件，再按[迁移步骤](../使用说明.md#迁移自定义阵容)只复制 `profile/rosters.json`。重启目标程序，检查各赛季的记录和模板标记，确认没有混入目标旧阵容，也没有带入来源的主玩固定、接口或复盘。安装包和便携包均不得包含个人阵容文件。
+跨目录验收请使用两个隔离测试目录。先在来源目录启动新版生成文件，退出两边，备份目标同名文件，只复制 `profile/rosters.json`。重启目标程序，检查各赛季的记录和模板标记，确认没有混入目标旧阵容，也没有带入来源的主玩固定、接口或复盘。安装包和便携包均不得包含个人阵容文件。
 
 **我的阵容**　普通测试覆盖异季、重复候选、混合界面、说明文字过滤和切源重置。`-Smoke` 使用合成的 `lineupSaved` 事件，核对阶段合并、暗色站位、编辑保护、删除、锁定及教练上下文隔离。桌面测试使用独立配置，避免触碰玩家资料。
 
@@ -170,9 +172,9 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml reader::reado
 
 将版本变化写入 [更新记录](../CHANGELOG.md) 和 GitHub Release。README 只在通用功能、安装或使用方式变化时更新，保留指向更新记录的链接。
 
-1. 同步修改 [Cargo.toml](../src-tauri/Cargo.toml)、[tauri.conf.json](../src-tauri/tauri.conf.json)、[使用说明](../使用说明.md) 和 [更新记录](../CHANGELOG.md)。执行 `cargo check --manifest-path src-tauri/Cargo.toml`，检查并提交 Cargo.lock。
-2. 从干净工作树执行 `./build-rust.ps1 -Test -Installer`。发布脚本检查程序版本、模型哈希和 ZIP 每项内容。运行 `./tests/installer.ps1` 对比安装器和便携包中的文件，检查两份 `.sha256`。额外核对 Git 状态与更新记录。
-3. 解压到一个空目录，确认首次联网能加载阵容与英雄，进入设置检查数据版本，再断网确认能使用缓存。不要使用含个人配置的目录生成发布包。
+1. 同步修改 [Cargo.toml](../src-tauri/Cargo.toml)、[tauri.conf.json](../src-tauri/tauri.conf.json) 和 [更新记录](../CHANGELOG.md)。执行 `cargo check --manifest-path src-tauri/Cargo.toml`，检查并提交 Cargo.lock。
+2. 先在干净工作树执行 `./tools/build-rust.ps1 -Test -Installer -Channel beta`。在干净 Windows 测试账户运行 `./tests/installer.ps1 -Channel beta` 对比安装器和便携包中的文件。
+3. 解压 beta 便携包到空目录，确认首次联网能加载阵容与英雄、离线能使用缓存。再运行 `./tools/build-rust.ps1 -Test -Installer -Channel stable`。脚本校验版本、原生图标、模型摘要和 ZIP 每项内容。核对两份 `.sha256`、Git 状态与更新记录。正式包只用于发布，不在维护者日常使用的安装目录试装。
 4. 对已验证的 main 提交创建 `vX.Y.Z` 标签。创建 GitHub Release 草稿，上传 `dist/` 中的 `GoldenSpatulaBuddy-vX.Y.Z-Windows-x64-Setup.exe`、`GoldenSpatulaBuddy-vX.Y.Z-Windows-x64.zip` 和两个同名的 `.sha256` 校验文件。四件齐全后再发布正式版。下载后用 `Get-FileHash -Algorithm SHA256` 复核。核对 `releases/latest` 和 README 下载链接。
 5. 可选模型按[增强包发布流程](VISION.md#发布增强包)单独打包，追加到匹配的 Release。保留已发布的程序包、校验文件和标签。
 

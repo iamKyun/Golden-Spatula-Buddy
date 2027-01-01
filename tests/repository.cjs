@@ -16,13 +16,21 @@ assert.match(version,/^\d+\.\d+\.\d+$/);
 const versions=[
   ['Cargo.toml',read('src-tauri/Cargo.toml').match(/^\[package\]\n[^\[]*?\nversion\s*=\s*"([^"]+)"/m)?.[1]],
   ['Cargo.lock',read('src-tauri/Cargo.lock').match(/^name = "golden-spatula-buddy"\nversion = "([^"]+)"/m)?.[1]],
-  ['使用说明.md',read('使用说明.md').match(/^# 金铲铲搭子 (\S+)/)?.[1]],
   ['CHANGELOG.md',read('CHANGELOG.md').match(/^## (\d+\.\d+\.\d+)\b/m)?.[1]]
 ];
 for(const [file,value] of versions)assert.equal(value,version,file+' and tauri.conf.json disagree');
 
 const html=read('ui/index.html');
 const files=list('ui');
+const binary=file=>fs.readFileSync(path.join(root,file));
+const icon=binary('src-tauri/icons/icon.ico');
+assert.ok(icon.equals(binary('ui/mark.ico')),'WebView and Windows icons disagree');
+assert.ok(icon.includes(binary('src-tauri/icons/icon.png')),'The README icon differs from the Windows 256px icon');
+assert.equal(captures(html,/<img\b[^>]*?src="(mark\.png)"/g).length,2,'Use the same mark for the header and About');
+const readme=read('README.md');
+const guide=readme.match(/!\[.*?\]\((docs\/assets\/coach-guide[^)]+\.svg)\)/)?.[1];
+assert.ok(guide&&read(guide).includes('data:image/png;base64,'+binary('ui/corgi.png').toString('base64')),
+  'README illustration must show the current coach');
 const refs=captures(html,/<(?:script|link|img)\b[^>]*?\b(?:href|src)=["']([^"']+)["']/gi);
 for(const ref of refs)assert.ok(fs.statSync(path.join(root,'ui',ref)).isFile(),'Missing UI file '+ref);
 // The coach loads these transparent sheets on demand, outside the HTML.
@@ -64,10 +72,10 @@ assert.ok(steps.length&&registry,'Missing desktop snapshot registrations');
 const allowed=new Set(captures(registry,/"([^"]+)"/g));
 for(const step of steps)assert.ok(allowed.has(step),'Unregistered desktop snapshot '+step);
 
-const docs=['AGENTS.md','README.md','CHANGELOG.md','使用说明.md','CONTRIBUTING.md',
+const docs=['AGENTS.md','README.md','CHANGELOG.md','CONTRIBUTING.md',
   ...list('docs').filter(f=>f.endsWith('.md')).map(f=>'docs/'+f)];
 for(const file of docs){
-  const links=captures(read(file),/\]\(([^)\s]+)\)/g);
+  const links=captures(read(file),/(?:\]\(|<(?:img|a)\b[^>]*?\b(?:src|href)=")([^)"\s]+)/gi);
   for(const link of links){
     if(/^(?:[a-z]+:|#|\/\/)/i.test(link))continue;
     const target=decodeURIComponent(link.split('#')[0]);

@@ -34,4 +34,7 @@ jobs:
           rustc --version
       - name: Test and verify the Windows installer and portable package
         shell: pwsh
-        run: ./build-rust.ps1 -Test -Installer
+        run: ./tools/build-rust.ps1 -Test -Installer
+      - name: Test preview and stable upgrades in isolation
+        shell: pwsh
+        run: ./tests/installer-update.ps1

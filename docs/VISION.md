@@ -6,7 +6,7 @@
 
 安装版和便携版都能在阵容数据就绪后自动获取匹配的视觉增强包。程序在启动、同步阵容资料后以及每 6 小时检查一次增强包。检查失败会在 15 分钟后重试。对局中推迟更新。
 
-打开「设置 → 数据 → 视觉增强包」可查看匹配赛季、进度和已安装的模型修订号。点「检查更新」可立即重试。1.3.2 及更早版本的入口在「数据与更新」。主程序从「设置 → 关于」管理[应用更新](../使用说明.md#在搭子里检查新版本)，关闭应用自动检查不影响增强包。
+打开「设置 → 数据 → 视觉增强包」可查看匹配赛季、进度和已安装的模型修订号。点「检查更新」可立即重试。1.3.2 及更早版本的入口在「数据与更新」。主程序从「设置 → 关于」管理[应用更新](MAINTENANCE.md#应用更新)，关闭应用自动检查不影响增强包。
 
 搭子只向 GitHub 获取公共清单和发布附件，在本机比较格式、赛季、弈子与强化的 ID 和名称。1.3.1 起支持格式 2 的五项模型，格式 1 仍提供前三项。设置页展示的是已通过整包校验的能力，外观校准页展示本次已实际使用的模型。赛季一致且名单未变时，游戏小版本和程序版本变化无需重下相同的模型。新名单尚无匹配包时，会继续使用可用的本地识别。更新阵容数据不会自动训练新模型。
 
@@ -43,7 +43,7 @@ ONNX Runtime 仅使用 CPU。单会话的算子内和算子间线程数均为 1�
 ```powershell
 $python = 'D:\path\to\venv\Scripts\python.exe'
 ./tools/vision/train.ps1 -Python $python -InstallDependencies
-./build-rust.ps1 -Test -CheckOnly
+./tools/build-rust.ps1 -Test -CheckOnly
 ```
 
 1. [训练脚本](../tools/vision/train_board.py)固定[公开金铲铲数据版本](https://huggingface.co/datasets/Carey8175/spatula_s13_yolo_detection/tree/afca42540aca3952b3b7dbf73ee3ac074dd69100)和[基础权重](https://github.com/ultralytics/assets/releases/tag/v8.4.0)，校验 SHA-256。只读取图片和标签，丢弃预增强副本及原始英雄类别。以棋盘中心缩略图的平均像素差分组，组内不跨集合。相似度分组无法保证所有图片都来自不同对局。

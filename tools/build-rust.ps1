@@ -1,11 +1,19 @@
 #requires -Version 7.0
-param([switch]$Test,[switch]$Smoke,[switch]$Package,[switch]$Installer,[switch]$SyncData,[switch]$CheckOnly)
+param(
+  [switch]$Test,[switch]$Smoke,[switch]$Package,[switch]$Installer,[switch]$SyncData,[switch]$CheckOnly,
+  [ValidateSet('alpha','beta','stable')][string]$Channel='alpha'
+)
 $ErrorActionPreference='Stop'
-Set-Location -LiteralPath $PSScriptRoot
-$work=Join-Path $PSScriptRoot '.work'
-. "$PSScriptRoot/tools/fixtures.ps1"
+$root=Split-Path -Parent $PSScriptRoot
+Set-Location -LiteralPath $root
+$work=Join-Path $root '.work'
+. "$PSScriptRoot/fixtures.ps1"
+$Channel=$Channel.ToLowerInvariant()
 if ($Installer) {$Package=$true}
 if ($CheckOnly -and ($Package -or $Smoke)) {throw 'CheckOnly cannot package or launch a desktop build.'}
+if ($Channel -eq 'stable' -and !$Package) {throw 'Use -Channel stable only with -Package or -Installer.'}
+# Keep test executables distinct from the stable payload even during a release.
+$buildChannel=if ($Channel -eq 'stable') {'alpha'} else {$Channel}
 if (Test-Path -LiteralPath "$work\cargo\bin\cargo.exe") {
   $env:RUSTUP_HOME=Join-Path $work 'rustup'
   $env:CARGO_HOME=Join-Path $work 'cargo'
@@ -24,13 +32,17 @@ if ($Package -and !$env:RUSTFLAGS -and !$env:CARGO_ENCODED_RUSTFLAGS) {
   $cargoHome=if ($env:CARGO_HOME) {$env:CARGO_HOME} else {Join-Path $HOME '.cargo'}
   $env:CARGO_ENCODED_RUSTFLAGS=@(
     "--remap-path-prefix=$cargoHome\registry=registry"
-    "--remap-path-prefix=$PSScriptRoot=golden-spatula-buddy"
+    "--remap-path-prefix=$root=golden-spatula-buddy"
   ) -join [char]31
 }
 $common=@('--release','--manifest-path','src-tauri/Cargo.toml','--locked')
 function Invoke-BuddyCargo {
-  & $cargo @args
-  if($LASTEXITCODE -ne 0){throw "cargo exited $LASTEXITCODE"}
+  $previous=$env:BUDDY_BUILD_CHANNEL
+  try {
+    $env:BUDDY_BUILD_CHANNEL=$buildChannel
+    & $cargo @args
+    if($LASTEXITCODE -ne 0){throw "cargo exited $LASTEXITCODE"}
+  } finally {$env:BUDDY_BUILD_CHANNEL=$previous}
 }
 if ($SyncData) {
   Invoke-BuddyCargo test @common data::tests::online '--' --ignored --nocapture
@@ -41,7 +53,7 @@ if ($Test -or $CheckOnly) {
     node --check $file.FullName
     if ($LASTEXITCODE -ne 0) {throw "JavaScript syntax check failed: $($file.Name)"}
   }
-  & "$PSScriptRoot/tests/fixtures.ps1"
+  & "$root/tests/fixtures.ps1"
   node tests/repository.cjs
   if($LASTEXITCODE -ne 0){throw 'Repository check failed'}
   node tests/coach.cjs
@@ -53,7 +65,7 @@ if ($Test -or $CheckOnly) {
   if ($Test -and (Test-Path .work/research/jinchan-tft-assistant/tests/images/board_ingame.png) -and (Test-Path .work/sync-test/library.json)) {
     node tools/game-2k.cjs
     if ($LASTEXITCODE -ne 0) {throw 'Missing test images'}
-    & "$PSScriptRoot/tools/task-fixtures.ps1"
+    & "$PSScriptRoot/task-fixtures.ps1"
     Invoke-BuddyCargo test @common bench::more '--' --ignored --nocapture
     if ((Test-Path .work/models/vision/manifest.json) -and (Test-Path .work/ml/board/split.json)) {
       Invoke-BuddyCargo test @common local_models_2k '--' --ignored --nocapture
@@ -78,7 +90,7 @@ if ($Smoke) {
     if(!$testApp.WaitForExit(135000) -or $testApp.ExitCode -ne 0 -or !(Test-Path -LiteralPath "$smokeDir/smoke.json")) {
       throw 'UI tests did not finish'
     }
-    node tests/verify.cjs $smokeDir
+    node tests/verify.cjs $smokeDir $buildChannel
     if($LASTEXITCODE -ne 0){throw 'Integration test failed'}
     $results=New-Item -ItemType Directory -Force -Path "$work/smoke"
     Get-ChildItem -LiteralPath $smokeDir -Filter '*.png' -File | Copy-Item -Destination $results.FullName -Force
@@ -89,14 +101,18 @@ if ($Smoke) {
   }
   Remove-BuddyTestDirectory $work $smokeDir
 }
+$buildChannel=$Channel
 Invoke-BuddyCargo build @common
-$dest=Join-Path $PSScriptRoot 'GoldenSpatulaBuddy'
+$binary=Join-Path $env:CARGO_TARGET_DIR 'release/GoldenSpatulaBuddy.exe'
+if ($Package) {
+  & "$PSScriptRoot/package.ps1" -Binary $binary -Installer:$Installer -Channel $Channel
+  if ($Channel -eq 'stable') {return}
+}
+$dest=Join-Path $root 'GoldenSpatulaBuddy'
 New-Item -Path "$dest\data\img" -ItemType Directory -Force|Out-Null
-Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\GoldenSpatulaBuddy.exe" -Destination "$dest\GoldenSpatulaBuddy.exe" -Force
+Copy-Item -LiteralPath $binary -Destination "$dest\GoldenSpatulaBuddy.exe" -Force
 if ($SyncData -and !(Test-Path "$dest\data\library.json")) {
   Copy-BuddyLibrary "$work/sync-test" "$dest/data"
 }
-Copy-Item -LiteralPath '使用说明.md' -Destination $dest -Force
-Copy-BuddyBaseModels "$PSScriptRoot/models" "$dest/models"
-if ($Package) {& "$PSScriptRoot\tools\package.ps1" -Binary "$env:CARGO_TARGET_DIR\release\GoldenSpatulaBuddy.exe" -Installer:$Installer}
+Copy-BuddyBaseModels "$root/models" "$dest/models"
 Write-Output "$dest\GoldenSpatulaBuddy.exe"

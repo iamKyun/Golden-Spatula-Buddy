@@ -1,6 +1,6 @@
 # 金铲铲搭子维护约定
 
-适用于仓库内的源码、测试、文档和发布脚本。面向玩家的界面与文档使用简体中文。先看 `git status -sb`，保留工作区已有修改。按任务查看 [使用说明](使用说明.md)、[开发与测试](docs/DEVELOPMENT.md) 和 [架构与赛季维护](docs/MAINTENANCE.md)。
+适用于仓库内的源码、测试、文档和发布脚本。面向玩家的界面与文档使用简体中文。先看 `git status -sb`，保留工作区已有修改。按任务查看 [项目首页](README.md)、[开发与测试](docs/DEVELOPMENT.md) 和 [架构与赛季维护](docs/MAINTENANCE.md)。
 
 ## 代码入口
 
@@ -15,7 +15,7 @@
 | 玩法与交互 | `ui/index.html`、`app.js`、`live.js`、`lineup.js`、`roster.js`、`formation.js`、`guide.js`、`match.js`、`playbook.js`、`journal.js` | `arena.css` 与对应模块 CSS、`actions.js`、`settings.js`、`theme.css`、`appearance.js`、`appearance.css`、`live.css` |
 | 实时 AI | `ui/coach.js`、`ui/tempo.js`、`ui/synergy.js`、`ui/smeech.js`、`ui/strategy.js`、`ui/playbook.js`、`ui/timeline.js`、`ui/timeline.css` | `src-tauri/src/coach.rs`、`coach/profiles.rs`、`coach/models.rs`、`coach/reasoning.rs`、`coach/agent.rs`、`coach/tools.rs`、`coach/tools/tempo.rs`、`coach/economy.rs`、`coach/official.rs`、`coach/tools/traits.rs`、`coach/tools/recovery.rs`、`synergy.rs`、`smeech.rs`、`diagnostics.rs` |
 
-表内省略的 Rust 文件路径相对 `src-tauri/src/`，前端文件相对 `ui/`。保持 Rust + Tauri 2、原生前端和 Rig 多工具架构。Tauri 直接嵌入 `ui/`。本机可能保留未跟踪的旧版 `src/`、`app/` 和 `build.ps1`，发布流程使用 `build-rust.ps1`。
+表内省略的 Rust 文件路径相对 `src-tauri/src/`，前端文件相对 `ui/`。保持 Rust + Tauri 2、原生前端和 Rig 多工具架构。Tauri 直接嵌入 `ui/`。本机可能保留未跟踪的旧版 `src/`、`app/` 和 `build.ps1`，构建入口为 [tools/build-rust.ps1](tools/build-rust.ps1)。
 
 ## 产品行为
 
@@ -50,10 +50,10 @@
 | 改动 | 建议验证 |
 | --- | --- |
 | 仅文档 | 核对相对链接、文件路径、命令与现有实现，运行 `git diff --check` |
-| 常规代码 | `./build-rust.ps1 -CheckOnly`。评分逻辑可先运行 `node tests/coach.cjs`。版本、界面资源、截图登记和文档链接用 `node tests/repository.cjs` 核对，桌面样本隔离用 `./tests/fixtures.ps1` 核对 |
-| 数据接口 | 常规检查后按需运行 `./build-rust.ps1 -SyncData -CheckOnly`，验证版本隔离及无缓存首次同步 |
-| UI 或识别 | 有配套样本和交互桌面时运行 `./build-rust.ps1 -Test -Smoke`。同步更新 `src-tauri/checks/webview.js` 和 `tests/verify.cjs`，新截图名称还需登记到 `src-tauri/src/smoke.rs` |
-| 发布 | 在干净工作树运行 `./build-rust.ps1 -Test -Installer`。核对 `dist/` 中的 Setup、ZIP 和各自的 SHA-256。另在没有既有安装与快捷方式的 Windows 账户运行 `./tests/installer.ps1`，解压便携包到空目录验证首次启动 |
+| 常规代码 | `./tools/build-rust.ps1 -CheckOnly`。评分逻辑可先运行 `node tests/coach.cjs`。版本、界面资源、截图登记和文档链接用 `node tests/repository.cjs` 核对，桌面样本隔离用 `./tests/fixtures.ps1` 核对 |
+| 数据接口 | 常规检查后按需运行 `./tools/build-rust.ps1 -SyncData -CheckOnly`，验证版本隔离及无缓存首次同步 |
+| UI 或识别 | 有配套样本和交互桌面时运行 `./tools/build-rust.ps1 -Test -Smoke`。同步更新 `src-tauri/checks/webview.js` 和 `tests/verify.cjs`，新截图名称还需登记到 `src-tauri/src/smoke.rs` |
+| 发布 | 在干净工作树运行 `./tools/build-rust.ps1 -Test -Installer -Channel stable`。核对 `dist/` 中的 Setup、ZIP 和各自的 SHA-256。安装和启动测试使用 alpha 或 beta 预发布包。另在没有既有安装与快捷方式的 Windows 账户运行 `./tests/installer.ps1`，解压测试便携包到空目录验证首次启动 |
 
 `tools/fixtures.ps1` 按清单准备桌面回归。每次从独立空目录启动，不从上次的 `.work/smoke/`、旧版 `app/` 或玩家运行目录补齐输入。验证通过后才复制报告和截图。
 
@@ -65,11 +65,12 @@
 - 多个接口分别保存名称、URL、Key 和模型 ID，共用实时 AI 开关。只在用户主动获取模型时按当前表单查询模型列表，保留手动输入。思考强度按接口保存。档位声明只接受白名单，未声明时给出通用选项，跟随接口时不传思考参数。思考兼容重试与工具共用单次请求上限。接口或密钥变化时清除列表和能力声明，忽略过期结果。密钥由 Windows DPAPI 分别加密，新增或更换地址不能沿用旧密钥。只向选定接口请求，切换时取消旧分析和棋盘标记，删除当前接口时停用实时 AI。模型只接收必要的局势文字与资料。测试默认用合成输入和回环服务。真实接口联调会计费，仅在维护者明确要求时单独运行。
 - 「设置 → 关于」管理应用版本、安装方式、自动检查、最近成功检查时间和更新说明。「设置 → 数据」仅管理阵容数据和视觉增强包，两项独立更新。应用默认启动后和每隔 6 小时后台检查本仓库 GitHub 最新正式版。对局中推迟自动检查，失败 15 分钟后静默重试。设置齿轮和「关于」显示新版提醒，不弹窗、不自动下载或安装。可关闭自动检查或只跳过当前版本提醒，手动检查仍可查看。
 - 更新说明使用 `ui/release-notes.js` 在本机渲染受限 Markdown，不执行远程 HTML 或脚本，不加载外部资源。用 `node tests/release-notes.cjs` 检查排版和不可信内容。应用版本、附件、路径、地址和摘要由 Rust 确定。安装版只用对应 Setup，便携版只提供 ZIP 和打开目录。两种包均核对同名 SHA-256，安装前重验并要求用户确认，识别到对局时禁止更新。安装版仅从应用内显式交接时免向导，在原目录暂存并复检文件，等旧进程自然退出再替换并重启，交接期间开局可取消。手动安装仍显示向导，普通静默安装不自动启动。发布须同时上传两个包和两个校验文件。
+- 本机测试与试装用默认的 `-alpha` 或 `-Channel beta`，仅正式发布打包指定 `-Channel stable`。以 `BUDDY_APP_VERSION` 为准核对界面、应用更新、Windows 资源及附件版本。仅本地版本可带预发布后缀，远端只认正式三段数字。图标更新时同步检查主窗口、关于页、安装器、原生 EXE 和 README 功能图。
 - 使用 `tools/package.ps1` 的文件清单生成便携包。`tools/installer.ps1` 调用 `tools/installer.nsi` 打包同一清单，只在当前账户安装。保留用户资料和增强模型。不要直接压缩运行目录。模型及第三方依赖保留原许可，见[第三方说明](docs/THIRD_PARTY.md)。
 - 发布增强包时按[模型发布流程](docs/VISION.md#发布增强包)运行 `./tools/vision/train.ps1 -Python $python -VerifyOnly -PackageVision`，用 `-IdentityModel` 和 `-AugmentModel` 指定经审核的非默认训练目录。先用 `-CheckVision` 预检，核对模型与赛季、原始来源、可编辑权重、许可和校验文件。只上传审核过的 ZIP 和同名 `.sha256`，训练目录、原始检查点和玩家画面不得上传。发布后用 `tools/vision/register.py` 核对回下载文件并登记 `tools/vision/index.json`，同名单的更新递增修订号。
 - `README.md` 介绍项目、安装和使用方式，保留更新记录链接。逐版变更只写入 `CHANGELOG.md` 和 GitHub Releases，避免在首页重复维护。
-- 仓库名为 Golden-Spatula-Buddy，对外统一使用「金铲铲搭子」和 Golden Spatula Buddy，主程序为 `GoldenSpatulaBuddy.exe`。保持应用标识及本地偏好键稳定。版本号同步更新 `Cargo.toml`、`Cargo.lock`、`tauri.conf.json`、使用说明与更新记录。仅发布任务创建标签和 GitHub Release。已发布标签保持不变。
+- 仓库名为 Golden-Spatula-Buddy，对外统一使用「金铲铲搭子」和 Golden Spatula Buddy，主程序为 `GoldenSpatulaBuddy.exe`。保持应用标识及本地偏好键稳定。版本号同步更新 `Cargo.toml`、`Cargo.lock`、`tauri.conf.json`与更新记录。仅发布任务创建标签和 GitHub Release。已发布标签保持不变。
 
 ## 持续维护本文件
 
-当目录、构建命令、产品约定、测试入口或发布流程改变时，在同一改动中更新本文件与相关文档。操作说明写入使用说明，排障细节写入维护指南。这里保留长期有效的约定，不写入单次运行日志、会变动的赛季统计或个人配置。
+当目录、构建命令、产品约定、测试入口或发布流程改变时，在同一改动中更新本文件与相关文档。简短上手步骤写入 README，详细操作保留在应用内的「使用说明」，排障细节写入维护指南。这里保留长期有效的约定，不写入单次运行日志、会变动的赛季统计或个人配置。

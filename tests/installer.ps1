@@ -1,10 +1,12 @@
 #requires -Version 7.0
 # Explicit integration test on an account without a pre-existing installed copy.
+param([ValidateSet('alpha','beta')][string]$Channel='alpha')
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 . "$root/tools/fixtures.ps1"
 $work=Join-Path $root '.work'
-$version=(Get-Content -LiteralPath "$root/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
+$baseVersion=(Get-Content -LiteralPath "$root/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
+$version=$baseVersion+'-'+$Channel.ToLowerInvariant()
 $base="$root/dist/GoldenSpatulaBuddy-v$version-Windows-x64"
 $setup="$base-Setup.exe"
 $entry='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GoldenSpatulaBuddy'
@@ -73,13 +75,13 @@ $uninstall=Join-Path $install 'Uninstall-GoldenSpatulaBuddy.exe'
 $done=$false
 try {
   $other=New-Item -ItemType Directory -Path "$case/无关目录"
-  Set-Content -LiteralPath "$other/使用说明.md" -Value 'unrelated' -NoNewline
-  (Get-Item -LiteralPath "$other/使用说明.md").Attributes='Hidden'
+  Set-Content -LiteralPath "$other/LICENSE" -Value 'unrelated' -NoNewline
+  (Get-Item -LiteralPath "$other/LICENSE").Attributes='Hidden'
   Invoke-BuddySetup $setup "/S /D=$other" 5
-  (Get-Item -LiteralPath "$other/使用说明.md" -Force).Attributes='Normal'
+  (Get-Item -LiteralPath "$other/LICENSE" -Force).Attributes='Normal'
   Set-Content -LiteralPath "$other/GoldenSpatulaBuddy.exe" -Value 'unrelated' -NoNewline
   Invoke-BuddySetup $setup "/S /D=$other" 5
-  if ((Get-Content -LiteralPath "$other/使用说明.md" -Raw) -ne 'unrelated' -or
+  if ((Get-Content -LiteralPath "$other/LICENSE" -Raw) -ne 'unrelated' -or
       (Get-Content -LiteralPath "$other/GoldenSpatulaBuddy.exe" -Raw) -ne 'unrelated') {throw 'Touched unrelated files'}
   Expand-Archive -LiteralPath "$base.zip" -DestinationPath "$case/portable"
   $linkDir=New-Item -ItemType Junction -Path "$case/链接" -Target "$case/portable"
@@ -120,7 +122,8 @@ try {
     Set-Content -LiteralPath $file -Value $content -Encoding utf8 -NoNewline
     $sentinels[$name]=(Get-FileHash -LiteralPath $file).Hash
   }
-  $v=[version]$version
+  $v=[version]$baseVersion
+  Assert-BuddyVersionRejected $baseVersion
   Assert-BuddyVersionRejected "$($v.Major).$($v.Minor).$($v.Build+10)"
   Assert-BuddyVersionRejected "$($v.Major).$($v.Minor+10).0"
   Assert-BuddyVersionRejected "$($v.Major+10).0.0"
@@ -148,7 +151,7 @@ try {
   if (!(Test-Path -LiteralPath $exe) -or !(Test-Path -LiteralPath $uninstall)) {throw 'Upgrade failed'}
   Invoke-BuddySetup $uninstall "/S"
   Assert-BuddyRemoved
-  foreach ($removed in $entry,$start,$exe,$uninstall,"$install/models/mobilenet.onnx","$install/使用说明.md") {
+  foreach ($removed in $entry,$start,$exe,$uninstall,"$install/models/mobilenet.onnx","$install/LICENSE") {
     if (Test-Path -LiteralPath $removed) {throw "Leftover installed component: $removed"}
   }
   Assert-BuddyData 'uninstall'

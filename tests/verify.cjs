@@ -20,7 +20,10 @@ if(process.argv[2]){
 }
 const smoke=report('smoke.json');
 assert.deepEqual(smoke.brand,['金铲铲搭子 - Golden Spatula Buddy','金铲铲搭子']);
-assert.equal(smoke.appVersion,'v'+read('src-tauri/tauri.conf.json').version);
+const channel=process.argv[3]||'alpha';
+assert.ok(['alpha','beta'].includes(channel));
+assert.equal(smoke.appVersion,'v'+read('src-tauri/tauri.conf.json').version+'-'+channel);
+assert.equal(smoke.previewUpgrade,true,'Preview builds must display their matching stable release');
 assert.equal(smoke.versionFits,true);
 assert.equal(smoke.scoutOrder,true,'older scouting frame must not replace newer evidence');
 assert.deepEqual(smoke.settingsLabels,['通用','AI 教练','知识库','数据','使用说明','关于']);

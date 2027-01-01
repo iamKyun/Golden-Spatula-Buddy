@@ -136,8 +136,13 @@ fn select(bytes: &[u8], current: &str, installed: bool) -> Result<Release> {
         !data.draft && !data.prerelease && data.html_url == format!("{RELEASES}/tag/v{version}"),
         "未找到本项目的正式版本"
     );
-    // Older releases may predate Setup.exe. They must never trigger a downgrade.
-    let newer = version_number(version)? > version_number(current)?;
+    // Only the local build may carry a preview suffix. Its matching stable
+    // release is an upgrade, but a release with a lower number never is.
+    let published = version_number(version)?;
+    let newer = match current.split_once('-') {
+        Some((base, "alpha" | "beta")) => published >= version_number(base)?,
+        _ => published > version_number(current)?,
+    };
     let rows = data.assets.unwrap_or_default();
     let name = name(version, installed);
     let sidecar = format!("{name}.sha256");
@@ -450,6 +455,61 @@ mod tests {
         for current in [VERSION, "1.10.1", "2.0.0"] {
             let release = select(&serde_json::to_vec(&data)?, current, true)?;
             assert!(!release.newer && release.asset.is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn local_previews_can_download_the_same_stable_version_but_never_downgrade() -> Result<()> {
+        use super::super::{Job, State};
+
+        let bytes = serde_json::to_vec(&metadata())?;
+        for installed in [true, false] {
+            for channel in ["alpha", "beta"] {
+                let current = format!("{VERSION}-{channel}");
+                let mut state = State {
+                    installed,
+                    ..State::default()
+                };
+                state.checked(select(&bytes, &current, installed)?);
+                let Job::Download(release) = state.start("downloadAppUpdate", false)? else {
+                    panic!("expected a download for {current}");
+                };
+                assert_eq!(release.version, VERSION);
+                assert_eq!(release.asset.unwrap().name, name(VERSION, installed));
+                assert!(select(&bytes, &format!("1.9.9-{channel}"), installed)?.newer);
+                for base in ["1.10.1", "2.0.0"] {
+                    let release = select(&bytes, &format!("{base}-{channel}"), installed)?;
+                    assert!(!release.newer && release.asset.is_none());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn preview_suffixes_are_strict_and_local_only() -> Result<()> {
+        let bytes = serde_json::to_vec(&metadata())?;
+        for invalid in [
+            "1.10.0-alpha.1",
+            "1.10.0-beta.2",
+            "1.10.0-alpha-beta",
+            "1.10.0-BETA",
+            "1.10.0-rc",
+            "1.10.0-beta+build",
+            "1.10.0-alpha ",
+            "1.10.0-",
+            "1.010.0-alpha",
+            "v1.10.0-beta",
+        ] {
+            assert!(select(&bytes, invalid, true).is_err(), "{invalid}");
+        }
+        for channel in ["alpha", "beta"] {
+            let mut data = metadata();
+            let tag = format!("v{VERSION}-{channel}");
+            data["tag_name"] = json!(tag);
+            data["html_url"] = json!(format!("{RELEASES}/tag/{tag}"));
+            assert!(parse(&data, true).is_err());
         }
         Ok(())
     }

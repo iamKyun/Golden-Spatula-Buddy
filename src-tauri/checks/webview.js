@@ -411,7 +411,7 @@
       };
       const current=check.appVersion.replace(/^v/,'');
       const patchAfter=version=>version.replace(/\d+$/,patch=>String(Number(patch)+1));
-      const next=patchAfter(current),later=patchAfter(next);
+      const next=current.replace(/-(alpha|beta)$/,''),later=patchAfter(next);
       const packageName=version=>'GoldenSpatulaBuddy-v'+version+'-Windows-x64';
       const update=(phase,extra={})=>receive({type:'appUpdate',data:{
         phase,current,installed:true,version:'',notes:'',name:'',size:0,received:0,message:'',playing:false,...extra
@@ -482,6 +482,10 @@
         lateError('上次检查超时');
         check.appUpdateLatest=active('checkAppUpdate')&&status().includes('已是最新版')&&
           !visible('downloadAppUpdate')&&!visible('installAppUpdate')&&!visible('showAppUpdate');
+        update('available',release);
+        const label=q('#appUpdateVersion').textContent;
+        check.previewUpgrade=current!==next&&label.includes('当前 v'+current)&&label.endsWith('最新 v'+next)&&
+          reminded()&&active('downloadAppUpdate');
         update('available',{...release,name:''});
         click('openAppRelease');
         check.appUpdateMissing=!visible('downloadAppUpdate')&&status().includes('发布页')&&sent('openAppRelease');

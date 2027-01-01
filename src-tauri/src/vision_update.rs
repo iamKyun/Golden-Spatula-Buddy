@@ -373,7 +373,7 @@ fn client() -> Result<Client> {
                 r.stop()
             }
         }))
-        .user_agent(concat!("Golden-Spatula-Buddy/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Golden-Spatula-Buddy/", env!("BUDDY_APP_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(240))
         .build()?)

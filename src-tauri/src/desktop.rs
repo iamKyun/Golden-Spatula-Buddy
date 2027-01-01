@@ -132,7 +132,7 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
         "appUpdateState" | "checkAppUpdate" | "downloadAppUpdate" | "showAppUpdate"
         | "installAppUpdate" | "openAppRelease" => crate::app_update::dispatch(&app, kind)?,
         "ready" => {
-            post(&app, "appVersion", env!("CARGO_PKG_VERSION"));
+            post(&app, "appVersion", env!("BUDDY_APP_VERSION"));
             post(&app, "diagnostics", state.log.enabled());
             let mut rows: Vec<_> = roster_import(&state.dir, "roster-import.json")
                 .into_iter()

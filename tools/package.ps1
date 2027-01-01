@@ -1,11 +1,18 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$Binary,[switch]$Installer)
+param(
+  [Parameter(Mandatory)][string]$Binary,[switch]$Installer,
+  [ValidateSet('alpha','beta','stable')][string]$Channel='alpha'
+)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $version=(Get-Content -LiteralPath "$root/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
-if ($version -notmatch '^\d+\.\d+\.\d+$' -or (Get-Item -LiteralPath $Binary).VersionInfo.ProductVersion -ne $version) {
-  throw 'Executable version does not match tauri.conf.json'
+if ($version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {throw 'Invalid base version in tauri.conf.json'}
+if ($Channel -ne 'stable') {$version+='-'+$Channel.ToLowerInvariant()}
+if ((Get-Item -LiteralPath $Binary).VersionInfo.ProductVersion -cne $version) {
+  throw "Executable version does not match requested package v$version"
 }
+node "$PSScriptRoot/verify-icon.cjs" $Binary
+if ($LASTEXITCODE -ne 0) {throw 'The application icon differs from the current artwork'}
 $release=Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $release | Out-Null
 $notices=Join-Path $release 'THIRD-PARTY-NOTICES.txt'
@@ -14,7 +21,6 @@ if ($LASTEXITCODE -ne 0) {throw 'Generating dependency notices failed'}
 # Never enumerate the app directory. Only named build outputs can enter a public ZIP.
 $files=[ordered]@{
   'GoldenSpatulaBuddy.exe'=$Binary
-  '使用说明.md'="$root/使用说明.md"
   'LICENSE'="$root/LICENSE"
   'THIRD-PARTY-NOTICES.txt'=$notices
   'models/mobilenet.onnx'="$root/models/mobilenet.onnx"

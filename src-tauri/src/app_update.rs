@@ -34,7 +34,7 @@ use winreg::{
     RegKey,
 };
 
-const CURRENT: &str = env!("CARGO_PKG_VERSION");
+const CURRENT: &str = env!("BUDDY_APP_VERSION");
 const LATEST: &str = "https://github.com/iamKyun/Golden-Spatula-Buddy/releases/latest";
 const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\GoldenSpatulaBuddy";
 const REMOVE: &str = "Uninstall-GoldenSpatulaBuddy.exe";
@@ -606,6 +606,7 @@ mod tests {
     fn idle_is_local_and_unavailable_packages_only_offer_release_notes() -> Result<()> {
         let mut state = State::default();
         assert_eq!(state.snapshot(false)["phase"], "idle");
+        assert_eq!(state.snapshot(false)["current"], env!("BUDDY_APP_VERSION"));
         assert!(state.start("downloadAppUpdate", false).is_err());
         assert!(matches!(
             state.start("checkAppUpdate", true)?,

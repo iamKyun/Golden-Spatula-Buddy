@@ -28,12 +28,13 @@ Var UpdateAccepted
 Var UpdateFailure
 Var UpdateStage
 Var OutputRoot
+Var SetupVersionOrder
 
 Name "${APP}"
 OutFile "${OUTPUT}"
 InstallDir "$LOCALAPPDATA\Programs\GoldenSpatulaBuddy"
 BrandingText "${PRODUCT}  ${VERSION}"
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${VERSION_CORE}.0"
 VIAddVersionKey /LANG=2052 "ProductName" "${APP}"
 VIAddVersionKey /LANG=2052 "FileDescription" "${APP} 安装程序"
 VIAddVersionKey /LANG=2052 "FileVersion" "${VERSION}"
@@ -113,6 +114,9 @@ FunctionEnd
 Function .onInit
   SetShellVarContext current
   Call ReadUpdateRequest
+  StrCpy $6 "${VERSION}"
+  Call VersionOrder
+  StrCpy $SetupVersionOrder $7
   ${IfNot} ${RunningX64}
   ${OrIfNot} ${AtLeastWin10}
     MessageBox MB_ICONSTOP|MB_OK "需要 64 位 Windows 10 或更高版本。" /SD IDOK
@@ -172,7 +176,6 @@ FunctionEnd
 !macroend
 
 !macro SupportFiles action prefix
-  !insertmacro ${action} "${prefix}使用说明.md"
   !insertmacro ${action} "${prefix}LICENSE"
   !insertmacro ${action} "${prefix}THIRD-PARTY-NOTICES.txt"
   !insertmacro ${action} "${prefix}NSIS-LICENSE.txt"
@@ -198,12 +201,13 @@ FunctionEnd
   IfFileExists "${path}" occupied
 !macroend
 
-; Only compare canonical x.y.z releases. Each component must fit the WORD
-; used in the Windows version resource. Reject ambiguous strings before
-; VersionCompare can interpret a prefix, a missing field or a leading zero.
-Function CheckVersion
+; Parse setup, registry and EXE versions identically. Each numeric component
+; must fit a Windows WORD. The fourth comparison field orders channels only
+; within the same x.y.z and is never written to the Windows version resource.
+Function VersionOrder
   StrCpy $0 $6
   StrCpy $3 0
+  StrCpy $7 ""
   component:
     System::Call 'shlwapi::StrSpnW(w r0, w "0123456789") i.r1'
     ${If} $1 < 1
@@ -216,6 +220,7 @@ Function CheckVersion
     ${If} $4 > 65535
       Goto invalid
     ${EndIf}
+    StrCpy $7 "$7$2."
     StrCpy $0 $0 "" $1
     IntOp $3 $3 + 1
     ${If} $3 < 3
@@ -224,14 +229,27 @@ Function CheckVersion
       StrCpy $0 $0 "" 1
       Goto component
     ${EndIf}
-    StrCmp $0 "" 0 invalid
-    ${VersionCompare} "$6" "${VERSION}" $0
-    ${If} $0 == 1
-      !insertmacro StopSetup 9 "已有较新版本 $6，无法用 ${VERSION} 覆盖。请使用 $6 或更新版本的安装包。"
+    ${If} $0 S== "-alpha"
+      StrCpy $1 0
+    ${ElseIf} $0 S== "-beta"
+      StrCpy $1 1
+    ${ElseIf} $0 == ""
+      StrCpy $1 2
+    ${Else}
+      Goto invalid
     ${EndIf}
+    StrCpy $7 "$7$1"
     Return
   invalid:
     !insertmacro StopSetup 9 "无法核对已有程序的版本。请检查安装记录或使用最新版本的安装包。"
+FunctionEnd
+
+Function CheckVersion
+  Call VersionOrder
+  ${VersionCompare} "$7" "$SetupVersionOrder" $0
+  ${If} $0 == 1
+    !insertmacro StopSetup 9 "已有较新版本 $6，无法用 ${VERSION} 覆盖。请使用 $6 或更新版本的安装包。"
+  ${EndIf}
 FunctionEnd
 
 ; Check the neutral Unicode version resource emitted by our Tauri build.
@@ -536,7 +554,7 @@ Function CheckStage
   StrCpy $9 $UpdateStage
   Call ReadProduct
   StrCmp $5 "${APP}" 0 invalid
-  StrCmp $6 "${VERSION}" 0 invalid
+  StrCmpS $6 "${VERSION}" 0 invalid
   ClearErrors
   FileOpen $0 "$UpdateStage\models\mobilenet.onnx" r
   IfErrors invalid
@@ -580,7 +598,6 @@ Section "安装${APP}"
   ClearErrors
   !insertmacro SetDestination "$OutputRoot"
   File "${PAYLOAD}\${EXE}"
-  File "${PAYLOAD}\使用说明.md"
   File "${PAYLOAD}\LICENSE"
   File "${PAYLOAD}\THIRD-PARTY-NOTICES.txt"
   File "/oname=NSIS-LICENSE.txt" "${NSISDIR}\COPYING"

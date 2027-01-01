@@ -1,5 +1,5 @@
 #requires -Version 7.0
-# Exercise the actual NSIS upgrade path using two tiny, versioned test apps.
+# Exercise the actual NSIS upgrade path using tiny, versioned test apps.
 # Never install a release build, touch the real uninstall entry or launch the game helper.
 param(
   [ValidatePattern('^[a-z0-9-]+$')][string]$Sandbox='installer-update',
@@ -24,10 +24,7 @@ $flags='/S /BUDDYUPDATE'
 $oldTemp=$env:TEMP,$env:TMP,$env:TMPDIR
 $done=$false
 
-function New-UpdateFixture([string]$Version) {
-  $payload=Join-Path $case "payload-$Version"
-  New-Item -ItemType Directory -Path "$payload/models" | Out-Null
-  $application=Join-Path $payload 'GoldenSpatulaBuddy.exe'
+function New-UpdateProbeBinary([string]$Application,[string]$Version) {
   $stub=@'
 using System;
 using System.Diagnostics;
@@ -35,7 +32,7 @@ using System.IO;
 using System.Reflection;
 using System.Threading;
 [assembly: AssemblyProduct("金铲铲搭子")]
-[assembly: AssemblyVersion("VERSION.0")]
+[assembly: AssemblyVersion("CORE.0")]
 [assembly: AssemblyInformationalVersion("VERSION")]
 internal static class UpdateProbe {
     static int Main(string[] args) {
@@ -71,11 +68,18 @@ internal static class UpdateProbe {
 }
 '@
   $source=Join-Path $case 'probe.cs'
-  Set-Content -LiteralPath $source -Value ($stub.Replace('VERSION',$Version)) -Encoding utf8BOM
+  Set-Content -LiteralPath $source -Value ($stub.Replace('CORE',$Version.Split('-')[0]).Replace('VERSION',$Version)) -Encoding utf8BOM
   & "$env:SystemRoot/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe "/out:$application" $source
   if ($LASTEXITCODE -ne 0) {throw 'Could not compile update test app'}
+}
+
+function New-UpdateFixture([string]$Version) {
+  $payload=Join-Path $case "payload-$Version"
+  New-Item -ItemType Directory -Path "$payload/models" | Out-Null
+  $application=Join-Path $payload 'GoldenSpatulaBuddy.exe'
+  New-UpdateProbeBinary $application $Version
   $files=@{'GoldenSpatulaBuddy.exe'=$application}
-  foreach ($name in '使用说明.md','LICENSE','THIRD-PARTY-NOTICES.txt','models/mobilenet.onnx','models/说明.txt','models/LICENSE-Apache-2.0.txt') {
+  foreach ($name in 'LICENSE','THIRD-PARTY-NOTICES.txt','models/mobilenet.onnx','models/说明.txt','models/LICENSE-Apache-2.0.txt') {
     $files[$name]=Join-Path $payload $name
     Set-Content -LiteralPath $files[$name] -Value "$name $Version" -Encoding utf8
   }
@@ -151,7 +155,8 @@ function Stop-UpdateProbe([Diagnostics.Process]$App) {
 
 function Assert-InstalledVersion([string]$Version) {
   $info=Get-ItemProperty -LiteralPath $entry
-  if ($info.InstallLocation -ne $install -or $info.DisplayVersion -ne $Version) {throw 'Incorrect test registration'}
+  if ($info.InstallLocation -ne $install -or $info.DisplayVersion -cne $Version -or
+      (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -cne $Version) {throw 'Incorrect test registration or executable'}
   foreach ($file in Get-ChildItem -LiteralPath "$case/payload-$Version" -Recurse -File) {
     $relative=[IO.Path]::GetRelativePath("$case/payload-$Version",$file.FullName)
     if ((Get-FileHash -LiteralPath (Join-Path $install $relative)).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
@@ -164,14 +169,42 @@ function Assert-InstalledVersion([string]$Version) {
   }
 }
 
+function Assert-InAppUpgrade([string]$Setup,[string]$Version) {
+  if (Test-Path -LiteralPath $starts) {throw 'Ordinary /S or a rejected update launched the application'}
+  $app=Start-UpdateProbe $exe
+  try {
+    Invoke-UpdateFixture $Setup $flags 0 $app.Id
+    if (!$app.WaitForExit(3000) -or $app.ExitCode -ne 0 -or !(Test-Path -LiteralPath "$install/signalled-$($app.Id)")) {
+      throw 'Installer did not wait for the old application to close'
+    }
+  } finally { Stop-UpdateProbe $app }
+  $until=[DateTime]::UtcNow.AddSeconds(10)
+  while (!(Test-Path -LiteralPath $starts) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 50 }
+  Start-Sleep -Milliseconds 300
+  Assert-InstalledVersion $Version
+  if (Test-Path -LiteralPath $shortcut) {throw 'In-app update recreated a removed shortcut'}
+  if ([IO.File]::ReadAllText($starts) -cne "$Version True`n") {throw 'New app did not restart exactly once with a clean environment'}
+}
+
+function Assert-RegistrationRejected([string]$Setup,[string]$Version) {
+  $original=(Get-ItemProperty -LiteralPath $entry).DisplayVersion
+  Set-ItemProperty -LiteralPath $entry -Name DisplayVersion -Value $Version
+  try {
+    Invoke-UpdateFixture $Setup '/S' 9
+    if ((Get-ItemProperty -LiteralPath $entry).DisplayVersion -cne $Version) {throw 'Rejected setup changed the registration'}
+  } finally { Set-ItemProperty -LiteralPath $entry -Name DisplayVersion -Value $original }
+  Assert-InstalledVersion $original
+}
+
 try {
   New-IsolatedSource
   $env:TEMP=$env:TMP=$env:TMPDIR=Join-Path $case 'temp'
-  $old=New-UpdateFixture '1.0.0'
-  $new=New-UpdateFixture '1.0.1'
+  $oldVersion='1.3.4-alpha'
+  $old=New-UpdateFixture $oldVersion
+  $new=New-UpdateFixture '1.3.4'
   Invoke-UpdateFixture $new $flags 10
   $decoy=Join-Path $case 'decoy/GoldenSpatulaBuddy.exe'
-  Copy-Item -LiteralPath "$case/payload-1.0.0/GoldenSpatulaBuddy.exe" -Destination $decoy
+  Copy-Item -LiteralPath "$case/payload-$oldVersion/GoldenSpatulaBuddy.exe" -Destination $decoy
   $wrong=Start-UpdateProbe $decoy
   try { Invoke-UpdateFixture $new $flags 5 $wrong.Id }
   finally { Stop-UpdateProbe $wrong }
@@ -179,10 +212,12 @@ try {
     if (Test-Path -LiteralPath $target) {throw 'Unregistered update created a new installation'}
   }
   Invoke-UpdateFixture $old "/S /D=$install" 0
+  $legacyGuide=Join-Path $install '使用说明.md'
+  if (Test-Path -LiteralPath $legacyGuide) {throw 'Fresh install included a retired guide'}
   $personal='{"schema":1,"seasons":{"19":{"records":[],"imported":["mine-removed"]}}}'
   New-Item -ItemType Directory -Path "$install/profile" | Out-Null
   Set-Content -LiteralPath "$install/profile/rosters.json" -Value $personal -Encoding utf8 -NoNewline
-  Assert-InstalledVersion '1.0.0'
+  Assert-InstalledVersion $oldVersion
   $starts=Join-Path $install 'starts.txt'
   $shortcut=Join-Path $case 'start/金铲铲搭子.lnk'
   if (!(Test-Path -LiteralPath $shortcut)) {throw 'Expected test shortcut missing'}
@@ -225,7 +260,7 @@ try {
       try { Invoke-UpdateFixture $new $flags 3 $app.Id }
       finally { $handle.Dispose() }
     } finally { Stop-UpdateProbe $app }
-    Assert-InstalledVersion '1.0.0'
+    Assert-InstalledVersion $oldVersion
   }
   # A match may have started while setup was checking and extracting files.
   $app=Start-UpdateProbe $exe '--cancel-update'
@@ -234,14 +269,14 @@ try {
     if ($app.HasExited -or !(Test-Path -LiteralPath "$install/signalled-$($app.Id)")) {
       throw 'Unexpected handoff after cancelling an in-progress update'
     }
-    Assert-InstalledVersion '1.0.0'
+    Assert-InstalledVersion $oldVersion
   } finally { Stop-UpdateProbe $app }
   # A staged file becoming incomplete during handoff must not cause a partial upgrade.
   $app=Start-UpdateProbe $exe '--short-stage'
   try {
     Invoke-UpdateFixture $new $flags 7 $app.Id
     if (!$app.WaitForExit(3000) -or $app.ExitCode -ne 0) {throw 'Failed to prepare the incomplete staged model'}
-    Assert-InstalledVersion '1.0.0'
+    Assert-InstalledVersion $oldVersion
   } finally { Stop-UpdateProbe $app }
   if ($TestTimeout) {
     $app=Start-UpdateProbe $exe '--stay-open'
@@ -250,24 +285,11 @@ try {
       if ($app.HasExited -or !(Test-Path -LiteralPath "$install/signalled-$($app.Id)")) {
         throw 'Installer did not wait for the test process or forcibly terminated it'
       }
-      Assert-InstalledVersion '1.0.0'
+      Assert-InstalledVersion $oldVersion
       Write-Output 'PASS • unresponsive process kept running, no files replaced after handshake timeout'
     } finally { Stop-UpdateProbe $app }
   }
-  if (Test-Path -LiteralPath $starts) {throw 'Ordinary /S or a rejected update launched the application'}
-  $app=Start-UpdateProbe $exe
-  try {
-    Invoke-UpdateFixture $new $flags 0 $app.Id
-    if (!$app.WaitForExit(3000) -or $app.ExitCode -ne 0 -or !(Test-Path -LiteralPath "$install/signalled-$($app.Id)")) {
-      throw 'Installer did not wait for the old application to close'
-    }
-  } finally { Stop-UpdateProbe $app }
-  $until=[DateTime]::UtcNow.AddSeconds(10)
-  while (!(Test-Path -LiteralPath $starts) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 50 }
-  Start-Sleep -Milliseconds 300
-  Assert-InstalledVersion '1.0.1'
-  if (Test-Path -LiteralPath $shortcut) {throw 'In-app update recreated a removed shortcut'}
-  if ([IO.File]::ReadAllText($starts) -cne "1.0.1 True`n") {throw 'New app did not restart exactly once with a clean environment'}
+  Assert-InAppUpgrade $new '1.3.4'
   $app=Start-UpdateProbe $exe
   try {
     Invoke-UpdateFixture $old $flags 9 $app.Id
@@ -275,10 +297,58 @@ try {
   } finally { Stop-UpdateProbe $app }
   Invoke-UpdateFixture $new '/S' 0
   Start-Sleep -Milliseconds 500
-  Assert-InstalledVersion '1.0.1'
-  if ([IO.File]::ReadAllText($starts) -cne "1.0.1 True`n") {throw 'Ordinary silent repair unexpectedly restarted the app'}
-  $done=$true
+  Assert-InstalledVersion '1.3.4'
+  if ([IO.File]::ReadAllText($starts) -cne "1.3.4 True`n") {throw 'Ordinary silent repair unexpectedly restarted the app'}
   Write-Output 'PASS • isolated silent in-app update, handshake, exact restart, preserved rosters, rejected path, process, file lock and downgrade'
+
+  $alpha=New-UpdateFixture '1.3.5-alpha'
+  $beta=New-UpdateFixture '1.3.5-beta'
+  $stable=New-UpdateFixture '1.3.5'
+  foreach ($bad in '1.3.5-BETA','1.3.5-alpha.1','1.3.5-rc','1.3.5-','1.03.5','1..5','1.3.5.0','0.65536.0',"1.3.5`n") {
+    try {
+      & "$case/tools/installer.ps1" -Version $bad -Files @{} -Release "$case/dist"
+      throw "Invalid package version accepted: $bad"
+    } catch { if ($_.Exception.Message -cne 'Invalid installer version') {throw} }
+    Assert-RegistrationRejected $stable $bad
+  }
+  # A manually replaced EXE must be checked independently of a valid registration.
+  [IO.File]::Move($exe,"$exe.saved")
+  try {
+    New-UpdateProbeBinary $exe '1.3.5-BETA'
+    Invoke-UpdateFixture $stable '/S' 9
+  } finally { [IO.File]::Move("$exe.saved",$exe,$true) }
+  Assert-InstalledVersion '1.3.4'
+  # An old installation may still contain the retired guide. Preserve any edits.
+  Set-Content -LiteralPath $legacyGuide -Value 'legacy personal copy' -NoNewline
+  Remove-Item -LiteralPath $starts
+  Invoke-UpdateFixture $alpha '/S' 0
+  Assert-InstalledVersion '1.3.5-alpha'
+  Invoke-UpdateFixture $new '/S' 9
+  Assert-RegistrationRejected $alpha '1.3.5-beta'
+  Invoke-UpdateFixture $beta '/S' 0
+  Invoke-UpdateFixture $beta '/S' 0
+  Assert-InstalledVersion '1.3.5-beta'
+  Invoke-UpdateFixture $alpha '/S' 9
+  Assert-RegistrationRejected $alpha '1.3.5-alpha'
+  Remove-Item -LiteralPath $shortcut
+  Assert-InAppUpgrade $stable '1.3.5'
+  Invoke-UpdateFixture $beta '/S' 9
+  Invoke-UpdateFixture $alpha '/S' 9
+  Assert-RegistrationRejected $beta '1.3.5-beta'
+  if ([IO.File]::ReadAllText($legacyGuide) -cne 'legacy personal copy') {throw 'Upgrade changed the retired guide'}
+  # Run an isolated copy synchronously so the uninstaller can remove its original.
+  $uninstall=Join-Path $install 'Uninstall-GoldenSpatulaBuddy.exe'
+  $copy=Join-Path $case 'temp/uninstall-probe.exe'
+  Copy-Item -LiteralPath $uninstall -Destination $copy
+  Invoke-UpdateFixture $copy "/S _?=$install" 0
+  if ((Test-Path -LiteralPath $entry) -or (Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $uninstall) -or
+      [IO.File]::ReadAllText($legacyGuide) -cne 'legacy personal copy' -or
+      [IO.File]::ReadAllText("$install/profile/rosters.json") -cne $personal) {throw 'Unexpected files after isolated uninstall'}
+  Invoke-UpdateFixture $stable "/S /D=$install" 0
+  Assert-InstalledVersion '1.3.5'
+  if ([IO.File]::ReadAllText($legacyGuide) -cne 'legacy personal copy') {throw 'Reinstall changed the retired guide'}
+  Write-Output 'PASS • alpha and beta to stable, channel order, same-version repair, strict registry and EXE checks, preserved legacy guide'
+  $done=$true
 } finally {
   $env:TEMP,$env:TMP,$env:TMPDIR=$oldTemp
   if ($entry -ceq "HKCU:\Software\GoldenSpatulaBuddy-UpdateTest-$guid" -and (Test-Path -LiteralPath $entry)) {
