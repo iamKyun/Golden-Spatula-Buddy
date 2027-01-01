@@ -60,13 +60,16 @@ function change(id,checked){
   el.checked=checked;el.onchange({target:el});
   assert.equal(storage.get(id),checked?'yes':'no');
 }
-async function samples(prefix,cues){
+async function samples(prefix,cues,lines){
   const type=prefix==='voice'?'previewVoice':'previewSound';
   assert.ok(!element(prefix+'Preview').disabled);
   for(const [index,cue] of [...cues,cues[0]].entries()){
     await click({},prefix+'Preview');
     assert.deepEqual(previews.splice(0),[{type,cue}]);
-    assert.ok(element(prefix+'Sample').textContent.endsWith((index%cues.length+1)+'/'+cues.length));
+    const caption=element(prefix+'Sample').textContent;
+    const counter=(index%cues.length+1)+'/'+cues.length;
+    if(lines)assert.equal(caption,'「'+lines[cue]+'」 · '+counter);
+    else assert.ok(caption.endsWith(counter));
     expect();
   }
 }
@@ -115,8 +118,10 @@ async function test(){
   change('cueSounds',true);change('speakTips',true);change('hudEnabled',false);
   assert.ok(cue.disabled&&cue.checked&&voice.disabled&&!toggle.disabled&&!role.disabled);
   await samples('cueSound',scenes);
-  await samples('voice',scenes);
-  assert.equal(sampleLabel.textContent,'「来牌啦！」 · 1/8');
+  await samples('voice',scenes,{
+    buy:'来牌啦！',hold:'先别刷了。',deploy:'该上场啦！',restore:'换回来吧。',
+    equip:'记得给装备。',position:'调一下站位。',level:'可以升人口了。',roll:'可以搜牌了。'
+  });
   assert.ok(!toggle.checked&&voice.checked&&cue.checked);
   change('uiSounds',true);
   run('Settings.init()');

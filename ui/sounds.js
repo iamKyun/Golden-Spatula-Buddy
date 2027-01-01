@@ -5,9 +5,9 @@ const Sounds=(()=>{
   const operations=[['tap','点击按钮'],['switch','切换页面'],['main','加入主玩'],
     ['star','收藏阵容'],['lock','锁定阵容'],['release','取消锁定'],['nap','暂停识别'],['wake','恢复识别']];
   // Short captions accompany the exact packaged line during previews only.
-  const match=[['buy','买牌','来牌啦！'],['deploy','换人','该上场啦！'],['restore','换回','换回来吧！'],
+  const match=[['buy','买牌','来牌啦！'],['deploy','换人','该上场啦！'],['restore','换回','换回来吧。'],
     ['equip','分配装备','记得给装备。'],['position','调整站位','调一下站位。'],['hold','停手','先别刷了。'],
-    ['level','升人口','可以升人口了！'],['roll','刷新商店','可以搜牌了。']];
+    ['level','升人口','可以升人口了。'],['roll','刷新商店','可以搜牌了。']];
   const cues=new Set(operations.map(([cue])=>cue));
   const actions=new Set(['tab','live','mainToggle','mainFix','starRoster','pinRoster',
     'useRoster','playComp','switchComp','importCode','scanTarget']);
