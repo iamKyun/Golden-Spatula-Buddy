@@ -26,7 +26,7 @@ fn open(dir: &Path) -> Result<Connection> {
 pub(crate) mod guides;
 pub(crate) mod routes;
 pub(crate) mod strategy;
-const REVISION: i64 = 6;
+const REVISION: i64 = 7;
 const PATCH: &str = "https://www.taptap.cn/moment/885107342218104714";
 const SEASON: &str = "https://weibo.com/ttarticle/p/show?id=2309405371782596264153";
 const STARTERS: &str = "https://post.smzdm.com/p/az8zx6p5/";
@@ -393,14 +393,30 @@ fn replace_same_patch_cache_offline() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("buddy-facts-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let db = open(&dir)?;
-    db.execute_batch("PRAGMA user_version=1;DELETE FROM facts;
+    db.execute_batch("PRAGMA user_version=6;DELETE FROM facts;
+      INSERT INTO facts VALUES ('19.2d','','运营参考','旧版参考','待更新','https://example.org/old-guide','2026-12-01');
       INSERT INTO facts VALUES ('19.2d','123','已停用','旧攻略','旧资料','https://example.org/retired','');")?;
     drop(db);
+    assert_eq!(search(&dir, "19.2d", "旧版参考")?[0]["title"], "旧版参考");
     assert!(list(&search(&dir, "19.2d", "旧攻略")?).is_empty());
     let mut lib = json!({"set":19,"version":"19.2d","updated":"2026-12-25","heroes":[{"id":"1","name":"凯尔","unlock":"7级"}],
         "comps":[{"compId":"123","name":"五杀摇滚","heroes":[{"heroId":"1","heroName":"凯尔","isCarry":true}],
           "steps":[{"peopleNum":4,"builds":[{"sampleCount":14,"heroes":[{"heroBaseId":"1"}]}]}]}]});
     let rows = summary(&dir, &lib)?;
+    let revision: i64 = open(&dir)?.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    assert_eq!(revision, REVISION);
+    let general = list(&rows["entries"])
+        .iter()
+        .filter(|e| e["source"] == guides::SOURCE)
+        .collect::<Vec<_>>();
+    assert_eq!(general.len(), 12);
+    for g in guides::GUIDES.iter().filter(|g| g.units.is_empty()) {
+        let entry = general.iter().find(|r| r["url"] == g.url).unwrap();
+        assert_eq!(entry["title"], g.title());
+        assert_eq!(entry["date"], g.date);
+        assert_eq!(entry["signals"], json!(g.signals));
+        assert_eq!(search(&dir, "19.2d", &g.title())?[0]["url"], g.url);
+    }
     assert_eq!(
         list(&rows["entries"])
             .iter()

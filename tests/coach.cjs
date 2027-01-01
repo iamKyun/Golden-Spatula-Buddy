@@ -625,6 +625,20 @@ console.log('PASS • visible missions, actionable counts, shop evidence, correc
     economy:{level:2,gold:74,hp:70,xp:[0,24]}};
   const fill=decide(later);
   strict.deepEqual([fill.tempo.fill.id,fill.tempo.fill.level,fill.timing.level,fill.tempo.upgrade.threshold],['b',3,true,74]);
+  const winning=decide({...later,streak:3});
+  strict.equal(winning.strategies[0],'win_streak');
+  strict.ok(decide({...later,streak:-3}).strategies.includes('loss_streak'));
+  for(const streak of [null,0,1,-1,31,'3']){
+    strict.ok(!decide({...later,streak}).strategies.some(k=>k.endsWith('_streak')));
+  }
+  const frontComp={...comp,heroes:comp.heroes.map((u,i)=>i?u:{...u,position:'2,2'})};
+  const front={...row,c:frontComp};
+  const scouted={...later,rivals:b.rivals};
+  strict.ok(decide(scouted,front).strategies.includes('position'));
+  strict.ok(!decide(later,front).strategies.includes('position'));
+  strict.ok(!decide(scouted).strategies.includes('position'));
+  strict.ok(!decide({...scouted,round:'5-7'},front).strategies.includes('position'));
+  strict.ok(!decide({...scouted,pieces:later.pieces.filter(([id])=>id!=='a')},front).strategies.includes('position'));
   strict.equal(decide({...later,economy:{...later.economy,gold:73}}).timing.level,false);
   strict.equal(decide({...later,economy:{...later.economy,xp:[-1,24]}}).tempo.upgrade,null);
   for(const gold of [8,29,33,44,53,70,74]){

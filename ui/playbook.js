@@ -551,8 +551,16 @@ function positioning(db,b,r,review,swap){
     const {roll,upgrade,purchase}=play.tempo;
     const low=b.economy.hp!=null&&b.economy.hp<=35;
     const routeKey=route.focus?'chase':route.target===9?'nine':route.target===8&&route.carryPrice===4?'four':'';
+    // A target's suggested front-row position alone says nothing about
+    // the next opponent or current threats. Require a recent scouting read.
+    const streak=Number.isInteger(b.streak)&&Math.abs(b.streak)<=30?b.streak:0;
+    const front=play.layout.side&&play.layout.positions.some(p=>p.carry&&p.row<=2&&
+      b.pieces.some(unit=>unit[0]===p.id&&unit[1]==null&&trusted(unit,b)));
     const cards=[blocked&&'unlock',purchase&&'shop',play.transfer&&'deploy',
       roll?.stopped&&'stop',low?'stabilize':play.money.pressure&&'pressure',
+      streak<=-2&&'loss_streak',
+      !low&&streak>=2&&upgrade&&!play.tempo.bank&&!play.tempo.guarding&&'win_streak',
+      front&&!roll?.max&&'position',
       !purchase&&upgrade&&'level',roll?.max&&'roll',
       (roll?.star||r.offer?.targets[0]?.merge)&&'merge',r.pressure>=1.5&&'contest',
       !blocked&&!low&&!roll?.stopped&&routeKey,play.gear.assigned.length&&'gear',play.transition.temporary&&'transition'].filter(Boolean);
