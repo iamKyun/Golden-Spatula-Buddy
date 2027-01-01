@@ -33,10 +33,6 @@ header nav button.on[data-glyph]::after {pointer-events:none;box-shadow:0 0 9px 
   transition:scale .17s cubic-bezier(.2,.8,.28,1.45),rotate .22s
 }
 :root[data-motion=on] button[data-glyph]:not(:disabled):active>:is(svg,.actionArt) {scale:.79}
-:root[data-motion=on] button:is([data-glyph=star],[data-glyph=pin]):hover:not(:disabled)>svg {scale:1.13;rotate:-9deg}
-:root[data-motion=on] :is(#appearanceModes,#gameGoals) label>svg {transition:rotate .2s,scale .2s}
-:root[data-motion=on] :is(#appearanceModes,#gameGoals) label:hover>svg {rotate:-8deg;scale:1.1}
-:root[data-motion=on] #settingsButton:hover svg {rotate:28deg}
 :root[data-motion=off] *, :root[data-motion=off] *::before, :root[data-motion=off] *::after {
   animation:none!important;transition:none!important;scroll-behavior:auto!important
 }

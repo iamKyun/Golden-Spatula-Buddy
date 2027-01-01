@@ -3,33 +3,8 @@ const $=s=>document.querySelector(s);
 const $$=s=>[...document.querySelectorAll(s)];
 const E=Engine;
 const esc=v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
-const paths={
-  ...Actions.paths,
-  cog:'m10 2-.6 2.3L7.5 5.4l-2.3-.6-2 3.5 1.7 1.8v3.8l-1.7 1.8 2 3.5 2.3-.6 1.9 1.1.6 2.3h4l.6-2.3 1.9-1.1 2.3.6 2-3.5-1.7-1.8v-3.8l1.7-1.8-2-3.5-2.3.6-1.9-1.1L14 2zM15.4 12a3.4 3.4 0 1 1-6.8 0 3.4 3.4 0 0 1 6.8 0',
-  back:'M20 12H4m7-7-7 7 7 7',
-  book:'M3 5q4-2 9 1 5-3 9-1v14q-4-2-9 1-5-3-9-1zM12 6v14',
-  flag:'M5 21V4q3-2 7 0t7 0v10q-3 2-7 0t-7 0',
-  level:'m4 12 8-7 8 7M4 19l8-7 8 7',
-  heart:'M12 21 3 12C-2 4 7 0 12 7 17 0 26 4 21 12Z',
-  grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
-  settings:'M4 7h5m4 0h7M4 17h9m4 0h3M13 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
-  pin:'m14 3 7 7m-1-1-5 5-1 5L5 10l5-1 5-5M9 15l-6 6',
-  coins:'M19 8c0 2-3 3-7 3S5 10 5 8s3-3 7-3 7 1 7 3v8c0 2-3 3-7 3s-7-1-7-3V8m0 4c0 2 3 3 7 3s7-1 7-3',
-  paste:'M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3M9 3h6v4H9zM8 12h8M8 16h5',
-  board:'M4 3h16q1 0 1 1v16q0 1-1 1H4q-1 0-1-1V4q0-1 1-1M3 9h18M3 15h18M9 3v18M15 3v18',
-  reset:'M3 10a9 9 0 1 1 2 8M3 4v6h6',
-  refresh:'M20 11a8 8 0 0 0-13-5L4 9m0-5v5h5m-5 4a8 8 0 0 0 13 5l3-3m-5 0h5v5',
-  help:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M9 9a3 3 0 0 1 6 0c0 2-3 2-3 5m0 3h.01',
-  scan:'M3 8V5q0-2 2-2h3m8 0h3q2 0 2 2v3m0 8v3q0 2-2 2h-3m-8 0H5q-2 0-2-2v-3M3 12h18',
-  spark:'M10 3q0 8 8 9-8 1-8 9-1-8-8-9 7-1 8-9m9-1v6m-3-3h6',
-  shield:'M12 2q4 3 9 3v6q0 7-9 11-9-4-9-11V5q5 0 9-3M8 12l3 3 5-6',
-  search:'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0m-2 6 6 6',
-  link:'M13 3h8v8m0-8-11 11m0-10H5q-2 0-2 2v13q0 2 2 2h13q2 0 2-2v-5',
-  copy:'M10 8h9q2 0 2 2v9q0 2-2 2h-9q-2 0-2-2v-9q0-2 2-2M16 5q0-2-2-2H5q-2 0-2 2v9q0 2 2 2',
-  close:'M6 6l12 12M6 18 18 6', plus:'M12 5v14M5 12h14',arrow:'M9 5l7 7-7 7',pause:'M8 4v16M16 4v16',check:'M4 12l6 6L20 6'
-};
-const icon=name=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[name]+'"/></svg>';
-$$('i[data-icon]').forEach(el=>el.outerHTML=icon(el.dataset.icon));
+const icon=Actions.icon;
+$$('i[data-icon]').forEach(el=>el.outerHTML=icon(el.dataset.icon,!!el.closest('label,button')));
 Actions.install();
 const action=(type,glyph,name,id='',cls='',count,caption)=>Actions.button(
   'class="'+cls+'" data-do="'+type+'" data-id="'+esc(id)+'"',glyph,name,count,caption);

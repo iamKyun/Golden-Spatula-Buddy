@@ -63,6 +63,17 @@
         q('#review').hidden===(id!=='review');
     };
     check.tabLabels=all('header nav button').map(b=>b.textContent.trim());
+    const navArt=all('header nav button .glyphArt');
+    const duel=navArt[0];
+    check.iconArt=navArt.map(svg=>svg.dataset.art).join(',')==='swords,library,chart'&&
+      duel.querySelectorAll('image.blade[href="icons/sword.png"]').length===2&&
+      !!duel.querySelector('.impact[href="icons/spark.png"]')&&!!navArt[1].querySelector('.leaf')&&
+      navArt[2].querySelectorAll('.bar').length===3&&
+      all('.glyphArt image').every(img=>/^icons\/[a-zA-Z]+\.png$/.test(img.getAttribute('href')));
+    await Promise.all([...new Set(all('.glyphArt image').map(img=>img.getAttribute('href')))].map(async file=>{
+      const image=new Image();image.src=file;await image.decode();
+      check.iconArt&&=image.naturalWidth===96&&image.naturalHeight===96;
+    }));
     check.noHints=!q('#shortcut')&&!q('kbd')&&!/Ctrl\s*\+|快捷键/i.test(document.body.innerHTML);
     check.coachHomeLayout=!q('aside,#importShot,#autoRead,[data-do=picture],[data-do=once],button[data-do=paste]')&&
       ['#start','#scanTarget','#importCode','.assistantBtn','#board','#boardToggle','#railLog'].every(sel=>!!q('#coachRail '+sel))&&
@@ -1536,7 +1547,9 @@
       q('.rosterRow').scrollWidth<=q('.rosterRow').clientWidth;
     const star=()=>q('.rosterRow [data-do=starRoster]');
     star().focus({preventScroll:true});star().click();await savedRosters();await pause(45);
-    check.favoriteUI=star().getAttribute('aria-pressed')==='true'&&getComputedStyle(star().querySelector('svg')).fill!=='none'&&
+    check.favoriteUI=star().getAttribute('aria-pressed')==='true'&&
+      !!star().querySelector('.glyphArt[data-art=star] image[href="icons/star.png"]')&&
+      !getComputedStyle(star().querySelector('.glyphArt')).filter.includes('grayscale')&&
       document.activeElement===star()&&(!responds||!!q('.littleStars.gold'));
     star().click();await savedRosters();
     check.favoriteUI&&=star().getAttribute('aria-pressed')==='false';

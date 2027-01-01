@@ -1,0 +1,169 @@
+/* The SVG viewport keeps the existing toolbar, counter and narrow-window
+   dimensions. Only the artwork moves, never the control or its hit area. */
+.glyphArt {pointer-events:none;overflow:visible;vertical-align:middle}
+.glyphArt image,.glyphArt .sparks {transform-origin:center}
+header nav button[data-caption] .glyphArt,header #settingsButton[data-caption] .glyphArt {width:22px;height:22px}
+@media (max-width:920px){
+  header nav button[data-caption] .glyphArt,header #settingsButton[data-caption] .glyphArt {width:19px;height:19px}
+}
+.glyphArt :is(.impact,.sparks,.spread,.leaf,.bar,.shackle,.lockBody) {opacity:0}
+.glyphArt .leftBlade {--side:-1}
+.glyphArt .rightBlade {--side:1}
+.glyphArt .blade {transform:translate(calc(-6% * var(--side)),4%) rotate(calc(43deg * var(--side))) scale(1.1)}
+.glyphArt[data-art=sword] image {transform:rotate(37deg) scale(1.08)}
+
+/* The colored state remains visible when captions are folded or motion is off. */
+button:is([data-do=starRoster],[data-do=watch],[data-do=pinRoster],.railPin):not([aria-pressed=true],.watching)>.glyphArt,
+#rosterStar[data-stars=""]>.glyphArt {filter:grayscale(1);opacity:.65}
+button:is([data-do=starRoster],[data-do=watch],[data-do=pinRoster],.railPin):not(:disabled):is(:hover,:focus-visible)>.glyphArt {
+  opacity:1;filter:none
+}
+button:is([data-do=starRoster],[data-do=watch]):is(.watching,[aria-pressed=true])>.glyphArt {
+  filter:drop-shadow(0 1px 2px #ffad355c)
+}
+
+/* A pointer entry or keyboard focus starts one gesture. Descendant animations
+   share the same trigger so an icon can have several independently timed parts.
+   On completion the original whole image replaces any clipped moving pieces. */
+@media (prefers-reduced-motion:no-preference) {
+  :root[data-motion=on] :is(button:enabled:is(:hover,:focus-visible),label:is(:hover,:has(input:focus-visible)):not(:has(input:disabled)))>.glyphArt>:is(image,.sparks) {
+    animation:var(--gesture,none)
+  }
+  :root[data-motion=on] button:enabled:is(:hover,:focus-visible)>.actionArt {animation:iconLift .42s ease-out}
+}
+
+/* The hilts separate, both blades swing in together, then recoil. */
+.glyphArt .blade {--gesture:bladeClash .66s cubic-bezier(.33,.05,.23,.96)}
+.glyphArt .impact {--gesture:bladeFlash .66s ease-out}
+.glyphArt .sparks {--gesture:bladeSparks .66s ease-out}
+@keyframes bladeClash {
+  28% {transform:translate(calc(-25% * var(--side)),-4%) rotate(calc(-13deg * var(--side))) scale(.93)}
+  47% {transform:translate(calc(-5% * var(--side)),3%) rotate(calc(50deg * var(--side))) scale(1.13)}
+  62% {transform:translate(calc(-10% * var(--side)),4%) rotate(calc(34deg * var(--side))) scale(1.02)}
+  82% {transform:translate(calc(-5% * var(--side)),4%) rotate(calc(45deg * var(--side))) scale(1.1)}
+}
+@keyframes bladeFlash {
+  0%,40% {opacity:0;transform:translateY(-5%) scale(.1)}
+  48% {opacity:1;transform:translateY(-5%) scale(.8) rotate(12deg);filter:brightness(2.4)}
+  75%,100% {opacity:0;transform:translateY(-5%) scale(.3) rotate(58deg)}
+}
+@keyframes bladeSparks {
+  0%,42% {opacity:0;transform:scale(.3)}
+  52% {opacity:1;transform:scale(1.05)}
+  82%,100% {opacity:0;transform:scale(1.45)}
+}
+
+/* Open the library at the binding. Turn the right page over the left one. */
+.glyphArt .shelf {--gesture:bookShelf .85s ease-in-out}
+.glyphArt .spread {--gesture:openBook .85s ease-in-out}
+.glyphArt .leaf {
+  clip-path:inset(7% 4% 26% 50%);filter:brightness(1.18);
+  --gesture:turnPage .48s ease-in-out
+}
+.glyphArt[data-art=library] .leaf {--gesture:turnPage .4s .22s ease-in-out}
+@keyframes bookShelf {
+  0%,100% {opacity:1}
+  23%,76% {opacity:0;transform:translateY(9%) scale(.65)}
+}
+@keyframes openBook {
+  0%,10%,90%,100% {opacity:0;transform:scale(.16,.84)}
+  28%,72% {opacity:1;transform:scale(1.06)}
+}
+@keyframes turnPage {
+  0%,100% {opacity:0}
+  12% {opacity:1;transform:scaleX(1)}
+  45% {opacity:1;transform:skewY(-22deg) scale(.15,1.27)}
+  68% {opacity:1;transform:skewY(13deg) scale(-.69,1.17)}
+  94%,100% {transform:scaleX(-1)}
+}
+
+/* The three bars and both locks are cut along their painted outlines. */
+.glyphArt .whole {--gesture:hideWhole .56s}
+@keyframes hideWhole {from,to {opacity:0}}
+.glyphArt .shortBar {clip-path:inset(46% 66.5% 0 0);--lag:0s}
+.glyphArt .middleBar {clip-path:inset(26% 35% 0 33%);--lag:.075s}
+.glyphArt .tallBar {clip-path:inset(0 0 0 64.5%);--lag:.15s}
+.glyphArt .bar {transform-origin:50% 95%;--gesture:chartRise calc(.56s - var(--lag)) var(--lag) ease-in-out backwards}
+@keyframes chartRise {
+  0%,100% {opacity:1;transform:scaleY(1)}
+  28% {opacity:1;transform:scaleY(.27)}
+  75% {opacity:1;transform:scaleY(1.13)}
+}
+.glyphArt[data-art=lock] {--joint:38%;--hinge:29%;--angle:-17deg}
+.glyphArt[data-art=unlock] {--joint:43%;--hinge:40%;--angle:-27deg}
+.glyphArt .lockBody {clip-path:inset(calc(var(--joint) - 1%) 0 0);--gesture:lockClick .56s ease-out}
+.glyphArt .shackle {
+  clip-path:inset(0 0 calc(100% - var(--joint)));transform-origin:var(--hinge) var(--joint);
+  --gesture:lockSwing .56s ease-in-out
+}
+@keyframes lockSwing {
+  0%,100% {opacity:1}
+  33% {opacity:1;transform:rotate(var(--angle))}
+  56% {opacity:1;transform:translateY(6%)}
+}
+@keyframes lockClick {
+  0%,100% {opacity:1}
+  46% {opacity:1;transform:translateY(0)}
+  58% {opacity:1;transform:translateY(6%)}
+  79% {opacity:1;transform:translateY(-3%)}
+}
+
+.glyphArt[data-art=star]>image {--gesture:starTwirl .54s ease-out}
+.glyphArt[data-art=pin]>image {--gesture:pinDrop .48s ease-out}
+.glyphArt:is([data-art=cog],[data-art=refresh],[data-art=sun])>image {--gesture:iconTurn .63s ease-in-out}
+button[data-glyph=reset]>.glyphArt>image {--gesture:iconTurn .58s ease-in-out reverse}
+.glyphArt:is([data-art=balance],[data-art=shop],[data-art=volume],[data-art=medal],[data-art=moon],[data-art=trash],[data-art=timer])>image {
+  --gesture:iconRock .5s ease-out
+}
+.glyphArt:is([data-art=spark],[data-art=gear],[data-art=hex],[data-art=coins],[data-art=display],[data-art=info])>image {
+  --gesture:iconShine .5s ease-out
+}
+.glyphArt:is([data-art=scanTeam],[data-art=calibrate],[data-art=search])>image {--gesture:iconSeek .54s ease-in-out}
+.glyphArt:is([data-art=edit],[data-art=erase],[data-art=settings],[data-art=swap])>image {--gesture:iconSlide .5s ease-in-out}
+.glyphArt:is([data-art=importCode],[data-art=save],[data-art=plug],[data-art=paste])>image {--gesture:iconLand .46s ease-out}
+.glyphArt:is([data-art=board],[data-art=grid],[data-art=shield],[data-art=layers],[data-art=route],[data-art=folder],
+  [data-art=copy],[data-art=play],[data-art=pause],[data-art=person],[data-art=people],[data-art=link])>image {
+  --gesture:iconLift .42s ease-out
+}
+.glyphArt[data-art=sword]>image {--gesture:singleSword .5s ease-out}
+@keyframes singleSword {
+  35% {transform:rotate(-9deg) scale(1.04)}
+  60% {transform:rotate(60deg) scale(1.13)}
+}
+@keyframes iconSlide {
+  25% {transform:translateX(-12%)}
+  60% {transform:translateX(12%)}
+}
+@keyframes iconLand {
+  32% {transform:translateY(-12%)}
+  52% {transform:translateY(8%) scale(1.06,.92)}
+  73% {transform:translateY(-4%)}
+}
+@keyframes starTwirl {
+  22% {transform:scale(.87) rotate(-17deg)}
+  56% {transform:scale(1.23) rotate(18deg);filter:brightness(1.25)}
+  80% {transform:scale(.99) rotate(-6deg)}
+}
+@keyframes pinDrop {
+  36% {transform:translate(12%,-16%) rotate(12deg)}
+  57% {transform:translate(-6%,8%) rotate(-7deg)}
+  79% {transform:translate(2%,-3%)}
+}
+@keyframes iconTurn {to {transform:rotate(360deg)}}
+@keyframes iconRock {
+  24% {transform:rotate(-12deg)}
+  53% {transform:rotate(10deg)}
+  77% {transform:rotate(-5deg)}
+}
+@keyframes iconShine {
+  46% {transform:scale(1.18) rotate(13deg);filter:brightness(1.35)}
+  74% {transform:scale(.93) rotate(-4deg)}
+}
+@keyframes iconSeek {
+  26% {transform:translate(-9%,5%) scale(1.08)}
+  66% {transform:translate(10%,-9%) scale(1.12)}
+}
+@keyframes iconLift {
+  37% {transform:translateY(-12%) scale(1.07)}
+  70% {transform:translateY(4%) scale(.98)}
+}

@@ -26,6 +26,18 @@ const binary=file=>fs.readFileSync(path.join(root,file));
 const icon=binary('src-tauri/icons/icon.ico');
 assert.ok(icon.equals(binary('ui/mark.ico')),'WebView and Windows icons disagree');
 assert.ok(icon.includes(binary('src-tauri/icons/icon.png')),'The README icon differs from the Windows 256px icon');
+const actions=require('node:vm').runInNewContext(read('ui/actions.js')+'\nActions',{MutationObserver:class{},esc:s=>s});
+const artwork=list('ui/icons');
+assert.ok(artwork.includes('sword.png')&&artwork.includes('library.png')&&artwork.includes('chart.png'));
+for(const name of artwork){
+  const image=binary('ui/icons/'+name);
+  assert.ok(actions.icon(path.parse(name).name).includes('href="icons/'+name+'"'),'Missing icon mapping for '+name);
+  assert.equal(image.toString('ascii',1,4),'PNG',name);
+  assert.deepEqual([image.readUInt32BE(16),image.readUInt32BE(20),image[25]],[96,96,6],name+' must be RGBA');
+}
+for(const glyph of captures(html,/data-(?:glyph|icon)="([a-zA-Z]+)"/g)){
+  assert.match(actions.button('',glyph,'测试'),/<svg |<img /,'Missing control '+glyph);
+}
 assert.equal(captures(html,/<img\b[^>]*?src="(mark\.png)"/g).length,2,'Use the same mark for the header and About');
 const readme=read('README.md');
 const guide=readme.match(/!\[.*?\]\((docs\/assets\/coach-guide[^)]+\.svg)\)/)?.[1];
