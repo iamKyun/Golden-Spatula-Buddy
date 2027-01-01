@@ -28,7 +28,8 @@
           b.matches('.settingsSide button[data-pane]')?b.textContent.trim()!==name(b):
           b.hasAttribute('data-caption')?b.querySelector('.actionLabel')?.textContent!==(b.dataset.caption||name(b)):
           /[a-zA-Z\u4e00-\u9fff]/.test(b.textContent);
-        if(!name(b)||!glyph||glyph.querySelector('path[d="undefined"]')||invalidText)
+        const plainAdd=b.hasAttribute('data-caption')&&b.dataset.glyph==='plus';
+        if(!name(b)||!glyph||glyph.querySelector('path[d="undefined"]')||invalidText||plainAdd)
           throw Error('unexpected button label or glyph '+b.outerHTML.slice(0,115));
       }
       check.buttonChecks=(check.buttonChecks||0)+1;
@@ -417,6 +418,8 @@
     q('#noteCards [data-memory=delete]').click();q('#noteCards [data-memory=delete]').click();
     q('#knowledgePane input[value=guides]').click();
     check.guideCopy&&=q('#guideCards p').textContent===expected&&searchGuide('','').length===experts.length;
+    check.strategyIcon=hasCaption('#addMemory','新建策略')&&!!q('#addMemory [data-art=strategyAdd] image')&&
+      q('#addMemory').scrollWidth<=q('#addMemory').clientWidth+1;
     q('#addMemory').click();
     q('#memoryName').value='保血';q('#memoryBody').value='先核对前排';q('#memoryWhen').value='low';
     q('#memoryEditor [type=submit]').click();
@@ -1654,7 +1657,7 @@
     showTab('library');
     if(Guide.active())guideBack();
     q('.filter[data-id=mine]').click();
-    check.rosterCaptions=hasCaption('#newRoster','新建阵容')&&hasCaption('.rosterRow [data-do=useRoster]','本局使用')&&
+    check.rosterCaptions=!!q('#newRoster [data-art=rosterAdd] image')&&hasCaption('#newRoster','新建阵容')&&hasCaption('.rosterRow [data-do=useRoster]','本局使用')&&
       hasCaption('.rosterRow [data-do=deleteRoster]','删除')&&hasCaption('.rosterRow [data-do=editRoster]','编辑');
     audit();await snap('myRosters');
     check.rosterList=q('#title').textContent==='自定义阵容'&&all('.rosterRow').length===1&&all('.rosterRow .hero').length===9&&

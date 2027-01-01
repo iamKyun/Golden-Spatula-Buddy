@@ -249,7 +249,7 @@ const Coach=(()=>{
   const valid=id=>Lineup.find(id);
   const glyphs={overview:'chart',board:'board',gear:'gear',hex:'hex',rivals:'people',ref:'link',
     restore:'reset',applyNumbers:'check',manual:'edit',learn:'save',autoGear:'reset',clearGear:'trash',
-    take:'check',addHex:'plus',rate:'refresh',autoHex:'reset',clearHex:'trash',dropHex:'close',pause:'pause',
+    take:'check',addHex:'hexAdd',rate:'refresh',autoHex:'reset',clearHex:'trash',dropHex:'close',pause:'pause',
     saveRival:'save',scout:'timer',scoutPaste:'paste',cancelScout:'close',dropRival:'trash',
   };
   const categories={'基础装备':'grid','成型装备':'sword','光明武器':'sun','特殊装备':'star','神器装备':'gear','转职纹章':'shield','辅助装备':'cross'};

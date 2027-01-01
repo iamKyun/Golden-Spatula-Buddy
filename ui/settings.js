@@ -88,7 +88,7 @@ const AIProfiles=(()=>{
       return '<option value="'+p.id+'" '+(c.profileId===p.id?'selected':'')+'>'+esc(name)+'</option>';
     }).join('');
     const controls=creating?button('cancelProfile','back','取消新增，返回当前接口','text'):
-      button('newProfile','plus','添加接口')+button('resetConfig','trash','删除当前接口和密钥','text');
+      button('newProfile','profileAdd','添加接口')+button('resetConfig','trash','删除当前接口和密钥','text');
     const heading=creating?stored?'添加接口':'配置接口':'当前接口';
     const note=creating&&stored?'保存后切换 · 当前使用 '+esc(c.name):stored?'选择后立即切换':'保存后可添加其他接口';
     $('#aiForm').innerHTML='<div class="prefHeading"><h3>'+heading+'</h3><small id="profileHint">'+note+'</small></div>'+

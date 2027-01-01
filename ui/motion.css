@@ -73,6 +73,10 @@ header nav button.on[data-glyph]::after {pointer-events:none;box-shadow:0 0 9px 
   transition:scale .17s cubic-bezier(.2,.8,.28,1.45),rotate .22s
 }
 :root[data-motion=on] button[data-glyph]:not(:disabled):active>:is(svg,.actionArt) {scale:.79}
+/* Animate the subject and badge as a single icon. */
+@media (prefers-reduced-motion:no-preference) {
+  :root[data-motion=on] button[data-glyph$=Add]:enabled:is(:hover,:focus-visible)>.glyphArt {animation:iconLift .42s ease-out}
+}
 :root[data-motion=off] *, :root[data-motion=off] *::before, :root[data-motion=off] *::after {
   animation:none!important;transition:none!important;scroll-behavior:auto!important
 }

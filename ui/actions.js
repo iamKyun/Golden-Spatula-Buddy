@@ -32,6 +32,13 @@ const Actions=(()=>{
   const badge='<circle cx="72" cy="69" r="23" fill="#14865d" stroke="#fff" stroke-width="5"/>';
   symbols.set('personOK',art('personOK',picture('person')+badge+'<path d="m60 69 8 8 16-17" stroke="white" fill="none" stroke-width="7"/>'));
   symbols.set('cross',art('cross',picture('heart')+badge+'<path d="M72 55v28M58 69h28" stroke="white" stroke-width="8"/>'));
+  // A full-size action uses its subject plus a shared badge. Keep a bare
+  // plus only on a cell, portrait corner or recipe connector.
+  const createBadge='<circle cx="69" cy="69" r="26" fill="#087456" stroke="white" stroke-width="5"/>'+
+    '<path d="M69 56v26M56 69h26" stroke="white" stroke-width="9" stroke-linecap="round"/>';
+  for(const [name,subject] of Object.entries({
+    rosterAdd:'board',strategyAdd:'book',profileAdd:'plug',unitAdd:'person',hexAdd:'hex'
+  }))symbols.set(name,art(name,'<g transform="scale(.85)">'+picture(subject)+'</g>'+createBadge));
 
   // Static readouts need only their resting image. Keep the extra moving
   // pieces on interactive controls, where a single gesture can play them.
@@ -63,7 +70,7 @@ const Actions=(()=>{
     const text=el.dataset.tip||el.getAttribute('aria-label');
     if(!text)return hide();
     // A popover sits above every ordinary z-index, including the document tooltip.
-    const host=el.closest(':popover-open')||document.body;
+    const host=el.closest(':popover-open,dialog:modal')||document.body;
     if(tip.parentElement!==host)host.append(tip);
     tip.textContent=text;
     tip.hidden=false;

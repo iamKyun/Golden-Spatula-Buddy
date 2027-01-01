@@ -128,7 +128,7 @@
         <div id="rosterChosen">
           <div class="rosterBar">
             <span id="rosterChosenLabel"></span>
-            <button type="button" data-glyph="plus" id="rosterPick" data-caption="加弈子" aria-label="搜索并添加弈子" aria-controls="rosterPicker"></button>
+            <button type="button" data-glyph="unitAdd" id="rosterPick" data-caption="加弈子" aria-label="搜索并添加弈子" aria-controls="rosterPicker"></button>
           </div>
           <div id="rosterFaces" aria-label="点击头像选择本阶段主 C"></div>
           <details id="rosterText"><summary>批量输入本阶段弈子名</summary>
@@ -269,8 +269,8 @@
           <button type="button" data-do="closeMains" data-glyph="close" aria-label="关闭主玩阵容"></button>
         </div>
         <div id="searchBox" hidden><i data-icon="search"></i><input id="search" maxlength="36" placeholder="搜阵容、英雄、羁绊"></div>
-        <button id="openStudio" type="button" data-do="buildTeam" data-glyph="spark" data-caption aria-label="AI 构筑" hidden></button>
-        <button id="newRoster" class="primary" type="button" data-do="newRoster" data-glyph="plus" data-caption="新建阵容" aria-label="新建自定义阵容" hidden></button>
+        <button id="openStudio" class="outline" type="button" data-do="buildTeam" data-glyph="spark" data-caption aria-label="AI 构筑" hidden></button>
+        <button id="newRoster" class="primary" type="button" data-do="newRoster" data-glyph="rosterAdd" data-caption="新建阵容" aria-label="新建自定义阵容" hidden></button>
         <select id="sort" aria-label="排序方式"><option value="fit">出场率</option><option value="pick">出场率</option><option value="avg">平均排名</option><option value="top4">前四率</option><option value="win">登顶率</option><option value="sample">样本数</option></select>
       </div>
     </div>
@@ -428,7 +428,7 @@
       </div>
       <section id="knowledgePane" aria-labelledby="knowledgeTitle">
         <div class="bookHead"><h3 id="knowledgeTitle">知识库</h3><small id="memoryCount"></small>
-          <button type="button" id="addMemory" class="primary" data-glyph="plus" data-caption="新建策略" aria-label="新建教练策略"></button>
+          <button type="button" id="addMemory" class="primary" data-glyph="strategyAdd" data-caption="新建策略" aria-label="新建教练策略"></button>
         </div>
         <div class="bookTabs" role="group" aria-label="知识分类">
           <label><input name="bookView" type="radio" value="guides" checked><i data-icon="route"></i>运营策略</label>

@@ -118,7 +118,7 @@ nav .rosterNew::before {content:"";position:absolute;right:5px;top:6px;backgroun
 .rosterFlag[aria-pressed=true] {color:var(--gold);background:var(--tint);border-color:var(--accent-line)}
 .rosterFlag[aria-pressed=true][data-do=starRoster] svg {fill:currentColor}
 .rosterRow .lineup:has(.hero:nth-child(9):last-child) {grid-template-columns:repeat(9,minmax(0,1fr))}
-#newRoster {width:32px;height:32px;padding:0;flex:none}
+#newRoster {border-color:var(--accent-line);box-shadow:var(--lift)}
 .rosterSources {display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:3px 0 12px;color:var(--muted);font-size:12px}
 .rosterSources button {width:26px;height:26px;padding:0}
 @container roster (max-width:870px){

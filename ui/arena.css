@@ -64,6 +64,10 @@ header .windowButtons button {color:var(--muted)}
 header #closeWindow:hover {background:#c64642;color:white}
 #heading h1,#guideBar h1,.railHead h2 {letter-spacing:.3px}
 #heading :is(#mainActions,#filters) button[data-caption] {width:auto;padding-inline:10px;height:35px}
+#teamShelf:not([popover]) #filters {max-width:100%;flex-wrap:wrap;justify-content:flex-end}
+#heading #filters>button[data-caption] {gap:7px;padding-inline:11px;border-radius:13px}
+#heading #filters>button[data-caption] .glyphArt {width:20px;height:20px}
+#heading #filters>button.outline:focus-visible {color:var(--gold);background:var(--focus-pane);border-color:var(--accent-line)}
 #list .quick button[data-caption],#list .card .cta button[data-caption] {width:auto;padding-inline:9px;gap:5px;font-size:12px}
 #list .quick button[data-caption] {font-size:13px;height:34px}
 #list .card .cta {flex-wrap:wrap;justify-content:flex-end}
@@ -71,8 +75,8 @@ header #closeWindow:hover {background:#c64642;color:white}
 #list .card .cta .mainOrder {height:32px}
 #list .card .cta .mainOrder button {width:25px;min-width:25px;height:26px}
 @container (max-width:710px){
-  #heading #mainActions {gap:6px}
-  #heading #mainActions button[data-caption] {gap:5px;padding-inline:8px}
+  #heading :is(#mainActions,#filters) {gap:6px}
+  #heading :is(#mainActions,#filters)>button[data-caption] {gap:5px;padding-inline:8px}
   #list .card .cta button[data-caption] {gap:4px;padding-inline:7px}
   #list .card .cta:has(.mainOrder) .hint {flex-basis:100%}
 }

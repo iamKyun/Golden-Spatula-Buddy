@@ -282,7 +282,7 @@ function paintTeams(b,pool,reset){
     filters='<div class="mainIntro">'+icon(b.lock||pool.only?'lock':hot?'library':'spark')+'<div><b>'+
       (b.lock?'本局使用 · '+esc(pool.rows[0]?.c.name):pool.only?'只玩 · '+esc(pool.only.name):hot?pool.selected.length?'等待专属强化':'从这里选出你常玩的阵容':'按局势自动选阵')+
       '</b><small>'+(b.lock?'本局结束后恢复主玩设置':pool.only?'跨局保留，点「取消固定」恢复自动选阵':hot?'暂用热门阵容，点「加入主玩」添加':'综合来牌、装备、血量、经济与同行，已选专属强化单独考虑')+'</small></div>'+
-      (pool.only&&!b.lock?Mains.fixButton(pool.only):action('showLibrary','plus','从推荐阵容库添加','','text',null,'选阵容'))+'</div>'+
+      (pool.only&&!b.lock?Mains.fixButton(pool.only):action('showLibrary','library','从推荐阵容库添加','','text',null,'选阵容'))+'</div>'+
       (hot?'<div class="poolSection">热门备选</div>':'');
   }
   if(!isLib&&state?.held)filters+='<div class="noticebar">当前画面不完整，暂时保留最近一次识别。</div>';

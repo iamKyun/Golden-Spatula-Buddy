@@ -2,6 +2,7 @@
    dimensions. Only the artwork moves, never the control or its hit area. */
 .glyphArt {pointer-events:none;overflow:visible;vertical-align:middle}
 .glyphArt image,.glyphArt .sparks {transform-origin:center}
+button[data-glyph$=Add][data-caption] .glyphArt {width:21px;height:21px}
 header nav button[data-caption] .glyphArt,header #settingsButton[data-caption] .glyphArt {width:22px;height:22px}
 @media (max-width:920px){
   header nav button[data-caption] .glyphArt,header #settingsButton[data-caption] .glyphArt {width:19px;height:19px}

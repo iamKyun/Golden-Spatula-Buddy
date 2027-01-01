@@ -42,6 +42,22 @@ for(const name of artwork){
 for(const glyph of captures(html,/data-(?:glyph|icon)="([a-zA-Z]+)"/g)){
   assert.match(actions.button('',glyph,'测试'),/<svg |<img /,'Missing control '+glyph);
 }
+const buttons=captures(html,/<button\b([^>]*)>/g);
+for(const button of buttons){
+  if(/\bdata-caption\b/.test(button))assert.doesNotMatch(button,/data-glyph="plus"/,'A captioned add action needs an illustrated subject');
+}
+for(const [glyph,subject] of Object.entries({strategyAdd:'book',rosterAdd:'board',unitAdd:'person',profileAdd:'plug',hexAdd:'hex'})){
+  const svg=actions.icon(glyph,true);
+  assert.ok(svg.includes('icons/'+subject+'.png')&&svg.includes('<circle')&&svg.includes('<path'),glyph+' needs artwork and its add badge');
+}
+for(const [id,caption] of [['newRoster','新建阵容'],['addMemory','新建策略'],['rosterPick','加弈子']]){
+  const found=buttons.filter(b=>b.includes(' id="'+id+'"'));
+  assert.equal(found.length,1,caption+' needs its own button');
+  const [button]=found;
+  assert.ok(button.includes('data-caption="'+caption+'"'),caption+' needs a visible label');
+  const glyph=button.match(/data-glyph="(\w+)"/)?.[1];
+  assert.match(actions.icon(glyph,true),/<image\b[^>]*href="icons\/\w+\.png"/,caption+' needs a full-color icon');
+}
 assert.equal(captures(html,/<img\b[^>]*?src="(mark\.png)"/g).length,2,'Use the same mark for the header and About');
 const readme=read('README.md');
 const sections=new Set(captures(readme,/^## (.+)$/gm).map(title=>title.trim().toLowerCase().replaceAll(' ','-')));
