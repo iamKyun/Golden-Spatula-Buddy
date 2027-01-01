@@ -116,9 +116,15 @@ impl Snapshot {
     // Checking an already held fill is a separate right from recruiting a
     // sample unit. This never adds a hero to the current shop whitelist.
     fn fill(&self) -> Option<&str> {
+        let t = self.b.timing.as_ref()?;
+        self.checked_fill(&t.fill, t.fill_formation.as_ref())
+    }
+    pub(super) fn checked_fill<'a>(
+        &self,
+        id: &'a str,
+        formation: Option<&super::Layout>,
+    ) -> Option<&'a str> {
         let b = &self.b;
-        let t = b.timing.as_ref()?;
-        let id = t.fill.as_str();
         let level = b.level?;
         if id.is_empty()
             || self.name(id).is_empty()
@@ -129,7 +135,7 @@ impl Snapshot {
             || self.exclusive(id)
             || self.solving()
             || self.smeech_active()
-            || !b.units.contains(&t.fill)
+            || !b.units.iter().any(|held| held == id)
             || b.pieces.iter().filter(|p| p.0 == id).count() != 1
             || !b
                 .pieces
@@ -158,7 +164,7 @@ impl Snapshot {
             .is_some_and(|f| f.slots.iter().any(|s| s.0 == id));
         // A newly enabled personal board can supply an already owned
         // sixth unit. It grants no buy permission or earlier deployment.
-        let next = t.fill_formation.as_ref().is_some_and(|f| {
+        let next = formation.is_some_and(|f| {
             self.imported.is_some()
                 && f.validate(&self.db, false).is_ok()
                 && f.level <= level + 1

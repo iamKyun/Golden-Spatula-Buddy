@@ -99,6 +99,34 @@ function regressions(){
     field:sample.rounds.buy.field.map(([id,n])=>[id,id==='4558'?2:n])});
   assert.notEqual(merged.timing.id,'4558');
   assert.ok(!merged.recruits.some(h=>h.heroId==='4558'));
+  // Compare without authorizing any mark. Hold, level and roll must not
+  // share a timing record or mutate the local plan during a preview.
+  const offer=opts=>turn('pair',{goal:'win',shopComplete:true,...opts});
+  const keep=offer(),more=offer({goal:'safe',gold:62});
+  assert.deepEqual(P.planChoices(db,keep).options.map(p=>p.key),['hold','level','roll']);
+  assert.equal(P.planChoices(db,keep).chosen,'hold');
+  assert.equal(P.planChoices(db,more).chosen,'roll');
+  const before=JSON.stringify(keep.play.timing);
+  const rolling=P.selectPlan(db,keep,'roll','最多 D 1 次找约里克 · 56 金停');
+  assert.deepEqual(P.hudPlan(db,rolling).pace,{kind:'roll',id:'4569',max:1,keep:56,star:2});
+  assert.equal(rolling.play.tempo.window.keep,56);
+  assert.equal(offer({prior:rolling.play.tempo.window,gold:56}).tempo.roll.stopped,true);
+  assert.equal(JSON.stringify(keep.play.timing),before);
+  const upTitle='升到 9 级 · 约 12 金';
+  const picked=P.selectPlan(db,more,'level',upTitle);
+  assert.deepEqual([picked.play.timing.level,picked.play.timing.max,picked.play.tempo.fill.slot],[true,0,3]);
+  assert.equal(P.hudPlan(db,picked,upTitle).pace.fill,'5557');
+  assert.deepEqual(P.hudPlan(db,P.selectPlan(db,more,'hold','先留钱，不刷新')).pace,{kind:'hold'});
+  for(const [action,title] of [['level',upTitle],['level','升到 9 级 · 约 4 金'],
+    ['roll','最多 D 3 次找约里克 · 52 金停'],['roll','最多 D 1 次找约里克 · 54 金停'],
+    ['roll','最多 D 1 次找凯尔 · 56 金停'],['hold',upTitle],['buy','拿下凯尔 · 4 金']])
+    assert.equal(P.selectPlan(db,keep,action,title),undefined,title);
+  for(const patch of [{timer:8},{timer:null},{shopComplete:false},{shop:['4569']},{rolling:true},
+    {choices:['777']},{hp:null},{bench:[]},{combat:true},{xp:null},{augments:['30009']},
+    {pieces:keep.b.pieces.map((p,i)=>!i?[...p.slice(0,-1),61]:p)}]){
+    assert.equal(P.planChoices(db,offer(patch)),undefined,JSON.stringify(patch));
+  }
+  assert.equal(P.planChoices(db,{...keep,swap:{}}),undefined);
   console.log('PASS • 关键回合重放，升级补位、目标取舍、断网连 D、合星、预览与落点隔离');
 }
 if(baseline){

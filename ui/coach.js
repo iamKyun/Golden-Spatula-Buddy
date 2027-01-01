@@ -3,7 +3,7 @@ const Coach=(()=>{
   let config={enabled:false},book={entries:[],count:0},ui='',last=null,scout=0,scoutTimer=0,lookupTimer=0;
   let reviewProgress=null,request=0,inflight=0,busy=false,nextReview=null,scheduled=0,errCount=0,lastSent='',answer='',answerFor='',report='',calls=0,elapsed=0;
   let boardMark=null,askedSerial,askedMarks='';
-  let lastAiKey='',responseCalls=0,responseEffort='';
+  let lastAiKey='',responseCalls=0,responseEffort='',answerChoice='';
   const reviewedCards=new Set();
   let runInfo='',cancelled=0;
   let chosenHero=-1,slot=0,category='基础装备',sample=[],totalLearned=null;
@@ -56,7 +56,7 @@ const Coach=(()=>{
     return {rows:s.byTrait,nearby:s.nearby};
   }
   function markOptions(){
-    if(!last||!$('#hudEnabled').checked||!$('#fieldMarks').checked||!realtime())return [];
+    if(!last||last.context.plans||!$('#hudEnabled').checked||!$('#fieldMarks').checked||!realtime())return [];
     return Playbook.boardMarks(db,last);
   }
   function currentMark(){
@@ -233,7 +233,7 @@ const Coach=(()=>{
   }
   reset();
   const pageNames={overview:'运营',board:'棋盘',gear:'装备',hex:'强化',rivals:'同行'};
-  const tools={read_state:'读盘',rank_comps:'阵容对比',economy_plan:'经济预算',compare_tempo:'节奏推演',plan_rounds:'回合规划',lookup_guide:'版本资料',
+  const tools={read_state:'读盘',rank_comps:'阵容对比',economy_plan:'经济预算',compare_tempo:'节奏推演',compare_plans:'方案比较',plan_rounds:'回合规划',lookup_guide:'版本资料',
     compare_traits:'羁绊对比',check_swap:'换人试算',unlock_routes:'解锁路线',validate_action:'动作校验',mark_board:'棋盘标记',mark_shop:'商店标记'};
   const label=id=>short(heroes[id]?.name||'未知');
   const join=a=>a.filter(Boolean).join('、');
@@ -482,7 +482,19 @@ const Coach=(()=>{
       pieces:b.pieces.filter(p=>p[0]&&held.includes(p[0])&&p[5]>=82).map(p=>[p[0],p[1]!=null,E.verifiedStar(p,b)])
     };
     // Ignore the clock and movement. Invalidate a spend recommendation if the available budget changes.
-    const signature=Tempo.decisionKey(context,b.funds.checking);
+    if(b.economy.levelHeld)context.level_held=true;
+    const plans=current&&!hasManualInput()&&!context.trait_plan?.goal&&!context.swap&&
+      Playbook.planChoices(db,{b,r,play,route,quest,swap});
+    if(plans){
+      // An untracked, generic trait preview isn't an active unlock.
+      // It must neither mask the comparison nor become a swap permission.
+      delete context.trait_plan;
+      Object.assign(context,{plans,shop_complete:true});
+    }
+    // Slot numbers are local display evidence only. Moving the bench fill
+    // cancels the old action even if the remote list of units is unchanged.
+    const signature=Tempo.decisionKey(context,b.funds.checking)+
+      (plans?JSON.stringify([play.tempo.compare.fill.slot,Playbook.occupiedCells(b)]):'');
     const team=E.playable(r.c).map(h=>h.heroId);
     const reviewKey=Playbook.reviewKey(context,goals,team);
     const reviewSignal=Playbook.reviewSignal(context,goals,team);
@@ -517,9 +529,13 @@ const Coach=(()=>{
     return onBoard()&&!last.b.combat&&!last.b.rolling&&!last.b.draft&&
       (!auto.choices?.length||last.b.choices.some(Boolean))&&Date.now()-state.time<=6500;
   }
+  function secondsLeft(){
+    const read=auto.economy?.timer;
+    return Number.isInteger(read)&&read>=0&&read<=90?Math.max(0,read-Math.floor((Date.now()-state.time)/1000)):null;
+  }
   function accept(id){
     return busy&&inflight===id&&cancelled!==id&&config.enabled&&realtime()&&
-      lastSent===last?.signature;
+      lastSent===last?.signature&&(!last.context.plans||secondsLeft()>8);
   }
   // Identity, budget and actions only. Never send the player's roster title,
   // API configuration, saved notes, opponent observations or screenshots.
@@ -551,6 +567,11 @@ const Coach=(()=>{
     if(onBoard()&&!b.combat&&!b.rolling&&answer&&answerFor!==last.signature){answer='';answerFor='';}
     if(last&&onBoard()&&!hasManualInput())Journal.track(last,{serial,at:state.time,traits:observedTraits});
     else Journal.interrupt();
+    if(last?.context.plans&&answerFor===last.signature&&answer&&realtime()){
+      const selected=Playbook.selectPlan(db,last,answerChoice,answer.split('\n')[0]);
+      if(selected)last=selected;
+      else{answer='';answerFor='';}
+    }
     updateOverlay();
     if(!onBoard()||b.combat||b.rolling||b.draft||lastSent!==last?.signature)cancelPending();
     if(!last){Timeline.idle(source==='paused'?'paused':'',config.enabled);return;}
@@ -594,6 +615,9 @@ const Coach=(()=>{
     }
     if(last.b.funds.checking){Timeline.local('核对投资图标','暂缓花钱，下一帧确认');return;}
     if(last.play.tempo.unclear||last.play.tempo.late){Timeline.local('本地建议','');return;}
+    if(last.play.tempo.compare&&!last.context.plans&&!last.play.equip&&!last.swap){
+      Timeline.local('本地建议','');return;
+    }
     if(!config.enabled){Timeline.local('本地建议','');return;}
     if(busy)return;
     if(!realtime()){Timeline.local('等待更新','等待下一帧棋盘');return;}
@@ -607,8 +631,8 @@ const Coach=(()=>{
       else Timeline.local('本地运营','');
       return;
     }
-    const read=auto.economy?.timer;
-    const timer=Number.isInteger(read)&&read>=0&&read<=90?Math.max(0,read-Math.floor((Date.now()-state.time)/1000)):null;
+    const timer=secondsLeft();
+    if(context.plans&&!(timer>8)){Timeline.local('本地建议','');return;}
     if(timer!=null&&timer<5){Timeline.local('本地建议','快开战了，先按本店来牌处理');return;}
     const wait=Playbook.reviewDelay(nextReview,last,newCard,timer,Date.now());
     if(wait>0){
@@ -624,6 +648,15 @@ const Coach=(()=>{
       const remaining=(newCard?260:580)-(now-settling.since);
       if(remaining>0){Timeline.waiting();scheduled=setTimeout(autoAsk,remaining);return;}
     }
+    const marks=markOptions();
+    const input={...context,seconds_left:timer};
+    input.protected_ids=E.unique([...watch,...[last.traitReview?.carry].filter(Boolean)])
+      .filter(id=>last.b.units.includes(id));
+    if(marks.length)Object.assign(input,{marks,occupied:Playbook.occupiedCells(last.b),pressure_side:Math.sign(last.play.layout.side)});
+    if(new TextEncoder().encode(JSON.stringify(input)).byteLength>16384){
+      Timeline.local('本地建议','本轮信息较多，保留本机判断');return;
+    }
+    askedSerial=serial;askedMarks=JSON.stringify(marks);boardMark=null;
     settling=null;
     if(lastAiKey!==reviewKey)reviewedCards.clear();
     for(const id of context.buyable)if(E.shopCost(context.gold,heroes[id]?.price,last.b.funds))reviewedCards.add(id);
@@ -631,12 +664,6 @@ const Coach=(()=>{
     busy=true;calls++;inflight=++request;lastSent=last.signature;nextReview=null;report='';
     reviewProgress={phase:'正在核对阵容'};Timeline.begin();Timeline.usage(config,calls,'');updateOverlay();
     const id=inflight;
-    const marks=markOptions();
-    askedSerial=serial;askedMarks=JSON.stringify(marks);boardMark=null;
-    const input={...context,seconds_left:timer};
-    input.protected_ids=E.unique([...watch,...[last.traitReview?.carry].filter(Boolean)])
-      .filter(id=>last.b.units.includes(id));
-    if(marks.length)Object.assign(input,{marks,occupied:Playbook.occupiedCells(last.b),pressure_side:Math.sign(last.play.layout.side)});
     invoke({type:'ask',profileId:config.profileId,context:input,request:id,auto:true,serial}).catch(error=>{
       if(inflight!==id)return;
       logOutcome(id,'blocked');
@@ -847,7 +874,11 @@ const Coach=(()=>{
     }else if(type==='coachReply'){
       if(data.test){AIProfiles.reply(data);return true;}
       if(!busy||inflight!==data.request)return true;
-      const fresh=accept(data.request);
+      const action=data.review?.action;
+      const heading=data.text?.split('\n')[0];
+      const selected=last?.context.plans&&!data.error&&accept(data.request)&&
+        Playbook.selectPlan(db,last,action,heading);
+      const fresh=accept(data.request)&&(!last.context.plans||data.error||selected);
       logOutcome(data.request,!fresh?'stale':data.error?'rejected':'accepted');
       busy=false;inflight=0;reviewProgress=null;
       calls=Math.max(0,calls+(data.calls??1)-1);
@@ -857,16 +888,18 @@ const Coach=(()=>{
         errCount++;report=data.error;lastSent='';
       }else{
         errCount=0;report='';answer=data.text;answerFor=lastSent;elapsed=data.ms;responseCalls=data.calls;
+        answerChoice=selected?data.review.action:'';
         agenda.approved(data.review?.action);
         nextReview=Playbook.reviewSchedule(last,data.review,Date.now());
         const kind=data.mark?.kind,action=kind==='shop'?'buy':kind==='deploy'?'deploy':'hold';
         const tool=kind==='shop'?'mark_shop':'mark_board';
         boardMark=kind&&data.review?.action===action&&data.tools?.includes(tool)?data.mark:null;
-        const checked=Playbook.checkedRoll(db,last.b,last.play.tempo.roll,answer.split('\n')[0]);
-        if(checked&&rollWindow&&checked.keep>rollWindow.keep){
+        const checked=selected?selected.play.tempo.roll:Playbook.checkedRoll(db,last.b,last.play.tempo.roll,heading);
+        const window=selected?.play.tempo.window||rollWindow;
+        if(checked&&window&&(!rollWindow||rollWindow.key!==window.key||checked.keep>rollWindow.keep)){
           // This exact reply can shorten the burst. Rebind only to this
           // synchronous recomputation, never to an incoming shop or frame.
-          rollWindow={...rollWindow,keep:checked.keep};
+          rollWindow={...window,keep:checked.keep};
           answerFor=lastSent=plan({...last.b},last.rows,false).signature;
         }
         const used=E.unique(data.tools||[]).map(t=>tools[t]).filter(Boolean);

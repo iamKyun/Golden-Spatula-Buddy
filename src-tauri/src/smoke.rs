@@ -63,7 +63,7 @@ pub fn mock_server(app: &AppHandle) -> Result<()> {
     });
     let handle = app.clone();
     thread::spawn(move || {
-        for (i, connection) in listener.incoming().take(10).enumerate() {
+        for (i, connection) in listener.incoming().take(12).enumerate() {
             let Ok(socket) = connection else { break };
             let Ok(payload) = mock::request(&socket) else {
                 break;
@@ -133,6 +133,19 @@ pub fn mock_server(app: &AppHandle) -> Result<()> {
                         && !facts.contains("\"recovery\"")
                         && !facts.contains("\"before\"")
                 }
+                10 => {
+                    has("compare_plans")
+                        && !has("compare_tempo")
+                        && payload["tool_choice"]["function"]["name"] == "compare_plans"
+                        && facts.contains("5-2")
+                        && facts.contains("本地首选")
+                }
+                11 => {
+                    result("options").contains("约里克")
+                        && result("options").contains("莫德凯撒")
+                        && result("options").contains("空刷停手余额")
+                        && result("options").contains("54")
+                }
                 _ => false,
             };
             let _ = handle.get_webview_window("main").unwrap().eval(format!(
@@ -165,6 +178,12 @@ pub fn mock_server(app: &AppHandle) -> Result<()> {
                     };
                     json!({"role":"assistant","content":null,"tool_calls":[mark]})
                 }
+                10 => json!({"role":"assistant","content":null,
+                    "tool_calls":[call("options","compare_plans",json!({}))]}),
+                11 => json!({"role":"assistant","content":json!({
+                    "action":"roll","plan":"roll","amount":1,
+                    "reason":"约里克有对子，花两金找一张，空刷到56金就停，不再追加。"
+                }).to_string()}),
                 4 | 6 | 7 | 9 => {
                     let action = match i {
                         4 => {

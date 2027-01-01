@@ -2232,6 +2232,7 @@
       feed(pair,58);Coach.select(kayle.compId);
       const roll=()=>{const p=Coach.overlayPlan()?.hud?.pace;return [p?.kind,p?.id,p?.max,p?.keep];};
       const burst=[roll()];
+      const firstOptions=Coach.current().context.plans;
       receive({type:'shopDirty',data:''});
       const withdrawn=!Coach.overlayPlan();
       feed(pair,56,['2550']);burst.push(roll());
@@ -2285,6 +2286,31 @@
         highlight?.textContent.includes('莫德凯撒')&&highlight.textContent.includes('7 五杀乐队')&&
         highlight.scrollWidth<=highlight.clientWidth+1);
       showTab('live');
+      receive({type:'live',data:false});
+      // Run the 5-2 example through the complete WebView -> Rig -> WebView
+      // path. A shorter model-approved roll must raise the stop everywhere.
+      clearBoard();receive({type:'live',data:true});
+      feed(pair,58);Coach.select(kayle.compId);
+      const count=replies.length;
+      const menu=Coach.current().context.plans;
+      await submit({type:'saveCoach',enabled:true,model:'test',base:'http://127.0.0.1:'+window.__port+'/v1/chat/completions'});
+      for(let i=0;i<80&&replies.length===count;i++)await pause(50);
+      const reply=replies[count];
+      const reduced=roll();
+      const afterAnswer=Coach.current();
+      const layer=Coach.overlayPlan();
+      const revised=!layer?.mark&&!layer?.deployCell&&!layer?.nextFill&&
+        afterAnswer.play.tempo.roll?.keep===56&&afterAnswer.play.timing.max===1&&
+        q('.isCurrent .rollKeep')?.textContent==='56';
+      receive({type:'shopDirty',data:''});
+      const silent=!Coach.overlayPlan();
+      const stopAfter=feed(pair,56,['2550']);
+      await pause(100);
+      check.planReview={menu:menu?.chosen,first:firstOptions?.chosen,reduced,revised,silent,
+        stopped:stopAfter?.rollStop?.keep===56&&!Coach.current().play.timing.max,
+        action:reply?.review?.action,error:reply?.error,calls:reply?.calls,
+        compared:reply?.tools?.includes('compare_plans'),steps:window.__steps.slice(calls)};
+      await submit({type:'disableCoach'});await pause(120);
       receive({type:'live',data:false});
     }
     Journal.clear();

@@ -15,6 +15,7 @@ fn legacy_quota_does_not_disable_or_reconfigure_the_coach() -> Result<()> {
     Ok(())
 }
 
+mod plans;
 mod tempo;
 
 fn board() -> Value {
@@ -912,6 +913,8 @@ fn rig_rounds_and_compatibility() -> Result<()> {
     for (limit, mode, expected) in [
         (3, "direct", 1),
         (3, "compare", 2),
+        (2, "plans", 2),
+        (1, "plans", 1),
         (3, "higheffort", 1),
         (3, "fallback", 2),
         (3, "rejectboth", 3),
@@ -956,6 +959,10 @@ fn rig_rounds_and_compatibility() -> Result<()> {
                 let call = |id: &str, name: &str, args: Value| json!({"type":"function","id":id,"function":{"name":name,"arguments":args.to_string()}});
                 let message = if mode == "compare" && i == 0 {
                     json!({"role":"assistant","content":null,"tool_calls":[call("pace","compare_tempo",json!({}))]})
+                } else if mode == "plans" && i == 0 && limit > 1 {
+                    json!({"role":"assistant","content":null,"tool_calls":[call("options","compare_plans",json!({}))]})
+                } else if mode == "plans" {
+                    json!({"role":"assistant","content":json!({"action":"hold","plan":"hold","reason":"这轮不找约里克，留钱等经验变化后复核莫德凯撒。"}).to_string()})
                 } else if mode == "shop" && i == 0 || mode == "retryshelf" && i == 1 {
                     json!({"role":"assistant","content":null,"tool_calls":[call("shelf","mark_shop",json!({"hero":"凯尔"}))]})
                 } else if matches!(mode, "shop" | "retryshelf") {
@@ -994,7 +1001,12 @@ fn rig_rounds_and_compatibility() -> Result<()> {
             ..Default::default()
         };
         let mut meter = agent::Meter::default();
-        let mut input = board();
+        let (db, mut input) = if mode == "plans" {
+            let (db, b) = plans::round("pair");
+            (Arc::new(db), b)
+        } else {
+            (library(), board())
+        };
         if mode == "compare" {
             input["timing"] = json!({"id":"","max":0,"level":false,"keep":0});
             input["prior_turns"] = json!([{"round":"4-1","level":7,"action":"hold","at":"4-2","mode":"check","goal":8}]);
@@ -1005,7 +1017,7 @@ fn rig_rounds_and_compatibility() -> Result<()> {
         let answer = agent::run(
             &c,
             PathBuf::from("../.work/no_test_data/missing"),
-            library(),
+            db,
             input,
             limit,
             false,
@@ -1015,6 +1027,36 @@ fn rig_rounds_and_compatibility() -> Result<()> {
         assert_eq!(meter.used(), expected, "{mode}");
         if mode == "unauthorized" {
             assert!(!answer.unwrap_err().to_string().contains("MOCK_ONLY"));
+            continue;
+        }
+        if mode == "plans" {
+            assert!(answer?.starts_with("先留钱，不刷新"));
+            assert_eq!(meter.managed, limit == 1);
+            assert_eq!(json!(meter.trace.take_review())["action"], "hold");
+            assert!(meter.trace.take_mark().is_none());
+            let calls = meter.trace.names();
+            assert_eq!(
+                calls
+                    .iter()
+                    .filter(|&&name| name == "compare_plans")
+                    .count(),
+                1
+            );
+            assert!(!calls.contains(&"compare_tempo"));
+            assert_eq!(calls.last(), Some(&"validate_action"));
+            let last = requests.last().unwrap();
+            assert!(last["messages"].to_string().contains("命中可合星"));
+            assert!(last["messages"].to_string().contains("升后补位"));
+            if limit == 1 {
+                assert!(data::list(&last["tools"]).is_empty());
+            } else {
+                let first = &requests[0];
+                assert_eq!(first["tool_choice"]["function"]["name"], "compare_plans");
+                assert_eq!(last["tool_choice"], "none");
+                assert!(!data::list(&first["tools"])
+                    .iter()
+                    .any(|t| t["function"]["name"] == "compare_tempo"));
+            }
             continue;
         }
         if matches!(mode, "shop" | "retryshelf") {

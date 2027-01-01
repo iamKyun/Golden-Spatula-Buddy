@@ -10,6 +10,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
+mod plans;
 mod recovery;
 mod tempo;
 mod traits;
@@ -46,7 +47,7 @@ struct Change {
     star: u8,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct Timing {
     id: String,
     max: u16,
@@ -137,6 +138,9 @@ struct Board {
     occupied: Vec<(u8, u8)>,
     pressure_side: i8,
     timing: Option<Timing>,
+    plans: Option<plans::Choices>,
+    shop_complete: bool,
+    level_held: bool,
     swap: String,
     buyable: Vec<String>,
     transition: Vec<String>,
@@ -901,6 +905,7 @@ impl Snapshot {
     fn marker_options(&self) -> Vec<BoardMark> {
         let b = &self.b;
         if b.round.is_empty()
+            || b.plans.is_some()
             || b.choices.iter().any(|id| !id.is_empty())
             || !b.swap.is_empty()
             || b.marks.len() > 16
@@ -1204,11 +1209,14 @@ impl Snapshot {
     }
     // The local plan can narrow the spend window, never raise the cash limit.
     fn roll_plan(&self, gold: u16) -> Option<(u16, u16)> {
+        self.roll_plan_for(gold, self.b.timing.as_ref())
+    }
+    fn roll_plan_for(&self, gold: u16, timing: Option<&Timing>) -> Option<(u16, u16)> {
         let carry = Self::carry_id(self.target_comp())?;
         let mut price = self.price(carry)?;
         let mut limit = u16::MAX;
         let mut floor = self.reserve(gold);
-        if let Some(t) = &self.b.timing {
+        if let Some(t) = timing {
             let target = list(&self.target_comp()["heroes"])
                 .iter()
                 .any(|u| u["heroId"] == t.id && u["heroType"].as_u64().unwrap_or(0) == 0);
@@ -1245,7 +1253,7 @@ impl Snapshot {
                     5
                 });
         }
-        let keep = (floor + price).max(self.b.timing.as_ref().map_or(0, |t| t.keep));
+        let keep = (floor + price).max(timing.map_or(0, |t| t.keep));
         let max = if self.priority_price().is_some()
             || self.solving()
             || self.smeech_active() && !self.available("7552")
@@ -1295,6 +1303,10 @@ impl Snapshot {
             .threshold(gold, cost, self.b.hp.is_some_and(|h| h <= 35))
     }
     fn level_cost(&self) -> Option<u16> {
+        // A short-lived level fallback cannot attest to the current XP bar.
+        if self.b.level_held {
+            return None;
+        }
         let [now, end] = self.b.xp?;
         self.funds().level_cost(now, end)
     }
@@ -1807,6 +1819,7 @@ impl Snapshot {
         #[serde(deny_unknown_fields)]
         struct Action {
             action: String,
+            plan: Option<String>,
             target: Option<String>,
             amount: Option<u16>,
             reason: String,
@@ -1843,6 +1856,7 @@ impl Snapshot {
             b.choices.iter().all(|id| id.is_empty()) || a.action == "augment",
             "先处理强化选项"
         );
+        let selected = self.plan_timing(a.plan.as_deref(), &a.action)?;
         let title = match a.action.as_str() {
             "deploy" => {
                 ensure!(
@@ -1886,12 +1900,15 @@ impl Snapshot {
                     }
                 }
                 let gold = b.gold.context("金币未知")?;
-                let (max, left) = self.roll_plan(gold).context("刷新目标或费用未知")?;
+                let timing = selected.or(b.timing.as_ref());
+                let (max, left) = self
+                    .roll_plan_for(gold, timing)
+                    .context("刷新目标或费用未知")?;
                 ensure!(
                     target.is_empty() && count > 0 && count <= max,
                     "刷新超出预算"
                 );
-                if let Some(t) = &b.timing {
+                if let Some(t) = timing {
                     format!(
                         "最多 D {count} 次找{} · {} 金停",
                         self.name(&t.id),
@@ -1907,7 +1924,7 @@ impl Snapshot {
                 let keep = self.priority_price().unwrap_or(0);
                 ensure!(
                     (1..10).contains(&lvl)
-                        && self.can_level()
+                        && selected.map_or_else(|| self.can_level(), |t| t.level)
                         && count == 1
                         && target.is_empty()
                         && b.gold
@@ -2036,7 +2053,9 @@ fn tool(
             let result = if trace.record(name) {
                 let result = call(args);
                 // Report only the local result of a real calculation, never raw model arguments.
-                if name == "compare_tempo" && result["守息"].is_object() {
+                if name == "compare_tempo" && result["守息"].is_object()
+                    || name == "compare_plans" && result["方案"].is_array()
+                {
                     trace.notify("tempo",json!({"next":result["当前局势"]["下个节点"]["回合"],"keep":result["当前局势"]["投资"]["保留金币"]}));
                 }
                 if name == "economy_plan" && result["花费"].as_u64().is_some_and(|n| n > 0) {
@@ -2064,6 +2083,7 @@ pub(super) struct Tools {
     pub rank: DynamicTool,
     pub money: DynamicTool,
     pub tempo: DynamicTool,
+    pub plans: DynamicTool,
     pub route: DynamicTool,
     pub guide: DynamicTool,
     pub traits: DynamicTool,
@@ -2123,6 +2143,15 @@ impl Tools {
             move |a| s.compare_tempo(text(&a["buy"])),
         )?;
         let s = state.clone();
+        let plans = tool(
+            trace,
+            "compare_plans",
+            "按本轮方案编号比较留钱、升一级和限次刷新。省略 ids 查看全部。只可选择本轮可执行的方案，不提前补位或购买。",
+            json!({"type":"object","properties":{"ids":{"type":"array","minItems":1,"maxItems":3,"uniqueItems":true,
+                "items":{"type":"string","enum":["hold","level","roll"]}}},"additionalProperties":false}),
+            move |a| s.compare_plans(a),
+        )?;
+        let s = state.clone();
         let route = tool(
             trace,
             "plan_rounds",
@@ -2160,6 +2189,7 @@ impl Tools {
             "核对动作、实际来牌、预留主力费用后的刷新预算、锁定和候选强化。",
             json!({"type":"object","required":["action","reason"],"additionalProperties":false,"properties":{
                 "action":{"type":"string","enum":["buy","roll","level","hold","pivot","augment","deploy"]},
+                "plan":{"type":"string","enum":["hold","level","roll"]},
                 "target":{"type":["string","null"]},"amount":{"type":["integer","null"]},"reason":{"type":"string","maxLength":130}}}),
             move |a| match s.validate(a) {
                 Ok(line) => json!({"valid":true,"text":line}),
@@ -2240,8 +2270,12 @@ impl Tools {
                             "facts":facts.as_json().and_then(Value::as_array).map_or(0,Vec::len)
                         }),
                     );
+                    let mut board = s.state();
+                    if let Some(menu) = s.plan_menu() {
+                        board["方案"] = menu;
+                    }
                     Ok(ToolOutput::json(
-                        json!({"棋盘":s.state(),"三回合规划":plan.as_json(),"阵容":ranked.as_json(),"经济":budget.as_json(),"知识库":facts.as_json()}),
+                        json!({"棋盘":board,"三回合规划":plan.as_json(),"阵容":ranked.as_json(),"经济":budget.as_json(),"知识库":facts.as_json()}),
                     ))
                 })
             },
@@ -2251,6 +2285,7 @@ impl Tools {
             rank,
             money,
             tempo,
+            plans,
             route,
             guide,
             traits,
@@ -2296,9 +2331,18 @@ impl Tools {
         Proposal::None
     }
 
+    pub(super) fn has_plans(&self) -> bool {
+        self.snapshot.has_plans()
+    }
+    pub(super) fn plans_invalid(&self) -> bool {
+        self.snapshot.b.plans.is_some() && !self.has_plans()
+    }
     pub(super) fn compare_before_deciding(&self) -> bool {
         let s = &self.snapshot;
         let b = &s.b;
+        if b.plans.is_some() {
+            return self.has_plans();
+        }
         if b.seconds_left.is_some_and(|n| n <= 8)
             || b.deployment.is_some()
             || b.choices.iter().any(|id| !id.is_empty())

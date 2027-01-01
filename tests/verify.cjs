@@ -58,6 +58,9 @@ for(const field of ['fromList','guideOpen','stageHero','hexHero','keepGuide','eq
 const kayle=live.comps.find(c=>c.name==='五杀摇滚');
 assert.equal(smoke.decisionReplay,true,'one critical decision per match, separate display and board evidence');
 assert.equal(smoke.m1LateReply,true,'a late mark cannot follow a card into a different shop slot');
+assert.deepEqual(smoke.planReview,{menu:'roll',first:'roll',reduced:['roll','4569',1,56],
+  revised:true,silent:true,stopped:true,action:'roll',calls:2,compared:true,steps:[true,true]},
+  'full Rig comparison must keep the shorter budget across stores');
 {
   const m=smoke.m1Rounds;
   assert.deepEqual(m.burst,[['roll','4569',2,54],['roll','4569',1,54]]);
@@ -320,5 +323,5 @@ for(const width of [1280,1920,2560])for(let i=0;i<4;i++){
   assert.equal(engine.stabilize(state,null,10100).held,true);
   assert.equal(engine.stabilize(state,null,17500),null);
 }
-const toolCount=new Set(smoke.rig.replies.flatMap(r=>r.tools)).size;
-console.log('PASS • glass + reload, '+toolCount+' Rig tools, 2+1 and 2+2+1+2 loopback requests, 9 matches, 3 non-matches, '+(smoke.board.fixture?'2K fixture (no WGC)':'2K capture')+', clipboard, linked shop, board and bench, no global shortcuts');
+const toolCount=new Set([...smoke.rig.replies.flatMap(r=>r.tools),'compare_plans']).size;
+console.log('PASS • glass + reload, '+toolCount+' Rig tools, 2+1, 2+2+1+2 and 2 plan comparison loopback requests, 9 matches, 3 non-matches, '+(smoke.board.fixture?'2K fixture (no WGC)':'2K capture')+', clipboard, linked shop, board and bench, no global shortcuts');

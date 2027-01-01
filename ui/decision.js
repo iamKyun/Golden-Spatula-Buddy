@@ -85,7 +85,9 @@
       if(msg.kind==='level'){
         if(!current.canLevel||msg.id!==current.id||msg.level!==current.level+1||msg.cost!==current.cost)return false;
       }else if(msg.kind==='roll'){
-        if(!current.rollId||msg.id!==current.rollId||msg.keep!==current.keep)return false;
+        if(!current.rollId||msg.id!==current.rollId||!integer(msg.keep,current.keep,current.gold-2)||
+          (current.gold-msg.keep)%2!==0)return false;
+        current.shownKeep=msg.keep;
       }else if(msg.kind!=='hold')return false;
       current.shown=msg.kind;
       if(pending.seconds!=null)current.shownSeconds=Math.max(0,pending.seconds-Math.floor((at-pending.at)/1000));
@@ -101,6 +103,7 @@
     const stage=d.count+' '+d.trait,level=d.level+1;
     const offer=d.gold+' 金，升 '+level+' 需 '+d.cost+' 金。备战席第 '+d.slot+' 格有'+d.hero+'，补上能开 '+stage+'。';
     const display=Object.hasOwn(actions,d.shown)?'置顶已显示「'+actions[d.shown]+'」'+
+      (d.shown==='roll'&&integer(d.shownKeep,0,999)?'，'+d.shownKeep+' 金停':'')+
       (integer(d.shownSeconds,0,90)?'，当时约剩 '+d.shownSeconds+' 秒':''):'置顶显示情况未知';
     const facts=[];
     if(d.finalLevel)facts.push('开战时 '+d.finalLevel+' 级');
