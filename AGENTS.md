@@ -83,7 +83,7 @@
 - 使用 `tools/package.ps1` 的文件清单生成便携包。`tools/installer.ps1` 调用 `tools/installer.nsi` 打包同一清单，只在当前账户安装。保留用户资料和增强模型。打包时使用 `tools/verify-icon.cjs` 校验主程序和安装程序各个尺寸的 Windows 图标，用 `tools/verify-sounds.cjs` 比对当前音效、锁阵录音和局内短句是否已嵌入主程序。不要直接压缩运行目录。模型及第三方依赖保留原许可，见[第三方说明](docs/THIRD_PARTY.md)。
 - 发布增强包时按[模型发布流程](docs/VISION.md#发布增强包)运行 `./tools/vision/train.ps1 -Python $python -VerifyOnly -PackageVision`，用 `-IdentityModel` 和 `-AugmentModel` 指定经审核的非默认训练目录。先用 `-CheckVision` 预检，核对模型与赛季、原始来源、可编辑权重、许可和校验文件。只上传审核过的 ZIP 和同名 `.sha256`，训练目录、原始检查点和玩家画面不得上传。发布后用 `tools/vision/register.py` 核对回下载文件并登记 `tools/vision/index.json`，同名单的更新递增修订号。
 - `README.md` 介绍项目、安装和使用方式，保留更新记录链接。逐版变更只写入 `CHANGELOG.md` 和 GitHub Releases，避免在首页重复维护。
-- 仓库名为 Golden-Spatula-Buddy，对外统一使用「金铲铲搭子」和 Golden Spatula Buddy，主程序为 `GoldenSpatulaBuddy.exe`。保持应用标识及本地偏好键稳定。版本号同步更新 `Cargo.toml`、`Cargo.lock`、`tauri.conf.json`与更新记录。仅发布任务创建标签和 GitHub Release。已发布标签保持不变。
+- 仓库名为 Golden-Spatula-Buddy，对外统一使用「金铲铲搭子」和 Golden Spatula Buddy，主程序为 `GoldenSpatulaBuddy.exe`。保持应用标识及本地偏好键稳定。版本号同步更新 `Cargo.toml`、`Cargo.lock`、`tauri.conf.json`与更新记录。仅发布任务创建标签和 GitHub Release。发布标题统一为「金铲铲搭子 X.Y.Z」，功能摘要放在发布正文。已发布标签保持不变。
 
 ## 持续维护本文件
 
