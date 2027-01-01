@@ -9,7 +9,7 @@ const Sounds=(()=>{
     ['equip','分配装备','记得给装备。'],['position','调整站位','调一下站位。'],['hold','停手','先别刷了。'],
     ['level','升人口','可以升人口了。'],['roll','刷新商店','可以搜牌了。']];
   const cues=new Set(operations.map(([cue])=>cue));
-  const actions=new Set(['tab','live','mainToggle','mainFix','starRoster','pinRoster',
+  const actions=new Set(['tab','live','mainToggle','mainFix','replaceMain','starRoster','pinRoster',
     'useRoster','playComp','switchComp','confirmTeam','importCode','scanTarget']);
   const separate=new Set(['rosterSave','rosterApply','lineupApply','uiSounds','cueSounds','speakTips',
     'voicePreview','uiSoundPreview','cueSoundPreview','corgiVoice','corgiVoicePreview']);

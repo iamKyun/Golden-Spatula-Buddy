@@ -89,6 +89,65 @@ const Mains=(()=>{
     if(kind==='fix')return next.fixed?'lock':'release';
     return exists?'release':'main';
   }
+  // The previous provider stored only a sorted roster and an ID. Equal
+  // rosters can still differ in carry, items, conditions and strategy.
+  function replacements(data,saved){
+    if(data.provider!=='datatft'||!saved.entries.length)return [];
+    const listed=new Set(saved.entries.map(e=>e.id));
+    const current=new Set(data.comps.map(c=>c.compId));
+    const valid=new Set(data.heroes.map(h=>h.id));
+    const guides=new Map();
+    for(const c of data.comps){
+      if(c.kind!=='guide'||c.archive||c.imported||c.heroes.some(h=>h.heroType))continue;
+      const signature=stamp(c);
+      // If there are two interpretations, let the player choose in the library.
+      guides.set(signature,guides.has(signature)?null:c);
+    }
+    const offers=[];
+    for(const e of saved.entries){
+      if(!/^\d{1,12}$/.test(e.id)||current.has(e.id)||!guides.has(e.list))continue;
+      const candidate=guides.get(e.list),fixed=saved.fixed===e.id;
+      if(!candidate||listed.has(candidate.compId)||fixed&&special(candidate))continue;
+      const ids=e.list.split(',');
+      if(ids.length<2||new Set(ids).size!==ids.length||ids.some(id=>!valid.has(id)))continue;
+      if(saved.entries.filter(other=>other.id===e.id||
+        /^\d{1,12}$/.test(other.id)&&!current.has(other.id)&&other.list===e.list).length!==1)continue;
+      offers.push({entry:e,candidate,fixed});
+    }
+    return offers;
+  }
+  function pending(count){
+    if(!count)return '';
+    const offers=replacements(db,state);
+    if(!offers.length)return '<p class="smallnote">'+count+' 套旧主玩暂不参与选阵。可在阵容库重新选择。</p>';
+    return '<details class="mainUpdates"><summary>'+icon('swap')+
+      '<span>'+count+' 套旧主玩待核对</span><small>'+offers.length+' 套名单一致</small>'+icon('arrow')+'</summary>'+
+      '<p>确认替换后保留原顺序。'+(count>offers.length?'另有 '+(count-offers.length)+' 套未匹配，可到阵容库重新选择。':'')+'</p>'+
+      offers.map(({entry,candidate:c,fixed})=>{
+        const hero=engine.playable(c).find(h=>h.isCarry);
+        const desc=[fixed?'原来已固定':'',hero?'主 C '+hero.heroName:'',special(c)?'专属强化「'+requirements(c)+'」':''].filter(Boolean);
+        const caption=fixed?'替换并固定':'替换主玩';
+        return '<div class="mainUpdate"><div><b>'+esc(c.name)+'</b><small>'+esc(desc.join(' · '))+'</small></div>'+
+          action('detail','book','核对新版阵容 · '+c.name,c.compId,'text',null,'看详情')+
+          Actions.button('class="outline" data-do="replaceMain" data-old="'+esc(entry.id)+'" data-id="'+esc(c.compId)+'"',
+            'swap',caption+' · '+c.name,null,caption)+'</div>';
+      }).join('')+'</details>';
+  }
+  function replaceMain(el){
+    if(tab!=='live'||!el.isConnected||!el.closest('#teamShelf:popover-open .mainUpdates[open]')||
+      key!=='buddyMains1:'+db.set)return;
+    const offer=replacements(db,state).find(o=>o.entry.id===el.dataset.old&&o.candidate.compId===el.dataset.id);
+    if(!offer)return;
+    const {entry,candidate:c,fixed}=offer;
+    const next={entries:state.entries.map(e=>e===entry?{...e,id:c.compId}:e),fixed:fixed?c.compId:state.fixed};
+    try{localStorage.setItem(key,JSON.stringify(next));}catch{toast('主玩阵容保存失败，请检查本机存储空间');return;}
+    const mark=LiveDesk.remember(el);
+    state=next;previous='';
+    renderList(boardNow());
+    if(mark)LiveDesk.restore({...mark,action:'mainToggle'},true);
+    toast('已替换主玩 · '+c.name+(fixed?'，沿用原来的固定选择':''));
+    return 'main';
+  }
   function button(c){
     if(!c||c.compId==='imported')return '';
     const on=has(c);
@@ -140,6 +199,6 @@ const Mains=(()=>{
     plan.unavailable=state.entries.length-selected.length;
     return plan;
   }
-  return {read,entries,rank,change,move,button,orderButtons,fixButton,pinned,has,decide,special,qualifies,stamp,reset(){previous='';},get fixed(){return state.fixed;}};
+  return {read,entries,rank,change,move,button,replacements,pending,replaceMain,orderButtons,fixButton,pinned,has,decide,special,qualifies,stamp,reset(){previous='';},get fixed(){return state.fixed;}};
 })();
 if(typeof module==='object')module.exports=Mains;

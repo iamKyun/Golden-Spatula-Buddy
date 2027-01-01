@@ -75,7 +75,7 @@ assert.deepEqual(smoke.kayleItems,kayle.equips.filter(e=>e.heroId==='4558').map(
 assert.equal(smoke.recipes,6);
 assert.equal(smoke.popular,5);
 assert.equal(smoke.kayleStats[0],live.heroStats['4558'].top4Rate.toFixed(2)+'%');
-for(const name of ['versionGear','pickHero','pickFees','jumpBuild','wideGuideFits'])assert.equal(smoke[name],true,name);
+for(const name of ['versionGear','pickHero','pickFees','mainUpdate','jumpBuild','wideGuideFits'])assert.equal(smoke[name],true,name);
 assert.ok(live.heroes.every(h=>live.heroStats[h.id]?.recommendedEquips.some(e=>live.items.some(i=>i.id===e.equipId))));
 assert.equal(smoke.singleGlass,true);
 assert.equal(smoke.appearance,true);

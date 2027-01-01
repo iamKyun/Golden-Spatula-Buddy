@@ -300,7 +300,7 @@ function paintTeams(b,pool,reset){
       (b.lock?'本局使用 · '+esc(pool.rows[0]?.c.name):pool.only?'只玩 · '+esc(pool.only.name):hot?pool.selected.length?'等待专属强化':'从这里选出你常玩的阵容':'按局势自动选阵')+
       '</b><small>'+(b.lock?'本局结束后恢复主玩设置':pool.only?'跨局保留，点「取消固定」恢复自动选阵':hot?'暂用热门阵容，点「加入主玩」添加':'综合来牌、装备、血量、经济与同行，已选专属强化单独考虑')+'</small></div>'+
       (pool.only&&!b.lock?Mains.fixButton(pool.only):action('showLibrary','library','从阵容库添加主玩','','text',null,'选阵容'))+'</div>'+
-      (pool.unavailable?'<p class="smallnote">'+pool.unavailable+' 套旧主玩的名单或编号已变，暂不参与选阵。可在阵容库重新选择。</p>':'')+
+      Mains.pending(pool.unavailable)+
       (hot?'<div class="poolSection">热门备选</div>':'');
   }
   if(!isLib&&state?.held)filters+='<div class="noticebar">当前画面不完整，暂时保留最近一次识别。</div>';
@@ -309,7 +309,12 @@ function paintTeams(b,pool,reset){
     $('#sub').textContent='当前阵容库 S'+db.set;
   }
   const html=mismatch&&!isLib?'<div class="blank"><h2>疑似 S'+mismatch+' 对局</h2>读到 S'+db.set+' 羁绊后自动恢复</div>':filters+(rows.length?'<div class="cards">'+rows.map((r,i)=>card(r,i,b)).join('')+'</div>':'<div class="blank"><h2>未找到阵容</h2>换个弈子名，或调整筛选条件</div>');
-  if(list._html!==html){list.innerHTML=html;list._html=html;list.scrollTop=top;}
+  if(list._html!==html){
+    const expanded=!reset&&!!list.querySelector('.mainUpdates[open]');
+    list.innerHTML=html;list._html=html;
+    if(expanded)list.querySelector('.mainUpdates')?.setAttribute('open','');
+    list.scrollTop=top;
+  }
 }
 let lastBoard='';
 function render(reset=false){
@@ -474,6 +479,7 @@ document.addEventListener('click',e=>{
     case 'rosterStage':Roster.showStage(+id);break;
     case 'mainToggle':Sounds.play(Mains.change(id,'toggle',el));break;
     case 'mainFix':Sounds.play(Mains.change(id,'fix',el));break;
+    case 'replaceMain':Sounds.play(Mains.replaceMain(el));break;
     case 'mainMove':Mains.move(id,Number(el.dataset.dir),el);break;
     case 'openMains':case 'closeMains':LiveDesk.toggle();break;
     case 'showMine':case 'showLibrary':

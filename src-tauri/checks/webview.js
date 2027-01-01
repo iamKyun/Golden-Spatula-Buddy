@@ -160,6 +160,16 @@
       q('.card [data-do=mainToggle]').click();
       check.mainPool=pinnedMain&&!Mains.has(c)&&!Mains.fixed&&all('#list .card').length===check.loaded;
     }
+    {
+      const guide={...db.comps.find(c=>!c.conditions.length&&c.heroes.every(h=>!h.heroType)),kind:'guide'};
+      const record={id:'12345678900',list:Mains.stamp(guide)};
+      const state={entries:[record],fixed:record.id};
+      const data={...db,provider:'datatft',comps:[guide]};
+      const [offer]=Mains.replacements(data,state);
+      check.mainUpdate=offer?.candidate===guide&&offer.fixed&&
+        !Mains.replacements({...data,comps:[guide,{...guide,compId:'987654321'}]},state).length&&
+        !Mains.has(guide)&&!Mains.fixed&&!boardNow().lock;
+    }
     const version=q('footer #appVersion');
     check.appVersion=version.textContent;
     const versionFits=()=>{
