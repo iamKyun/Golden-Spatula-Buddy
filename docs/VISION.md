@@ -133,6 +133,28 @@ cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml ben
 
 [训练入口](../tools/vision/train_identity.py)检查来源、重复与冲突、名单和图像尺寸，用验证集选择权重和拒识阈值，再用 CPU ONNX Runtime 评估。默认输出在 `.work/ml/identity`。检查 `metrics.json` 时区分有标注位置数、正确、错报和留空。拒识类也可能有遗漏标注，弱标注成绩不能代表全赛季命中率。
 
+### 候选模型和现有模型同场复测
+
+新标注请带上匿名整局编号 `game`、近重复分组 `cluster` 与视角 `view`（`own`、`opponent` 或 `unknown`）。同一录像、整局、近重复组和相同像素不得分到不同集合。旧样本缺视角时只计入未知组。己方训练拒绝明确标为对手的裁片，对手画面只作独立复测。不要将旧模型的输出当成真值。
+
+可选的 `-BalanceZones` 只调整同一类内部场上和备战席的抽样权重，输出到独立的 `.work/ml/identity-balanced/`。在训练前固定样本划分、标签和随机种子。验证集选择权重和拒识阈值，最后运行留出测试。用错例修改过模型后须准备新的留出录像。
+
+```powershell
+$common = @{
+  Python = $python
+  IdentityRecords = '.work/ml/ident19/records.json'
+  Library = '.work/sync-test/library.json'
+}
+./tools/vision/train.ps1 @common -EvaluateIdentity -IdentityModel .work/models/identity
+./tools/vision/train.ps1 @common -BalanceZones
+./tools/vision/train.ps1 @common -EvaluateIdentity -IdentityModel .work/ml/identity-balanced -CompareReport .work/ml/identity-eval/identity.json
+python -B tools/vision/test_identity_report.py
+```
+
+[离线报告](../tools/vision/eval_identity.py)保存在工作目录的 `identity-eval/<模型目录名>.json`，按场上、备战席、视角与英雄 ID 拆分。三项比率均保留分子和分母。分母为零表示未验证。已标明但模型没覆盖的英雄仍算漏认或报错。待复核项只写标注文件中的零起始序号与身份 ID。模型文件、名单或阈值无效时拒绝评测。对比须使用相同的标注、留出裁片和名单。
+
+两区都应有独立正负例。每区认对数不减、报错数不增，且至少一项改善，才进入整盘回放验证。还要检查关键牌是否有样本、实际买入和合星确认、错误切盘以及提示时机。这里的命令不会安装、打包或登记模型。
+
 ### 本机验证和回退
 
 先把审核过的 `identity.json` 和 `identity.onnx` 放到 `.work/models/identity/`，保留匹配的 `.work/models/vision/`。按[开发与测试](DEVELOPMENT.md)准备回放，再运行下列命令，分别检查原生 2K 完整流程与十个位置的推理耗时。计时包括小图解码和预处理，不含抓屏、OCR 和画面渲染。

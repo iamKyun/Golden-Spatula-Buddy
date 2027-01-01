@@ -22,16 +22,29 @@ def write(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def check_groups(row, groups):
+    # Older crop sets have only a recording ID. Never infer ownership from a crop.
+    if row.get("view", "unknown") not in ("own", "opponent", "unknown"):
+        raise ValueError("Invalid board owner")
+    for field in ("source", "game", "cluster"):
+        if field != "source" and field not in row:
+            continue
+        value = row.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Missing recording, match or near-duplicate group")
+        if groups.setdefault((field, value.strip()), row["split"]) != row["split"]:
+            raise ValueError(f"{field} split across sets")
+
+
 def dataset(file, ids):
     rows = read(file)
-    images, targets, sources, seen = [], [], {}, {}
+    images, targets, groups, seen = [], [], {}, {}
     root = file.resolve().parent
     for row in rows:
-        split, key, source = row["split"], row["label"], row["source"]
+        split, key = row["split"], row["label"]
         if split not in ("train", "valid", "test") or row["zone"] not in ("f", "b"):
             raise ValueError("Bad split or board zone")
-        if not source or split != sources.setdefault(source, split):
-            raise ValueError("Recording split across sets")
+        check_groups(row, groups)
         path = (root / row["path"]).resolve()
         if not path.is_relative_to(root) or key not in ids:
             raise ValueError("Bad crop path or unknown season ID")
@@ -101,6 +114,19 @@ def session(path):
     return ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
 
 
+def sample_weights(labels, zones, balanced):
+    # Balance zones *within* a class without making rare IDs count more overall.
+    weights = np.bincount(labels)[labels].astype(float) ** -.55
+    weights[labels == 0] *= 2.5
+    if balanced:
+        for label in np.unique(labels):
+            mask = labels == label
+            _, group, counts = np.unique(zones[mask], return_inverse=True, return_counts=True)
+            factors = 1 / np.sqrt(counts[group])
+            weights[mask] *= factors / factors.mean()
+    return weights / weights.sum()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--records", type=Path, required=True)
@@ -109,6 +135,7 @@ def main():
     ap.add_argument("--epochs", type=int, default=54)
     ap.add_argument("--pause", type=float, default=.012)
     ap.add_argument("--seed", type=int, default=1923)
+    ap.add_argument("--balance-zones", action="store_true")
     ap.add_argument("--device", choices=["cpu", "cuda", "auto"], default="cpu")
     args = ap.parse_args()
     if args.epochs < 1 or args.pause < 0:
@@ -128,6 +155,8 @@ def main():
     if counts["?"] < 20 or len(ids) < 3 or not set(ids[1:]) <= keys:
         raise ValueError("Missing rejection examples, classes or matching heroes")
     rows, x, y = dataset(args.records, ids)
+    if any(r.get("view") == "opponent" for r in rows):
+        raise ValueError("Opponent crops require a separate evaluation, not the player model")
     splits = np.array([r["split"] for r in rows])
     zone = np.array([r["zone"] for r in rows])
     tr, valid = np.flatnonzero(splits == "train"), splits == "valid"
@@ -145,13 +174,11 @@ def main():
     yt = torch.tensor(y[tr], device=dev)
     x = downsample_filter(x)
     xv = torch.tensor(x[valid], device=dev)
-    weights = (np.bincount(y[tr])[y[tr]].astype(float) ** -.55)
-    weights[y[tr] == 0] *= 2.5
-    weights /= weights.sum()
+    weights = sample_weights(y[tr], zone[tr], args.balance_zones)
     opt = torch.optim.AdamW(net.parameters(), lr=.0025, weight_decay=.015)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(opt, args.epochs)
     print("train", len(tr), "validation", len(xv), "classes", len(ids)-1, "device", dev)
-    best = -1
+    best, best_epoch = -1, 0
     for ep in range(args.epochs):
         net.train()
         for _ in range(max(24, len(tr)//64)):
@@ -171,7 +198,7 @@ def main():
         m = metrics(logits, y[valid], np.ones(valid.sum(), bool), .95)
         merit = m["correct"] - 4 * m["wrong"]
         if merit > best or ep == 0:
-            best = merit
+            best, best_epoch = merit, ep + 1
             torch.save(net.state_dict(), out/"identity.pt")
         if ep % 5 == 0:
             print(ep+1, m, flush=True)
@@ -182,18 +209,29 @@ def main():
                       output_names=["scores"], dynamic_axes={"rgb": {0: "n"}, "scores": {0: "n"}},
                       opset_version=17, dynamo=False)
     run = session(path)
-    logits = np.concatenate([run.run(None, {"rgb": x[i:i+32]})[0] for i in range(0, len(x), 32)])
+
+    def predict(batch):
+        return np.concatenate([run.run(None, {"rgb": batch[i:i+32]})[0]
+                               for i in range(0, len(batch), 32)])
+
+    # Select both checkpoint and confidence on validation before running the test set.
+    logits = predict(x[valid])
     with torch.inference_mode():
-        np.testing.assert_allclose(logits[:16], net(torch.tensor(x[:16])).numpy(), atol=1e-4, rtol=1e-4)
+        np.testing.assert_allclose(logits[:16], net(xv[:16].cpu()).numpy(), atol=1e-4, rtol=1e-4)
     threshold = next((v for v in [.95, .97, .98, .99, .995, .998, .999, .9995, .9999]
-                      if metrics(logits, y, valid, v)["wrong"] == 0), 1.0)
+                      if metrics(logits, y[valid], np.ones(valid.sum(), bool), v)["wrong"] == 0), 1.0)
     if threshold == 1.0:
         raise ValueError("Cannot reject validation errors, review the training examples")
     report = {"by_id": dict(counts), "epochs": args.epochs, "seed": args.seed,
+              "balance_zones": args.balance_zones, "best_epoch": best_epoch,
+              "records_sha256": hashlib.sha256(args.records.read_bytes()).hexdigest(),
               "threshold": threshold, "sources": {r["source"]: r["split"] for r in rows}}
     for split in ("valid", "test"):
+        subset = splits == split
+        if split == "test":
+            logits = predict(x[subset])
         for side in ("f", "b"):
-            report[split + "_" + side] = metrics(logits, y, (splits == split) & (zone == side), threshold)
+            report[split + "_" + side] = metrics(logits, y[subset], zone[subset] == side, threshold)
     times = []
     for _ in range(120):
         t = time.perf_counter()

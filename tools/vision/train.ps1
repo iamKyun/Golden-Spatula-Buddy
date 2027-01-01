@@ -5,6 +5,9 @@ param(
   [string]$Work = '.work/ml',
   [string]$Library = 'GoldenSpatulaBuddy/data/library.json',
   [string]$IdentityRecords,
+  [switch]$BalanceZones,
+  [switch]$EvaluateIdentity,
+  [string]$CompareReport,
   [switch]$AugmentsOnly,
   [string]$AugmentCatalog,
   [string]$OfficialAugmentCatalog,
@@ -26,8 +29,14 @@ if ($CheckVision -and ($PackageVision -or $Deploy -or $InstallDependencies -or $
     $IdentityRecords -or $NamesOnly -or $ReuseSplit)) {
   throw 'Use -CheckVision separately. It validates the cached release inputs offline and writes no package.'
 }
-if (($IdentityModel -or $AugmentModel) -and !($PackageVision -or $CheckVision)) {
-  throw 'Classifier model directories apply to -PackageVision or -CheckVision only.'
+if ($EvaluateIdentity -and (!$IdentityModel -or !$IdentityRecords -or $BalanceZones -or $AugmentModel)) {
+  throw 'Use -EvaluateIdentity with -IdentityRecords and -IdentityModel, separately from training.'
+}
+if (($CompareReport -and !$EvaluateIdentity) -or ($BalanceZones -and !$IdentityRecords)) {
+  throw 'Compare reports only during evaluation. Zone balancing is for identity training.'
+}
+if (($IdentityModel -or $AugmentModel) -and !($PackageVision -or $CheckVision -or $EvaluateIdentity)) {
+  throw 'Use classifier model directories with -PackageVision, -CheckVision or -EvaluateIdentity only.'
 }
 if ($AugmentsOffline -and (!$AugmentsOnly -or $InstallDependencies)) {
   throw 'Offline augment training requires -AugmentsOnly and preinstalled dependencies.'
@@ -99,7 +108,24 @@ try {
     if (!$records.StartsWith("$root\.work\", [StringComparison]::OrdinalIgnoreCase)) {
       throw 'Keep recording annotations and crops inside the ignored .work folder.'
     }
-    Invoke-VisionPython "$PSScriptRoot/train_identity.py" --library $lib --records $records --out "$workDir/identity" --device $IdentityDevice --epochs $IdentityEpochs
+    $options = @()
+    if ($EvaluateIdentity) {
+      $model=[IO.Path]::GetFullPath($IdentityModel,$root)
+      $out="$workDir/identity-eval/$(Split-Path -Leaf $model).json"
+      if ($CompareReport) {
+        $previous=[IO.Path]::GetFullPath($CompareReport,$root)
+        if ([IO.Path]::GetFullPath($out) -eq $previous) { throw 'Use a different work directory or model name for the baseline.' }
+        $options+=@('--baseline',$previous)
+      }
+      Invoke-VisionPython "$PSScriptRoot/eval_identity.py" --library $lib --records $records --model $model --out $out @options
+      return
+    }
+    $out="$workDir/identity"
+    if ($BalanceZones) {
+      $options+='--balance-zones'
+      $out="$workDir/identity-balanced"
+    }
+    Invoke-VisionPython "$PSScriptRoot/train_identity.py" --library $lib --records $records --out $out --device $IdentityDevice --epochs $IdentityEpochs @options
     return
   }
   if (!$VerifyOnly) {
