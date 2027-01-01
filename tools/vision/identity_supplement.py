@@ -34,10 +34,17 @@ def predictions(logits):
     return probabilities.argmax(1), probabilities.max(1)
 
 
-def calibrate(logits, ids, expected, available, eligible, floor, recordings):
+def zone_evidence(selected, recordings, zones):
+    """The same classifier runs on both zones; neither can certify the other."""
+    return {name: len(set(recordings[selected & (zones == zone)]))
+            for zone, name in (("f", "field"), ("b", "bench"))}
+
+
+def calibrate(logits, ids, expected, available, eligible, floor, recordings, zones):
     """Only score rejected validation positions. Do not trade a wrong name for more hits."""
     if (logits.shape != (len(expected), len(ids)) or available.shape != expected.shape
-            or recordings.shape != expected.shape):
+            or recordings.shape != expected.shape or zones.shape != expected.shape
+            or not np.isin(zones, ["f", "b"]).all()):
         raise ValueError("Mismatched validation rows")
     top, scores = predictions(logits)
     gates, hits = {}, 0
@@ -48,7 +55,7 @@ def calibrate(logits, ids, expected, available, eligible, floor, recordings):
         for level in (.99, .995, .998, .999, .9995, .9999):
             accepted = selected & (scores >= max(level, floor))
             n = int(accepted.sum())
-            if n < 2 or len(set(recordings[accepted])) < 2:
+            if n < 4 or min(zone_evidence(accepted, recordings, zones).values()) < 2:
                 break
             if (expected[accepted] == key).all():
                 gates[key] = max(level, floor)
@@ -152,6 +159,7 @@ class SupplementPlan:
         checked_rows = [r for r in rows if r["split"] == "valid"]
         groups = recording_groups(checked_rows)
         self.expected = np.array([r["label"] for r in checked_rows])
+        self.zones = np.array([r["zone"] for r in checked_rows])
         self.recordings = np.array([groups[r["source"].strip().casefold()] for r in checked_rows])
         if len(self.expected) != len(validation) or not self.eligible:
             raise ValueError("Missing validation positions or real training evidence")
@@ -163,7 +171,8 @@ class SupplementPlan:
         self.old = np.where(score >= self.threshold, np.array(self.original)[index], "?")
 
     def fit(self, scores):
-        return calibrate(scores, self.ids, self.expected, self.available, self.eligible, self.threshold, self.recordings)
+        return calibrate(scores, self.ids, self.expected, self.available, self.eligible,
+                         self.threshold, self.recordings, self.zones)
 
     def rank(self, scores):
         gates, hits = self.fit(scores)
@@ -171,6 +180,9 @@ class SupplementPlan:
 
     def freeze(self, net, scores):
         self.gates, self.hits = self.fit(scores)
+        top, confidence = predictions(scores)
+        levels = np.array([self.gates.get(k, 2.) for k in self.ids], dtype=np.float32)
+        self.accepted = self.available & (confidence >= levels[top])
         return SupplementalClassifier(self.base, net, self.original, self.ids,
                                       self.threshold, self.gates, self.roster).eval()
 
@@ -180,12 +192,15 @@ class SupplementPlan:
         if len(now) != len(self.old) or np.any((self.old != "?") & (self.old != now)):
             raise ValueError("Export changed a primary decision")
         added = (self.old == "?") & (now != "?")
-        if (int(added.sum()) != self.hits or (now[added] != self.expected[added]).any()
+        if (not np.array_equal(added, self.accepted) or int(added.sum()) != self.hits
+                or (now[added] != self.expected[added]).any()
                 or set(now[added]) != set(self.gates)):
             raise ValueError("Export changed supplemental validation results")
         counts = {key: len(set(self.recordings[added & (now == key)])) for key in self.gates}
-        if any(n < 2 for n in counts.values()):
-            raise ValueError("Insufficient independent validation recordings")
+        by_zone = {key: zone_evidence(added & (now == key), self.recordings, self.zones) for key in self.gates}
+        if any(min(group.values()) < 2 for group in by_zone.values()):
+            raise ValueError("Insufficient independent field or bench validation recordings")
         return {"primary_sha256": self.digest, "class_thresholds": self.gates,
                 "validation_recordings_by_id": counts,
+                "validation_recordings_by_zone": by_zone,
                 "validation_added": self.hits, "primary_names": int((self.old != "?").sum())}

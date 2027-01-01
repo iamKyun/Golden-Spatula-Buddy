@@ -39,17 +39,29 @@ class SupplementTests(unittest.TestCase):
                            [0, 12, 0, 0], [0, 0, 0, 10]], dtype=np.float32)
         expected = np.array(["2", "2", "?", "1", "3"])
         available = np.array([True, True, True, False, True])
-        recordings = np.array([1, 2, 2, 2, 3])
+        recordings = np.array([1, 2, 2, 2, 3, 1, 2])
+        zones = np.array(list("fffffbb"))
+        expected = np.append(expected, ["2", "2"])
+        scores = np.vstack([scores, scores[:2]])
+        available = np.append(available, [True, True])
+
         def fit():
-            return calibrate(scores, ids, expected, available, {"2", "3"}, .95, recordings)
+            return calibrate(scores, ids, expected, available, {"2", "3"}, .95, recordings, zones)
         recordings[0] = 2
         self.assertEqual(fit(), ({}, 0))
         recordings[0] = 1
-        self.assertEqual(fit(), ({"2": .995}, 2))
+        zones[-1] = "f"
+        self.assertEqual(fit(), ({}, 0))
+        zones[-1] = "b"
+        self.assertEqual(fit(), ({"2": .995}, 4))
         scores[2, 2] = 10
         self.assertEqual(fit(), ({}, 0))
         available[2] = False
-        self.assertEqual(fit(), ({"2": .99}, 2))
+        self.assertEqual(fit(), ({"2": .99}, 4))
+        zones[1] = "?"
+        with self.assertRaisesRegex(ValueError, "Mismatched"):
+            fit()
+        zones[1] = "f"
         scores[1, 0] = float("nan")
         with self.assertRaises(ValueError):
             fit()
@@ -115,17 +127,26 @@ class SupplementTests(unittest.TestCase):
         import numpy as np
         plan = SupplementPlan.__new__(SupplementPlan)
         plan.threshold, plan.digest = .95, "frozen"
-        plan.old, plan.expected = np.array(["1", "?", "?", "?"]), np.array(["1", "2", "?", "2"])
-        plan.hits, plan.gates = 2, {"2": .995}
-        plan.recordings = np.array(["a", "a", "b", "a"])
-        logits = np.array([[0., 11., 0.], [0., 0., 11.], [0., 0., 0.], [0., 0., 11.]])
+        plan.old = np.array(["1", "?", "?", "?", "?", "?", "?"])
+        plan.expected = np.array(["1", "2", "?", "2", "2", "2", "2"])
+        plan.hits, plan.gates = 4, {"2": .995}
+        plan.accepted = np.array([False, True, False, True, True, True, False])
+        plan.recordings = np.array(["a", "a", "b", "a", "a", "b", "a"])
+        plan.zones = np.array(list("ffffbbf"))
+        logits = np.eye(3)[[1, 2, 0, 2, 2, 2, 0]] * 11.
         ids = ["?", "1", "2"]
         with self.assertRaisesRegex(ValueError, "independent"):
             plan.audit(logits, ids)
         plan.recordings[3] = "b"
         report = plan.audit(logits, ids)
-        self.assertEqual(report["validation_added"], 2)
+        self.assertEqual(report["validation_added"], 4)
         self.assertEqual(report["validation_recordings_by_id"], {"2": 2})
+        self.assertEqual(report["validation_recordings_by_zone"], {"2": {"field": 2, "bench": 2}})
+        # Same class, hit count and independent recordings, different position.
+        moved = logits.copy()
+        moved[[1, 6]] = moved[[6, 1]]
+        with self.assertRaisesRegex(ValueError, "supplemental"):
+            plan.audit(moved, ids)
         for idx in (0, 1, 2):
             changed = logits.copy()
             changed[idx] = [0, 11, 0] if idx else [0, 0, 11]
