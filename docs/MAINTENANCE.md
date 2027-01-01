@@ -23,7 +23,9 @@ flowchart LR
 
 ## 主窗口与本局助手
 
-[教练动效](../ui/motion.js)按需读取 [柯基图集](../ui/corgi/)。每张透明 WebP 从左到右、从上到下排成 10 列 6 行，单格 336 像素，标题栏专用的 `-small` 版为 96 像素。迈步、托腮、跳跃分别对应 `march`、`study`、`hop`，首尾都衔接 [站姿](../ui/corgi.png)。同一帧内下巴对齐颈甲，屈膝后再蹬地，抬爪停在脸颊附近。切换显示区域、暂停或关闭动效时，取消在途播放并丢弃迟到的解码结果。游戏内的静态图在 [原生资源](../src-tauri/assets/overlay/corgi.png)，不跟随主窗口逐帧重画。
+[通用控件](../ui/actions.js)按本地名称选择 [透明图标](../ui/icons/)，按钮和只读信息共用素材。交剑、翻页、图柱和开锁等需要单独运动的部件只在可操作的控件里创建。[图标动效](../ui/icons.css)响应悬停和键盘聚焦，播放一次后回到原位。系统窗控、方向和加减号沿用简洁标记。
+
+[教练动效](../ui/motion.js)按需读取 [柯基图集](../ui/corgi/)。每张透明 WebP 从左到右、从上到下排成 10 列 6 行，单格 336 像素，标题栏专用的 `-small` 版为 96 像素。迈步、托腮、跳跃分别对应 `march`、`study`、`hop`，大头像另有 `cheer` 举铲庆祝动作，播放 2.4 秒。各动作首尾都衔接 [站姿](../ui/corgi.png)。同一帧内下巴对齐颈甲，屈膝后再蹬地，抬爪停在脸颊附近。切换显示区域、暂停或关闭动效时，取消在途播放并丢弃迟到的解码结果。游戏内的静态图在 [原生资源](../src-tauri/assets/overlay/corgi.png)，不跟随主窗口逐帧重画。
 
 [外观初始化](../ui/appearance.js)在样式表之前读取 `appearance`，有效值为 `system`、`dark`、`light`，缺失或无效时跟随系统。Windows 改变首选外观时只更新跟随系统的页面。以 [appearance.css](../ui/appearance.css) 的语义颜色和共用控件样式为准。局内 AI 置顶和棋盘标记使用原生绘制，独立于主窗口外观。
 
@@ -111,7 +113,7 @@ flowchart LR
 
 [构建脚本](../tools/build-rust.ps1) 为本次 Cargo 调用设置 `BUDDY_BUILD_CHANNEL`。[build.rs](../src-tauri/build.rs) 将基础版本和渠道合并成 `BUDDY_APP_VERSION`，并用相同版本生成 Tauri 配置和 Windows 产品版本。普通构建、测试与本机试装用 alpha 或 beta，只有正式打包指定 stable。Windows 的固定版本字段保留数字，界面、更新检查与安装登记用完整版本字符串。
 
-若图标不同步，先核对正在运行的 EXE 路径和产品版本。界面用 `ui/mark.png`，Windows 原生图标来自 `src-tauri/icons/icon.ico`。修改原图后运行 `node tools/icon.cjs`，同时更新 README 示意图里的柯基。构建脚本监听原生图标变化，打包时 [verify-icon.cjs](../tools/verify-icon.cjs) 会比对主程序资源表的每一档尺寸。无需清空个人资料或 WebView 数据。
+若图标不同步，先核对正在运行的 EXE 路径和产品版本。界面用 `ui/mark.png`，Windows 原生图标来自 `src-tauri/icons/icon.ico`。修改原图后运行 `node tools/icon.cjs`，同时更新 README 示意图里的柯基。构建脚本监听原生图标变化，打包时 [verify-icon.cjs](../tools/verify-icon.cjs) 会逐档比对主程序和安装器的图标资源。升级后的安装器只通知 Windows 外壳刷新当前程序文件，保留用户固定的快捷方式。无需清空个人资料或 WebView 数据。
 
 [设置页](../ui/settings.js)的「关于」集中显示应用版本、安装方式、最近成功检查时间、更新说明和自动检查开关。主窗口左下角版本号直达此页。「数据」只管理阵容数据与视觉增强包，三者分别检查和更新。
 

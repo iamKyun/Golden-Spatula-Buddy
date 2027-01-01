@@ -36,7 +36,9 @@ function iconResources(exe){
 
 const ico=fs.readFileSync(path.join(__dirname,'../src-tauri/icons/icon.ico'));
 const resource=iconResources(fs.readFileSync(process.argv[2]));
-const group=resource(14,32512); // Tauri WINDOWS_APP_ICON_RESOURCE_ID
+// NSIS uses its first icon group. Tauri looks up WINDOWS_APP_ICON_RESOURCE_ID.
+const installer=process.argv[3]==='--installer';
+const group=resource(14,installer?undefined:32512);
 const count=ico.readUInt16LE(4);
 assert.ok(count>0&&group.subarray(0,6).equals(ico.subarray(0,6)),'Windows icon group differs');
 for(let i=0;i<count;i++){
@@ -46,4 +48,4 @@ for(let i=0;i<count;i++){
   assert.ok(group.subarray(to,to+12).equals(ico.subarray(from,from+12))&&
     image.equals(ico.subarray(offset,offset+size)),'Stale Windows icon at '+(ico[from]||256)+' px');
 }
-console.log('Verified '+count+' embedded Windows icon sizes');
+console.log('Verified '+count+' embedded Windows icon sizes in '+(installer?'Setup':'the app'));

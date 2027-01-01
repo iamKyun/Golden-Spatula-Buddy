@@ -57,4 +57,6 @@ $digest=(Get-FileHash -LiteralPath $target).Hash.ToLowerInvariant()
 Write-Output "Verified $($files.Count) files in $target"
 if ($Installer) {
   & "$PSScriptRoot/installer.ps1" -Version $version -Files $files -Release $release
+  node "$PSScriptRoot/verify-icon.cjs" "$release/GoldenSpatulaBuddy-v$version-Windows-x64-Setup.exe" --installer
+  if ($LASTEXITCODE -ne 0) {throw 'The installer icon differs from the current artwork'}
 }

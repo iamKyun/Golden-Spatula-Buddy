@@ -580,7 +580,7 @@
         check.appUpdateRetry&&=row.dataset.phase==='error'&&status().includes('本地请求失败')&&active('checkAppUpdate');
         update('idle');
         check.appUpdateIdle=row.dataset.phase==='idle'&&active('checkAppUpdate')&&!status().includes(literal)&&
-          !q('#appUpdateVersion').textContent.includes(next)&&
+          q('#appUpdateVersion').textContent==='当前 v'+current+' · 安装版'&&
           ['downloadAppUpdate','installAppUpdate','showAppUpdate','appUpdateNotes','appUpdateConfirm','appUpdateProgress'].every(id=>!visible(id));
         audit();
       }finally{

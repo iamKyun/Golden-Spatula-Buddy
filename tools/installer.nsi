@@ -641,6 +641,10 @@ Section "安装${APP}"
   ${If} ${Errors}
     !insertmacro StopSetup 7 "无法在当前 Windows 账户登记卸载信息，请检查权限后重试。"
   ${EndIf}
+  ; The path is unchanged on upgrades. Refresh this one item in the Shell
+  ; without rewriting pinned links or flushing the system-wide icon cache.
+  ; SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT.
+  System::Call 'shell32::SHChangeNotify(i 0x2000, i 0x3005, w "$INSTDIR\${EXE}", p 0)'
   ${If} $UpdateRoot == ""
     !insertmacro MakeLink "$SMPROGRAMS" "StartShortcut"
   ${Else}
