@@ -409,6 +409,17 @@ mod tests {
         assert_eq!(cat.units.len(), 94);
         assert_eq!(cat.units["5550"]["name"], "阿卡丽·K/DA");
         assert_eq!(cat.units["5551"]["name"], "阿卡丽·真实伤害");
+        let labels = |id: &str| {
+            list(&cat.units[id]["formLabels"])
+                .iter()
+                .map(strval)
+                .collect::<Vec<_>>()
+        };
+        assert!(labels("5550").contains(&"KDA阿卡丽"));
+        assert!(labels("5551").contains(&"阿卡丽（真实伤害）"));
+        for id in ["5550", "5551"] {
+            assert!(!labels(id).contains(&"5费阿卡丽") && !labels(id).contains(&"阿卡丽"));
+        }
         assert_eq!(cat.units["7552"]["price"], 7);
         assert!(strval(&cat.units["7552"]["unlock"]).starts_with("9级起;"));
         assert!(list(&db["augments"]).iter().all(|a| a["icon"].is_string()));

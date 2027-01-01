@@ -10,6 +10,7 @@ mod artwork;
 mod catalog;
 mod datatft;
 mod diagrams;
+mod forms;
 mod lineup;
 pub use artwork::icons;
 pub use datatft::{allowed_url, comp_url, detail, sync, DATABASE_URL, PROVIDER};
@@ -195,6 +196,7 @@ pub fn valid(db: &V) -> bool {
             || (db["asOf"].is_i64()
                 && db["battles"].as_u64().is_some_and(|n| n > 0)
                 && datatft::valid_snapshot(db)
+                && forms::valid(list(&db["heroes"]))
                 && items.len() > 30
                 && list(&db["augments"]).len() >= 90
                 && db["hex"]

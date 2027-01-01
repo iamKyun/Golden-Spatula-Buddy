@@ -29,6 +29,8 @@ const search=q=>merge(ranked,saved,'all','fit').filter(({c})=>matches(c,q,heroes
 for(const q of ['同名','护卫','测试英雄','简称','别称'])assert.equal(search(q).length,5);
 assert.deepEqual(search('蓝 buff').map(r=>r.c.compId),mine);
 assert.equal(search('未找到').length,0);
+assert.equal(matches(same,'kda阿卡丽',{h:{formLabels:['KDA阿卡丽']}},short),true);
+assert.equal(matches(same,'kda阿卡丽',{h:{formLabels:['真实伤害阿卡丽']}},short),false);
 assert.equal(matches(saved[0],'额外名称',heroes,short,'额外名称'),true);
 assert.equal(JSON.stringify([ranked,saved]),before);
 console.log('PASS • 同一阵容库的推荐与自定义、同名分离、筛选、置顶、统计排序、别称与本机备注');

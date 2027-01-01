@@ -4,7 +4,7 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::Path,
     time::{Duration, Instant},
 };
@@ -210,6 +210,23 @@ fn normalize(s: &str) -> String {
         .replace("羁绊", "")
         .replace("护衞", "护卫")
 }
+// Keep explicit costs with the card. Removing the number from “4费”
+// would erase a conflicting cost or a distinguishing part of a form.
+fn card_label(s: &str) -> String {
+    let explicit = s.contains('费');
+    s.replace(
+        |c: char| (!explicit && c.is_ascii_digit()) || "★☆币￥$".contains(c),
+        "",
+    )
+}
+
+#[test]
+fn card_label_preserves_printed_cost() {
+    assert_eq!(card_label("★4费青羽"), "4费青羽");
+    assert_eq!(card_label("青羽5币"), "青羽");
+    assert_eq!(card_label("青羽（4费）"), "青羽（4费）");
+}
+
 #[derive(Default)]
 struct Observation {
     at: Option<Instant>,
@@ -470,6 +487,7 @@ pub struct Reader {
     cache: Cache,
     trait_keys: Vec<(String, String)>,
     hero_keys: Vec<(String, String)>,
+    form_ids: BTreeSet<String>,
     count: Regex,
     round: Regex,
     menu: Regex,
@@ -484,6 +502,7 @@ impl Reader {
             .context("缺少简体中文 OCR，请安装 Windows 中文文字识别")?;
         let mut trait_keys = Vec::new();
         let mut hero_keys = Vec::new();
+        let mut form_ids = BTreeSet::new();
         for t in db["traits"].as_array().context("缺少羁绊")? {
             let name = t["name"].as_str().context("羁绊名称缺失")?;
             trait_keys.push((normalize(name), name.to_owned()));
@@ -498,12 +517,31 @@ impl Reader {
         for h in db["heroes"].as_array().context("缺少英雄")? {
             let name = normalize(h["name"].as_str().context("英雄名称缺失")?);
             let id = h["id"].as_str().context("英雄编号缺失")?;
-            if name.chars().count() > 5 && !name.starts_with("阿卡丽") {
+            let forms = crate::data::list(&h["formLabels"]);
+            if name.chars().count() > 5
+                && forms.is_empty()
+                && !h["name"].as_str().is_some_and(|s| s.contains('·'))
+            {
                 hero_keys.push((name.chars().take(3).collect(), id.to_owned()));
+            }
+            if !forms.is_empty() {
+                form_ids.insert(id.to_owned());
+            }
+            for label in forms.iter().filter_map(Value::as_str) {
+                hero_keys.push((normalize(label), id.to_owned()));
             }
             hero_keys.push((name, id.to_owned()));
         }
         trait_keys.sort_by_key(|(k, _)| std::cmp::Reverse(k.len()));
+        // Normalization can collapse an abbreviated full name and a printed
+        // form. Conflicting spellings must never be resolved by iteration order.
+        hero_keys.sort_unstable();
+        hero_keys.dedup();
+        let mut counts = BTreeMap::new();
+        for (k, _) in &hero_keys {
+            *counts.entry(k.clone()).or_insert(0usize) += 1;
+        }
+        hero_keys.retain(|(k, _)| !k.is_empty() && counts[k] == 1);
         hero_keys.sort_by_key(|(k, _)| std::cmp::Reverse(k.len()));
         Ok(Self {
             library_set: db["set"].as_u64().unwrap_or_default(),
@@ -514,6 +552,7 @@ impl Reader {
             catalog: missions::Catalog::new(db),
             trait_keys,
             hero_keys,
+            form_ids,
             cache: Cache::default(),
             symbols: Bank::load(db, icons),
             items: readouts::Items::load(db, icons),
@@ -719,9 +758,7 @@ impl Reader {
     fn find_heroes(&self, mut lines: Vec<Line>, out: &mut Vec<String>, shop: bool) {
         lines.sort_by(|a, b| a.x.total_cmp(&b.x));
         for line in lines {
-            let mut text = line
-                .s
-                .replace(|c: char| c.is_ascii_digit() || "★☆币￥$".contains(c), "");
+            let mut text = card_label(&line.s);
             if !shop {
                 text = text
                     .trim_start_matches("英雄")
@@ -729,12 +766,20 @@ impl Reader {
                     .trim_end_matches(['星', '级'])
                     .to_string();
             }
+            // Do not let stripping another card turn a partial form into a match.
+            let whole = text.as_str();
+            let mut rest = whole.to_owned();
             for (key, id) in &self.hero_keys {
-                if text == *key || (shop && key.chars().count() >= 2 && text.contains(key)) {
+                let found = if self.form_ids.contains(id) {
+                    whole == key
+                } else {
+                    rest == *key || (shop && key.chars().count() >= 2 && rest.contains(key))
+                };
+                if found {
                     if !out.contains(id) {
                         out.push(id.clone());
                     }
-                    text = text.replace(key, "");
+                    rest = rest.replace(key, "");
                 }
             }
         }

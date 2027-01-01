@@ -28,6 +28,27 @@ fn vision() -> Value {
 }
 
 #[test]
+fn only_form_cost_and_verified_traits_extend_the_poster_catalogue() {
+    let mut d = db();
+    d["traits"] = json!([{"name":"护卫"},{"name":"乐队"}]);
+    d["heroes"][0] = json!({"id":"11","name":"青竹·晨","baseName":"青竹","price":3,
+        "traits":["护卫","NEVER_SEND"],"formLabels":["护卫青竹"],"notes":"NEVER_SEND"});
+    d["heroes"][1] = json!({"id":"12","name":"青竹·暮","baseName":"青竹","price":4,
+        "traits":["乐队"],"formLabels":["乐队青竹"]});
+    let data = Catalog::new(&d).unwrap().prompt_data();
+    assert_eq!(
+        data["forms"],
+        json!([["11", 3, ["护卫"]], ["12", 4, ["乐队"]]])
+    );
+    assert!(!data.to_string().contains("NEVER_SEND"));
+    assert!(Catalog::new(&db())
+        .unwrap()
+        .prompt_data()
+        .get("forms")
+        .is_none());
+}
+
+#[test]
 fn local_detections_keep_only_verified_cells_and_never_fill_missing_stages() -> Result<()> {
     let result = check(
         &db(),

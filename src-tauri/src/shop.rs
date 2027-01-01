@@ -213,8 +213,7 @@ pub(super) fn parse(
         if i >= 5 || x > start + i * pitch + pitch / 2 {
             continue;
         }
-        let text =
-            normalize(&l.s).replace(|c: char| c.is_ascii_digit() || "★☆币￥$".contains(c), "");
+        let text = super::card_label(&normalize(&l.s));
         let Some((_, id)) = keys.iter().find(|(k, _)| &text == k) else {
             continue;
         };

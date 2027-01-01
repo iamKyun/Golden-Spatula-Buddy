@@ -107,7 +107,14 @@ fn resolve(db: &Value, count: usize, lines: &[Line]) -> Vec<Option<String>> {
             continue;
         }
         let heroes = list(&db["heroes"]);
-        let mut exact = heroes.iter().filter(|h| h["name"] == line.s);
+        let token = super::normalize(&line.s);
+        let mut exact = heroes.iter().filter(|h| {
+            h["name"] == line.s
+                || list(&h["formLabels"])
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|s| super::normalize(s) == token)
+        });
         let Some(id) = exact
             .next()
             .and_then(|h| h["id"].as_str())
@@ -205,6 +212,40 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn form_must_be_printed_in_the_same_cell() {
+        let db = json!({"heroes":[
+            {"id":"1","name":"阿卡丽·K/DA","formLabels":["KDA阿卡丽","阿卡丽K/DA"]},
+            {"id":"2","name":"阿卡丽·真实伤害","formLabels":["真实伤害阿卡丽"]},
+            {"id":"3","name":"晨羽","aliases":["阿卡丽"]}
+        ]});
+        let lines = [
+            text(0, "KDA阿卡丽"),
+            text(1, "阿卡丽"),
+            text(2, "阿卡丽·K／DA"),
+            text(3, "5费阿卡丽"),
+            text(4, "4费KDA阿卡丽"),
+            text(5, "真实伤害阿卡丽"),
+            text(6, "KDA阿卡丽"),
+            text(6, "真实伤害阿卡丽"),
+            text(7, "KDA"),
+            text(7, "阿卡丽"),
+        ];
+        assert_eq!(
+            resolve(&db, 8, &lines),
+            vec![
+                Some("1".into()),
+                None,
+                Some("1".into()),
+                None,
+                None,
+                Some("2".into()),
                 None,
                 None
             ]

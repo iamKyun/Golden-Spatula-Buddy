@@ -5,7 +5,7 @@ const TeamLibrary=(()=>{
   function matches(team,query,heroes,short,extra=''){
     if(!query)return true;
     return [team.name,...team.traits.map(t=>t.name),...team.heroes.flatMap(h=>
-      [h.heroName,short(h.heroName),...(heroes[h.heroId]?.aliases||[])]),
+      [h.heroName,short(h.heroName),...(heroes[h.heroId]?.formLabels||[]),...(heroes[h.heroId]?.aliases||[])]),
       ...Object.values(team.archive?.notes||{}),extra].join(' ').toLowerCase().includes(query);
   }
   // Both inputs are already in their native order. A shared name does not

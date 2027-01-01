@@ -74,11 +74,21 @@ fn roster(lines: &[Line], db: &Value, cropped: bool) -> Result<Vec<String>> {
             "弈子站位|阵容组成|阵容名称|保存阵容|阵容站位|阵容预览|阵容规划|阵容分享|阵容管理|新建阵容"
         )).unwrap()
     });
-    let heroes: Vec<_> = crate::data::list(&db["heroes"])
-        .iter()
-        .filter_map(|h| Some((normalize(h["name"].as_str()?), h["id"].as_str()?)))
-        .filter(|(name, _)| !name.is_empty())
-        .collect();
+    let mut heroes = Vec::new();
+    for h in crate::data::list(&db["heroes"]) {
+        let Some(id) = h["id"].as_str() else { continue };
+        for label in std::iter::once(&h["name"])
+            .chain(crate::data::list(&h["formLabels"]))
+            .filter_map(Value::as_str)
+        {
+            let name = normalize(label);
+            if !name.is_empty() {
+                heroes.push((name, id));
+            }
+        }
+    }
+    heroes.sort_unstable();
+    heroes.dedup();
     let mut ids = Vec::new();
     let mut panel = false;
     for line in lines {
@@ -122,6 +132,30 @@ fn roster(lines: &[Line], db: &Value, cropped: bool) -> Result<Vec<String>> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn printed_form_is_required_for_shared_names() {
+        let db = json!({"set":19,"heroes":[
+            {"id":"1","name":"青羽·晨","formLabels":["晨青羽","青羽（晨）"]},
+            {"id":"2","name":"青羽·暮","formLabels":["暮青羽","青羽（暮）"]},
+            {"id":"3","name":"远山"}
+        ]});
+        let scan = |name: &str| {
+            roster(
+                &[Line {
+                    s: normalize(name),
+                    x: 0.,
+                    y: 0.,
+                    h: 12.,
+                }],
+                &db,
+                true,
+            )
+        };
+        assert!(scan("青羽、远山").is_err());
+        assert_eq!(scan("晨青羽、远山").unwrap(), ["1", "3"]);
+        assert_eq!(scan("青羽（暮）、远山").unwrap(), ["2", "3"]);
+        assert_eq!(scan("青羽·暮、远山").unwrap(), ["2", "3"]);
+    }
     #[test]
     fn only_current_unambiguous_labels() {
         let db = json!({"set":19,"heroes":[{"name":"甲","id":"1"},{"name":"乙","id":"2"},{"name":"丙","id":"3"},{"name":"丙","id":"4"}]});

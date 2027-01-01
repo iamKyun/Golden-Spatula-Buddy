@@ -84,11 +84,40 @@ impl<'a> Catalog<'a> {
     }
 
     pub(super) fn prompt_data(&self) -> Value {
-        json!({
+        let mut data = json!({
             "set":self.db["set"],"version":self.db["version"],
             "heroes":self.heroes.iter().collect::<Vec<_>>(),
             "items":self.items.iter().collect::<Vec<_>>()
-        })
+        });
+        // Only same-name forms need this extra evidence. No descriptions,
+        // personal text or real-time board fields enter the image request.
+        let forms: Vec<_> = list(&self.db["heroes"])
+            .iter()
+            .filter_map(|h| {
+                let id = h["id"].as_str()?;
+                if !self.heroes.contains_key(id) || list(&h["formLabels"]).is_empty() {
+                    return None;
+                }
+                let price = number(&h["price"], 1..=15)?;
+                let traits: Vec<_> = list(&h["traits"])
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|s| {
+                        !s.is_empty()
+                            && s.chars().count() <= 16
+                            && s.chars()
+                                .all(|c| c.is_alphanumeric() || matches!(c, '/' | '&' | '·' | ' '))
+                            && list(&self.db["traits"]).iter().any(|t| t["name"] == **s)
+                    })
+                    .take(5)
+                    .collect();
+                (!traits.is_empty()).then(|| json!([id, price, traits]))
+            })
+            .collect();
+        if !forms.is_empty() {
+            data["forms"] = json!(forms);
+        }
+        data
     }
 
     // At most two words. Reconstruct the title from this particular board's

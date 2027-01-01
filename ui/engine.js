@@ -427,9 +427,10 @@
     const heroes=[],counts=new Map();
     for(const word of words){
       const exact=db.heroes.filter(h=>h.name===word);
-      const matches=exact.length?exact:db.heroes.filter(h=>[h.baseName,...(h.aliases||[])].some(a=>a&&a.toLowerCase()===word.toLowerCase()));
+      const matches=exact.length?exact:db.heroes.filter(h=>[h.baseName,...(h.formLabels||[]),...(h.aliases||[])].some(a=>a&&a.toLowerCase()===word.toLowerCase()));
       const h=matches[0];
-      if(matches.length!==1)return {error:'请核对本赛季弈子名或形态 · '+word};
+      if(matches.length>1)return {error:word+' 有多个形态，请写全名，例如 '+matches.map(h=>h.name).slice(0,3).join(' 或 ')};
+      if(!matches.length)return {error:'请核对本赛季弈子名或形态 · '+word};
       if(heroes.some(u=>u.heroId===h.id))return {error:'重复弈子 · '+h.name};
       for(const name of h.traits)counts.set(name,(counts.get(name)||0)+1);
       heroes.push({heroId:h.id,heroName:h.name,price:h.price,isCarry:!heroes.length,isCore:!heroes.length,heroType:0});

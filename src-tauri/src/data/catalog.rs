@@ -349,6 +349,7 @@ impl Catalog {
         ensure!(c.augments.len() >= 90, "缺少本季强化符文");
         c.augments
             .sort_by_cached_key(|v| strval(&v["id"]).to_owned());
+        super::forms::attach(&mut c.units);
         c.items.sort_by_cached_key(|v| strval(&v["id"]).to_owned());
         Ok(c)
     }

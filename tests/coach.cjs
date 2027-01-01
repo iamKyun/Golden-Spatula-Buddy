@@ -321,6 +321,14 @@ require('./position-study.cjs');
   strict.equal(E.rank(lib,{},{target:custom}).length,1);
   strict.equal(lib.comps.length,1);
   for(const wrong of ['甲 甲','乙','未知 甲'])strict.ok(E.customTeam(code,wrong,lib).error);
+  const variants={heroes:[
+    {id:'5550',name:'阿卡丽·K/DA',price:5,baseName:'阿卡丽',formLabels:['KDA阿卡丽','阿卡丽（K/DA）'],traits:['K/DA'],aliases:['AKL']},
+    {id:'5551',name:'阿卡丽·真实伤害',price:5,baseName:'阿卡丽',formLabels:['真实伤害阿卡丽'],traits:['真实伤害'],aliases:['AKL']},
+    {id:'1',name:'甲',price:1,traits:[]}]};
+  for(const [text,id] of [['kda阿卡丽','5550'],['阿卡丽（K/DA）','5550'],['真实伤害阿卡丽','5551']])
+    strict.equal(E.customTeam(code,text+' 甲',variants).team.heroes[0].heroId,id);
+  for(const text of ['阿卡丽','AKL','5费阿卡丽','4费KDA阿卡丽'])strict.ok(E.customTeam(code,text+' 甲',variants).error);
+  strict.match(E.customTeam(code,'阿卡丽 甲',variants).error,/K\/DA.*真实伤害/);
 }
 const offerCards=[{heroName:'甲',price:4},{heroName:'乙',price:2}];
 strict.equal(E.shopOffer([],0),null);
