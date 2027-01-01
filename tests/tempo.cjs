@@ -288,6 +288,10 @@ function expanded(t,view={}){
   const detail=expanded(stopped);
   strict.equal(stopped.play.immediate,'这轮停 D');
   strict.equal(stopped.pace.kind,'done');
+  strict.deepEqual(stopped.hud('先留钱，不刷新').pace,stopped.pace);
+  strict.equal(stopped.hud('升到 6 级 · 约 20 金')?.pace,undefined);
+  strict.equal(turn({...b,shop:['101'],economy:{hp:30,gold:34},prior:burst.tempo.window})
+    .hud('先留钱，不刷新')?.pace,undefined);
   strict.deepEqual([stopped.tempo.fill,stopped.timing.fill,stopped.timing.max],[undefined,undefined,0]);
   strict.match(detail.why,/停手线.*34 金/);
   strict.match(detail.compare,/再 D 一次.*32 金/);

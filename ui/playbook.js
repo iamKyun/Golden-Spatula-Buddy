@@ -981,6 +981,9 @@ function positioning(db,b,r,review,swap){
       }else if(tempo.saving){
         if(title==='先留钱，不刷新'||allow&&(play.immediate===tempo.action||change||gear.length))
           pace={kind:'save',level,at:tempo.saving};
+      }else if(roll?.stopped&&(allow||title==='先留钱，不刷新')){
+        // A confirmed stop stays actionable even when the model also says to save.
+        pace={kind:'done',id:roll.id};
       }else if(title==='先留钱，不刷新'||tempo.hold)pace={kind:'hold'};
       else if(active||allow&&roll?.max){
         const {id,max,keep,star}=active||roll;
@@ -990,8 +993,7 @@ function positioning(db,b,r,review,swap){
         pace={kind:'level',level:up.level,at:up.threshold,now:!up.gap,...(tempo.rush?{rush:true}:{}),
           ...(quest?.remix&&quest.prepare&&level===8&&b.economy.hp>35&&!quest.ready?{remix:true}:{}),
           fill:fill&&known(fill.id,true)?fill.id:'',seek:later?.id||'',when:later?.level||0};
-      }else if(allow&&roll?.stopped)pace={kind:'done',id:roll.id};
-      else if(allow&&roll?.threshold)pace={kind:'wait',at:roll.threshold,id:roll.id};
+      }else if(allow&&roll?.threshold)pace={kind:'wait',at:roll.threshold,id:roll.id};
       else if(allow&&roll?.level===level+1)pace={kind:'later',level:roll.level,id:roll.id};
     }
     if(!change&&!gear.length&&!pace)return;
