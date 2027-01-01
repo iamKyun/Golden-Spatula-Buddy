@@ -11,6 +11,8 @@ param(
   [string]$IdentityRecords,
   [switch]$BalanceZones,
   [switch]$EvaluateIdentity,
+  [switch]$IdentityCoverage,
+  [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$')][string]$IdentityTrial,
   [string]$CompareReport,
   [switch]$AugmentsOnly,
   [string]$AugmentCatalog,
@@ -42,13 +44,23 @@ if ($CheckVision -and ($PackageVision -or $Deploy -or $InstallDependencies -or $
     $IdentityRecords -or $NamesOnly -or $ReuseSplit)) {
   throw 'Use -CheckVision separately. It validates the cached release inputs offline and writes no package.'
 }
+if ($IdentityTrial -and (!$IdentityRecords -or $EvaluateIdentity -or $IdentityCoverage -or $IdentityModel -or $AugmentModel -or
+    $AugmentsOnly -or $AugmentsOffline -or $AugmentCatalog -or $OfficialAugmentCatalog -or $Deploy -or
+    $VerifyOnly -or $PackageVision -or $NamesOnly -or $ReuseSplit)) {
+  throw 'Use -IdentityTrial with -IdentityRecords for training and validation only.'
+}
+if ($IdentityCoverage -and (!$IdentityRecords -or $EvaluateIdentity -or $BalanceZones -or $AugmentModel -or
+    $AugmentsOnly -or $AugmentsOffline -or $AugmentCatalog -or $OfficialAugmentCatalog -or $InstallDependencies -or
+    $Deploy -or $VerifyOnly -or $PackageVision -or $NamesOnly -or $ReuseSplit)) {
+  throw 'Use -IdentityCoverage with -IdentityRecords and an optional -IdentityModel for an offline report.'
+}
 if ($EvaluateIdentity -and (!$IdentityModel -or !$IdentityRecords -or $BalanceZones -or $AugmentModel)) {
   throw 'Use -EvaluateIdentity with -IdentityRecords and -IdentityModel, separately from training.'
 }
 if (($CompareReport -and !$EvaluateIdentity) -or ($BalanceZones -and !$IdentityRecords)) {
   throw 'Compare reports only during evaluation. Zone balancing is for identity training.'
 }
-if (($IdentityModel -or $AugmentModel) -and !($PackageVision -or $CheckVision -or $EvaluateIdentity)) {
+if (($IdentityModel -or $AugmentModel) -and !($PackageVision -or $CheckVision -or $EvaluateIdentity -or $IdentityCoverage)) {
   throw 'Use classifier model directories with -PackageVision, -CheckVision or -EvaluateIdentity only.'
 }
 if ($AugmentsOffline -and (!$AugmentsOnly -or $InstallDependencies)) {
@@ -139,6 +151,11 @@ try {
       throw 'Keep recording annotations and crops inside the ignored .work folder.'
     }
     $options = @()
+    if ($IdentityCoverage) {
+      if ($IdentityModel) { $options+=@('--model',[IO.Path]::GetFullPath($IdentityModel,$root)) }
+      Invoke-VisionPython "$PSScriptRoot/identity_coverage.py" --library $lib --records $records --out "$workDir/identity-coverage" @options
+      return
+    }
     if ($EvaluateIdentity) {
       $model=[IO.Path]::GetFullPath($IdentityModel,$root)
       $out="$workDir/identity-eval/$(Split-Path -Leaf $model).json"
@@ -154,6 +171,11 @@ try {
     if ($BalanceZones) {
       $options+='--balance-zones'
       $out="$workDir/identity-balanced"
+    }
+    if ($IdentityTrial) {
+      $out="$workDir/identity-trials/$IdentityTrial"
+      if (Test-Path -LiteralPath $out) {throw 'The identity trial already exists. Choose a new trial name.'}
+      $options+='--validation-only'
     }
     Invoke-VisionPython "$PSScriptRoot/train_identity.py" --library $lib --records $records --out $out --device $IdentityDevice --epochs $IdentityEpochs @options
     return

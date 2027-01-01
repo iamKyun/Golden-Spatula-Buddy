@@ -179,6 +179,7 @@ def main():
     ap.add_argument("--pause", type=float, default=.012)
     ap.add_argument("--seed", type=int, default=1923)
     ap.add_argument("--balance-zones", action="store_true")
+    ap.add_argument("--validation-only", action="store_true", help="Export a candidate without predicting on test crops")
     ap.add_argument("--device", choices=["cpu", "cuda", "auto"], default="cpu")
     args = ap.parse_args()
     if args.epochs < 1 or args.pause < 0:
@@ -267,16 +268,18 @@ def main():
               "records_sha256": hashlib.sha256(args.records.read_bytes()).hexdigest(),
               "threshold": threshold, "splits": split_summary(rows),
               "model_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-    for split in ("valid", "test"):
+    report["validation_only"] = args.validation_only
+    for split in (("valid",) if args.validation_only else ("valid", "test")):
         subset = splits == split
         if split == "test":
             logits = predict(x[subset])
         for side in ("f", "b"):
             report[split + "_" + side] = metrics(logits, y[subset], zone[subset] == side, threshold)
+    timing_batch = x[tr[:10]]
     times = []
     for _ in range(120):
         t = time.perf_counter()
-        run.run(None, {"rgb": x[:10]})
+        run.run(None, {"rgb": timing_batch})
         times.append(1000*(time.perf_counter()-t))
     report["cpu_ms_10_median_p95"] = np.percentile(times[10:], [50, 95]).tolist()
     write(out/"metrics.json", report)

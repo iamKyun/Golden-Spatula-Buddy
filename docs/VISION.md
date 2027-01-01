@@ -115,6 +115,18 @@ cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml ben
 
 格式 2 的增强包包含这一实验模型。当前 S19 版本的完整名单有 94 个条目，训练覆盖其中 22 个身份类别。定位框回答哪里有弈子，弈子 CNN 只给有己方血条、星级有效且仍未知的位置补名字。它复用 `pieces.rs` 的 40 × 48 RGB 裁片，在文字、校准和跟踪之后运行。已确认的身份不会被覆盖。战斗、侦察和商店快读时不运行，跳过任务面板遮挡和只靠定位框恢复的位置。宽度达到 2400 像素的 PC 画面，对场上裁片向右下各平移一个采样点，备战席保留原取样位置。模型输出不会录入校准样本，置信度低于跟踪继承和卖牌门槛。
 
+### 查看每个弈子缺哪些样本
+
+名录是赛季身份对照表，只有训练集里带有明确名字的弈子才有分类输出。未知裁片不会自动产生新类别。商店卡面和头像也不能替代棋盘上的实物裁片。
+
+在下方命令中指定本机标注文件。可选 `-IdentityModel` 核对已有模型与赛季名单，不提供时只检查数据。命令复用训练前的裁片尺寸、分组与重复检查，不训练或改写模型。
+
+```powershell
+./tools/vision/train.ps1 -Python $python -IdentityRecords .work/ml/ident19/records.json -IdentityCoverage -IdentityModel .work/models/identity
+```
+
+查看 `.work/ml/identity-coverage/coverage.md` 和同目录的 `coverage.json`。每行按训练、验证、测试三组列出场上与备战席裁片数和去重录像数。优先补齐缺少正样本的类别和缺失视角。已知对手画面不计入己方覆盖，旧记录的未知视角单列计数。覆盖表不包含文件路径和录像标识。训练与上线还需要独立验证和事件回放。
+
 ### 准备与训练
 
 1. 使用有权处理的 PC 客户端画面。确认赛季、回合条、键鼠提示与商店位置，排除手游和其他游戏。按整段录像划分训练、验证和测试，尽量把同一场对局或连续切片归入同一组。保留来源、时间点和标注依据，禁止将原始画面放进仓库。
@@ -125,7 +137,7 @@ cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml ben
 [{"source":"recording-01","time":90,"path":"raw/0001.png","zone":"b","label":"1554","split":"train"}]
 ```
 
-4. 在项目根目录用文中同一 Python 环境运行以下命令。此模式只训练弈子模型，默认双线程 CPU。可选 `-IdentityDevice cuda`，开游戏时避免占用游戏显卡。
+4. 在项目根目录用文中同一 Python 环境运行以下命令。试验时加 `-IdentityTrial trial01`，模型写到 `.work/ml/identity-trials/trial01`，不覆盖同名试验。试验仍检查所有裁片的组别与冲突，只对验证集评分。选定候选后用下方的独立评估命令复测。此模式只训练弈子模型，默认双线程 CPU。可选 `-IdentityDevice cuda`，开游戏时避免占用游戏显卡。
 
 ```powershell
 ./tools/vision/train.ps1 -Python $python -IdentityRecords .work/ml/ident19/records.json -IdentityEpochs 54
@@ -149,6 +161,7 @@ $common = @{
 ./tools/vision/train.ps1 @common -BalanceZones
 ./tools/vision/train.ps1 @common -EvaluateIdentity -IdentityModel .work/ml/identity-balanced -CompareReport .work/ml/identity-eval/identity.json
 python -B tools/vision/test_identity_report.py
+python -B tools/vision/test_identity_coverage.py
 ```
 
 [离线报告](../tools/vision/eval_identity.py)保存在工作目录的 `identity-eval/<模型目录名>.json`，按场上、备战席、视角与英雄 ID 拆分。三项比率均保留分子和分母。分母为零表示未验证。已标明但模型没覆盖的英雄仍算漏认或报错。待复核项只写标注文件中的零起始序号与身份 ID。模型文件、名单或阈值无效时拒绝评测。对比须使用相同的标注、留出裁片和名单。
