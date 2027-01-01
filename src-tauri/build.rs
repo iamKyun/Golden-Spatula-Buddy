@@ -27,7 +27,11 @@ fn main() {
     println!("cargo:rerun-if-changed=icons/icon.ico");
     println!("cargo:rerun-if-changed=icons/icon.png");
     let base = env!("CARGO_PKG_VERSION");
-    let channel = env::var("BUDDY_BUILD_CHANNEL").unwrap_or_else(|_| "alpha".into());
+    let channel = if cfg!(feature = "smoke") {
+        "beta".into()
+    } else {
+        env::var("BUDDY_BUILD_CHANNEL").unwrap_or_else(|_| "alpha".into())
+    };
     let version = match channel.as_str() {
         "alpha" | "beta" => format!("{base}-{channel}"),
         "stable" => base.to_owned(),

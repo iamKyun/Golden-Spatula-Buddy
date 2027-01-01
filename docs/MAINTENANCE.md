@@ -148,7 +148,7 @@ flowchart LR
 
 ## 应用更新
 
-[构建脚本](../tools/build-rust.ps1) 为本次 Cargo 调用设置 `BUDDY_BUILD_CHANNEL`。[build.rs](../src-tauri/build.rs) 将基础版本和渠道合并成 `BUDDY_APP_VERSION`，并用相同版本生成 Tauri 配置和 Windows 产品版本。普通构建、测试与本机试装用 alpha 或 beta，只有正式打包指定 stable。Windows 的固定版本字段保留数字，界面、更新检查与安装登记用完整版本字符串。
+[构建脚本](../tools/build-rust.ps1) 为本次 Cargo 调用设置 `BUDDY_BUILD_CHANNEL`。[build.rs](../src-tauri/build.rs) 将基础版本和渠道合并成 `BUDDY_APP_VERSION`，并用相同版本生成 Tauri 配置和 Windows 产品版本。alpha 仅用于本地开发。脚本默认构建 beta，测试和试装也用 beta。正式打包时 `-Channel release` 对应内部的 `stable`，只在生成最终程序时去掉后缀。Windows 的固定版本字段保留数字，界面、更新检查与安装登记用完整版本字符串。
 
 若图标不同步，先核对正在运行的 EXE 路径和产品版本。界面用 `ui/mark.png`，Windows 原生图标来自 `src-tauri/icons/icon.ico`。Tauri 设置窗口小图标，[桌面入口](../src-tauri/src/desktop.rs)从同一资源组显式设置任务栏大图标。桌面回归用 `WM_GETICON` 核对两者。修改原图后运行 `node tools/icon.cjs`，同时更新 README 示意图里的柯基。构建脚本监听原生图标变化，打包时 [verify-icon.cjs](../tools/verify-icon.cjs) 会逐档比对主程序和安装器的图标资源。升级后的安装器只通知 Windows 外壳刷新当前程序文件，保留用户固定的快捷方式。无需清空个人资料或 WebView 数据。
 

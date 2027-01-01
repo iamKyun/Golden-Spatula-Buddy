@@ -32,9 +32,18 @@ jobs:
           rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --no-self-update
           rustup default stable-x86_64-pc-windows-msvc
           rustc --version
-      - name: Test and verify the Windows installer and portable package
+      - name: Test and verify the default beta installer and portable package
         shell: pwsh
-        run: ./tools/build-rust.ps1 -Test -Installer
+        run: |
+          ./tools/build-rust.ps1 -Test -Installer
+          $version = (Get-Content -Raw ./src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          $name = "dist/GoldenSpatulaBuddy-v$version-beta-Windows-x64"
+          foreach ($file in "$name-Setup.exe", "$name.zip") {
+            $hash = (Get-FileHash -LiteralPath $file).Hash.ToLowerInvariant()
+            if ((Get-Content -LiteralPath "$file.sha256" -Raw).Trim() -cne "$hash  $(Split-Path -Leaf $file)") {
+              throw "Invalid beta checksum for $file"
+            }
+          }
       - name: Test preview and stable upgrades in isolation
         shell: pwsh
         run: ./tests/installer-update.ps1

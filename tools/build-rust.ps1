@@ -1,7 +1,7 @@
 #requires -Version 7.0
 param(
   [switch]$Test,[switch]$Smoke,[switch]$Package,[switch]$Installer,[switch]$SyncData,[switch]$CheckOnly,
-  [ValidateSet('alpha','beta','stable')][string]$Channel='alpha'
+  [ValidateSet('alpha','beta','release','stable')][string]$Channel='beta'
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -9,11 +9,13 @@ Set-Location -LiteralPath $root
 $work=Join-Path $root '.work'
 . "$PSScriptRoot/fixtures.ps1"
 $Channel=$Channel.ToLowerInvariant()
+if ($Channel -eq 'release') {$Channel='stable'}
 if ($Installer) {$Package=$true}
 if ($CheckOnly -and ($Package -or $Smoke)) {throw 'CheckOnly cannot package or launch a desktop build.'}
-if ($Channel -eq 'stable' -and !$Package) {throw 'Use -Channel stable only with -Package or -Installer.'}
-# Keep test executables distinct from the stable payload even during a release.
-$buildChannel=if ($Channel -eq 'stable') {'alpha'} else {$Channel}
+if ($Channel -eq 'alpha' -and $Package) {throw 'Alpha is for development only. Use beta for test packages.'}
+if ($Channel -eq 'stable' -and !$Package) {throw 'Use -Channel release only with -Package or -Installer.'}
+# Checks and smoke tests always run as beta. Only the final binary uses the requested channel.
+$buildChannel='beta'
 if (Test-Path -LiteralPath "$work\cargo\bin\cargo.exe") {
   $env:RUSTUP_HOME=Join-Path $work 'rustup'
   $env:CARGO_HOME=Join-Path $work 'cargo'
@@ -90,7 +92,7 @@ if ($Smoke) {
     if(!$testApp.WaitForExit(135000) -or $testApp.ExitCode -ne 0 -or !(Test-Path -LiteralPath "$smokeDir/smoke.json")) {
       throw 'UI tests did not finish'
     }
-    node tests/verify.cjs $smokeDir $buildChannel
+    node tests/verify.cjs $smokeDir
     if($LASTEXITCODE -ne 0){throw 'Integration test failed'}
     $results=New-Item -ItemType Directory -Force -Path "$work/smoke"
     Get-ChildItem -LiteralPath $smokeDir -Filter '*.png' -File | Copy-Item -Destination $results.FullName -Force

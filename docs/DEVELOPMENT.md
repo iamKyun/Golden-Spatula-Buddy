@@ -38,9 +38,10 @@ rustc --version
 | `node tests/decision.cjs` | 分开检查升级建议、原生显示回执、上场、羁绊与未知结果。桌面检查再核对复盘切换与历史选择 |
 | `node tests/position-study.cjs` | 离线比较原位和同排空格，检查前排挡路、己方保护、朝向、过期和抢牌优先级。可加参数 `.work/sync-test/library.json` 对照 S19 19.2d 的三套参考站位 |
 | `node tests/scouting.cjs` | 检查匿名记录、不同对手同阵容、同一对手换阵、过期与拒绝。指定对手的问询仅在合成输入中验证 |
-| `./tools/build-rust.ps1` | 构建 alpha 测试版到 `GoldenSpatulaBuddy/`。启动时按需获取数据 |
-| `./tools/build-rust.ps1 -Test -Package` | 运行测试，生成 alpha 便携包和 SHA-256 |
-| `./tools/build-rust.ps1 -Test -Installer` | 默认生成 alpha 安装版、便携包和各自的 SHA-256。首次构建从 Tauri 二进制发布页下载 NSIS 3.13，校验后缓存在 `.work/installer-tools/` |
+| `./tools/build-rust.ps1 -Channel alpha` | 仅供本地开发，生成带 `-alpha` 的主程序 |
+| `./tools/build-rust.ps1` | 构建 beta 测试版到 `GoldenSpatulaBuddy/`。启动时按需获取数据 |
+| `./tools/build-rust.ps1 -Test -Package` | 运行测试，生成 beta 便携包和 SHA-256 |
+| `./tools/build-rust.ps1 -Test -Installer` | 生成 beta 安装包、便携包和各自的 SHA-256。首次构建从 Tauri 二进制发布页下载 NSIS 3.13，校验后缓存在 `.work/installer-tools/` |
 | `./tests/installer.ps1` | 在没有既有安装或同名快捷方式、已安装 WebView2 的测试账户运行。实际写入用户卸载项和快捷方式，校验中文路径安装、占用拦截、拒绝降级、同版修复、保留资料卸载和重装后清理 |
 | `./tools/build-rust.ps1 -SyncData -CheckOnly` | 主动联网验证数据与知识库，并将测试数据写入 .work/sync-test |
 | `./tools/build-rust.ps1 -Test -Smoke` | 使用额外画面和交互桌面跑完整回归，详见下节 |
@@ -49,7 +50,11 @@ rustc --version
 
 对照旧版时，给 `node tests/rounds.cjs` 传入含旧版 `ui/` 的本地目录，例如由 `git archive v1.3.5 ui` 导出的目录。带参数时逐盘打印旧决策，不运行新版断言。固定输入见 [rounds.json](../tests/rounds.json)，只测试当时的选择，不测识别耗时和名次。
 
-本地构建与测试默认使用 `-alpha`，候选版在命令后加 `-Channel beta`。例如 `./tools/build-rust.ps1 -Test -Installer -Channel beta`，验收时用 `./tests/installer.ps1 -Channel beta`。直接运行 Cargo 也默认使用 alpha。Rust 的 `--release` 仅选择优化配置。只有发布时才使用 `-Channel stable`，正式包直接写入 `dist/`，不覆盖开发目录的程序。
+版本按 **alpha（开发）→ beta（测试）→ release（正式发布）** 推进。
+
+- 直接用 Cargo 开发默认带 `-alpha`，Rust 的 `--release` 只控制优化。构建脚本不打包 alpha。
+- 测试、桌面回归和试装使用 `-beta`。构建脚本和安装验收默认选 beta，无需额外指定渠道。
+- 正式打包使用 `-Channel release`，兼容旧参数 `-Channel stable`。测试阶段仍用 beta，最终发布包使用三段数字版本号，写入 `dist/`，不覆盖开发目录的程序。
 
 关闭正在占用输出文件的金铲铲搭子后再覆盖构建。仅检查代码时可保留主程序。脚本不自动下载或安装 Rust。如果你日常使用的是另一份助手，注意单实例机制可能激活已经运行的窗口。
 
@@ -208,8 +213,8 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml reader::reado
 将版本变化写入 [更新记录](../CHANGELOG.md) 和 GitHub Release。README 只在通用功能、安装或使用方式变化时更新，保留指向更新记录的链接。
 
 1. 同步修改 [Cargo.toml](../src-tauri/Cargo.toml)、[tauri.conf.json](../src-tauri/tauri.conf.json) 和 [更新记录](../CHANGELOG.md)。执行 `cargo check --manifest-path src-tauri/Cargo.toml`，检查并提交 Cargo.lock。
-2. 先在干净工作树执行 `./tools/build-rust.ps1 -Test -Installer -Channel beta`。在干净 Windows 测试账户运行 `./tests/installer.ps1 -Channel beta` 对比安装器和便携包中的文件。
-3. 解压 beta 便携包到空目录，确认首次联网能加载阵容与英雄、离线能使用缓存。再运行 `./tools/build-rust.ps1 -Test -Installer -Channel stable`。脚本校验版本、原生图标、内嵌音效与语音、模型摘要和 ZIP 每项内容。替换录音后可用 `node tools/verify-sounds.cjs <主程序路径>` 单独核对。核对两份 `.sha256`、Git 状态与更新记录。正式包只用于发布，不在维护者日常使用的安装目录试装。
+2. 先在干净工作树执行 `./tools/build-rust.ps1 -Test -Installer`。在干净 Windows 测试账户运行 `./tests/installer.ps1` 对比 beta 安装器和便携包中的文件。
+3. 解压 beta 便携包到空目录，确认首次联网能加载阵容与英雄、离线能使用缓存。再运行 `./tools/build-rust.ps1 -Test -Installer -Channel release`。脚本校验版本、原生图标、内嵌音效与语音、模型摘要和 ZIP 每项内容。替换录音后可用 `node tools/verify-sounds.cjs <主程序路径>` 单独核对。核对两份 `.sha256`、Git 状态与更新记录。正式包只用于发布，不在维护者日常使用的安装目录试装。
 4. 对已验证的 main 提交创建 `vX.Y.Z` 标签。创建 GitHub Release 草稿，标题只写「金铲铲搭子 X.Y.Z」，功能摘要写在正文。上传 `dist/` 中的 `GoldenSpatulaBuddy-vX.Y.Z-Windows-x64-Setup.exe`、`GoldenSpatulaBuddy-vX.Y.Z-Windows-x64.zip` 和两个同名的 `.sha256` 校验文件。四件齐全后再发布正式版。下载后用 `Get-FileHash -Algorithm SHA256` 复核。核对 `releases/latest` 和 README 下载链接。
 5. 可选模型按[增强包发布流程](VISION.md#发布增强包)单独打包，追加到匹配的 Release。保留已发布的程序包、校验文件和标签。
 

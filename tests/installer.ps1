@@ -1,6 +1,6 @@
 #requires -Version 7.0
 # Explicit integration test on an account without a pre-existing installed copy.
-param([ValidateSet('alpha','beta')][string]$Channel='alpha')
+param([ValidateSet('alpha','beta')][string]$Channel='beta')
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 . "$root/tools/fixtures.ps1"

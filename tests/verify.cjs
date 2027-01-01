@@ -21,9 +21,7 @@ if(process.argv[2]){
 const smoke=report('smoke.json');
 assert.equal(smoke.error,undefined,smoke.error);
 assert.deepEqual(smoke.brand,['金铲铲搭子 - Golden Spatula Buddy','金铲铲搭子']);
-const channel=process.argv[3]||smoke.appVersion.split('-').at(-1);
-assert.ok(['alpha','beta'].includes(channel));
-assert.equal(smoke.appVersion,'v'+read('src-tauri/tauri.conf.json').version+'-'+channel);
+assert.equal(smoke.appVersion,'v'+read('src-tauri/tauri.conf.json').version+'-beta');
 assert.equal(smoke.previewUpgrade,true,'Preview builds must display their matching stable release');
 assert.equal(smoke.iconArt,true,'Use the local artwork and independent navigation gestures');
 assert.equal(smoke.soundSettings,true,'Restore and preview independent sound preferences');
