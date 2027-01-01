@@ -258,7 +258,8 @@ const Coach=(()=>{
   const act=(action,text,id='',cls='outline',glyph=glyphs[action],count,caption=captions[action])=>Actions.button(
     'class="'+cls+'" data-coach="'+action+'" data-id="'+esc(id)+'"',glyph,text,count,caption);
   const tip=t=>'<p class="assistNote">'+esc(t)+'</p>';
-  const sourceRow=k=>'<section class="sourceRow"><div><strong>'+esc(k.title)+'</strong><small>'+esc(k.source)+'</small>'+Notebook.control('copy',k.source==='阵容运营'?k.id:'','edit','另存为我的策略')+(k.url?act('ref','查看来源 · '+k.source+(k.date?' · '+k.date:''),k.url,'text'):'')+'</div><p>'+esc(k.body)+'</p></section>';
+  const sourceLink=(url,label)=>act('ref','查看来源 · '+label,url,'text');
+  const sourceRow=k=>'<section class="sourceRow"><div><strong>'+esc(k.title)+'</strong><small>'+esc(k.source)+'</small>'+Notebook.control('copy',['阵容运营','运营参考'].includes(k.source)?k.id:'','edit','另存为我的策略')+(k.url?sourceLink(k.url,k.source+(k.date?' · '+k.date:'')):'')+'</div><p>'+esc(k.body)+'</p></section>';
   const advice=(title,content,page)=>'<div class="adviceRow"><b>'+title+'</b><span>'+esc(content)+'</span>'+act(page,'查看'+pageNames[page],'','text','arrow')+'</div>';
   const itemAction=(action,id,item,name,cls)=>'<button class="'+cls+'" data-coach="'+action+'" data-id="'+esc(id)+'" aria-label="'+esc(name)+'">'+image('i',item)+'</button>';
   function merge(b){
@@ -761,9 +762,7 @@ const Coach=(()=>{
     const routes=book.entries.filter(k=>k.source==='阵容运营');
     const catalog=routes.length?'<details class="sources routeList"><summary>阵容运营 · '+routes.length+' 套</summary>'+routes.map(sourceRow).join('')+'</details>':'';
     const list=rules.length?'<details class="sources strategyList"><summary>教练策略 · '+rules.length+' 条</summary>'+rules.map(sourceRow).join('')+'</details>':'';
-    const guides=book.entries.filter(k=>k.source==='运营参考');
-    const notes=guides.length?'<details class="sources guideList"><summary>运营参考 · '+guides.length+' 条</summary>'+guides.map(sourceRow).join('')+'</details>':'';
-    $('#lookupHits').innerHTML=catalog+notes+list+rows.map(sourceRow).join('')||tip('暂无当前版本资料，请先更新。');
+    $('#lookupHits').innerHTML=catalog+list+rows.map(sourceRow).join('')||tip('暂无当前版本资料，请先更新。');
   }
   function open(key){
     if(!last||!db)return;
@@ -804,7 +803,7 @@ const Coach=(()=>{
     if(type==='knowledge'){
       if(db&&data.version===db.version){book=data;render(true);Settings.refreshData();}
     }else if(type==='results'){
-      if($('#lookup')?.value.trim()===data.query){
+      if(!$('#sourceBook').hidden&&$('#lookup')?.value.trim()===data.query){
         $('#lookupHits').innerHTML=data.rows.map(sourceRow).join('')||tip('没有找到相关资料');
       }
     }else if(type==='rival'){
@@ -1030,5 +1029,6 @@ const Coach=(()=>{
       }
     }catch(error){toast(String(error));}
   });
-  return {matchReady:validFrame,profile:()=>({id:config.profileId,model:config.model}),diagnosticPlan,overlayPlan,currentMark,inGame,scouted,refreshing:()=>dirty&&!state?.held,current:()=>last,select,watching,toggleWatch,traitChoices,drawPiece,showKnowledge,clearLookup,merge,update,receive,overlay,advance,reset,tick:autoAsk,newGame:Timeline.newGame,hasSession:Timeline.hasSession};
+  return {matchReady:validFrame,profile:()=>({id:config.profileId,model:config.model}),diagnosticPlan,overlayPlan,currentMark,inGame,scouted,refreshing:()=>dirty&&!state?.held,current:()=>last,select,watching,toggleWatch,traitChoices,drawPiece,
+    guides:()=>book.entries.filter(k=>k.source==='运营参考'),sourceLink,showKnowledge,clearLookup,merge,update,receive,overlay,advance,reset,tick:autoAsk,newGame:Timeline.newGame,hasSession:Timeline.hasSession};
 })();

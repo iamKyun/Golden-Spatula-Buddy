@@ -22,6 +22,9 @@ const versions=[
 for(const [file,value] of versions)assert.equal(value,version,file+' and tauri.conf.json disagree');
 
 const html=read('ui/index.html');
+assert.deepEqual(captures(html,/<button data-pane="(\w+)"/g),['general','ai','data','help','about']);
+assert.match(html,/<section id="aiPane"[^>]*>[^]*?<details id="apiSettings">[^]*?大模型 API 设置[^]*?id="aiForm"[^]*?<\/details>\s*<\/div>\s*<section id="knowledgePane"/);
+assert.match(html,/name="bookView" type="radio" value="guides" checked/);
 const files=list('ui');
 const binary=file=>fs.readFileSync(path.join(root,file));
 const icon=binary('src-tauri/icons/icon.ico');

@@ -374,7 +374,37 @@
     switchPage('board');q('#number-gold').value='37';coach('applyNumbers');check.gold=boardNow().economy.gold;coach('restore');
     q('[data-do=close]').click();
     check.toolPages=all('.coachTabs button').map(b=>b.dataset.coach);
-    toggleSettings();pane('knowledge');
+    toggleSettings();pane('ai');
+    const api=q('#apiSettings');
+    check.coachSettings=!q('.settingsSide [data-pane=knowledge]')&&!!q('#aiPane #knowledgePane')&&
+      !api.open&&!q('#aiBase').clientWidth&&api.querySelector('summary').textContent.includes('大模型 API 设置')&&
+      q('#aiEnabled').clientWidth>0&&q('#guideBook').clientWidth>0;
+    const experts=all('#guideCards .guideCard');
+    check.guideCatalog=experts.length>=12&&experts.some(e=>e.textContent.includes('小嗨'))&&
+      experts.every(e=>e.querySelector('button[data-coach="ref"]')?.dataset.id.startsWith('https://'));
+    await snap('coachSettings');
+    const searchGuide=(text,scope)=>{
+      q('#guideScope').value=scope;
+      q('#guideSearch').value=text;
+      q('#guideSearch').dispatchEvent(new Event('input',{bubbles:true}));
+      return all('#guideCards .guideCard');
+    };
+    const streaks=searchGuide('连胜','general');
+    const author=searchGuide('兔子解说','general');
+    const season=searchGuide('','season');
+    check.guideFilters=streaks.some(el=>el.textContent.includes('抢人口'))&&author.length>1&&
+      author.every(el=>el.textContent.includes('兔子解说'))&&season.every(el=>el.querySelector('.seasonal'))&&
+      !searchGuide('未知策略占位','').length;
+    const original=searchGuide('连胜','general')[0];
+    const expected=original.querySelector('p').textContent,link=original.querySelector('[data-coach=ref]').dataset.id;
+    original.querySelector('[data-memory=copy]').click();
+    check.guideCopy=q('#memoryBody').value===expected&&!q('#memoryTeam').value;
+    q('#memoryBody').value='先核对升人口的补位';
+    q('#memoryEditor [type=submit]').click();
+    check.guideCopy&&=!q('#personalBook').hidden&&q('#noteCards [data-coach=ref]')?.dataset.id===link;
+    q('#noteCards [data-memory=delete]').click();q('#noteCards [data-memory=delete]').click();
+    q('#knowledgePane input[value=guides]').click();
+    check.guideCopy&&=q('#guideCards p').textContent===expected&&searchGuide('','').length===experts.length;
     q('#addMemory').click();
     q('#memoryName').value='保血';q('#memoryBody').value='先核对前排';q('#memoryWhen').value='low';
     q('#memoryEditor [type=submit]').click();
@@ -389,9 +419,6 @@
     q('#knowledgePane input[value=source]').click();
     const profiles=all('#lookupHits .routeList .sourceRow');
     check.routeCatalog=profiles.length===db.comps.length&&new Set(profiles.map(el=>el.querySelector('p')?.textContent)).size===db.comps.length;
-    const experts=all('#lookupHits .guideList .sourceRow');
-    check.guideCatalog=experts.length>=4&&experts.some(e=>e.textContent.includes('小嗨'))&&
-      experts.every(e=>e.querySelector('button[data-coach="ref"]')?.dataset.id.startsWith('https://'));
     q('#lookup').value='兔子解说';q('#lookup').dispatchEvent(new Event('input',{bubbles:true}));await pause(380);
     check.guideSearch=q('#lookupHits .sourceRow')?.textContent.includes('兔子解说');
     q('#lookup').value='';q('#lookup').dispatchEvent(new Event('input',{bubbles:true}));await pause(380);
@@ -610,12 +637,13 @@
     receive({type:'progress',data:'更新中'});
     check.syncPending=q('#sync').disabled&&!q('#dataPane').hidden;
     receive({type:'progress',data:''});
-    pane('ai');audit();await snap('settings');check.configVisible=!!q('#aiKey')&&!q('#aiEnabled').checked;
+    pane('ai');api.querySelector('summary').click();audit();await snap('settings');
+    check.configVisible=!!q('#aiKey').clientWidth&&!q('#aiEnabled').checked;
     check.settingCaptions&&=hasCaption('[data-coach=fetchModels]','获取模型')&&hasCaption('[data-coach=testConfig]','测试连接')&&
       hasCaption('[data-coach=saveConfig]','保存设置');
     q('#aiModel').value='unsaved';q('#aiKey').value='placeholder';
-    pane('data');pane('ai');check.draft=q('#aiModel').value==='unsaved';
-    toggleSettings();check.discarded=!q('#aiKey')&&!q('#lookup').value&&!q('main').hidden;
+    api.open=false;pane('data');pane('ai');check.draft=!api.open&&q('#aiModel').value==='unsaved'&&q('#aiKey').value==='placeholder';
+    api.open=true;toggleSettings();check.discarded=!api.open&&!q('#aiKey')&&!q('#lookup').value&&!q('main').hidden;
     const guideOpen=()=>!q('#guide').hidden&&!q('#list').clientWidth&&!q('main').inert&&!dialog.open;
     const guideName=()=>q('#guideName')?.textContent;
     const guideBack=()=>tab==='live'?mainList():q('#guideBar [data-do=guideBack]').click();
@@ -1082,6 +1110,8 @@
     }
     await submit({type:'smokeApi'});await pause(100);
     toggleSettings();pane('ai');
+    q('#aiEnabled').click();
+    check.coachSettings&&=api.open&&!Coach.profile().model&&!window.__calls;
     q('#aiBase').value='http://127.0.0.1:'+window.__port+'/v1/chat/completions';
     check.llmFields=all('#aiForm .aiFields input').map(el=>el.id).join()==='aiName,aiBase,aiKey,aiModel'&&
       !q('#aiSeconds')&&!q('#aiForm').textContent.includes('最短间隔');
@@ -1093,9 +1123,21 @@
     q('#aiModel').value='test';check.unlimited=!q('#aiBudget')&&!q('#aiForm').textContent.includes('每局调用上限');
     if(!q('#aiEnabled').checked)q('#aiEnabled').click();
     coach('saveConfig');await pause(180);
-    check.saveUI=!!q('#aiForm [data-coach=disable]')&&!q('#aiKey').value;
+    check.saveUI=q('#aiEnabled').checked&&q('#apiSummary').textContent.includes('test')&&!q('#aiKey').value;
     {
       const first=q('#aiProfile').value,firstBase=q('#aiBase').value;
+      const liveSwitch=async()=>{
+        q('#aiEnabled').click();
+        for(let i=0;i<55&&q('#aiEnabled').disabled;i++)await pause(35);
+      };
+      q('#aiModel').value='unused';q('#aiKey').value='never-send';api.open=false;
+      await liveSwitch();
+      check.profileToggle=!q('#aiEnabled').checked&&!q('#aiEnabled').disabled&&
+        !api.open&&q('#aiModel').value==='unused'&&q('#aiKey').value==='never-send';
+      await liveSwitch();
+      check.profileToggle&&=q('#aiEnabled').checked&&!q('#aiEnabled').disabled&&!window.__calls&&
+        q('#aiKey').value==='never-send'&&Coach.profile().model==='test'&&!q('#apiSummary').textContent.includes('unused');
+      api.open=true;
       const switchTo=async id=>{
         const el=q('#aiProfile');el.value=id;
         el.dispatchEvent(new Event('change',{bubbles:true}));
@@ -1173,8 +1215,7 @@
       coach('resetConfig');await pause(180);
       check.profileDelete=confirm&&q('#aiProfile').options.length===1&&q('#aiProfile').value===first&&
         q('#aiBase').value===firstBase&&!q('#aiEnabled').checked;
-      if(!q('#aiEnabled').checked)q('#aiEnabled').click();
-      coach('saveConfig');await pause(180);
+      if(!q('#aiEnabled').checked)await liveSwitch();
     }
     toggleSettings();
     const replies=[],progressSteps=[];
@@ -1367,7 +1408,7 @@
     await snap('narrow');
     check.actionFits=q('.isCurrent .ai').getBoundingClientRect().bottom<=q('#railLog').getBoundingClientRect().bottom;
     toggleSettings();
-    check.settingsFit=['general','ai','knowledge','data','help','about'].map(name=>{
+    check.settingsFit=['general','ai','data','help','about'].map(name=>{
       pane(name);
       const current=q('.settingsSide [aria-current="page"]');
       return current?.dataset.pane===name&&!q('#'+current.getAttribute('aria-controls')).hidden&&
@@ -2226,7 +2267,7 @@
     const reviewSideBySide=()=>q('.reviewTurns').getBoundingClientRect().right<=q('.reviewDetail').getBoundingClientRect().left;
     check.reviewLayout=reviewSelected()&&(q('#content').clientWidth<950||reviewSideBySide());
     audit();await snap('review');
-    toggleSettings();pane('knowledge');q('#knowledgePane input[value=memory]').click();
+    toggleSettings();pane('ai');q('#knowledgePane input[value=memory]').click();
     check.learnedTeam=Journal.memories(0).some(r=>r.id===kayle.compId&&r.places.includes(3))&&q('#learnedCards').textContent.includes(kayle.name);
     toggleSettings();
     await submit({type:'smokeResize',width:800});await pause(320);

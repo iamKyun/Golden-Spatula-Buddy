@@ -425,6 +425,7 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
             | "traitNarrow"
             | "traitBench"
             | "knowledge"
+            | "coachSettings"
     ) {
         return Ok(());
     }

@@ -3,7 +3,7 @@ const Notebook=(()=>{
   let key='',notes=[],since=0,enabled=true,editing=null,stats=null;
   const editor=()=>$('#memoryEditor');
   const scope=c=>c?.archive?.sourceId||c?.archive?.id||c?.compId;
-  const views={mine:'personalBook',memory:'matchBook',source:'sourceBook'};
+  const views={guides:'guideBook',mine:'personalBook',memory:'matchBook',source:'sourceBook'};
   const view=()=>$('#knowledgePane input[name=bookView]:checked').value;
   const when=(v,b)=>{
     const stage=Number(b.round?.split('-')[0]),e=b.economy||{};
@@ -69,22 +69,52 @@ const Notebook=(()=>{
     return (rows||[]).filter(r=>typeof r?.url==='string'&&r.url.startsWith('https://')).slice(0,5)
       .map(r=>control('link',r.url,'link','查看来源 · '+r.title)).join('');
   }
+  // A published note can apply to multiple verified rosters. Show it once,
+  // and do not silently bind a personal copy to the first of several matches.
+  function guides(){
+    const rows=new Map();
+    for(const g of Coach.guides()){
+      if(!g.url||!g.title)continue;
+      if(!rows.has(g.url))rows.set(g.url,{...g,teams:new Set()});
+      if(g.id)rows.get(g.url).teams.add(g.id);
+    }
+    return [...rows.values()];
+  }
+  const topics=['win_streak','loss_streak','roll','stop','augment','position','gear','nine'];
+  function priority(g){
+    const rank=topics.indexOf(g.signals?.[0]);
+    return g.teams.size?topics.length+1:rank<0?topics.length:rank;
+  }
+  function paintGuides(){
+    const query=$('#guideSearch').value.trim().toLowerCase(),scope=$('#guideScope').value;
+    const all=guides(),filtered=all.filter(g=>{
+      if(scope&&(scope==='season')!==!!g.teams.size)return false;
+      return !query||[g.title,g.body,...Array.from(g.teams,id=>Lineup.find(id)?.name)]
+        .join(' ').toLowerCase().includes(query);
+    }).sort((a,b)=>priority(a)-priority(b));
+    $('#guideStatus').textContent=!all.length?'同步赛季资料后显示运营策略':
+      query||scope?'找到 '+filtered.length+' 条策略':'内置 '+all.length+' 条 · 教练按局势自动参考，每轮最多选用一条';
+    $('#guideCards').innerHTML=filtered.map(g=>{
+      const [author,tag,...title]=g.title.split(' · ');
+      const team=g.teams.size===1?[...g.teams][0]:'';
+      const label=g.teams.size?'S'+db.set+' · '+db.version:tag||'通用';
+      return '<section class="sourceRow guideCard"><div><strong>'+esc(title.join(' · ')||g.title)+'</strong>'+
+        '<small class="guideTag'+(g.teams.size?' seasonal':'')+'">'+esc(label)+'</small></div>'+
+        '<p>'+esc(g.body)+'</p><small class="guideAuthor">'+esc(author)+' · '+esc(g.date)+'</small>'+
+        '<div class="guideActions">'+Coach.sourceLink(g.url,author+' · '+g.date)+
+        control('copy',team,'edit','另存为我的策略')+'</div></section>';
+    }).join('')||(all.length?'<div class="noteEmpty">'+icon('search')+'<b>没有匹配的策略</b><small>换个关键词或选择「全部策略」试试。</small></div>':'');
+  }
   function paint(){
-    if(!db)return;
-    const current=view(),q=$('#noteSearch').value.trim().toLowerCase();
+    const current=view();
     for(const [name,id] of Object.entries(views))$('#'+id).hidden=current!==name;
-    $('#memoryCount').textContent='S'+db.set+' · '+notes.filter(n=>n.active).length+' 条启用';
+    $('#addMemory').disabled=!db;
+    $('#memoryCount').textContent=db?'S'+db.set+' · 我的策略已启用 '+notes.filter(n=>n.active).length+' 条':'等待赛季资料';
+    if(current==='guides'){paintGuides();return;}
+    if(current==='source'){Coach.showKnowledge();return;}
+    if(!db)return;
+    if(current==='mine'){paintNotes();return;}
     $('#useMemory').checked=enabled;
-    $('#noteCards').innerHTML=notes.map(n=>{
-      const c=n.team&&Lineup.find(n.team),valid=!n.team||c&&(!n.list||Mains.stamp(c)===n.list);
-      const name=!n.team?'通用':valid?c.name:'阵容有变 · 待核对';
-      if(![name,n.title,n.text].join(' ').toLowerCase().includes(q))return '';
-      return '<section class="noteCard'+(n.active&&valid?'':' muted')+'"><div class="rosterBar"><strong>'+esc(n.title)+'</strong>'+
-        control('toggle',n.id,n.active?'pause':'play',n.active?'停用策略':'启用策略',n.active?'停用':'启用')+
-        control('edit',n.id,'edit','编辑策略')+control('delete',n.id,'trash','删除策略')+'</div><small>'+
-        esc([name,describe('#memoryWhen',n.when),describe('#memoryEffect',n.effect),n.origin,n.version].filter(Boolean).join(' · '))+
-        '</small><p>'+esc(n.text)+'</p>'+sources(n.sources)+'</section>';
-    }).join('')||'<div class="noteEmpty">'+icon('book')+'<b>'+(q?'没有匹配的策略':'写下你的第一条运营思路')+'</b><small>可以手动添加，也可以从版本资料或 AI 构筑保存。</small></div>';
     const values=[...learned().values()];
     $('#learnedCards').innerHTML=values.map(v=>{
       const c=Lineup.find(v.id),places=v.places;
@@ -95,6 +125,20 @@ const Notebook=(()=>{
         (repeated(v)?'<p>多次出现 · '+esc(repeated(v))+'</p>':'')+'</section>';
     }).join('')||'<div class="noteEmpty">'+icon('spark')+'<b>等待实战记忆</b><small>开启本机复盘后，记录已锁定或实际持有大半阵容的对局。</small></div>';
     $('#clearMemory').disabled=!values.length;
+  }
+  function paintNotes(){
+    const q=$('#noteSearch').value.trim().toLowerCase();
+    $('#noteCards').innerHTML=notes.map(n=>{
+      const c=n.team&&Lineup.find(n.team),valid=!n.team||c&&(!n.list||Mains.stamp(c)===n.list);
+      const name=!n.team?'通用':valid?c.name:'阵容有变 · 待核对';
+      if(![name,n.title,n.text].join(' ').toLowerCase().includes(q))return '';
+      return '<section class="noteCard'+(n.active&&valid?'':' muted')+'"><div class="rosterBar"><strong>'+esc(n.title)+'</strong>'+
+        control('toggle',n.id,n.active?'pause':'play',n.active?'停用策略':'启用策略',n.active?'停用':'启用')+
+        control('edit',n.id,'edit','编辑策略')+control('delete',n.id,'trash','删除策略')+'</div><small>'+
+        esc([name,describe('#memoryWhen',n.when),describe('#memoryEffect',n.effect),n.origin,n.version].filter(Boolean).join(' · '))+
+        '</small><p>'+esc(n.text)+'</p>'+sources(n.sources)+
+        (n.reference?Coach.sourceLink(n.reference,n.origin):'')+'</section>';
+    }).join('')||'<div class="noteEmpty">'+icon('book')+'<b>'+(q?'没有匹配的策略':'写下你的第一条运营思路')+'</b><small>也可以从运营策略、版本资料或 AI 构筑保存。</small></div>';
   }
   function open(n={}){
     if(!db)return;
@@ -132,6 +176,8 @@ const Notebook=(()=>{
     $('#addMemory').onclick=()=>open();
     $('#cancelMemory').onclick=()=>editor().hidePopover();
     $('#noteSearch').oninput=paint;
+    $('#guideSearch').oninput=paintGuides;
+    $('#guideScope').onchange=paintGuides;
     editor().onsubmit=save;
     $('#useMemory').onchange=e=>{write(notes,since,e.target.checked);paint();render();};
     $('#clearMemory').onclick=e=>{
@@ -148,7 +194,10 @@ const Notebook=(()=>{
       if(kind==='link'){send('strategySource',{url:id});return;}
       if(kind==='copy'){
         const source=btn.closest('.sourceRow');
-        return open({title:source.querySelector('strong').textContent,text:source.querySelector('p').textContent,origin:'版本资料',
+        const url=source.querySelector('[data-coach=ref]')?.dataset.id;
+        const guide=url&&Coach.guides().find(g=>g.url===url);
+        return open({title:source.querySelector('strong').textContent,text:source.querySelector('p').textContent,
+          origin:guide?'运营策略 · '+guide.title.split(' · ')[0]:'版本资料',reference:guide?.url,
           team:Lineup.find(id)?.compId||''});
       }
       if(kind==='learn')return open({team:id,title:Lineup.find(id).name+' · 复盘',text:repeated(learned().get(id))||''});

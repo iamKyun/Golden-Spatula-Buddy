@@ -91,7 +91,7 @@ const Studio=(()=>{
     if(pending)return;
     const input=Roster.snapshot(),profile=Coach.profile();
     if(!input)return;
-    if(!only&&!profile.model){status('请在设置 → AI 教练保存模型接口，或点「查攻略」只搜索公开资料');return;}
+    if(!only&&!profile.model){status('请先在「设置 → AI 教练 → 大模型 API 设置」保存接口，或点「查攻略」只搜索公开资料');return;}
     const keep=$('#studioMode').value==='keep',online=only||$('#studioWeb').checked;
     if(!only&&keep&&!input.units.length){status('请先摆好后期，或改用「三阶段自动摆阵」');return;}
     const idea=$('#studioIdea').value.trim();

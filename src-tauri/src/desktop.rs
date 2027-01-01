@@ -173,7 +173,7 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
             let _ = state.model_checks.try_send(());
         }
         "config" | "saveCoach" | "selectCoach" | "listCoachModels" | "testCoach"
-        | "disableCoach" | "resetCoach" | "ask" | "cancelCoach" | "buildRoster"
+        | "enableCoach" | "disableCoach" | "resetCoach" | "ask" | "cancelCoach" | "buildRoster"
         | "searchRoster" | "cancelBuilder" | "strategySource" => {
             crate::coach::dispatch(&app, &state.dir, &msg)?
         }

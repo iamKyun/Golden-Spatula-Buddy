@@ -114,7 +114,22 @@ label.prefRow {cursor:pointer}
 #goals label:hover {color:var(--gold)}
 #goals label:has(:checked) {color:var(--gold);font-weight:600;background:var(--tint);box-shadow:0 0 0 1px color-mix(in srgb,var(--accent-line) 60%,transparent)}
 #goals input {appearance:none;position:absolute;inset:0;margin:0;cursor:pointer;border-radius:6px}
-#aiForm .prefBlock:first-child {padding-bottom:4px}
+.coachOptions>.prefRow,.coachOptions summary {
+  display:flex;align-items:center;gap:14px;cursor:pointer;min-height:70px;padding:13px 0;
+  font-size:14px;font-weight:600;line-height:1.55
+}
+.coachOptions>.prefRow>span,.coachOptions summary>span {flex:1;min-width:0;overflow-wrap:anywhere}
+.coachOptions summary>span small {display:block;margin-top:3px}
+.coachOptions>.prefRow>svg,.coachOptions summary>svg:first-child {width:23px;height:23px;flex:none}
+#apiSettings {border-top:1px solid var(--line)}
+#apiSettings summary {list-style:none;border-radius:8px}
+#apiSettings summary:hover {color:var(--swatch)}
+#apiSettings summary:focus-visible {outline:2px solid var(--swatch);outline-offset:3px}
+#apiSettings summary>svg:last-child {width:19px;height:19px;margin-inline:8px;color:var(--gold)}
+#apiSettings[open] summary>svg:last-child {rotate:90deg}
+:root[data-motion=on] #apiSettings summary>svg:last-child {transition:rotate .18s ease-out}
+#aiForm {padding:0 0 16px}
+#aiForm .prefHeading {border-top:1px solid var(--line);margin:0 0 12px;padding-top:16px}
 #aiForm .aiFields {gap:13px 18px;grid-template-columns:repeat(2,minmax(0,1fr))}
 #aiForm .aiFields label:first-child {grid-column:auto}
 #aiForm .aiFields>* {min-width:0}
@@ -167,7 +182,6 @@ label.prefRow {cursor:pointer}
   #aiReasoningHint {grid-column:1/-1}
 }
 #aiForm .assistNote {margin:7px 0 0}
-#aiForm .prefBlock:first-child .assistNote {margin-bottom:10px}
 .aiActions {margin-top:18px;flex-wrap:wrap}
 .aiActions button[data-glyph] {height:36px}
 .aiActions .text,#forgetSamples[data-yes] {color:var(--warning)}

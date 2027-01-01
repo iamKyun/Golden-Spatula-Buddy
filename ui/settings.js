@@ -68,7 +68,7 @@ const AIProfiles=(()=>{
     reasoning();
   }
   const captions={cancelProfile:'取消新增',newProfile:'添加接口',resetConfig:'删除接口',
-    fetchModels:'获取模型',testConfig:'测试连接',disable:'停用 AI'};
+    fetchModels:'获取模型',testConfig:'测试连接'};
   const button=(action,glyph,label,cls='outline',caption=captions[action])=>Actions.button(
     'class="'+cls+'" data-coach="'+action+'"',glyph,label,null,caption);
   function paint(adding=false){
@@ -91,10 +91,8 @@ const AIProfiles=(()=>{
       button('newProfile','plus','添加接口')+button('resetConfig','trash','删除当前接口和密钥','text');
     const heading=creating?stored?'添加接口':'配置接口':'当前接口';
     const note=creating&&stored?'保存后切换 · 当前使用 '+esc(c.name):stored?'选择后立即切换':'保存后可添加其他接口';
-    $('#aiForm').innerHTML='<div class="prefBlock">'+
-      '<label class="prefRow" for="aiEnabled"><span>启用实时 AI<small>由智能体根据局势安排复核，切换接口时保留开关状态</small></span><input type="checkbox" class="prefSwitch" role="switch" id="aiEnabled" '+(c.enabled?'checked':'')+'></label>'+
-      '</div><div class="prefHeading"><h3>'+heading+'</h3><small id="profileHint">'+note+'</small></div>'+
-      '<div class="prefBlock aiProfile" data-new="'+creating+'">'+
+    $('#aiForm').innerHTML='<div class="prefHeading"><h3>'+heading+'</h3><small id="profileHint">'+note+'</small></div>'+
+      '<div class="aiProfile" data-new="'+creating+'">'+
       (stored?'<div class="aiPicker">'+(creating?'<span>新接口</span>':'<select id="aiProfile" aria-label="切换 AI 接口">'+selector+'</select>')+controls+'</div>':'')+
       '<div class="aiFields">'+
       '<label>名称<input id="aiName" maxlength="40" autocomplete="off" placeholder="可选，默认使用模型 ID" value="'+esc(draft.name||'')+'"></label>'+
@@ -110,16 +108,49 @@ const AIProfiles=(()=>{
         '<small id="aiReasoningHint" aria-live="polite"></small></div>'+
       '<p class="assistNote">兼容 OpenAI Chat Completions · 远程接口需用 HTTPS，换地址需重填密钥。</p>'+
       '<div class="cRow aiActions"><span id="testStatus" role="status"></span>'+
-      (!creating&&c.enabled?button('disable','power','立即停用实时 AI'):'')+button('testConfig','plug','发送一次请求测试连接，不验证思考强度')+
+      button('testConfig','plug','发送一次请求测试连接，不验证思考强度')+
       button('saveConfig','save',creating&&stored?'保存并切换到新接口':'保存设置','primary',creating&&stored?'保存并切换':'保存设置')+'</div></div>';
     reasoning();
   }
+  function summary(){
+    const c=current,enabled=$('#aiEnabled');
+    enabled.checked=!!c.enabled;
+    enabled.disabled=false;
+    $('#aiForm').inert=false;
+    $('#aiHint').textContent=c.enabled?'局势变化时，教练会调用当前模型分析本轮操作':
+      '当前使用本地建议，开启后会调用模型，可能产生费用';
+    $('#apiSummary').textContent=c.model?
+      [c.name!==c.model&&c.name,c.model,'思考强度 '+labels[validEffort(c.reasoningEffort)].split(' · ')[0]].filter(Boolean).join(' · '):
+      '添加接口，选择模型和思考强度';
+  }
+  async function toggle(){
+    const enabled=$('#aiEnabled'),on=enabled.checked;
+    if(!current.profileId){
+      // First-time setup needs an explicit save before it can start charging.
+      if(!on){summary();return;}
+      $('#aiHint').textContent='保存接口后启用实时 AI，目前只提供本地建议';
+      $('#apiSettings').open=true;
+      if(!$('#aiBase').value)$('#aiBase').focus();
+      else if(!$('#aiModel').value)$('#aiModel').focus();
+      return;
+    }
+    enabled.disabled=true;
+    $('#aiForm').inert=true;
+    Settings.resetConfirmation();
+    try{
+      // Never submit the editor's pending URL, API key or model with this switch.
+      await native.core.invoke('dispatch',{msg:{type:on?'enableCoach':'disableCoach',profileId:current.profileId}});
+    }catch(e){summary();toast(String(e));}
+  }
   function load(data){
+    const toggled=['enableCoach','disableCoach'].includes(data.change)&&data.profileId===current.profileId;
     current=data;
+    summary();
     if(!$('#aiBase'))return;
+    if(toggled){toast(data.enabled?'实时 AI 已开启':'已切回本地建议');return;}
     paint();
     const text=data.change==='selectCoach'?'已切换 · '+data.name:data.change==='resetCoach'?'已删除当前接口 · 实时 AI 已关闭':
-      data.change==='disableCoach'?'实时 AI 已停用':'已保存 · '+data.name;
+      '已保存 · '+data.name;
     if(data.change)toast(text);
   }
   function unlock(status){
@@ -202,7 +233,7 @@ const AIProfiles=(()=>{
     reasoning();
     if(!$('.modelCombo [data-coach=toggleModels]'))list.insertAdjacentHTML('beforebegin',button('toggleModels','arrow','选择模型','text'));
     status.textContent='已获取 '+data.models.length+' 个模型';
-    if($('#aiPane').hidden)return;
+    if(!Settings.visible()||$('#aiPane').hidden||!$('#apiSettings').open)return;
     $('#aiModel').focus({preventScroll:true});
     openModels();
   }
@@ -215,7 +246,7 @@ const AIProfiles=(()=>{
   }
   async function submit(msg){
     const status=$('#testStatus');
-    if(!status||status.dataset.pending)return;
+    if(!status||status.dataset.pending||$('#aiEnabled').disabled)return;
     closeModels(msg.type==='listCoachModels');
     const listing=msg.type==='listCoachModels',test=msg.type==='testCoach';
     delete status.dataset.request;
@@ -227,6 +258,7 @@ const AIProfiles=(()=>{
       if(listing)$('[data-coach=fetchModels]').setAttribute('aria-busy','true');
     }else{
       status.dataset.pending='true';
+      $('#aiEnabled').disabled=true;
       for(const field of $$('#aiForm input,#aiForm button,#aiForm select'))field.disabled=true;
     }
     status.textContent=listing?'正在获取模型…':test?'正在连接…':msg.type==='selectCoach'?'正在切换…':'正在保存…';
@@ -234,6 +266,7 @@ const AIProfiles=(()=>{
     catch(e){
       if(!status.isConnected||msg.request&&status.dataset.request!==String(msg.request))return;
       delete status.dataset.pending;unlock(status);
+      $('#aiEnabled').disabled=false;
       status.textContent=String(e);
       if($('#aiProfile'))$('#aiProfile').value=String(current.profileId);
       for(const field of $$('#aiForm input,#aiForm button,#aiForm select'))field.disabled=false;
@@ -242,6 +275,13 @@ const AIProfiles=(()=>{
   }
   function init(){
     const root=$('#aiForm');
+    $('#aiEnabled').onchange=toggle;
+    $('#apiSettings').addEventListener('toggle',()=>{
+      if(!$('#apiSettings').open){
+        closeModels();
+        Settings.resetConfirmation();
+      }
+    });
     root.addEventListener('keydown',ev=>{
       if(ev.target.id!=='aiModel'||ev.isComposing)return;
       const list=$('#aiModels'),key=ev.key;
@@ -305,11 +345,18 @@ const AIProfiles=(()=>{
         if(open)openModels();else closeModels();
         break;
       }
-      case 'disable':submit({type:'disableCoach'});break;
       case 'resetConfig':if(confirm('确认删除当前接口和密钥'))submit({type:'resetCoach'});break;
     }
   }
-  return {init,paint,load,reply,models,handle};
+  function enter(){
+    if(!$('#aiBase')){summary();paint();}
+  }
+  function close(){
+    $('#apiSettings').open=false;
+    $('#aiForm').replaceChildren();
+    capabilities.clear();efforts.clear();
+  }
+  return {init,enter,close,load,reply,models,handle};
 })();
 
 // The native updater owns release selection, verification and file paths.
@@ -585,10 +632,9 @@ const Settings=(()=>{
     }
     resetConfirmation();
     AppUpdates.cancel();
-    if(section==='ai'&&!$('#aiBase'))AIProfiles.paint();
+    if(section==='ai'){AIProfiles.enter();Notebook.paint();}
     if(section==='data')refreshData();
     if(section==='about')AppUpdates.read();
-    if(section==='knowledge'){Notebook.paint();Coach.showKnowledge();}
     $('.settingsBody').scrollTop=0;
     if(changed)Motion.enter(pane,9,0);
   }
@@ -610,7 +656,7 @@ const Settings=(()=>{
   function refreshData(){
     if(!visible())return;
     $('#forgetSamples').disabled=!db;
-    if(!$('#knowledgePane').hidden){Notebook.paint();Coach.showKnowledge();}
+    if(!$('#aiPane').hidden)Notebook.paint();
     if($('#dataPane').hidden)return;
     $('#dataStatus').textContent=db?'DataJ · S'+db.set+' · '+db.version+'　'+$('#source').textContent+
       '　榜单 '+db.comps.filter(c=>c.sampleCount>=(db.rankMinSample??50)).length+' 套 · 全库 '+db.comps.length+' 套':'暂无本地数据';
@@ -633,7 +679,7 @@ const Settings=(()=>{
     if(!visible())return;
     AppUpdates.cancel();
     // Never keep an unsaved credential or a pending search after leaving settings.
-    $('#aiForm').replaceChildren();
+    AIProfiles.close();
     if($('#memoryEditor').matches(':popover-open'))$('#memoryEditor').hidePopover();
     Coach.clearLookup();
     $('#settingsPage').hidden=true;

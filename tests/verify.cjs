@@ -29,7 +29,8 @@ assert.equal(smoke.soundSettings,true,'Restore and preview independent sound pre
 assert.equal(smoke.corgiTransitions,true,'Pause and resume the knight, salute once and honor reduced motion');
 assert.equal(smoke.versionFits,true);
 assert.equal(smoke.scoutOrder,true,'older scouting frame must not replace newer evidence');
-assert.deepEqual(smoke.settingsLabels,['通用','AI 教练','知识库','数据','使用说明','关于']);
+assert.deepEqual(smoke.settingsLabels,['通用','AI 教练','数据','使用说明','关于']);
+for(const key of ['coachSettings','guideFilters','guideCopy','profileToggle'])assert.equal(smoke[key],true,key);
 for(const key of ['dataSettings','about','aboutSmall'])assert.ok(smoke[key].width>=800,key);
 for(const key of ['corgi','mascotMotion','mainPool','mainPriority','notebook','studio','studioBoards','allBoardCells','autoSea','learnedTeam'])assert.equal(smoke[key],true,key);
 assert.equal(smoke.error,undefined,smoke.error);
@@ -75,7 +76,7 @@ assert.ok(smoke.profiles.width>=800);
 for(const field of ['llmFields','modelsDraft','modelFilter','modelKeyboard','modelPick','modelClear','modelsSaved','modelsLate','reviewInterrupt'])assert.equal(smoke[field],true,field);
 assert.ok(smoke.modelPicker.width>=800);
 assert.deepEqual(smoke.toolPages,['overview','board','gear','hex','rivals']);
-assert.deepEqual(smoke.settingsFit,[true,true,true,true,true,true]);
+assert.deepEqual(smoke.settingsFit,[true,true,true,true,true]);
 assert.match(smoke.glassPrimary,/gradient/);
 assert.equal(smoke.glassExpanded,true);
 assert.deepEqual(smoke.rig.steps,[true,true,true]);

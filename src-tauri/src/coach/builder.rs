@@ -276,7 +276,7 @@ pub(super) fn start(
 ) -> Result<()> {
     ensure!(
         only || (!c.model.is_empty() && !c.base.is_empty()),
-        "请先在设置 → AI 教练保存一个模型接口，也可以只搜索攻略"
+        "请先在「设置 → AI 教练 → 大模型 API 设置」保存一个接口，也可以只搜索攻略"
     );
     let d = Draft::read(&db, msg, only)?;
     let (tx, rx) = oneshot::channel();

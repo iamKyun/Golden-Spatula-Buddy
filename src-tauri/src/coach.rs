@@ -193,7 +193,7 @@ pub fn dispatch(app: &tauri::AppHandle, dir: &Path, msg: &Value) -> Result<()> {
             post(app, "coachConfig", profiles.public());
             return Ok(());
         }
-        "saveCoach" | "selectCoach" | "disableCoach" | "resetCoach" => {
+        "saveCoach" | "selectCoach" | "enableCoach" | "disableCoach" | "resetCoach" => {
             profiles.update(mode, msg)?;
             profiles.persist(dir)?;
             builder::cancel(None);

@@ -1,7 +1,7 @@
 //! Local endpoint profiles. Only the current endpoint is used by the agent.
 //! Secrets are DPAPI blobs, never exposed in a settings event or copied
 //! between entries, even if they point at the same provider.
-use super::{data, from_msg, public, settings, Config};
+use super::{data, endpoint, from_msg, models, public, settings, Config};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -161,6 +161,21 @@ impl Profiles {
                 ensure!(self.profiles.iter().any(|p| p.id == next), "未找到这个接口");
                 self.active = next;
             }
+            "enableCoach" => {
+                // Unlike legacy form submissions, enabling live requests always
+                // requires the explicit saved profile the player just saw.
+                let saved = self
+                    .active()
+                    .context("请先在「大模型 API 设置」保存一个接口")?;
+                ensure!(msg.get("profileId").is_some(), "请先选择接口");
+                let c = &saved.config;
+                ensure!(
+                    c.base.len() <= 500 && !c.model.trim().is_empty() && models::valid_id(&c.model),
+                    "请在「大模型 API 设置」检查接口地址和模型 ID"
+                );
+                endpoint(&c.base)?;
+                self.enabled = true;
+            }
             "disableCoach" => self.enabled = false,
             "resetCoach" => {
                 // Deleting an active profile must not start billing a different provider.
@@ -177,6 +192,75 @@ impl Profiles {
 mod tests {
     use super::super::protect;
     use super::*;
+
+    #[test]
+    fn enable_only_resumes_the_saved_active_profile() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = &temp.path().join("data");
+        let file = settings(root);
+        let mut a = Profiles::load(root)?;
+        let mut form = json!({"profileId":0,"newProfile":true,"name":"本机",
+            "base":"http://127.0.0.1:61000/v1","model":"offline","enabled":false});
+        assert!(a.update("enableCoach", &form).is_err());
+        assert!(!a.current().enabled && !file.exists());
+        a.update("saveCoach", &form)?;
+        a.persist(root)?;
+        assert!(a.update("enableCoach", &json!({})).is_err());
+        assert!(a.update("enableCoach", &json!({"profileId":0})).is_err());
+        // A local endpoint may legitimately have no API key.
+        a.update("enableCoach", &json!({"profileId":1}))?;
+        assert!(a.current().enabled && a.current().token.is_empty());
+        let other = json!({"profileId":1,"newProfile":true,"name":"备用",
+            "base":"http://localhost:61001/v1","model":"second","key":"second-test-key",
+            "enabled":true,"reasoningMode":"effort","reasoningEffort":"high",
+            "reasoningWire":"nested","reasoningOptions":["low","high"]});
+        a.update("saveCoach", &other)?;
+        a.persist(root)?;
+        let before = fs::read(&file)?;
+        a.update("disableCoach", &json!({"profileId":2}))?;
+        a.persist(root)?;
+        let mut a = Profiles::load(root)?;
+        assert!(!a.current().enabled);
+        assert!(a.update("enableCoach", &json!({"profileId":1})).is_err());
+        assert!(!a.current().enabled);
+        // A stale editor cannot create, switch or replace the saved endpoint.
+        form["profileId"] = json!(2);
+        form["nextId"] = json!(1);
+        form["clearKey"] = json!(true);
+        form["key"] = json!("ignored-test-key");
+        form["reasoningEffort"] = json!("invalid");
+        a.update("enableCoach", &form)?;
+        a.persist(root)?;
+        assert_eq!(fs::read(&file)?, before);
+        let saved = Profiles::load(root)?;
+        assert!(saved.current().enabled);
+        assert_eq!(saved.public()["profileId"], 2);
+        assert_eq!(saved.public()["reasoningEffort"], "high");
+        assert_eq!(protect(&saved.current().token, false)?, b"second-test-key");
+        Ok(())
+    }
+
+    #[test]
+    fn enable_rejects_invalid_saved_endpoints_without_using_the_form() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = &temp.path().join("data");
+        let file = settings(root);
+        fs::create_dir_all(file.parent().unwrap())?;
+        for (base, model) in [
+            ("http://example.org/v1", "model"),
+            ("https://example.org/v1", "  "),
+            ("https://example.org/v1", "invalid\nmodel"),
+        ] {
+            let bytes = serde_json::to_vec(&json!({"base":base,"model":model,"enabled":false}))?;
+            fs::write(&file, &bytes)?;
+            let mut profiles = Profiles::load(root)?;
+            let form = json!({"profileId":1,"base":"http://localhost/v1","model":"valid"});
+            assert!(profiles.update("enableCoach", &form).is_err());
+            assert!(!profiles.current().enabled);
+            assert_eq!(fs::read(&file)?, bytes);
+        }
+        Ok(())
+    }
 
     #[test]
     fn migrate_switch_and_remove_without_sharing_tokens() -> Result<()> {

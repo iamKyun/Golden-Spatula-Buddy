@@ -285,7 +285,6 @@
     <div role="navigation" aria-label="设置分类">
       <button data-pane="general" aria-controls="generalPane" aria-current="page" data-glyph="settings" aria-label="通用"></button>
       <button data-pane="ai" aria-controls="aiPane" data-glyph="spark" aria-label="AI 教练"></button>
-      <button data-pane="knowledge" aria-controls="knowledgePane" data-glyph="book" aria-label="知识库"></button>
       <button data-pane="data" aria-controls="dataPane" data-glyph="layers" aria-label="数据"></button>
       <button data-pane="help" aria-controls="helpPane" data-glyph="help" aria-label="使用说明"></button>
       <button data-pane="about" aria-controls="aboutPane" data-glyph="info" aria-label="关于"></button>
@@ -410,8 +409,71 @@
       </div>
     </section>
     <section id="aiPane" aria-labelledby="aiTitle" hidden>
-      <h2 id="aiTitle">AI 教练 · LLM 设置</h2>
-      <div id="aiForm" class="prefForm"></div>
+      <h2 id="aiTitle">AI 教练</h2>
+      <div class="prefBlock coachOptions">
+        <label class="prefRow" for="aiEnabled">
+          <i data-icon="spark"></i>
+          <span>实时 AI<small id="aiHint">开启后，教练会根据局势变化调用已选模型</small></span>
+          <input type="checkbox" class="prefSwitch" role="switch" id="aiEnabled" aria-describedby="aiHint">
+        </label>
+        <details id="apiSettings">
+          <summary><i data-icon="plug"></i><span>大模型 API 设置<small id="apiSummary">配置接口、模型和思考强度</small></span>
+            <i data-icon="arrow"></i>
+          </summary>
+          <div id="aiForm" class="prefForm"></div>
+        </details>
+      </div>
+      <section id="knowledgePane" aria-labelledby="knowledgeTitle">
+        <div class="bookHead"><h3 id="knowledgeTitle">知识库</h3><small id="memoryCount"></small>
+          <button type="button" id="addMemory" class="primary" data-glyph="plus" data-caption="新建策略" aria-label="新建教练策略"></button>
+        </div>
+        <div class="bookTabs" role="group" aria-label="知识分类">
+          <label><input name="bookView" type="radio" value="guides" checked><i data-icon="route"></i>运营策略</label>
+          <label><input name="bookView" type="radio" value="mine"><i data-icon="book"></i>我的策略</label>
+          <label><input name="bookView" type="radio" value="memory"><i data-icon="spark"></i>对局记忆</label>
+          <label><input name="bookView" type="radio" value="source"><i data-icon="library"></i>版本资料</label>
+        </div>
+        <div id="guideBook">
+          <div class="guideFilters">
+            <div class="lookupBox"><i data-icon="search"></i><input type="search" id="guideSearch" aria-label="搜索运营策略" placeholder="搜索打法、阵容或作者" maxlength="42" autocomplete="off"></div>
+            <select id="guideScope" aria-label="筛选适用范围">
+              <option value="">全部策略</option>
+              <option value="general">通用思路</option>
+              <option value="season">本季阵容</option>
+            </select>
+          </div>
+          <p id="guideStatus" class="prefNote" role="status"></p>
+          <div id="guideCards"></div>
+        </div>
+        <div id="personalBook" hidden>
+          <div class="lookupBox"><i data-icon="search"></i><input type="search" id="noteSearch" aria-label="搜索我的策略" placeholder="查找阵容、笔记或运营策略"></div>
+          <p class="prefNote">按阵容和局势调用。个人文字只在本机显示，选阵偏好参与本地评分。</p>
+          <div id="noteCards"></div>
+        </div>
+        <div id="matchBook" hidden>
+          <div class="prefRow"><span>参考本赛季的对局<small>仅使用已记录的实际对局，手动固定优先。清除记忆会保留复盘。</small></span>
+            <input id="useMemory" aria-label="使用对局记忆" class="prefSwitch" type="checkbox" role="switch" checked>
+            <button id="clearMemory" type="button" data-glyph="trash" data-caption="清除记忆" aria-label="清除本赛季对局记忆"></button></div>
+          <div id="learnedCards"></div>
+        </div>
+        <div id="sourceBook" class="prefForm" hidden>
+          <div class="prefHeading"><h3>赛季资料</h3><small id="bookCount"></small></div>
+          <p class="prefNote">阵容样本与攻略随数据更新。点「另存策略」保存到「我的策略」。</p>
+          <div class="lookupBox"><i data-icon="search"></i><input type="search" id="lookup" aria-label="搜索知识库" placeholder="搜索阵容、弈子、装备、强化或运营节奏" maxlength="42" autocomplete="off"></div>
+          <div id="lookupHits" aria-live="polite"></div>
+        </div>
+        <form id="memoryEditor" popover="auto" autocomplete="off">
+          <div class="rosterBar"><strong id="memoryHeading">新建策略</strong><button type="button" id="cancelMemory" data-glyph="close" aria-label="取消编辑"></button></div>
+          <label>标题<input type="text" id="memoryName" required maxlength="50" placeholder="例如 四阶段保血"></label>
+          <label>适用阵容<select id="memoryTeam"></select></label>
+          <div class="memoryPair">
+            <label>触发时机<select id="memoryWhen"><option value="">整局</option><option value="early">前期 · 1–2 阶段</option><option value="mid">中期 · 3–4 阶段</option><option value="late">后期 · 5 阶段起</option><option value="low">血量 ≤ 35</option><option value="rich">金币 ≥ 50</option></select></label>
+            <label>教练怎么用<select id="memoryEffect"><option value="">仅提醒</option><option value="prefer">优先考虑这套阵容</option><option value="avoid">降低这套阵容优先级</option><option value="safe">偏向保分</option><option value="win">偏向争第一</option></select></label>
+          </div>
+          <label>内容<textarea id="memoryBody" rows="5" maxlength="1400" required placeholder="写下你的运营偏好、换人条件或想记住的经验"></textarea></label>
+          <div class="rosterBar"><span id="memoryStatus" role="status">仅保存在本机</span><button type="submit" data-glyph="save" class="primary" data-caption aria-label="保存策略"></button></div>
+        </form>
+      </section>
     </section>
     <section id="dataPane" aria-labelledby="dataTitle" hidden>
       <h2 id="dataTitle">数据</h2>
@@ -429,51 +491,13 @@
         </div>
       </div>
     </section>
-    <section id="knowledgePane" aria-labelledby="knowledgeTitle" hidden>
-      <div class="bookHead"><h2 id="knowledgeTitle">知识库</h2><small id="memoryCount"></small>
-        <button type="button" id="addMemory" class="primary" data-glyph="plus" data-caption="新建策略" aria-label="新建教练策略"></button>
-      </div>
-      <div class="bookTabs" role="group" aria-label="知识分类">
-        <label><input name="bookView" type="radio" value="mine" checked><i data-icon="book"></i>我的策略</label>
-        <label><input name="bookView" type="radio" value="memory"><i data-icon="spark"></i>对局记忆</label>
-        <label><input name="bookView" type="radio" value="source"><i data-icon="library"></i>版本资料</label>
-      </div>
-      <div id="personalBook">
-        <div class="lookupBox"><i data-icon="search"></i><input type="search" id="noteSearch" aria-label="搜索我的策略" placeholder="查找阵容、笔记或运营策略"></div>
-        <p class="prefNote">按阵容和局势调用。个人文字只在本机显示，选阵偏好参与本地评分。</p>
-        <div id="noteCards"></div>
-      </div>
-      <div id="matchBook" hidden>
-        <div class="prefRow"><span>参考本赛季的对局<small>仅使用已记录的实际对局，手动固定优先。清除记忆会保留复盘。</small></span>
-          <input id="useMemory" aria-label="使用对局记忆" class="prefSwitch" type="checkbox" role="switch" checked>
-          <button id="clearMemory" type="button" data-glyph="trash" data-caption="清除记忆" aria-label="清除本赛季对局记忆"></button></div>
-        <div id="learnedCards"></div>
-      </div>
-      <div id="sourceBook" class="prefForm" hidden>
-        <div class="prefHeading"><h3>赛季资料</h3><small id="bookCount"></small></div>
-        <p class="prefNote">阵容样本与攻略随数据更新。点「另存策略」保存到「我的策略」。</p>
-        <div class="lookupBox"><i data-icon="search"></i><input type="search" id="lookup" aria-label="搜索知识库" placeholder="搜索阵容、弈子、装备、强化或运营节奏" maxlength="42" autocomplete="off"></div>
-        <div id="lookupHits" aria-live="polite"></div>
-      </div>
-      <form id="memoryEditor" popover="auto" autocomplete="off">
-        <div class="rosterBar"><strong id="memoryHeading">新建策略</strong><button type="button" id="cancelMemory" data-glyph="close" aria-label="取消编辑"></button></div>
-        <label>标题<input type="text" id="memoryName" required maxlength="50" placeholder="例如 四阶段保血"></label>
-        <label>适用阵容<select id="memoryTeam"></select></label>
-        <div class="memoryPair">
-          <label>触发时机<select id="memoryWhen"><option value="">整局</option><option value="early">前期 · 1–2 阶段</option><option value="mid">中期 · 3–4 阶段</option><option value="late">后期 · 5 阶段起</option><option value="low">血量 ≤ 35</option><option value="rich">金币 ≥ 50</option></select></label>
-          <label>教练怎么用<select id="memoryEffect"><option value="">仅提醒</option><option value="prefer">优先考虑这套阵容</option><option value="avoid">降低这套阵容优先级</option><option value="safe">偏向保分</option><option value="win">偏向争第一</option></select></label>
-        </div>
-        <label>内容<textarea id="memoryBody" rows="5" maxlength="1400" required placeholder="写下你的运营偏好、换人条件或想记住的经验"></textarea></label>
-        <div class="rosterBar"><span id="memoryStatus" role="status">仅保存在本机</span><button type="submit" data-glyph="save" class="primary" data-caption aria-label="保存策略"></button></div>
-      </form>
-    </section>
     <section id="helpPane" aria-labelledby="helpTitle" hidden>
       <h2 id="helpTitle">使用说明</h2>
       <div class="prefBlock how" id="helpContent">
         <h3>主玩阵容</h3>
         <p>在推荐阵容库点「加入主玩」，或保存自定义阵容时勾选加入主玩。到「对局 → 主玩阵容」用上下箭头调整顺序。教练按局势比较主玩阵容，已选专属强化单独考虑。没有可用主玩时才看热门备选。在「对局」点「固定主玩」可以跨局保留，点「本局使用」只对本局生效。</p>
         <h3>AI 构筑与知识库</h3>
-        <p>点「AI 构筑」，输入打法生成三阶段站位、主 C、装备和运营。选「只优化运营」可保留现有棋盘。可以搜索公开攻略，再生成草稿，采纳后仍可编辑。设置里的知识库可手写策略、指定条件、查看对局记忆和保存版本资料。</p>
+        <p>点「AI 构筑」，输入打法生成三阶段站位、主 C、装备和运营。选「只优化运营」可保留现有棋盘。可以搜索公开攻略，再生成草稿，采纳后仍可编辑。到「设置 → AI 教练」查看内置运营策略和对局记忆。点「另存策略」可写下自己的打法和触发条件。接口、模型和思考强度都在「大模型 API 设置」里。</p>
         <h3>识别棋盘</h3>
         <p>游戏启动后自动识别，切回己方备战棋盘即可。点教练顶部的 <i data-icon="pause"></i> 暂停，<i data-icon="play"></i> 恢复。点 <i data-icon="board"></i> 展开本局棋盘，核对弈子、羁绊和商店。</p>
         <h3>局内提示</h3>
