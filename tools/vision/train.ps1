@@ -12,7 +12,10 @@ param(
   [switch]$BalanceZones,
   [switch]$EvaluateIdentity,
   [switch]$IdentityCoverage,
+  [string]$IdentityViews,
+  [string]$IdentityOutput,
   [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$')][string]$IdentityTrial,
+  [ValidateRange(1,50)][int]$IdentitySyntheticPercent = 30,
   [string]$CompareReport,
   [switch]$AugmentsOnly,
   [string]$AugmentCatalog,
@@ -46,8 +49,9 @@ if ($CheckVision -and ($PackageVision -or $Deploy -or $InstallDependencies -or $
     $IdentityRecords -or $NamesOnly -or $ReuseSplit)) {
   throw 'Use -CheckVision separately. It validates the cached release inputs offline and writes no package.'
 }
-if (($IdentityRecipe -ne 'classic' -or $PSBoundParameters.ContainsKey('IdentitySeed')) -and !$IdentityTrial) {
-  throw 'Use -IdentityRecipe or -IdentitySeed only for a named validation trial.'
+if (($IdentityRecipe -ne 'classic' -or $PSBoundParameters.ContainsKey('IdentitySeed') -or
+     $PSBoundParameters.ContainsKey('IdentitySyntheticPercent')) -and !$IdentityTrial) {
+  throw 'Use -IdentityRecipe, -IdentitySeed or -IdentitySyntheticPercent only for a named validation trial.'
 }
 if ($IdentityTrial -and (!$IdentityRecords -or $EvaluateIdentity -or $IdentityCoverage -or $IdentityModel -or $AugmentModel -or
     $AugmentsOnly -or $AugmentsOffline -or $AugmentCatalog -or $OfficialAugmentCatalog -or $Deploy -or
@@ -70,6 +74,13 @@ if (($IdentityModel -or $AugmentModel) -and !($PackageVision -or $CheckVision -o
 }
 if ($AugmentsOffline -and (!$AugmentsOnly -or $InstallDependencies)) {
   throw 'Offline augment training requires -AugmentsOnly and preinstalled dependencies.'
+}
+if ($IdentityViews -or $IdentityOutput) {
+  if (!$IdentityViews -or !$IdentityOutput -or !$IdentityRecords -or $EvaluateIdentity -or
+      $IdentityTrial -or $IdentityCoverage -or $BalanceZones -or $Deploy -or $PackageVision -or
+      $AugmentsOnly -or $VerifyOnly -or $NamesOnly -or $ReuseSplit -or $Step) {
+    throw 'Use -IdentityViews with -IdentityRecords and -IdentityOutput for local training crops only.'
+  }
 }
 $pythonPath = (Get-Item -LiteralPath $Python).FullName
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
@@ -156,6 +167,15 @@ try {
       throw 'Keep recording annotations and crops inside the ignored .work folder.'
     }
     $options = @()
+    if ($IdentityViews) {
+      $views=(Get-Item -LiteralPath ([IO.Path]::GetFullPath($IdentityViews,$root))).FullName
+      $target=[IO.Path]::GetFullPath($IdentityOutput,$root)
+      if (!$views.StartsWith("$root\.work\", [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Keep training references inside the ignored .work folder.'
+      }
+      Invoke-VisionPython "$PSScriptRoot/identity_views.py" --library $lib --records $records --manifest $views --output $target
+      return
+    }
     if ($IdentityCoverage) {
       if ($IdentityModel) { $options+=@('--model',[IO.Path]::GetFullPath($IdentityModel,$root)) }
       Invoke-VisionPython "$PSScriptRoot/identity_coverage.py" --library $lib --records $records --out "$workDir/identity-coverage" @options
@@ -180,7 +200,8 @@ try {
     if ($IdentityTrial) {
       $out="$workDir/identity-trials/$IdentityTrial"
       if (Test-Path -LiteralPath $out) {throw 'The identity trial already exists. Choose a new trial name.'}
-      $options+=@('--validation-only','--seed',$IdentitySeed,'--recipe',$IdentityRecipe.ToLowerInvariant())
+      $fraction=($IdentitySyntheticPercent / 100).ToString([Globalization.CultureInfo]::InvariantCulture)
+      $options+=@('--validation-only','--seed',$IdentitySeed,'--recipe',$IdentityRecipe.ToLowerInvariant(),'--synthetic-fraction',$fraction)
     }
     Invoke-VisionPython "$PSScriptRoot/train_identity.py" --library $lib --records $records --out $out --device $IdentityDevice --epochs $IdentityEpochs @options
     return

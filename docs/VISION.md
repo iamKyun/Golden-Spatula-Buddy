@@ -127,6 +127,24 @@ cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml ben
 
 查看 `.work/ml/identity-coverage/coverage.md` 和同目录的 `coverage.json`。每行按训练、验证、测试三组列出场上与备战席裁片数和去重录像数。优先补齐缺少正样本的类别和缺失视角。已知对手画面不计入己方覆盖，旧记录的未知视角单列计数。覆盖表不包含文件路径和录像标识。训练与上线还需要独立验证和事件回放。
 
+### 用本地透明参考图补充训练
+
+先准备有权使用的本机透明 PNG。画布保留统一视野和相对尺寸，同一弈子的多张图来自不同实际观察角度。不要用头像、商店卡面、验证或测试录像制作参考图。清单的 `set` 取自本机赛季库，`roster` 是完整有序名单的摘要，与 `classifiers.fingerprint` 一致。每个 `heroes` 条目填写本季 `id`、`name` 和相对清单的 `views` 文件数组。只列有参考图的弈子即可。
+
+```json
+{"set":19,"roster":"替换为本机名单的 SHA-256","heroes":[{"id":"1554","name":"凯南","views":["views/front.png","views/side.png"]}]}
+```
+
+```powershell
+$lib = 'GoldenSpatulaBuddy/data/library.json'
+$dir = '.work/ml/ident19'
+./tools/vision/train.ps1 -Python $python -Library $lib -IdentityViews "$dir/views.json" -IdentityRecords "$dir/records.json" -IdentityOutput "$dir/mixed.json"
+./tools/vision/train.ps1 -Python $python -Library $lib -IdentityRecords "$dir/mixed.json" -IdentityCoverage
+./tools/vision/train.ps1 -Python $python -Library $lib -IdentityRecords "$dir/mixed.json" -IdentityTrial views01 -IdentityRecipe wide-ema -IdentitySyntheticPercent 30
+```
+
+脚本在标注文件旁新建清单和同名目录，用程序绘制的场地、阴影和备战席背景生成 40 × 48 裁片。程序只读本机素材，保留原文件。模拟行必须标 `"synthetic": true`，只允许用于命名试验的训练集，不记录真实视角或对局。模拟样本占抽样权重的 1% 到 50%，默认 30%。真实数据必须同时有已知身份和拒识样本。覆盖表分列模拟数量，实战统计只数来自录像的裁片。用同一批独立录像比较增益，缺少独立正例的类别仍标为未验证。模拟覆盖不能代替场上、备战席和整局的验收。
+
 ### 准备与训练
 
 1. 使用有权处理的 PC 客户端画面。确认赛季、回合条、键鼠提示与商店位置，排除手游和其他游戏。按整段录像划分训练、验证和测试，尽量把同一场对局或连续切片归入同一组。保留来源、时间点和标注依据，禁止将原始画面放进仓库。
@@ -137,7 +155,7 @@ cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml ben
 [{"source":"recording-01","time":90,"path":"raw/0001.png","zone":"b","label":"1554","split":"train"}]
 ```
 
-4. 在项目根目录用文中同一 Python 环境运行以下命令。试验时加 `-IdentityTrial trial01`，模型写到 `.work/ml/identity-trials/trial01`，不覆盖同名试验。试验仍检查所有裁片的组别与冲突，只对验证集评分。 可用 `-IdentityRecipe wide-ema -IdentitySeed 3186 -IdentityEpochs 84` 对照加宽网络、提高稀有类别与拒识类采样权重并对参数做指数移动平均的方案。报告记录训练方案、随机种子和最佳轮次。实验权重不能直接替换发布包。选定候选后用下方的独立评估命令复测。此模式只训练弈子模型，默认双线程 CPU。可选 `-IdentityDevice cuda`，开游戏时避免占用游戏显卡。
+4. 在项目根目录用文中同一 Python 环境运行以下命令。试验时加 `-IdentityTrial trial01`，模型写到 `.work/ml/identity-trials/trial01`，不覆盖同名试验。试验仍检查所有裁片的组别与冲突，只对验证集评分。可用 `-IdentityRecipe wide-ema -IdentitySeed 3186 -IdentityEpochs 84` 对照加宽网络、提高稀有类别与拒识类采样权重并对参数做指数移动平均的方案。报告记录训练方案、随机种子和最佳轮次。实验权重不能直接替换发布包。选定候选后用下方的独立评估命令复测。此模式只训练弈子模型，默认双线程 CPU。可选 `-IdentityDevice cuda`，开游戏时避免占用游戏显卡。
 
 ```powershell
 ./tools/vision/train.ps1 -Python $python -IdentityRecords .work/ml/ident19/records.json -IdentityEpochs 54

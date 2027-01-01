@@ -46,7 +46,10 @@ def counts(pairs):
 
 def summarize(spec, rows, predictions):
     roster = dict(spec["roster"])
-    train = Counter(r["label"] for r in rows if r["split"] == "train")
+    if any(r.get("synthetic") and r["split"] != "train" for r in rows):
+        raise ValueError("Synthetic views cannot be used for validation or held-out scoring")
+    train = Counter(r["label"] for r in rows if r["split"] == "train" and not r.get("synthetic"))
+    simulated = Counter(r["label"] for r in rows if r.get("synthetic"))
     test = [(i, r) for i, r in enumerate(rows) if r["split"] == "test"]
     if not test or len(test) != len(predictions):
         raise ValueError("Missing or incomplete held-out predictions")
@@ -83,7 +86,7 @@ def summarize(spec, rows, predictions):
                 "games": len({r["game"].strip().casefold() for r in part})
                 if part and all(r.get("game") for r in part) else None,
             }
-        by_id[key] = {"covered": key in spec["ids"], "train": train[key],
+        by_id[key] = {"covered": key in spec["ids"], "train": train[key], "synthetic": simulated[key],
                       "status": "measured" if actual else "unverified", "zones": zones,
                       "test": len(actual), "correct": actual.count(key) if actual else None,
                       "miss": actual.count("?"), "wrong_id": sum(p not in ("?", key) for p in actual),

@@ -124,6 +124,26 @@ class IdentityReport(unittest.TestCase):
 @unittest.skipUnless(all(importlib.util.find_spec(x) for x in ("cv2", "torch", "onnxruntime", "numpy")),
                      "Optional local vision dependencies not installed")
 class IdentityInputs(unittest.TestCase):
+    def test_simulations_never_become_recordings_or_independent_evidence(self):
+        import numpy as np
+        from train_identity import check_groups, split_summary, training_weights
+        trial = dict(source="render", label="1", split="train", zone="f", synthetic=True)
+        for override in (dict(split="test"), dict(split="valid"), dict(view="own"), dict(label="?"),
+                         dict(synthetic="false"), dict(game="not-an-actual-game")):
+            with self.assertRaises(ValueError):
+                check_groups({**trial, **override}, {})
+        check_groups(trial, {})
+        info = split_summary([trial])["train"]
+        self.assertEqual((info["recordings"], info["synthetic"], info["synthetic_classes"]), (0, 1, 1))
+        labels, zones = np.array([0, 1, 2, 2, 2, 2]), np.array(list("fbfbfb"))
+        fake = labels == 2
+        w = training_weights(labels, zones, True, True, fake, .25)
+        self.assertAlmostEqual(w[fake].sum(), .25)
+        self.assertAlmostEqual(w[~fake].sum(), .75)
+        for fraction in (0, .51):
+            with self.assertRaises(ValueError):
+                training_weights(labels, zones, False, False, fake, fraction)
+
     def test_trial_averaging_and_shapes(self):
         import copy
         import numpy as np

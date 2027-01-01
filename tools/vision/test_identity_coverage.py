@@ -35,6 +35,19 @@ class CoverageTest(unittest.TestCase):
         self.assertLess(table.index("| 乙 |"), table.index("| 甲 |"))
         self.assertNotIn("third", table)
 
+    def test_simulations_are_reported_separately(self):
+        fake = case("2", "simulation", synthetic=True)
+        stats = coverage(LIB, [case(), fake], ["1", "2"])
+        self.assertEqual(stats["train_classes"], 1)
+        self.assertEqual(stats["synthetic_classes"], 1)
+        self.assertEqual(stats["synthetic_only"], 1)
+        self.assertEqual(stats["rows"][1]["train"]["recordings"], 0)
+        self.assertEqual(stats["rows"][1]["synthetic"], 1)
+        self.assertIn("模拟训练覆盖 1 个", markdown(stats))
+        for override in (dict(split="valid"), dict(split="test"), dict(view="own"), dict(label="?")):
+            with self.assertRaises(ValueError):
+                coverage(LIB, [{**fake, **override}])
+
     def test_known_both_zones_need_all_three_splits(self):
         rows = [case("1", split, zone, split) for split in ("train", "valid", "test")
                 for zone in ("f", "b")]

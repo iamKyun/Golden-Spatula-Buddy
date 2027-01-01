@@ -27,6 +27,11 @@ def check_groups(row, groups):
     # Older crop sets have only a recording ID. Never infer ownership from a crop.
     if row.get("view", "unknown") not in ("own", "opponent", "unknown"):
         raise ValueError("Invalid board owner")
+    if type(row.get("synthetic", False)) is not bool:
+        raise ValueError("Invalid synthetic marker")
+    if row.get("synthetic") and (row["split"] != "train" or row.get("view", "unknown") != "unknown"
+                                 or row.get("label") == "?" or "game" in row):
+        raise ValueError("Synthetic identities are only for training, never an observed match")
     for field in ("source", "game", "cluster"):
         if field != "source" and field not in row:
             continue
@@ -41,8 +46,11 @@ def split_summary(rows):
     """Keep local recording and game identifiers out of metrics and stdout."""
     result = {}
     for split in ("train", "valid", "test"):
-        part = [r for r in rows if r["split"] == split]
+        part = [r for r in rows if r["split"] == split and not r.get("synthetic")]
+        simulated = [r for r in rows if r["split"] == split and r.get("synthetic")]
         result[split] = {
+            "synthetic": len(simulated),
+            "synthetic_classes": len({r["label"] for r in simulated}),
             "recordings": len({r["source"].strip().casefold() for r in part}),
             "games": len({r["game"].strip().casefold() for r in part})
             if part and all(r.get("game") for r in part) else None,
@@ -215,6 +223,20 @@ def sample_weights(labels, zones, balanced, wide=False):
     return weights / weights.sum()
 
 
+def training_weights(labels, zones, balanced, wide, synthetic, fraction):
+    """Keep simulated views from overwhelming the real scenes and rejection class."""
+    if not np.any(synthetic):
+        return sample_weights(labels, zones, balanced, wide)
+    if np.all(synthetic) or not np.any(labels[~synthetic] > 0) or not np.any(labels[~synthetic] == 0):
+        raise ValueError("A mixed trial needs recorded positives and rejection examples")
+    if not 0 < fraction <= .5:
+        raise ValueError("Bad simulation sampling fraction")
+    weights = np.zeros(len(labels), dtype=np.float64)
+    for selected, rate in ((~synthetic, 1.0 - fraction), (synthetic, fraction)):
+        weights[selected] = rate * sample_weights(labels[selected], zones[selected], balanced, wide)
+    return weights
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--records", type=Path, required=True)
@@ -224,6 +246,7 @@ def main():
     ap.add_argument("--pause", type=float, default=.012)
     ap.add_argument("--seed", type=int, default=1923)
     ap.add_argument("--recipe", choices=("classic", "wide-ema"), default="classic")
+    ap.add_argument("--synthetic-fraction", type=float, default=.30)
     ap.add_argument("--balance-zones", action="store_true")
     ap.add_argument("--validation-only", action="store_true", help="Export a candidate without predicting on test crops")
     ap.add_argument("--device", choices=["cpu", "cuda", "auto"], default="cpu")
@@ -252,6 +275,9 @@ def main():
     splits = np.array([r["split"] for r in rows])
     zone = np.array([r["zone"] for r in rows])
     tr, valid = np.flatnonzero(splits == "train"), splits == "valid"
+    synthetic = np.array([bool(rows[i].get("synthetic")) for i in tr])
+    if synthetic.any() and not args.validation_only:
+        ap.error("Synthetic training data is restricted to validation-only trials")
     if not np.any(valid & (y == 0)) or not np.any(valid & (y > 0)):
         raise ValueError("Independent validation needs positives and negatives")
     if not np.any(splits == "test"):
@@ -268,7 +294,7 @@ def main():
     yt = torch.tensor(y[tr], device=dev)
     x = downsample_filter(x)
     xv = torch.tensor(x[valid], device=dev)
-    weights = sample_weights(y[tr], zone[tr], args.balance_zones, wide=wide)
+    weights = training_weights(y[tr], zone[tr], args.balance_zones, wide, synthetic, args.synthetic_fraction)
     opt = torch.optim.AdamW(net.parameters(), lr=.0025, weight_decay=.015)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(opt, args.epochs)
     print("train", len(tr), "validation", len(xv), "classes", len(ids)-1, "device", dev)
@@ -323,6 +349,9 @@ def main():
               "threshold": threshold, "splits": split_summary(rows),
               "model_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
     report["recipe"] = args.recipe
+    report["synthetic_fraction"] = args.synthetic_fraction if synthetic.any() else 0
+    report["recorded_by_id"] = dict(Counter(rows[i]["label"] for i in tr if not rows[i].get("synthetic")))
+    report["synthetic_by_id"] = dict(Counter(rows[i]["label"] for i in tr if rows[i].get("synthetic")))
     report["validation_only"] = args.validation_only
     report["validation_by_id"] = validation_breakdown(rows, ids, logits, threshold)
     for split in (("valid",) if args.validation_only else ("valid", "test")):

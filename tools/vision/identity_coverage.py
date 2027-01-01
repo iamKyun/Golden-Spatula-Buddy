@@ -19,6 +19,7 @@ def coverage(library, records, model_ids=None):
     if not names or not model.issubset(names):
         raise ValueError("Unknown model or empty season roster")
     counts = Counter()
+    simulated = Counter()
     sources = defaultdict(set)
     views = Counter()
     for row in records:
@@ -28,6 +29,13 @@ def coverage(library, records, model_ids=None):
             raise ValueError("Unknown label, split or zone")
         if view not in ("own", "unknown", "opponent"):
             raise ValueError("Invalid board owner")
+        if type(row.get("synthetic", False)) is not bool:
+            raise ValueError("Invalid synthetic marker")
+        if row.get("synthetic"):
+            if split != "train" or view != "unknown" or key == "?" or "game" in row:
+                raise ValueError("Simulated views are only for offline training")
+            simulated[key] += 1
+            continue
         views[view] += 1
         if view == "opponent":
             continue
@@ -43,7 +51,7 @@ def coverage(library, records, model_ids=None):
 
     def hero(key):
         stats = {split: split_stats(key, split) for split in SPLITS}
-        return {"id": key, "name": names[key],
+        return {"id": key, "name": names[key], "synthetic": simulated[key],
                 "model": None if model_ids is None else key in model,
                 "gaps": [s + "/" + z for s in SPLITS for z in ZONES if not counts[key, s, z]],
                 **stats}
@@ -51,6 +59,8 @@ def coverage(library, records, model_ids=None):
     rows = [hero(key) for key in names]
     return {"set": library["set"], "heroes": len(names), "views": dict(views),
             "model_classes": None if model_ids is None else len(model),
+            "synthetic_classes": len(simulated),
+            "synthetic_only": sum(bool(r["synthetic"]) and not r["train"]["recordings"] for r in rows),
             "train_classes": sum(r["train"]["recordings"] > 0 for r in rows),
             "train_both_zones": sum(bool(r["train"]["field"] and r["train"]["bench"]) for r in rows),
             "all_splits_both_zones": sum(not r["gaps"] for r in rows),
@@ -71,11 +81,14 @@ def markdown(report):
         f"其中场上和备战席都有训练样本 {report['train_both_zones']} 个。"
         f"三组中都覆盖两个位置的有 {report['all_splits_both_zones']} 个。",
         "",
+        f"模拟训练覆盖 {report['synthetic_classes']} 个，其中 {report['synthetic_only']} 个还没有真实训练裁片。"
+        "模拟裁片在末列单独列出，不计入实战覆盖或录像数。",
+        "",
         "只统计己方和视角未知的裁片。录像数按来源去重。数量不代表识别准确率。"
         "「未知」表示尚未确认的身份，不保证是空格或负样本。",
         "",
-        "| 弈子 | 编号 | 已入模型 | 训练场上 | 训练席 | 录像 | 验证场上 | 验证席 | 录像 | 测试场上 | 测试席 | 录像 |",
-        "|---|---|---|" + "---:|" * 9,
+        "| 弈子 | 编号 | 已入模型 | 训练场上 | 训练席 | 录像 | 验证场上 | 验证席 | 录像 | 测试场上 | 测试席 | 录像 | 模拟训练 |",
+        "|---|---|---|" + "---:|" * 10,
     ]
     rows = sorted(report["rows"], key=lambda r: (r["train"]["recordings"], r["id"]))
     for row in rows + [dict(report["unlabeled"], name="未知", id="?", model=None)]:
@@ -83,6 +96,7 @@ def markdown(report):
         fields = [safe(row["name"]), row["id"], included]
         for split in SPLITS:
             fields.extend(cells(row[split]))
+        fields.append(str(row.get("synthetic", 0)))
         lines.append("| " + " | ".join(fields) + " |")
     return "\n".join(lines) + "\n"
 
