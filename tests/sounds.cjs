@@ -34,7 +34,7 @@ const context=vm.createContext({
   Guide:{open:noop,followTarget:noop,active:()=>false,suspend:noop},Journal:{paint:noop},
   Actions:{install:noop,set:noop,button:noop},Motion:{init:noop,reward:noop,navigate:noop,locked:cb=>cb(),cancelLock:noop,recognition:noop},
   LiveDesk:{init:noop,remember:noop,restore:noop,section:noop,hide:noop,sync:noop},
-  Studio:{init:noop,receive:noop},Notebook:{init:noop,invalidate:noop},
+  Studio:{init:noop,receive:noop},Poster:{init:noop,receive:noop},Notebook:{init:noop,invalidate:noop},
   Timeline:{clear:noop,setVisible:noop,resized:noop,pinHint:noop}
 });
 const run=code=>vm.runInContext(code,context);

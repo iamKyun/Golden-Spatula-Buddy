@@ -37,7 +37,7 @@ const Actions=(()=>{
   const createBadge='<circle cx="69" cy="69" r="26" fill="#087456" stroke="white" stroke-width="5"/>'+
     '<path d="M69 56v26M56 69h26" stroke="white" stroke-width="9" stroke-linecap="round"/>';
   for(const [name,subject] of Object.entries({
-    rosterAdd:'board',strategyAdd:'book',profileAdd:'plug',unitAdd:'person',hexAdd:'hex'
+    rosterAdd:'board',strategyAdd:'book',profileAdd:'plug',unitAdd:'person',hexAdd:'hex',gearAdd:'gear'
   }))symbols.set(name,art(name,'<g transform="scale(.85)">'+picture(subject)+'</g>'+createBadge));
 
   // Static readouts need only their resting image. Keep the extra moving

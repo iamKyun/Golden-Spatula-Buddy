@@ -19,6 +19,7 @@ if(process.argv[2]){
   assert.deepEqual(codes(staged),codes(live),'test copy and current roster codes differ');
 }
 const smoke=report('smoke.json');
+assert.equal(smoke.error,undefined,smoke.error);
 assert.deepEqual(smoke.brand,['金铲铲搭子 - Golden Spatula Buddy','金铲铲搭子']);
 const channel=process.argv[3]||smoke.appVersion.split('-').at(-1);
 assert.ok(['alpha','beta'].includes(channel));
@@ -37,7 +38,6 @@ assert.deepEqual(smoke.settingsLabels,['通用','AI 教练','数据','使用说�
 for(const key of ['coachSettings','guideFilters','guideCopy','profileToggle'])assert.equal(smoke[key],true,key);
 for(const key of ['dataSettings','about','aboutSmall'])assert.ok(smoke[key].width>=800,key);
 for(const key of ['corgi','mascotMotion','mainPool','mainPriority','notebook','studio','studioBoards','allBoardCells','autoSea','learnedTeam'])assert.equal(smoke[key],true,key);
-assert.equal(smoke.error,undefined,smoke.error);
 for(const key of ['coachScale','coachDraw','coachHand','coachHold','coachReturn','coachPath'])assert.equal(smoke[key],true,key);
 for(const key of ['traitCompare','traitTrack','traitExplain','traitByName','traitWatch','traitBudget','traitStale','traitFits','traitHeld','traitConflict','traitOff','traitNearby','trackOther'])
   assert.equal(smoke[key],true,key);
@@ -249,7 +249,8 @@ if(live.set===19){
 if(smoke.initial[0]>=1032&&smoke.initial[1]===815)assert.ok(smoke.visibleRows>=2);
 assert.deepEqual(smoke.initial,smoke.expanded.slice(0,2));
 assert.ok(smoke.sharedLineup.width>=800);
-for(const k of ['myRosters','rosterPanel','rosterEdit','rosterBoard','scanTarget','markerTurn','rosterLocked'])assert.ok(smoke[k].width>=800,k);
+for(const k of ['posterEntry','posterLocal','posterSelect','posterNarrow','posterConsent','posterReject','posterSync','posterAI','posterDraft','posterSave','posterCancel'])assert.equal(smoke[k],true,k);
+for(const k of ['posterImport','posterSmall','myRosters','rosterPanel','rosterEdit','rosterBoard','scanTarget','markerTurn','rosterLocked'])assert.ok(smoke[k].width>=800,k);
 for(const k of ['rosterReject','rosterSave','rosterList','rosterGuide','rosterBoardFits','rosterEditSaved','rosterTarget','editLocked','applyEdited','copyRoster','datajList','rosterRemove','rosterPin','rosterCreate','formationEditor','formationSplit','rosterUnpin','rosterNoRestore','rosterReload','rosterFile'])assert.equal(smoke[k],true,k);
 for(const k of ['targetSmall','targetUnpinned','targetArmed','targetWait','targetFold',
   'targetApplied','targetFollows','targetQuest','targetPending','targetCompleted','targetAgain','targetOverride','targetTimeout','targetDirect','targetPaused'])assert.equal(smoke[k],true,k);

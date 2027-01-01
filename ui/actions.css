@@ -43,6 +43,7 @@ button[data-do=scanTarget][aria-pressed=true] {background:var(--tint);color:var(
 .board-head button[data-glyph],.label button[data-glyph] {min-width:30px;width:30px;height:30px;border-radius:7px}
 .board-head button[data-glyph] svg,.label button[data-glyph] svg {width:16px;height:16px}
 .label .addPiece {color:var(--gold);border:1px dashed var(--edge);background:var(--s2)}
+.label .addPiece[data-glyph] .glyphArt,#rosterGear [data-add-gear] .glyphArt {width:21px;height:21px}
 .board .block {margin-bottom:10px}
 .board .label {margin-bottom:6px}
 .board .chipwrap {gap:7px;padding:2px 0 6px}

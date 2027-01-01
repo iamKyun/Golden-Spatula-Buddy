@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="match.css">
 <link rel="stylesheet" href="roster.css">
 <link rel="stylesheet" href="studio.css">
+<link rel="stylesheet" href="poster.css">
 <link rel="stylesheet" href="motion.css">
 <link rel="stylesheet" href="appearance.css">
 <link rel="stylesheet" href="live.css">
@@ -40,7 +41,10 @@
 <script src="timeline.js" defer></script>
 <script src="lineup.js" defer></script>
 <script src="roster-file.js" defer></script>
+<script src="poster-draft.js" defer></script>
 <script src="roster.js" defer></script>
+<script src="poster-photo.js" defer></script>
+<script src="poster.js" defer></script>
 <script src="mains.js" defer></script>
 <script src="live.js" defer></script>
 <script src="notebook.js" defer></script>
@@ -167,6 +171,69 @@
   </div>
   <div id="rosterGhost" aria-hidden="true" hidden></div>
 </form>
+<dialog id="posterDialog" aria-labelledby="posterHeading" aria-describedby="posterInfo">
+  <div class="posterHead">
+    <i data-icon="scanTeam"></i><h2 id="posterHeading">一图流导入</h2>
+    <span id="posterSeason"></span>
+    <button type="button" data-glyph="close" id="posterClose" aria-label="关闭一图流导入"></button>
+  </div>
+  <input id="posterFile" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden>
+  <section id="posterStart">
+    <div class="posterInvite">
+      <div class="posterArt" aria-hidden="true"><i data-icon="board"></i><i data-icon="search"></i></div>
+      <h3>把攻略图变成自己的阵容</h3>
+      <p>选择带完整棋盘的原图，自动识别弈子、站位和装备。</p>
+      <button class="primary" id="posterChoose" type="button" data-glyph="folder" data-caption="选择图片" aria-label="从电脑选择一张攻略图" autofocus></button>
+      <p>也可以直接在阵容库粘贴图片</p>
+    </div>
+    <p id="posterInfo">默认只在本机识别。遇到复杂排版，可自行选择 AI 识图。</p>
+  </section>
+  <div id="posterWork" hidden>
+    <section class="posterSource" aria-label="待识别图片">
+      <div class="posterBar">
+        <strong id="posterScope">原图</strong>
+        <button type="button" id="posterReset" data-glyph="back" data-caption="原图" aria-label="恢复原图并重新在本机识别" hidden></button>
+        <button type="button" id="posterZoom" data-glyph="search" data-caption="放大" aria-label="放大查看攻略图" aria-pressed="false"></button>
+        <button type="button" id="posterCrop" data-glyph="calibrate" data-caption="框选" aria-label="框选一张棋盘或裁掉无关信息" aria-pressed="false"></button>
+      </div>
+      <div id="posterViewport" tabindex="0" aria-label="攻略图预览">
+        <div id="posterCanvas">
+          <img id="posterImage" alt="本次导入的攻略图" draggable="false">
+          <div id="posterBox" hidden></div>
+        </div>
+      </div>
+      <div class="posterBar" id="posterCropBar" hidden>
+        <span id="posterCropHint">拖动鼠标框出要识别的区域</span>
+        <button id="posterCropUse" type="button" data-glyph="check" data-caption="识别选区" aria-label="在本机识别选区" disabled></button>
+      </div>
+    </section>
+    <section class="posterResult" aria-label="阵容预览">
+      <div class="posterBar" id="posterSources">
+        <strong>识别结果</strong>
+        <button type="button" id="posterViewLocal" aria-pressed="true" hidden data-glyph="board" data-caption="本地" aria-label="查看本机识别结果"></button>
+        <button type="button" id="posterViewAI" aria-pressed="false" hidden data-glyph="spark" data-caption="AI" aria-label="查看 AI 识图结果"></button>
+      </div>
+      <div id="posterPreview"></div>
+      <div id="posterConsent" hidden>
+        <strong id="posterModel"></strong>
+        <p id="posterPrivacy"></p>
+        <div class="posterBar">
+          <button type="button" id="posterNo" data-glyph="close" data-caption="取消" aria-label="取消发送"></button>
+          <button type="button" id="posterYes" class="primary" data-glyph="spark" data-caption="确认发送" aria-label="仅发送本次选择的图片和赛季名录"></button>
+        </div>
+      </div>
+    </section>
+  </div>
+  <p role="status" id="posterStatus" hidden></p>
+  <div id="posterFoot" hidden>
+    <button type="button" id="posterChange" data-glyph="folder" data-caption="换一张" aria-label="换一张攻略图"></button>
+    <button type="button" id="posterRetry" data-glyph="refresh" data-caption="本地重试" aria-label="重新在本机识别" hidden></button>
+    <button type="button" id="posterStop" data-glyph="close" data-caption="停止识别" aria-label="取消本次识别" hidden></button>
+    <button type="button" id="posterAI" data-glyph="spark" data-caption="AI 识图" aria-label="查看本次 AI 识图将使用的接口" aria-controls="posterConsent" aria-expanded="false"></button>
+    <button type="button" id="posterEdit" data-glyph="edit" data-caption="继续编辑" aria-label="在编辑器里调整阵容、主 C 和出装" disabled></button>
+    <button type="button" class="primary" id="posterSave" data-glyph="save" data-caption="保存阵容" aria-label="将当前预览保存为一套新阵容" disabled></button>
+  </div>
+</dialog>
 <form id="lineupForm" popover="auto" aria-label="导入本局目标" autocomplete="off">
   <div><strong>导入阵容码</strong><button type="button" data-glyph="close" aria-label="关闭导入" id="lineupClose"></button></div>
   <select id="lineupChoices" aria-label="选择分享阵容" hidden></select>
@@ -263,12 +330,13 @@
       <div><h1 id="title">版本推荐</h1><div id="sub"></div></div>
       <div id="filters">
         <div id="mainActions">
-          <button type="button" data-do="showLibrary" data-glyph="library" data-caption="添加主玩" aria-label="从推荐阵容库添加"></button>
+          <button type="button" data-do="showLibrary" data-glyph="mainAdd" data-caption="添加主玩" aria-label="从推荐阵容库添加"></button>
           <button type="button" data-do="showMine" data-glyph="book" data-caption="自定义阵容" aria-label="我的自定义阵容"></button>
           <button class="primary" type="button" data-do="buildTeam" data-glyph="spark" data-caption aria-label="AI 构筑"></button>
           <button type="button" data-do="closeMains" data-glyph="close" aria-label="关闭主玩阵容"></button>
         </div>
         <div id="searchBox" hidden><i data-icon="search"></i><input id="search" maxlength="36" placeholder="搜阵容、英雄、羁绊"></div>
+        <button id="openPoster" aria-haspopup="dialog" aria-controls="posterDialog" class="outline" type="button" data-do="importPoster" data-glyph="scanTeam" data-caption="一图流导入" aria-label="一图流导入" hidden></button>
         <button id="openStudio" class="outline" type="button" data-do="buildTeam" data-glyph="spark" data-caption aria-label="AI 构筑" hidden></button>
         <button id="newRoster" class="primary" type="button" data-do="newRoster" data-glyph="rosterAdd" data-caption="新建阵容" aria-label="新建自定义阵容" hidden></button>
         <select id="sort" aria-label="排序方式"><option value="fit">出场率</option><option value="pick">出场率</option><option value="avg">平均排名</option><option value="top4">前四率</option><option value="win">登顶率</option><option value="sample">样本数</option></select>
@@ -515,9 +583,10 @@
         <p>文字下方始终是深色不透明底。边缘和柯基栏略透，鼠标移入或拖动时加深。按住左侧柯基栏或六个点拖动，松手保存位置，右键复位。只有柯基栏接收点击，点文字区域仍能操作游戏。独占全屏遮挡时可用无边框全屏。</p>
         <h3>阵容与校准</h3>
         <p><i data-icon="scanTeam"></i> 识别本局阵容。30 秒内回游戏打开「收藏阵容」，有展开箭头时进入「后期」。核对成功后锁定，再点可取消识别。</p>
-        <p><i data-icon="route"></i> 在主窗口查看运营和站位。点英雄头像查看出装，点头像角标增删弈子。<i data-icon="copy"></i> 复制阵容码。用 <i data-icon="calibrate"></i> 校准读数，<i data-icon="plus"></i> 补充弈子或羁绊。新局点 <i data-icon="trash"></i> 清空上局记录。</p>
+        <p><i data-icon="route"></i> 在主窗口查看运营和站位。点英雄头像查看出装，点头像角标增删弈子。<i data-icon="copy"></i> 复制阵容码。用 <i data-icon="calibrate"></i> 校准读数，<i data-icon="unitAdd"></i> 补充弈子，<i data-icon="hexAdd"></i> 补充羁绊。新局点 <i data-icon="trash"></i> 清空上局记录。</p>
+        <p><i data-icon="scanTeam"></i> 在「阵容库」点「一图流导入」或粘贴攻略图。多套阵容放在一张图上时，框选一套完整棋盘。核对站位、主 C 和装备后保存，想调整可点「继续编辑」。只有名单、没有站位的等级方案会保存在备注里。</p>
         <h3>设置与隐私</h3>
-        <p><i data-icon="settings"></i> 调整识别间隔和局内提示。<i data-icon="spark"></i> 配置教练，<i data-icon="refresh"></i> 获取模型，<i data-icon="plug"></i> 测试连接，<i data-icon="save"></i> 保存。测试和实时分析可能产生接口费用，截图保留在本机。</p>
+        <p><i data-icon="settings"></i> 调整识别间隔和局内提示。<i data-icon="spark"></i> 配置教练，<i data-icon="refresh"></i> 获取模型，<i data-icon="plug"></i> 测试连接，<i data-icon="save"></i> 保存。实时游戏画面保留在本机。仅在「AI 识图」里确认后，才会发送本次攻略图或选区。测试、实时分析和 AI 识图可能产生接口费用。</p>
         <p><i data-icon="book"></i> 查阅知识库，<i data-icon="refresh"></i> 更新资料。阵容与过渡样本来自 DataJ。点击资料来源可核对原文。</p>
         <p>在「数据」里同步阵容和视觉增强包。点左下角版本号或打开「关于」，可检查 GitHub 新版本、查看更新说明或关闭自动检查。安装版在对局结束后点「重启并更新」，确认后会自动更新并重新打开搭子。便携版点「打开目录」找到压缩包。</p>
         <p class="prefNote">悬停或用 Tab 聚焦图标即可查看名称。</p>

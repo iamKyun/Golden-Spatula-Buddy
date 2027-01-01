@@ -52,7 +52,12 @@ fn headers<'a>(
 }
 pub fn request_with_auth(socket: &TcpStream, expected: Option<&str>) -> Result<Value> {
     let (mut reader, len) = headers(socket, expected, "POST /v1/chat/completions ")?;
-    ensure!((1..=64000).contains(&len), "invalid body length");
+    // The smoke-only guide upload also includes one in-memory JPEG.
+    #[cfg(feature = "smoke")]
+    let max = 512 * 1024;
+    #[cfg(not(feature = "smoke"))]
+    let max = 64000;
+    ensure!((1..=max).contains(&len), "invalid body length");
     let mut body = vec![0; len];
     reader.read_exact(&mut body)?;
     let raw = std::str::from_utf8(&body)?;
@@ -62,7 +67,12 @@ pub fn request_with_auth(socket: &TcpStream, expected: Option<&str>) -> Result<V
             .all(|k| !raw.contains(k)),
         "private metadata in request"
     );
-    Ok(serde_json::from_slice(&body)?)
+    let parsed: Value = serde_json::from_slice(&body)?;
+    ensure!(
+        len <= 64000 || parsed["messages"][1]["content"][1]["type"] == "image_url",
+        "unexpected large request"
+    );
+    Ok(parsed)
 }
 pub fn respond(mut socket: &TcpStream, status: u16, body: &Value) -> Result<()> {
     let raw = body.to_string();

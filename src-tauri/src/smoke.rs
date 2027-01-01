@@ -16,6 +16,8 @@ use windows::Win32::{
     UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE},
 };
 
+mod poster;
+
 pub fn mock_server(app: &AppHandle) -> Result<()> {
     use crate::coach::mock;
     use std::net::TcpListener;
@@ -63,12 +65,22 @@ pub fn mock_server(app: &AppHandle) -> Result<()> {
     });
     let handle = app.clone();
     thread::spawn(move || {
-        for (i, connection) in listener.incoming().take(12).enumerate() {
+        let mut calls = 0;
+        for connection in listener.incoming().take(13) {
             let Ok(socket) = connection else { break };
             let Ok(payload) = mock::request(&socket) else {
                 break;
             };
             let messages = crate::data::list(&payload["messages"]);
+            if payload["messages"][1]["content"][1]["type"] == "image_url" {
+                let state = handle.state::<StateRef>();
+                let db = state.lib.read().unwrap().clone();
+                let reply = poster::reply(&payload, &db);
+                let _ = mock::respond(&socket, 200, &reply);
+                continue;
+            }
+            let i = calls;
+            calls += 1;
             let tools = crate::data::list(&payload["tools"]);
             let has = |name: &str| tools.iter().any(|t| t["function"]["name"] == name);
             let result = |id: &str| {
@@ -343,6 +355,13 @@ fn verify_shop_crop(handle: usize, image: &image::RgbaImage, fixture: bool) -> R
 pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
     let state = app.state::<StateRef>();
     let dir = state.dir.parent().unwrap().to_owned();
+    if msg["poster"] == true {
+        let db = state.lib.read().unwrap().clone();
+        let picture = poster::guide(&state.dir.join("img"), &db)?;
+        let window = app.get_webview_window("main").context("test window")?;
+        window.eval(format!("window.__buddyGuide('{picture}')"))?;
+        return Ok(());
+    }
     if let Some(plan) = msg.get("tempo") {
         return crate::overlay::tempo_preview(
             &dir.join("data/img"),
@@ -395,6 +414,8 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
             | "matchHex"
             | "sharedLineup"
             | "myRosters"
+            | "posterImport"
+            | "posterSmall"
             | "libraryView"
             | "librarySmall"
             | "rosterPanel"

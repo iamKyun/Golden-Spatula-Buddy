@@ -162,6 +162,14 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 有上述素材时，`cargo test --release --locked --manifest-path src-tauri/Cargo.toml preview_hud_2k -- --ignored` 在屏幕外创建原生分层窗口，在 `.work/` 生成 `hud-preview-sim.png` 和 `hud-preview-board_ingame.png`。`bench::more::season_boundary` 将模拟的 S19 棋盘换成 S16 羁绊，再遮挡羁绊并恢复原图，检查隔离与自动恢复。
 
+**一图流导入**　`node tests/poster-photo.cjs` 检查图片格式、尺寸与框选，`node tests/poster-draft.cjs` 检查赛季、组队、多人同格、分人口备选、同名另存和写入失败。桌面测试用隔离图鉴生成棋盘，模拟主动粘贴，检查本机预览、AI 二次确认、切换、取消、窄窗、连续点击保存与编辑器。AI 只调用测试回环接口。
+
+可另外用本机实图检查站位和装备。设定两个绝对目录，`BUDDY_POSTER_DATA` 下放测试用 `library.json` 和 `img/`，`BUDDY_POSTER_FIXTURES` 下放原图与 `cases.json`。清单顶层要求 `set`、`version` 与非空 `cases`。每例用 `file` 指定目录内的文件名，按读盘行列顺序填写 `slots`，每格为 `[弈子ID, 行, 列, 星级, 装备ID列表]`，行列从 1 开始，未知星级填 0。另填 `level`、`carry`（可为 `null`）、`lineups` 和 `extras`（均为含 `level` 和 `ids` 的列表，缺省填空数组）。可选 `title` 核对标题，`confirmName` 填一个可读出完整名字的弈子 ID，同时验证单格和一整排的 OCR。请手工核对期望值，原图和清单留在仓库外或 `.work/`。
+
+```powershell
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml coach::poster_local::tests::known_examples -- --ignored --exact
+```
+
 **自定义阵容文件**　运行 `node tests/roster-file.cjs` 和 `./tools/build-rust.ps1 -CheckOnly`。用合成记录检查多赛季隔离、同目录旧键迁移和模板删除保护。首次成功创建或打开 `profile/rosters.json` 后，检查 `buddyRosterFile1Migrated` 标记。分别用空列表、损坏文件和迁移后移走文件验证旧键都不会回填。已有文件时只核验已登记模板的更正，不额外添加目标目录的模板。另检查手改棋盘、明确清空的出装、收藏和置顶能在重启后保留。
 
 跨目录验收请使用两个隔离测试目录。先在来源目录启动新版生成文件，退出两边，备份目标同名文件，只复制 `profile/rosters.json`。重启目标程序，检查各赛季的记录和模板标记，确认没有混入目标旧阵容，也没有带入来源的主玩固定、接口或复盘。安装包和便携包均不得包含个人阵容文件。

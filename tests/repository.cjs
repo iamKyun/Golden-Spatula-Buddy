@@ -43,14 +43,15 @@ for(const glyph of captures(html,/data-(?:glyph|icon)="([a-zA-Z]+)"/g)){
   assert.match(actions.button('',glyph,'测试'),/<svg |<img /,'Missing control '+glyph);
 }
 const buttons=captures(html,/<button\b([^>]*)>/g);
+assert.ok(buttons.some(b=>b.includes('data-do="showLibrary"')&&b.includes('data-glyph="mainAdd"')&&b.includes('data-caption="添加主玩"')));
 for(const button of buttons){
-  if(/\bdata-caption\b/.test(button))assert.doesNotMatch(button,/data-glyph="plus"/,'A captioned add action needs an illustrated subject');
+  assert.doesNotMatch(button,/data-glyph="plus"/,'A standalone add action needs an illustrated subject');
 }
-for(const [glyph,subject] of Object.entries({strategyAdd:'book',rosterAdd:'board',unitAdd:'person',profileAdd:'plug',hexAdd:'hex'})){
+for(const [glyph,subject] of Object.entries({strategyAdd:'book',rosterAdd:'board',unitAdd:'person',profileAdd:'plug',hexAdd:'hex',gearAdd:'gear'})){
   const svg=actions.icon(glyph,true);
   assert.ok(svg.includes('icons/'+subject+'.png')&&svg.includes('<circle')&&svg.includes('<path'),glyph+' needs artwork and its add badge');
 }
-for(const [id,caption] of [['newRoster','新建阵容'],['addMemory','新建策略'],['rosterPick','加弈子']]){
+for(const [id,caption] of [['openPoster','一图流导入'],['newRoster','新建阵容'],['addMemory','新建策略'],['rosterPick','加弈子']]){
   const found=buttons.filter(b=>b.includes(' id="'+id+'"'));
   assert.equal(found.length,1,caption+' needs its own button');
   const [button]=found;

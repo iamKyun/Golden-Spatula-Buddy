@@ -1099,6 +1099,8 @@ const Coach=(()=>{
       }
     }catch(error){toast(String(error));}
   });
-  return {matchReady:validFrame,profile:()=>({id:config.profileId,model:config.model}),diagnosticPlan,overlayPlan,currentMark,inGame,scouted,refreshing:()=>dirty&&!state?.held,current:()=>last,select,watching,toggleWatch,traitChoices,drawPiece,
+  return {matchReady:validFrame,profile:()=>({id:config.profileId,model:config.model}),
+    posterProfile:()=>({profileId:config.profileId,name:config.name,base:config.base,model:config.model}),
+    diagnosticPlan,overlayPlan,currentMark,inGame,scouted,refreshing:()=>dirty&&!state?.held,current:()=>last,select,watching,toggleWatch,traitChoices,drawPiece,
     guides:()=>book.entries.filter(k=>k.source==='运营参考'),sourceLink,showKnowledge,clearLookup,clearIntel,merge,update,receive,overlay,advance,reset,tick:autoAsk,newGame:Timeline.newGame,hasSession:Timeline.hasSession};
 })();

@@ -1,0 +1,104 @@
+/* Compare an explicit guide with the checked draft before opening the editor. */
+#posterDialog {
+  --post-gap:18px;
+  inset:0;margin:auto;max-height:94vh;width:min(566px,94vw);padding:0;
+  scrollbar-gutter:auto;border:1px solid var(--frame);border-radius:22px;
+  color:var(--text);background:var(--glass),var(--ink);box-shadow:var(--lip),0 26px 84px var(--shade)
+}
+#posterDialog::backdrop {background:var(--shade);backdrop-filter:blur(5px)}
+#posterDialog[open] {display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;overflow:hidden}
+#posterDialog:has(#posterWork:not([hidden])) {width:min(1020px,96vw);height:min(762px,94vh)}
+#posterDialog :is(h2,h3,p) {margin:0;line-height:1.55}
+#posterDialog h2 {font-size:18px}
+#posterDialog h3 {font-size:20px;color:var(--light);overflow-wrap:anywhere}
+#posterDialog button {flex:none;min-height:32px;border-radius:10px;justify-content:center}
+#posterDialog button:disabled {opacity:.46}
+#posterDialog button[data-caption] {width:auto;min-width:max-content;gap:6px;padding:0 12px}
+#posterDialog button:not(.primary,#posterClose) {background:var(--lead);border:1px solid var(--frame);color:var(--text)}
+#posterDialog button:not(.primary):is(:hover,:focus-visible):not(:disabled),
+#posterDialog button[aria-pressed=true]:not(.primary) {color:var(--gold);background:var(--focus-pane);border-color:var(--accent-line)}
+#posterDialog :focus-visible {outline:2px solid var(--swatch);outline-offset:1px}
+#posterDialog .posterHead,#posterDialog .posterBar,#posterFoot {display:flex;align-items:center;gap:10px}
+#posterDialog .posterHead {padding:13px var(--post-gap);border-bottom:1px solid var(--line)}
+.posterHead>svg {width:29px;height:29px}
+#posterClose {margin-left:auto}
+#posterDialog :is(#posterSeason,#posterStart p,.posterEmpty p,#posterStatus,#posterCropHint,small) {font-size:13px;color:var(--muted)}
+#posterStart {padding:var(--post-gap);overflow:auto;text-align:center}
+.posterInvite {
+  display:flex;flex-direction:column;align-items:center;gap:9px;padding:30px 12px 26px;
+  border-radius:17px;border:1px dashed var(--accent-line);
+  background:radial-gradient(ellipse at 50% 20%,var(--sky),transparent 68%),var(--surface)
+}
+.posterArt {width:92px;height:74px;position:relative;margin:0 auto 5px}
+.posterArt svg:first-child {height:72px;width:72px;transform:rotate(-8deg)}
+.posterArt svg:last-child {width:43px;height:43px;position:absolute;bottom:-4px;right:0;filter:drop-shadow(0 3px 4px var(--under))}
+#posterDialog #posterChoose {height:40px;padding-inline:24px;margin:12px 0 4px}
+#posterDialog #posterInfo {margin-top:16px}
+#posterWork {display:grid;grid-template-columns:1fr 1.06fr;gap:var(--post-gap);padding:var(--post-gap);min-height:0}
+#posterWork>section {min-width:0;min-height:0;display:flex;flex-direction:column;gap:10px}
+#posterDialog .posterBar>:first-child {margin-right:auto}
+#posterWork .posterBar {flex-wrap:wrap;gap:6px;min-height:32px}
+#posterWork .posterBar button {min-width:54px;min-height:30px;padding:0 9px;font-size:13px;height:30px;gap:5px}
+#posterWork .posterBar button svg {width:16px;height:16px}
+#posterDialog .posterBar strong {font-size:15px;color:var(--light)}
+#posterViewport,#posterPreview {min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:15px}
+#posterViewport {display:flex;background:var(--inlay)}
+#posterCanvas {position:relative;margin:auto;flex:none;overflow:hidden}
+#posterImage {display:block;width:100%;height:100%;user-select:none;pointer-events:none}
+#posterViewport.selecting #posterCanvas {cursor:crosshair;touch-action:none}
+#posterBox {position:absolute;pointer-events:none;border:2px solid #68eaff;background:#36b8ff14;box-shadow:0 0 0 1600px #0009}
+#posterPreview {padding:14px 16px;background:var(--surface);scrollbar-gutter:stable;box-shadow:var(--lip)}
+#posterPreview .posterBar {color:var(--muted);font-size:13px}
+#posterPreview .posterTabs {justify-content:start;padding-block:4px}
+#posterDialog .posterTabs button:first-child {margin-right:0}
+.posterEmpty {height:100%;min-height:118px;display:grid;align-content:center;justify-items:center;gap:8px;text-align:center}
+.posterEmpty>svg {height:46px;width:46px}
+.posterBoard {
+  --tile:polygon(50% 0,98% 24%,98% 76%,50% 100%,2% 76%,2% 24%);
+  border-radius:13px;background:var(--inlay);border:1px solid var(--line);padding:10px 12px
+}
+.posterBoard>div {width:93.33%;display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.posterBoard>div:nth-child(even) {margin-left:6.67%}
+.posterBoard>div+div {margin-top:-3%}
+.posterBoard>div>* {position:relative;display:block;aspect-ratio:.9;width:100%;height:auto;min-width:0;isolation:isolate}
+.posterBoard>div>*::before,.posterBoard>div>i::after {
+  content:"";position:absolute;inset:1.5%;clip-path:var(--tile);background:var(--price,var(--frame))
+}
+.posterBoard>div>i::after {inset:5%;background:var(--ink)}
+.posterBoard img {width:85%;height:85%;object-fit:cover;position:absolute;inset:7.5%;clip-path:var(--tile)}
+.posterGear img {width:100%;height:100%;object-fit:cover;position:absolute;inset:0}
+.posterBoard b,.posterBoard em {position:absolute;display:block;font-size:11px;line-height:15px}
+.posterBoard b {right:0;top:7%;padding:0 4px;color:#1b2940;background:#ffe087;border-radius:6px;box-shadow:0 1px 3px var(--shade)}
+.posterBoard em {left:50%;bottom:10%;transform:translateX(-50%);color:#ffdd7a;background:#071328cb;border-radius:5px;padding:0 3px;font-style:normal;font-size:10px}
+.posterNames,#posterPreview details,#posterDialog .posterWarn {margin-top:11px;line-height:1.65;font-size:13px}
+.posterGear {display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin-top:12px}
+.posterGear>div {display:flex;align-items:center;gap:4px;font-size:13px}
+.posterGear i {width:26px;height:26px;position:relative;border-radius:6px;overflow:hidden;background:var(--cell)}
+#posterPreview details {border-block-start:1px solid var(--line);padding-top:10px;overflow-wrap:anywhere}
+#posterPreview summary {color:var(--gold);cursor:pointer}
+#posterPreview details p {white-space:pre-line;padding:8px 0}
+#posterDialog .posterNext {margin-top:12px;color:var(--gold);font-size:13px}
+#posterDialog .posterWarn {color:var(--honey);padding:6px 10px;background:var(--honey-bg);border-radius:9px}
+#posterConsent {padding:13px 15px;border:1px solid var(--accent-line);border-radius:15px;background:var(--focus-pane);font-size:13px;overflow:auto;max-height:85%;overflow-wrap:anywhere}
+#posterConsent p {margin:7px 0 11px}
+#posterDialog #posterConsent .posterBar {justify-content:flex-end}
+#posterDialog #posterConsent .posterBar button {margin:0}
+#posterDialog #posterStatus {padding:0 var(--post-gap) 12px}
+#posterDialog #posterStatus.posterError {color:var(--peach)}
+#posterFoot {border-top:1px solid var(--line);padding:13px var(--post-gap);justify-content:flex-end}
+#posterChange {margin-right:auto}
+@media (max-width:900px),(max-height:650px) {
+  #posterDialog {--post-gap:12px}
+  #posterWork {grid-template-columns:minmax(0,.94fr) minmax(0,1.1fr)}
+  #posterDialog .posterHead,#posterFoot {padding-block:9px}
+  #posterPreview {padding:10px}
+  #posterWork .posterBar button {padding-inline:7px}
+  #posterDialog .posterInvite {padding-block:16px}
+  #posterDialog #posterStatus {padding-bottom:8px}
+}
+@media (max-width:665px) {
+  #posterWork {display:flex;flex-direction:column;overflow:auto}
+  #posterWork>section {flex:none;min-height:255px}
+  #posterViewport {max-height:45vh}
+  #posterFoot {flex-wrap:wrap;gap:6px}
+}

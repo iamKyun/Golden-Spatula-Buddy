@@ -90,7 +90,7 @@ function setStatus(){
   $('#start').disabled=!db;
 }
 function block(title,kind,content,placeholder){
-  const control=action('pick',content?'edit':'plus',content?'编辑'+(kind==='hero'?'持有弈子':'棋盘羁绊'):placeholder,kind,content?'':'addPiece');
+  const control=action('pick',content?'edit':kind==='hero'?'unitAdd':'hexAdd',content?'编辑'+(kind==='hero'?'持有弈子':'棋盘羁绊'):placeholder,kind,content?'':'addPiece');
   return '<div class="block"><div class="label">'+title+control+'</div>'+
     (content?'<div class="chipwrap">'+content+'</div>':'')+'</div>';
 }
@@ -253,6 +253,7 @@ function paintTeams(b,pool,reset){
   const active=hasBoard(b);
   const isLib=tab==='library',mine=isLib&&mode==='mine';
   const coded=isLib?db.comps.filter(c=>c.gameCode).length:0;
+  $('#openPoster').hidden=!isLib;
   $('#openStudio').hidden=!mine;
   $('#sort').hidden=mine||!isLib;
   $('#newRoster').hidden=!mine;
@@ -340,7 +341,7 @@ function closeModal(force=false){
 $('#shade').onclick=closeModal;
 document.addEventListener('keydown',event=>{
   if(event.key!=='Escape'||event.isComposing||event.defaultPrevented)return;
-  if(document.querySelector(':popover-open'))return;
+  if(document.querySelector(':popover-open')||$('#posterDialog').open)return;
   if(event.target.id==='lookup'&&event.target.value)return;
   if(dialog.open){event.preventDefault();closeModal();}
   else if(Settings.visible()){event.preventDefault();Settings.close();}
@@ -423,6 +424,11 @@ function showTab(id){
   if(tab==='live')Timeline.resized();
   Motion.navigate(previousTab,$('header nav .on'));
 }
+function showSavedPoster(){
+  if(tab!=='library')return;
+  mode='mine';$('#search').value='';listOffsets.library=0;
+  renderList(boardNow(),true);
+}
 function start(){
   if(!db)return;
   auto=empty();state=null;signal='';res='';
@@ -443,6 +449,7 @@ document.addEventListener('click',e=>{
       Guide.clearLibraryView();$('#search').value='';listOffsets.library=0;
       showTab('library');
       mode=action==='showMine'?'mine':'all';render(true);break;
+    case 'importPoster':LiveDesk.hide();Poster.open();break;
     case 'newRoster':case 'buildTeam':case 'starRoster':case 'pinRoster':case 'useRoster':case 'editRoster':case 'deleteRoster':
       LiveDesk.hide();Roster.handle(action,id,el);break;
     case 'scanTarget':TargetScan.toggle();break;
@@ -493,6 +500,7 @@ Lineup.init();
 Roster.init();
 Notebook.init();
 Studio.init();
+Poster.init();
 Settings.init();
 LiveDesk.init();
 $('#sort').onchange=()=>{
@@ -504,16 +512,17 @@ document.addEventListener('keydown',e=>{
   if(e.target.matches('input,select'))return;
   if(e.key==='Enter'&&e.target.matches('[data-do=detail]:not(button)'))LiveDesk.openLibrary(e.target.dataset.id);
 });
-let importing=false;
-// Only an explicit image paste on the main page opens the local preview.
+let importing=false,pasteTab=null;
+// The library owns guide images. Live board pastes stay local and cannot become imports.
 function pasteBoard(){
   if(!native||!db||importing||dialog.open||Settings.visible())return;
-  TargetScan.cancel();importing=true;
-  native.core.invoke('dispatch',{msg:{type:'paste'}}).catch(error=>{importing=false;toast(String(error));});
+  TargetScan.cancel();importing=true;pasteTab=tab;
+  native.core.invoke('dispatch',{msg:{type:'paste'}}).catch(error=>{importing=false;pasteTab=null;toast(String(error));});
 }
 document.addEventListener('paste',event=>{
   if(event.defaultPrevented||event.target.closest?.('input,textarea,select,[contenteditable],form,dialog')||
      !Array.from(event.clipboardData?.items||[]).some(item=>item.type.startsWith('image/')))return;
+  if(tab!=='live'||document.querySelector(':popover-open'))return;
   event.preventDefault();pasteBoard();
 });
 function frame(data){
@@ -583,10 +592,13 @@ function frame(data){
   source=data.source;res=f.width+' × '+f.height;
   state=E.stabilize(live&&source!=='replay'&&!f.lineupPage?state:null,f,Date.now());auto=state?.board||empty();
   signal=f.lineupPage?'截图中是阵容页，请使用对局棋盘':f.match?'':(data.source==='clipboard'?'截图中未找到棋盘，请用完整的 PC 版备战画面。':'备战时展开羁绊栏');
-  if(tab!=='live'&&data.source==='clipboard')showTab('live');else render();
+  // Follow an explicit paste only while still on the page it started on.
+  if(data.source==='clipboard'&&tab!=='live'&&tab===pasteTab&&!$('#posterDialog').open)showTab('live');
+  else render();
 }
 function receive(msg){
   const {type,data}=msg;
+  if(Poster.receive(type,data))return;
   if(Studio.receive(type,data))return;
   if(Coach.receive(type,data))return;
   switch(type){
@@ -647,7 +659,7 @@ function receive(msg){
       if(live)state=E.stabilize(state,null,Date.now());else state=null;
       auto=state?.board||empty();res='';signal=data;
       render();break;
-    case 'importDone':importing=false;if(data)toast(data);break;
+    case 'importDone':importing=false;pasteTab=null;if(data)toast(data);break;
     case 'suspended':
       if(live){signal='切回游戏后继续识别';if(state)state.held=true;render();}
       break;

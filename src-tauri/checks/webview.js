@@ -28,7 +28,8 @@
           b.matches('.settingsSide button[data-pane]')?b.textContent.trim()!==name(b):
           b.hasAttribute('data-caption')?b.querySelector('.actionLabel')?.textContent!==(b.dataset.caption||name(b)):
           /[a-zA-Z\u4e00-\u9fff]/.test(b.textContent);
-        const plainAdd=b.hasAttribute('data-caption')&&b.dataset.glyph==='plus';
+        const badge=b.matches('.boardPiece>.pieceChange,.hero>.pickChange');
+        const plainAdd=b.dataset.glyph==='plus'&&(!badge||b.hasAttribute('data-caption'));
         if(!name(b)||!glyph||glyph.querySelector('path[d="undefined"]')||invalidText||plainAdd)
           throw Error('unexpected button label or glyph '+b.outerHTML.slice(0,115));
       }
@@ -1660,6 +1661,93 @@
     check.rosterCaptions=!!q('#newRoster [data-art=rosterAdd] image')&&hasCaption('#newRoster','新建阵容')&&hasCaption('.rosterRow [data-do=useRoster]','本局使用')&&
       hasCaption('.rosterRow [data-do=deleteRoster]','删除')&&hasCaption('.rosterRow [data-do=editRoster]','编辑');
     audit();await snap('myRosters');
+    {
+      // Exercise a real image paste without using the system clipboard. Only
+      // this synthetic image may reach the selected loopback test model.
+      const before=rosterText(),initialLock=boardNow().lock,liveCalls=window.__calls;
+      const fixture=new Promise(resolve=>window.__buddyGuide=resolve);
+      await submit({poster:true});
+      const bytes=Uint8Array.from(atob(await fixture),ch=>ch.charCodeAt(0));
+      delete window.__buddyGuide;
+      // Clearing a file input empties its associated FileList in WebView2.
+      // Each deliberate selection gets its own list, just like the picker.
+      const guideFiles=(count=1)=>{
+        const transfer=new DataTransfer();
+        for(let i=0;i<count;i++)transfer.items.add(new File([bytes],'board'+i+'.png',{type:'image/png'}));
+        return transfer;
+      };
+      const waitGuide=async fn=>{
+        for(let i=0;i<230;i++){if(fn())return;await pause(55);}
+        throw Error('攻略图导入超时 · '+q('#posterStatus').textContent);
+      };
+      check.posterEntry=hasCaption('#openPoster','一图流导入');
+      q('#openPoster').click();audit();
+      check.posterEntry&&=q('#posterDialog').open&&hasCaption('#posterChoose','选择图片');
+      q('#posterClose').click();
+      const paste=new ClipboardEvent('paste',{clipboardData:guideFiles(),bubbles:true,cancelable:true});
+      q('#openPoster').dispatchEvent(paste);
+      await waitGuide(()=>!q('#posterEdit').disabled);
+      check.posterLocal=paste.defaultPrevented&&!q('#posterViewLocal').hidden&&
+        q('#posterViewAI').hidden&&all('.posterBoard img').length===8&&all('.posterGear img').length===3&&
+        q('#posterPreview').textContent.includes('凯尔')&&rosterText()===before&&boardNow().lock===initialLock;
+      audit();await snap('posterImport');
+      q('#posterZoom').click();q('#posterZoom').click();
+      q('#posterCrop').click();
+      check.posterSelect=q('#posterEdit').disabled&&q('#posterSave').disabled&&q('#posterAI').disabled&&!q('#posterCropBar').hidden;
+      q('#posterCrop').click();
+      await submit({type:'smokeResize',width:800});await pause(330);
+      const fits=selector=>q(selector).scrollWidth<=q(selector).clientWidth+1;
+      check.posterNarrow=['#heading','#filters','#posterDialog','#posterWork','#posterPreview','#posterFoot'].every(fits)
+        &&hasCaption('#newRoster','新建阵容')&&hasCaption('#openPoster','一图流导入');
+      await snap('posterSmall');
+      await submit({type:'smokeResize',width:check.initial[0]});await pause(330);
+      if(Coach.posterProfile().base!=='http://127.0.0.1:'+window.__port+'/v1/chat/completions')
+        throw Error('攻略图测试仅允许回环');
+      q('#posterAI').click();
+      check.posterConsent=!q('#posterConsent').hidden&&q('#posterModel').textContent.includes('127.0.0.1')&&
+        q('#posterEdit').disabled&&q('#posterSave').disabled&&window.__calls===liveCalls&&q('#posterViewAI').hidden;
+      q('#posterNo').click();check.posterConsent&&=!q('#posterEdit').disabled&&q('#posterConsent').hidden;
+      q('#posterAI').click();
+      const several=new ClipboardEvent('paste',{clipboardData:guideFiles(2),bubbles:true,cancelable:true});
+      q('#posterNo').dispatchEvent(several);
+      check.posterReject=several.defaultPrevented&&q('#posterConsent').hidden&&!q('#posterSave').disabled&&
+        q('#posterStatus').textContent.includes('保留上一张')&&all('.posterBoard img').length===8;
+      q('#posterAI').click();
+      Poster.receive('library',db);
+      check.posterSync=q('#posterDialog').open&&q('#posterConsent').hidden&&!q('#posterSave').disabled&&all('.posterBoard img').length===8;
+      q('#posterAI').click();q('#posterYes').click();
+      await waitGuide(()=>!q('#posterViewAI').hidden);
+      audit();
+      check.posterAI=all('.posterBoard img').length===3&&all('[data-poster-stage]').length===2&&
+        !!q('#posterPreview details')&&window.__calls===liveCalls&&rosterText()===before;
+      q('[data-poster-stage="0"]').click();check.posterAI&&=all('.posterBoard img').length===2&&document.activeElement===q('[data-poster-stage="0"]');
+      q('#posterViewLocal').click();check.posterAI&&=all('.posterBoard img').length===8;
+      q('#posterEdit').click();await pause(90);
+      const d=Roster.snapshot();
+      check.posterDraft=document.activeElement===q('#rosterTitle')&&q('#rosterForm').matches(':popover-open')&&!q('#posterDialog').open&&
+        !q('#posterImage').hasAttribute('src')&&!q('#rosterMain').checked&&q('#rosterApply').hidden&&
+        d?.units?.length===8&&d.gear['4558']?.join()==='2016,2038,2010'&&d.boards.slice(0,2).every(b=>!b.slots.length);
+      q('#rosterClose').click();await pause(60);
+      check.posterDraft&&=before===rosterText()&&initialLock===boardNow().lock&&!Roster.snapshot();
+      const file=q('#posterFile');
+      q('#openPoster').click();
+      file.files=guideFiles().files;file.dispatchEvent(new Event('change',{bubbles:true}));
+      await waitGuide(()=>!q('#posterSave').disabled);
+      q('#posterSave').click();q('#posterSave').click();Poster.receive('library',db);
+      await waitGuide(()=>!q('#posterDialog').open);
+      await savedRosters();
+      const prior=JSON.parse(before),rows=JSON.parse(rosterText()),added=rows.filter(row=>!prior.some(p=>p.id===row.id));
+      check.posterSave=mode==='mine'&&Roster.count===prior.length+1&&all('.rosterRow').length===Roster.count&&
+        rows.length===Roster.count&&added.length===1&&added[0].boards[2].slots.length===8&&
+        added[0].loadouts['4558']?.join()==='2016,2038,2010'&&boardNow().lock===initialLock&&
+        !q('#posterImage').hasAttribute('src')&&window.__calls===liveCalls;
+      putRosters(prior,[]);await savedRosters();renderList(boardNow(),true);
+      q('#openPoster').click();
+      file.files=guideFiles().files;file.dispatchEvent(new Event('change',{bubbles:true}));
+      await waitGuide(()=>!q('#posterStop').hidden);
+      q('#posterClose').click();
+      check.posterCancel=!q('#posterDialog').open&&!file.files.length&&!q('#posterImage').hasAttribute('src')&&before===rosterText();
+    }
     check.rosterList=q('#title').textContent==='自定义阵容'&&all('.rosterRow').length===1&&all('.rosterRow .hero').length===9&&
       q('.rosterRow').scrollWidth<=q('.rosterRow').clientWidth;
     const star=()=>q('.rosterRow [data-do=starRoster]');
