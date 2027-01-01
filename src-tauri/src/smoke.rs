@@ -431,6 +431,18 @@ pub fn report(app: &AppHandle, msg: &Value) -> Result<()> {
     let app = app.clone();
     let window = app.get_webview_window("main").context("test window")?;
     let hwnd = window.hwnd()?;
+    if stage == "main" {
+        use windows::Win32::{
+            Foundation::WPARAM,
+            UI::WindowsAndMessaging::{SendMessageW, ICON_BIG, ICON_SMALL, WM_GETICON},
+        };
+        for size in [ICON_SMALL, ICON_BIG] {
+            let icon = unsafe {
+                SendMessageW(HWND(hwnd.0), WM_GETICON, Some(WPARAM(size as usize)), None)
+            };
+            anyhow::ensure!(icon.0 != 0, "主窗口或任务栏缺少图标");
+        }
+    }
     // A minimized test window has a 144 × 19 client rect and no capture surface.
     // Restore only this harness window without activating it. The explicit
     // minimize/restore assertions run separately, before requesting a snapshot.

@@ -453,6 +453,34 @@ fn window_background() -> tauri::window::Color {
     }
 }
 
+// Tao sets ICON_SMALL for Tauri's window icon. Also give the taskbar its own
+// large icon, so the shell need not fall back to a previously cached shortcut.
+fn set_taskbar_icon(window: &tauri::WebviewWindow) -> Result<()> {
+    use windows::{
+        core::PCWSTR,
+        Win32::{
+            Foundation::{HINSTANCE, HWND, LPARAM, WPARAM},
+            System::LibraryLoader::GetModuleHandleW,
+            UI::WindowsAndMessaging::{LoadIconW, SendMessageW, ICON_BIG, WM_SETICON},
+        },
+    };
+    let hwnd = HWND(window.hwnd()?.0);
+    let resource = tauri::utils::platform::WINDOWS_APP_ICON_RESOURCE_ID;
+    unsafe {
+        // Integer resource ID (MAKEINTRESOURCEW), not a string address.
+        // LoadIconW returns a shared icon valid for the lifetime of the module.
+        let module = HINSTANCE(GetModuleHandleW(None)?.0);
+        let icon = LoadIconW(Some(module), PCWSTR(resource as usize as _))?;
+        SendMessageW(
+            hwnd,
+            WM_SETICON,
+            Some(WPARAM(ICON_BIG as usize)),
+            Some(LPARAM(icon.0 as _)),
+        );
+    }
+    Ok(())
+}
+
 pub fn run(base: PathBuf) {
     let cache = base.join("data");
     let dir = cache.clone();
@@ -521,19 +549,21 @@ pub fn run(base: PathBuf) {
                     )
                 })
                 .unwrap_or((1336., 815.));
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("金铲铲搭子 - Golden Spatula Buddy")
-                .decorations(false)
-                .shadow(true)
-                .background_color(window_background())
-                .data_directory(base.join("webview"))
-                .inner_size(work.0, work.1)
-                .min_inner_size(work.0.min(800.), work.1.min(590.))
-                .center()
-                .on_navigation(|uri| {
-                    uri.host_str() == Some("tauri.localhost") || uri.scheme() == "tauri"
-                })
-                .build()?;
+            let window =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    .title("金铲铲搭子 - Golden Spatula Buddy")
+                    .decorations(false)
+                    .shadow(true)
+                    .background_color(window_background())
+                    .data_directory(base.join("webview"))
+                    .inner_size(work.0, work.1)
+                    .min_inner_size(work.0.min(800.), work.1.min(590.))
+                    .center()
+                    .on_navigation(|uri| {
+                        uri.host_str() == Some("tauri.localhost") || uri.scheme() == "tauri"
+                    })
+                    .build()?;
+            let _ = set_taskbar_icon(&window);
             crate::overlay::load_fonts(&handle);
             state.hud.launch(state.dir.join("img"), handle.clone());
             crate::vision_update::launch(handle.clone(), state.clone(), requests);
