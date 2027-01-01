@@ -129,7 +129,8 @@ for(const field of ['coachNormal','coachWide','coachNarrow']){
   // of the workspace even when the window expands to a full 2K desktop.
   assert.ok(layout.width>=layout.viewport*.56&&layout.width<=layout.viewport*.62,label);
   assert.ok(layout.center>=345&&layout.width>layout.center,label);
-  assert.ok(Math.abs(layout.width+layout.center-layout.viewport)<=2,label);
+  assert.ok(layout.inset>=0&&layout.inset<=18,label);
+  assert.ok(Math.abs(layout.inset+layout.width+layout.center-layout.viewport)<=2,label);
 }
 assert.ok(smoke.coachWide.width>=smoke.coachNormal.width);
 for(const field of ['meterHint','historyHeld','jumpBack','briefReview','briefBuy','briefStale','briefOpening','briefForecast','briefRevised','briefBank'])

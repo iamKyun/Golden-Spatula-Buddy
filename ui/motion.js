@@ -21,17 +21,37 @@ const Motion=(()=>{
   function pulse(el){
     play(el,'pulse',[{scale:'.86'},{scale:'1.1',offset:.5},{scale:'1'}],320);
   }
-  function navigate(from,to){
+  function slideLens(from,to){
     if(!enabled()||!from||!to||from===to)return;
     const a=from.getBoundingClientRect(),b=to.getBoundingClientRect();
     if(!a.width||!b.width)return;
     const x=(a.left+a.width/2)-(b.left+b.width/2);
-    // Only the glass and the underline travel. Buttons and their hit areas stay still.
-    play(to,'tabGlass',[{translate:x+'px',scale:a.width/b.width+' 1'},{translate:'0px',scale:'1 1'}],
-      270,{pseudoElement:'::before'});
+    // Stretch just the glass. The labels and their hit areas stay still.
+    play(to,'tabGlass',[
+      {translate:x+'px',scale:a.width/b.width+' 1'},
+      {translate:x*.35+'px',scale:'1.11 .93',offset:.42},
+      {translate:-Math.sign(x)*2+'px',scale:'.98 1.02',offset:.77},
+      {translate:'0px',scale:'1'}],320,{pseudoElement:'::before',easing:'ease-in-out'});
+    return x;
+  }
+  function navigate(from,to){
+    const x=slideLens(from,to);
+    if(x===undefined)return;
     play(to,'tabLight',[{translate:x+'px'},{scale:'1.8 1',offset:.52},{translate:'0px',scale:'1'}],
       320,{pseudoElement:'::after'});
     enter(document.querySelector('#content'),-Math.sign(x)*12,0);
+  }
+  function segmentMotion(group){
+    // These controls can also change when the other page mirrors a preference.
+    let active=group.querySelector('input:checked');
+    group.addEventListener('change',event=>{
+      const next=event.target;
+      if(next.type!=='radio'||!next.checked)return;
+      slideLens(active?.parentElement,next.parentElement);
+      active=next;
+    });
+    group.addEventListener('pointerdown',()=>{active=group.querySelector('input:checked');});
+    group.addEventListener('focusin',()=>{active=group.querySelector('input:checked');});
   }
   // Keep the click origin if saving a roster sorts its row out of view.
   function point(el){
@@ -171,6 +191,7 @@ const Motion=(()=>{
     if(pose==='match'&&empty.hidden)gesture('hop');
   }
   function init(read,save){
+    for(const group of document.querySelectorAll('#gameGoals,#appearanceModes,#goals'))segmentMotion(group);
     document.getElementById('railTitle').prepend(rail.querySelector('.coachMascot').cloneNode(true));
     const visibility=new MutationObserver(syncCoach);
     for(const el of [main,rail,empty])visibility.observe(el,{attributeFilter:['hidden']});

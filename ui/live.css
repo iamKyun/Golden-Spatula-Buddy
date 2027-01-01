@@ -2,26 +2,24 @@
 #gameBar,.liveTitle,.targetText,.targetActions,.gameSwitch,#gameGoals,#appearanceModes,
 #gameGoals label,#appearanceModes label {display:flex;align-items:center}
 #gameBar {
-  padding:15px clamp(14px,3cqw,26px) 13px;gap:12px;flex:none;justify-content:space-between;
+  padding:22px clamp(14px,3cqw,26px) 13px;gap:12px;flex:none;justify-content:space-between;
 }
 #gameBar>h1 {display:flex;align-items:center;gap:9px;font-size:19px;white-space:nowrap;letter-spacing:.3px}
 #gameBar>h1 svg {color:var(--swatch);width:21px;height:21px}
 #openMains {
-  background:var(--glass);border-radius:13px;border:1px solid var(--frame);box-shadow:var(--lift);
   color:var(--text);padding-inline:10px;height:36px;font-weight:600;gap:7px
 }
 #openMains::after {
   content:attr(data-count);min-width:19px;padding:1px 5px;font-size:11px;font-weight:600;
-  color:var(--swatch);background:var(--tint);border-radius:7px
+  color:var(--swatch);background:var(--tint);border-radius:12px
 }
 #openMains:is(:hover,[aria-expanded=true]) {color:var(--swatch);border-color:var(--accent-line)}
 #openMains[aria-expanded=true]::after {color:var(--on-primary);background:var(--primary)}
 #matchStandby {padding:4px clamp(14px,3cqw,26px) 25px;overflow:auto;min-height:0}
 #matchTarget,.gamePrefs {
-  padding:clamp(13px,3.8cqw,22px);background:var(--surface);border:1px solid var(--frame);
-  border-radius:21px;box-shadow:var(--lift)
+  padding:clamp(13px,3.8cqw,22px);background:var(--surface);border:1px solid var(--rim);
+  border-radius:24px
 }
-#matchTarget {background:radial-gradient(ellipse at 93% -25%,var(--sky),transparent 80%),var(--glass);box-shadow:var(--lip)}
 #matchStandby h2 {font-size:16px;line-height:1.55;overflow-wrap:anywhere}
 .targetText {gap:12px}
 .targetText p,#matchTarget>p {color:var(--muted);font-size:13px;margin-top:3px;line-height:1.6}
@@ -29,30 +27,29 @@
 .targetIcon svg {width:23px;height:23px;fill:color-mix(in srgb,currentColor 20%,transparent)}
 img.targetIcon {border-radius:0;background:none;filter:drop-shadow(0 3px 4px #16396726)}
 .targetActions {gap:8px;margin-top:17px;flex-wrap:wrap}
-.targetActions button[data-caption] {font-size:13px;padding:0 12px;border-radius:11px}
-.targetActions .outline {background:var(--tint);border-color:var(--accent-line);color:var(--swatch)}
-.targetActions .outline:hover {background:var(--hover)}
+.targetActions button[data-caption] {font-size:13px;padding:0 12px;border-radius:16px}
 .targetFaces {display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:12px}
 .targetFaces .heroHit img {width:clamp(25px,6.6cqw,36px);height:auto;aspect-ratio:1;border-radius:9px}
 .gamePrefs {margin-top:16px}
 .gamePrefs h2:not(:first-child) {margin:24px 0 5px}
-.gamePrefs .gameSwitch {height:47px;font-size:14px;gap:10px;cursor:pointer}
-.gamePrefs .gameSwitch svg {height:18px;width:18px;color:var(--muted)}
+.gamePrefs .gameSwitch {height:45px;font-size:14px;gap:10px;cursor:pointer}
+.gamePrefs .gameSwitch svg {
+  box-sizing:content-box;width:18px;height:18px;padding:4px;color:var(--muted);
+  background:var(--glass);border-radius:9px;box-shadow:inset 0 1px var(--gleam),0 2px 4px var(--under)
+}
 .gamePrefs .gameSwitch:has(:checked) svg {color:var(--swatch)}
 .gamePrefs .gameSwitch+.gameSwitch {border-top:1px solid var(--line)}
 .gamePrefs .gameSwitch .prefSwitch {margin-left:auto}
 .gamePrefs .gameSwitch:has(:disabled) {opacity:.67;cursor:default}
 .gamePrefs small {display:block;color:var(--muted);margin:5px 0 0}
-#gameGoals,#appearanceModes {padding:4px;gap:3px;border:1px solid var(--frame);background:var(--s2);border-radius:15px}
+#gameGoals,#appearanceModes {padding:4px;gap:3px;border:1px solid transparent}
 #gameGoals {margin-top:12px}
 #gameGoals label,#appearanceModes label {
   cursor:pointer;position:relative;font-size:13px;font-weight:500;justify-content:center;gap:7px;
-  min-height:36px;flex:1;white-space:nowrap;padding:1px 6px;border-radius:11px;color:var(--muted)
+  min-height:36px;flex:1;white-space:nowrap;padding:1px 6px;color:var(--muted)
 }
 #gameGoals label:is(:hover,:focus-within),#appearanceModes label:is(:hover,:focus-within) {color:var(--light);background:var(--hover)}
-#gameGoals label:has(:checked),#appearanceModes label:has(:checked) {
-  background:var(--glass);color:var(--buy);box-shadow:inset 0 0 0 1px var(--accent-line),var(--lift);font-weight:600
-}
+#gameGoals label:has(:checked),#appearanceModes label:has(:checked) {color:var(--buy);font-weight:600}
 #gameGoals label:has(:focus-visible),#appearanceModes label:has(:focus-visible) {outline:2px solid var(--swatch);outline-offset:1px}
 #gameGoals input,#appearanceModes input {position:absolute;inset:0;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
 #appearanceModes {flex:none}
@@ -67,7 +64,7 @@ img.targetIcon {border-radius:0;background:none;filter:drop-shadow(0 3px 4px #16
   .targetIcon {width:34px;height:34px;border-radius:12px}
   #matchStandby .targetActions button[data-caption] {padding-inline:8px}
   #matchStandby h2 {font-size:15px}
-  .gamePrefs .gameSwitch {height:41px}
+  .gamePrefs .gameSwitch {height:36px}
   .gamePrefs h2:not(:first-child) {margin-top:15px}
 }
 #gameBar:not([hidden])~#guide #guideBar {padding-top:2px;gap:9px}
@@ -86,7 +83,9 @@ img.targetIcon {border-radius:0;background:none;filter:drop-shadow(0 3px 4px #16
 #guide .gameRoute .quick button {min-width:0}
 #guide .gameGroup .subTitle:first-child {margin-top:0}
 #guide .gameGroup .taskDeck {margin-bottom:0}
-#content #matchPanel {border-radius:18px;box-shadow:var(--lift);background:var(--surface)}
+#content #matchPanel {border-color:var(--rim);border-radius:21px;box-shadow:var(--panel-edge);background:var(--surface)}
+#matchPanel .matchCount progress::-webkit-progress-bar {background:var(--inlay)}
+#matchPanel .matchCount progress::-webkit-progress-value {background:linear-gradient(90deg,var(--swatch),var(--mint-line))}
 #matchPanel .matchHeader small {color:var(--buy)}
 #matchPanel .matchHeader small::before {background:var(--swatch);box-shadow:0 0 9px var(--accent-line)}
 #matchPanel .matchHeader strong {font-size:14px}
@@ -139,12 +138,46 @@ img.targetIcon {border-radius:0;background:none;filter:drop-shadow(0 3px 4px #16
 #teamShelf .card {border-radius:19px}
 #teamShelf .card:has(.mainToggle.chosen) {border-color:var(--mint-line)}
 #teamShelf .tier {text-align:center;padding:0}
+#coachRail {
+  margin:7px 0 6px clamp(9px,1.1vw,18px);
+  --inset:clamp(14px,1.6vw,32px);border:1px solid var(--rim);border-radius:26px;
+  background:linear-gradient(146deg,var(--frost),transparent 42%),var(--wash);box-shadow:var(--panel-edge)
+}
+#coachRail:has(#railLog:not([hidden])) {background:var(--veil)}
 #coachRail #railEmpty {position:relative;isolation:isolate;overflow-x:hidden}
 #railEmpty::before {
-  content:"";width:min(94%,650px);height:min(100%,520px);border-radius:50%;
+  content:"";width:min(96%,740px);height:min(100%,620px);border-radius:50%;
   position:absolute;z-index:-1;pointer-events:none;
-  background:radial-gradient(ellipse,var(--sky) 0%,transparent 65%)
+  background:radial-gradient(ellipse 52% 62% at 50% 45%,var(--sky),transparent 80%)
 }
+.coachScene {
+  position:relative;display:grid;place-items:center;isolation:isolate;pointer-events:none;
+  width:clamp(190px,33cqw,254px);aspect-ratio:1.13
+}
+.coachScene::before,.coachScene::after,.coachScene .droplet {
+  content:"";position:absolute;z-index:-1;border-radius:50%;border:1px solid var(--rim)
+}
+.coachScene::before {
+  inset:1% 6% 0;
+  background:
+    radial-gradient(ellipse 20% 5% at 47% 3%,var(--specular),transparent 91%),
+    radial-gradient(ellipse 50% 41% at 20% 2%,var(--frost),transparent),
+    radial-gradient(ellipse 60% 48% at 83% 92%,var(--glow),transparent),
+    linear-gradient(147deg,var(--frost),transparent 56%,var(--mist));
+  box-shadow:inset 1px 2px 3px var(--gleam),inset -4px -7px 13px var(--frost),
+    inset 1px -1px 1px var(--rim),0 12px 28px var(--under)
+}
+.coachScene::after {
+  inset:auto 13% 12%;height:13%;background:var(--glass);
+  box-shadow:inset 0 2px 3px var(--gleam),0 3px 0 var(--rim),0 5px 14px var(--under)
+}
+.coachScene .droplet {
+  width:10%;aspect-ratio:1;left:1%;top:24%;
+  background:radial-gradient(circle at 29% 21%,#fff 2%,#fff6 9%,transparent 17%),var(--frost);
+  box-shadow:inset 1px 1px 2px var(--gleam),inset -2px -2px 4px var(--sky),0 3px 6px var(--under)
+}
+.coachScene .droplet:nth-last-child(2) {width:6%;left:85%;top:11%}
+.coachScene .droplet:last-child {width:13%;left:92%;top:65%}
 .coachMascot {
   display:block;isolation:isolate;position:relative;pointer-events:none;user-select:none;
   width:clamp(118px,21cqw,158px);aspect-ratio:1;filter:drop-shadow(0 5px 5px #0e233f21)
@@ -158,31 +191,71 @@ img.targetIcon {border-radius:0;background:none;filter:drop-shadow(0 3px 4px #16
 @container coach (max-width:480px) {
   #railTitle .coachMascot {width:27px}
 }
-#railEmpty .coachMascot::before,#railEmpty .coachMascot::after {
-  content:"";position:absolute;z-index:-1;inset:0
-}
 #railEmpty .coachMascot::before {
+  content:"";position:absolute;z-index:-1;
   background:radial-gradient(closest-side,var(--swatch),transparent);opacity:.24;
   inset:auto 3% -5%;height:13%
 }
-#railEmpty .coachMascot::after {
-  inset:2% -34% 10%;
-  background:radial-gradient(circle at 8% 62%,var(--mint) 2px,transparent 3px),
-    radial-gradient(circle at 76% 93%,var(--swatch) 2px,transparent 3px),
-    radial-gradient(circle at 94% 46%,var(--honey) 2px,transparent 3px),
-    radial-gradient(circle at 24% 31%,var(--swatch) 1.5px,transparent 2.2px);
-  opacity:.75
-}
-#railEmpty .coachGlass {gap:16px;width:100%}
+#railEmpty .coachGlass {gap:22px;width:100%}
 #railEmpty .coachGlass strong {font-size:23px}
 #railEmpty .coachGlass p {color:var(--muted);line-height:1.65}
 #coachRail .railHead h2>svg {color:var(--swatch);fill:var(--tint)}
-#coachRail .coachDesk {background:var(--surface);box-shadow:var(--lift)}
+#coachRail .coachDesk,#matchTarget,.gamePrefs {
+  box-shadow:var(--panel-edge);border-color:var(--rim);backdrop-filter:blur(16px) saturate(1.15)
+}
+#matchTarget {
+  background:radial-gradient(ellipse 75% 144% at 98% -30%,var(--glow),transparent),
+    linear-gradient(145deg,var(--frost),transparent 74%),var(--glass)
+}
+#coachRail .coachDesk {background:var(--glass);border-radius:21px}
+#coachRail .coachDesk:has(#boardDrawer:not([hidden])) {background:var(--surface)}
+#coachRail .deskTools button[data-caption],#boardToggle {border-radius:16px}
+.deskTools #scanTarget,.targetActions .outline,#openMains,.railHead button[data-glyph],#start {
+  background:var(--glass);border:1px solid var(--rim);box-shadow:var(--lift);border-radius:19px
+}
+.deskTools #scanTarget,.targetActions .outline,.railHead .railPin[aria-pressed=true] {
+  color:var(--buy);background:var(--focus-pane);box-shadow:var(--lip);border-color:var(--rim)
+}
+.deskTools #scanTarget[aria-pressed=true] {border-color:var(--brass);box-shadow:var(--lift),inset 0 0 0 1px var(--brass)}
+#gameGoals,#appearanceModes,#goals {
+  border-radius:24px;background:var(--inlay);border-color:transparent;
+  box-shadow:inset 0 1px 3px var(--under),0 1px 1px var(--gleam)
+}
+#gameGoals label,#appearanceModes label,#goals label {border-radius:21px;isolation:isolate}
+#gameGoals label:has(:checked),#appearanceModes label:has(:checked),#goals label:has(:checked) {
+  background:none;box-shadow:none
+}
+:is(#gameGoals,#appearanceModes,#goals) label:has(:checked)::before {
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;
+  background:var(--focus-pane);box-shadow:var(--lip),inset 0 0 0 1px var(--rim)
+}
+@media(max-width:920px){
+  #coachRail {--inset:12px;margin-left:6px;border-radius:21px}
+}
+@media(max-width:710px){
+  #coachRail {--inset:9px;margin-left:4px}
+}
 @media(max-height:670px){
   .coachMascot {width:100px}
+  .coachScene {width:160px}
+  #gameBar {padding-top:14px}
+  #coachRail {margin-block:2px}
+  .gamePrefs .gameSwitch {height:37px}
   #railEmpty .coachGlass {gap:12px}
-  #matchStandby {padding-top:1px}
+  #matchStandby {padding-block:1px 9px}
+  #matchTarget,.gamePrefs {padding-block:12px}
   .gamePrefs {margin-top:12px}
+  .targetActions {margin-top:11px}
+  .gamePrefs h2:not(:first-child) {margin:14px 0 3px}
+  #gameGoals {margin-top:8px}
+}
+@media(max-height:610px){
+  #gameBar {padding-block:7px 9px}
+  .gamePrefs .gameSwitch {height:35px}
+  #matchStandby .targetText p {font-size:12px}
+  #matchStandby h2 {font-size:14px}
+  #gameGoals label {min-height:31px}
+  #railEmpty .coachGlass {padding-block:8px}
 }
 /* Color carries state even on a narrow screen where a label is folded. */
 button:is(.rosterFlag[data-do=starRoster][aria-pressed=true],[data-do=watch].watching),

@@ -24,6 +24,24 @@ header nav button.on[data-glyph]::after {pointer-events:none;box-shadow:0 0 9px 
   0%,24%,66%,100% {scale:1;opacity:.24}
   44% {scale:.64;opacity:.1}
 }
+/* The glass and droplets react once to the mascot's landing. */
+:root[data-motion=on] .coachScene:has([data-action=cheer]) {--splash:2.4s}
+:root[data-motion=on] .coachScene:has([data-action=hop]) {--splash:1s}
+.coachScene:has([data-action]) .droplet {animation:landingDrops var(--splash) ease-out}
+.coachScene:has([data-action])::after {animation:landingRipple var(--splash) ease-out}
+.coachScene .droplet:nth-last-child(2) {--rise:-6px}
+.coachScene .droplet:last-child {--rise:-12px}
+@keyframes landingDrops {
+  0%,32%,100% {translate:0 0;scale:1}
+  57% {translate:0 var(--rise,-9px);scale:1.04}
+  76% {translate:0 3px;scale:1.06 .94}
+}
+@keyframes landingRipple {
+  0%,34%,100% {scale:1}
+  54% {scale:.88 .84}
+  75% {scale:1.09 .87}
+  87% {scale:.97 1.03}
+}
 :root[data-motion=on] .prefSwitch {transition:background-color .2s}
 :root[data-motion=on] .prefSwitch::before {transition:left .22s cubic-bezier(.2,.9,.25,1.25)}
 :root[data-motion=on] #deskSummary b::after {transition:transform .22s}

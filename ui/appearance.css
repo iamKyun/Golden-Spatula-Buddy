@@ -2,10 +2,10 @@
    native controls, floating menus and sheets where translucency hurts text. */
 :root {
   color-scheme:dark;
-  --bg:#131824;--s:#25334a;--s2:#192438;--cell:#354762;--shade:#050e20a8;
+  --bg:#0e192c;--s:#223650;--s2:#162840;--cell:#354762;--shade:#050e20a8;
   --light:#f5f9ff;--text:#e0eaf8;--muted:#b7c9e2;--dim:#a6bad6;
   --line:#b6d4ff26;--edge:#b0d1ff57;--frame:#a6caff36;
-  --swatch:#79cfff;--gold:#a6dcff;--buy:#95d3ff;--accent-line:#70bdff85;
+  --swatch:#99ddff;--gold:#a6dcff;--buy:#b6e6ff;--accent-line:#70bdff85;
   --tint:#509fff29;--hover:#73baff33;--lead:#5a9df817;
   --primary:linear-gradient(145deg,#86d7ff,#6abaff 56%,#70a4ff);
   --primary-hover:linear-gradient(145deg,#ace8ff,#87caff 56%,#8fbaff);--on-primary:#092346;
@@ -18,18 +18,23 @@
   --price-4:#c49aff;--price-5:#ffbd55;--price-6:#ffbd55;--price-7:#ff9771;
   --ink:#142139;--bay:#203551;--gem:#2a4c73;--foil:var(--honey);--brass:#edb961;
   --bevel:linear-gradient(145deg,#fff1ba,#ffbf55);
-  --veil:#152239a8;--gleam:#d3edff35;--mist:#b7dbff16;--bloom:#06183550;
-  --surface:linear-gradient(145deg,#b6d9ff0e,transparent 58%,#739bff08),#1d2b41e3;
-  --glass:linear-gradient(150deg,#acdfff18,transparent 45%,#7195ff11),
-    linear-gradient(113deg,#253f60ef,#1e304bec 70%,#1b2b47f2);
-  --shadow:0 3px 8px #030c1e30,inset 0 1px #e3f5ff10;
-  --lift:inset 0 1px #e1f4ff18,0 4px 12px #020b1a24;
-  --lip:inset 0 1px 1px #e0f6ff42,inset 0 -1px 1px #80abff18,0 5px 15px #020b1e33;
-  --sky:#418fff29;--glow:#66d5ff11;--dusk:#8a77fa15;
+  --veil:#13263c9e;--gleam:#d3edff44;--mist:#b7dbff16;--bloom:#06183550;
+  --sky:#247adb62;--glow:#25c8d947;--dusk:#816de356;--sunset:#ef937a29;
+  --wash:#0e203576;--rim:#d8f6ff36;--frost:#caeeff17;--under:#060e235c;
+  --surface:linear-gradient(152deg,#b5e3ff12,transparent 48%,#99bfff0a),#192d47c9;
+  --glass:linear-gradient(155deg,#cff7ff24,transparent 48%,#6eadff0e),
+    linear-gradient(110deg,#476c8a9e,#253f61be 78%,#273858c7);
+  --focus-pane:linear-gradient(150deg,#9ad9ff42,#3286d523 60%,#76cbff30),#12395bdb;
+  --inlay:#06193256;--specular:#bbf6ff1f;
+  --shadow:0 5px 12px #030c1e29,inset 0 1px #e3f5ff12;
+  --lift:inset 0 1px #effaff27,inset 0 -1px #cfedff08,0 4px 15px #020b1a21;
+  --lip:inset 0 1px 1px #e0f6ff54,inset 0 -1px 2px #8fcaff1f,0 4px 12px #02163338;
+  --panel-edge:inset 0 1px 1px #d5faff30,inset 1px 0 1px #d5faff12,inset 0 -1px 2px #82bbff12,
+    0 8px 26px #050e2226,0 2px 6px #05153524;
 }
 :root[data-scheme=light] {
   color-scheme:light;
-  --bg:#eef4fc;--s:#fff;--s2:#edf4fe;--cell:#d5e4f6;--shade:#1535565c;
+  --bg:#e4f0ff;--s:#fff;--s2:#edf4fe;--cell:#d5e4f6;--shade:#1535565c;
   --light:#172e50;--text:#233e60;--muted:#465f80;--dim:#4d6583;
   --line:#3672bd29;--edge:#447aba66;--frame:#6598d54f;
   --swatch:#1463c3;--gold:#185eae;--buy:#145cb5;--accent-line:#448ced87;
@@ -44,27 +49,107 @@
   --price-0:#677994;--price-1:#7586a0;--price-2:#148564;--price-3:#2875d2;
   --price-4:#8954cf;--price-5:#b4710b;--price-6:#b4710b;--price-7:#c25731;
   --ink:#f7fbff;--bay:#ecf5ff;--gem:#dcecff;--brass:#b87b19;
-  --veil:#f8fbffb8;--gleam:#ffffffea;--mist:#3177d212;--bloom:#4a8fdf1a;
-  --surface:linear-gradient(140deg,#ffffffed,#f8fbffcf 65%,#f2f8ffed);
-  --glass:linear-gradient(145deg,#ffffff91,transparent 59%,#c9ddff40),
-    linear-gradient(112deg,#eef8ffed,#e1efffee 75%,#f1f5ffeb);
-  --shadow:0 3px 9px #345e9a12,inset 0 1px #fff;
-  --lift:inset 0 1px #fff,0 4px 13px #2b63a412;
-  --lip:inset 0 1px 1px #fff,inset 0 -1px 1px #b6d5f73b,0 5px 15px #245d9c17;
-  --sky:#91caff3d;--glow:#ffffffc9;--dusk:#c6bbff28;
+  --veil:#f3faff90;--gleam:#fff;--mist:#3177d212;--bloom:#4a8fdf1a;
+  --sky:#76b8ff63;--glow:#81e7ed83;--dusk:#b0a7ff77;--sunset:#ffddb588;
+  --wash:#eef7ff62;--rim:#ffffffb8;--frost:#ffffff63;--under:#6084b62e;
+  --surface:linear-gradient(147deg,#ffffffdc,#f8fbffab 68%,#f9fcffcd);
+  --glass:linear-gradient(150deg,#ffffffba,transparent 55%,#e0f0ff40),
+    linear-gradient(112deg,#e4f5ff8f,#e6effaa1 72%,#ffffff82);
+  --focus-pane:linear-gradient(160deg,#fff,#eaf6ffcc 70%,#fbfdffef);
+  --inlay:#618abe1c;--specular:#ffffffa8;
+  --shadow:0 4px 9px #345e9a13,inset 0 1px #fff;
+  --lift:inset 0 1px 1px #fff,inset 0 -1px 1px #ffffff94,0 3px 10px #26579713;
+  --lip:inset 0 1px 1px #fff,inset 0 -1px 1px #c5deff80,0 4px 10px #3866a820,0 1px 2px #284f9512;
+  --panel-edge:inset 0 1px 1px #fff,inset 1px 0 1px #ffffff91,inset 0 -1px 2px #ffffffbc,
+    0 9px 24px #426aa916,0 2px 5px #406cac0c;
 }
 body {
   accent-color:var(--swatch);
-  background:radial-gradient(ellipse 75% 100% at 1% -10%,var(--sky),transparent 79%),
-    radial-gradient(ellipse 50% 77% at 84% 3%,var(--glow),transparent),
-    radial-gradient(ellipse 70% 80% at 92% 120%,var(--dusk),transparent),var(--bg);
+  background:
+    radial-gradient(ellipse 46% 80% at 98% 0%,var(--glow),transparent 86%),
+    radial-gradient(ellipse 71% 75% at 90% 112%,var(--dusk),transparent 82%),
+    radial-gradient(ellipse 40% 72% at 3% 96%,var(--glow),transparent 90%),
+    radial-gradient(ellipse 37% 56% at 46% 11%,var(--sunset),transparent 87%),
+    radial-gradient(ellipse 64% 85% at 1% -8%,var(--sky),transparent 86%),var(--bg);
 }
 ::selection {color:var(--light);background:var(--accent-line)}
+/* Translucent chrome over the app's own colour field. Reading surfaces use a
+   denser fill; long lists never allocate a blur layer for every row. */
+header {
+  background:linear-gradient(180deg,var(--frost),transparent);
+  backdrop-filter:blur(20px) saturate(1.13);box-shadow:none;border-bottom-color:transparent
+}
+footer {background:transparent;border-top-color:transparent}
+.brand .tag {border-radius:20px;background:var(--frost);border-color:var(--rim)}
+header nav,header #settingsButton,.settingsSide {
+  background:var(--glass);border:1px solid var(--rim);box-shadow:var(--panel-edge)
+}
+header nav {border-radius:26px;padding:3px;gap:3px}
+header nav button[data-glyph],header #settingsButton {border-radius:21px}
+header #settingsButton {box-shadow:var(--lift)}
+header nav button.on[data-glyph]::before,.settingsSide button[data-pane][aria-current] {
+  color:var(--buy);background:var(--focus-pane);box-shadow:var(--lip),inset 0 0 0 1px var(--rim)
+}
+header nav button.on[data-glyph]::after {height:2px;bottom:2px;width:13px;border-radius:4px}
+header nav button:not(.on)[data-glyph]:hover:not(:disabled) {background:var(--frost)}
+@media(min-width:1050px) {
+  header nav {position:absolute;left:50%;translate:-50% 0}
+  header nav button[data-caption] {padding-inline:19px;gap:8px}
+}
+#settingsPage {padding-left:12px}
+.settingsSide {margin:8px 0 10px;border-radius:23px;padding-inline:9px}
+.settingsSide button[data-pane] {border-radius:16px}
+.settingsSide button[data-pane] svg {width:20px;height:20px}
+.prefBlock,.guidePlay,.guideBuild,.reviewEmpty,.reviewFocus,.card {
+  border-color:var(--rim);border-radius:21px;box-shadow:var(--panel-edge)
+}
+.reviewEmpty {background:var(--surface)}
+.guideSummary,.card.lead,.recordStats>div,.mainIntro {
+  box-shadow:var(--panel-edge);border-color:var(--rim)
+}
+.prefBlock button.outline,.card .cta button.outline,#guideBar button.outline,
+button.filter:not(.active),#heading button.outline,#searchBox,#sort {
+  background:var(--glass);border-color:var(--frame);box-shadow:var(--lift);border-radius:13px
+}
+#searchBox:focus-within {outline:2px solid var(--swatch);outline-offset:1px}
+#list .quick .filter,#list .card .cta button[data-caption] {border-radius:13px}
+#list .quick .filter.active {
+  color:var(--buy);background:var(--focus-pane);box-shadow:var(--lip);border-color:var(--accent-line)
+}
+.prefBlock button.outline:not(:disabled):hover,.card .cta button.outline:not(:disabled):hover,
+#guideBar button.outline:not(:disabled):hover,button.filter:not(.active):hover,#heading button.outline:hover {
+  background:var(--focus-pane);border-color:var(--accent-line)
+}
+.prefSwitch {
+  width:40px;height:23px;background:color-mix(in srgb,var(--edge) 86%,var(--inlay));
+  box-shadow:inset 0 2px 3px var(--under),inset 0 0 0 1px var(--line),0 1px 1px var(--gleam)
+}
+.prefSwitch:checked {
+  background:linear-gradient(145deg,#2cafff,#1976eb 70%,#1d6adc);
+  box-shadow:inset 0 1px 2px #123e9a47,inset 0 -1px 2px #9ddfff88,0 2px 7px #207ce53b
+}
+.prefSwitch::before,.prefSwitch:checked::before {
+  width:17px;height:17px;background:linear-gradient(145deg,white 42%,#edf6ff 80%);
+  box-shadow:0 1px 3px #0e366754,inset 0 -1px 1px #b4cff139,inset 0 1px 1px white
+}
+.prefSwitch:checked::before {left:20px}
+.prefSwitch:focus-visible {outline:2px solid var(--swatch);outline-offset:3px}
+@media(forced-colors:active) {
+  .prefSwitch {appearance:auto;forced-color-adjust:auto}
+  .prefSwitch::before {display:none}
+  header nav [aria-current],.settingsSide [aria-current],label:has(input[type=radio]:checked) {
+    outline:2px solid Highlight;outline-offset:-2px
+  }
+}
+@media(prefers-reduced-transparency:reduce) {
+  :root,:root[data-scheme=light] {
+    --glass:var(--s);--veil:var(--s);--wash:var(--s2);--surface:var(--s);
+    --focus-pane:linear-gradient(var(--tint),var(--tint)),var(--s);--rim:var(--edge)
+  }
+  body {background:var(--bg)}
+}
 #lineupRemember {accent-color:var(--swatch)}
 option {color:var(--text);background:var(--s)}
-.settingsSide button[data-pane][aria-current] {
-  color:var(--buy);box-shadow:inset 0 0 0 1px var(--frame),inset 0 1px var(--gleam)
-}
 .releaseNotesBody th {color:var(--buy);background:var(--tint)}
 .releaseNotesBody tbody tr:nth-child(even) {background:var(--lead)}
 .releaseNotesBody code {color:var(--gold)}

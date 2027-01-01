@@ -146,7 +146,10 @@
       toggleSettings();
     };
     const glassStyle=()=>all('#appearanceModes input').length===3&&
-      getComputedStyle(q('header')).backdropFilter.includes('blur(')&&getComputedStyle(q('header nav')).boxShadow.includes('inset');
+      ['header','.coachDesk','#matchTarget','.gamePrefs'].every(s=>getComputedStyle(q(s)).backdropFilter.includes('blur('))&&
+      getComputedStyle(q('header nav')).boxShadow.includes('inset')&&
+      getComputedStyle(q('.coachScene')).pointerEvents==='none'&&
+      getComputedStyle(q('#gameGoals input:checked').parentElement,'::before').pointerEvents==='none';
     const hudMain=q('.railHead [data-do=hud]');
     const coachSize=q('#coachScale');
     const typeface=q('#typeface');
@@ -1245,6 +1248,7 @@
       });
       const cost=all('.isCurrent .spendSummary span');
       return {fits,icons,width:q('#coachRail').offsetWidth,viewport:innerWidth,
+        inset:q('#coachRail').offsetLeft,
         costRow:cost.length===2&&cost[0].offsetTop===cost[1].offsetTop&&
           cost.every(el=>el.querySelector('svg').getBoundingClientRect().width>0&&name(el)===el.dataset.tip),
         center:q('#content').clientWidth};
