@@ -165,6 +165,44 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml identity_ -- 
 
 单独调试时可将这两个文件放入程序旁的 `models/identity/`，优先加载已通过校验的包内模型。程序核对格式、赛季、整份名单、类别顺序及权重摘要，通过已验证的视觉运行库按需加载，一次只用一个 CPU 线程，缓存最近 48 个精确裁片的结果。移走手动目录不影响已安装的增强包。原始训练检查点、录像、标注和测试目录禁止上传。
 
+## 离线实验
+
+[场景](../tools/vision/train_scenes.py)和[星级](../tools/vision/train_badges.py)独立训练，均不写入客户端的模型目录。每个新实验换一个 `-Experiment` 名称，沿用已安装的训练依赖，产物保存在 `.work/ml/experiments/<名称>/`。只用自己有权处理的匿名素材。以下示例的三个阶段需要按顺序单独执行，中间先核对标注。
+
+### 场景切换
+
+清单是 UTF-8 JSON，包含 `schema: 1`、标注版本 `label_version` 和 `rows` 数组。只接收脱敏后的 128 × 64 RGB PNG。按左上、右上、左下、右下放四张 64 × 32 局部图，依次是返回己方按钮、阶段指示、回放控件和右栏高亮边缘。最后一张只留左右各 8 列，中央 48 列涂黑。下例是一条记录的结构。
+
+```json
+{"source":"clip-01","game":"g-01","cluster":"n-01","path":"001.png","ms":1200,"width":2560,"height":1440,"split":"train","origin":"native","reviewed":true,"baseline":false,"view":"own","phase":"prep","mode":"live","visibility":"clear"}
+```
+
+- `source`、`game`、`cluster` 分别是录像、整局和近重复组的匿名编号，不能跨集合。时间从录像开始算，宽高记录原图。来源分 `native`、`letterbox`、`scaled`、`synthetic`。
+- `reviewed` 标记是否已核对，`baseline` 是原规则是否撤回。视角、阶段、模式依次用 `own/opponent`、`prep/combat`、`live/replay`，都允许 `unknown`。可见性分 `clear`、`transition`、`covered`。
+- `prepare` 先检查来源隔离与分组覆盖，`fit` 仅以训练和验证集选择模型与阈值。冻结后才用 `evaluate` 检查留出集的漏撤、误撤和撤回时机。模拟和原生分开报告。候选最多建议撤回，不能解除回放隔离或恢复己方提示。
+
+```powershell
+$scene = @{Python=$python; SceneRecords='.work/ml/scene-data/records.json'; Experiment='scene-01'}
+./tools/vision/train.ps1 @scene -Step prepare
+./tools/vision/train.ps1 @scene -Step fit
+./tools/vision/train.ps1 @scene -Step evaluate
+```
+
+### 星级徽标
+
+使用身份标注清单的录像来源与分组。每个 `raw/<来源>-<帧>-<序号>.png` 对应一张 `views/` 下的同名 JPG。现只适配 1080p 采样布局，场上 127 × 150、备战席 127 × 145，血条上沿在第 10 个像素偏移处。训练只截取左上角的 40 × 26 徽标。身份小图里没有完整徽标。
+
+```powershell
+$badge = @{Python=$python; BadgeRecords='.work/ml/ident19/records.json'; Experiment='badge-01'}
+./tools/vision/train.ps1 @badge -Step prepare
+# 只看 train 和 valid 拼图，填写 badges/labels.json
+./tools/vision/train.ps1 @badge -Step fit
+# 冻结后再看 test 拼图并补齐留出标注
+./tools/vision/train.ps1 @badge -Step evaluate
+```
+
+每个集合单独从 0 编号。星级 `star` 填 1、2、3，不可辨或无弈子填 0，未核实留空。核对来源 `reviewer` 区分 `human` 与 `assistant-visual`。颜色规则只用于对照。真实拒识、模拟遮挡、场上、备战席分别验收，缺少独立正例就标未验证。星标判断还需通过整盘定位、持牌和升星时序核验。
+
 ## 如何判断效果
 
 - 压缩包中实际可用原图 177 张，训练 149 张共 1,994 个框，验证 19 张共 217 个框，留出测试 9 张 2560 × 1440 图片共 116 个框。部分画面包含视频字幕和黑边。40 轮微调后的导出模型在留出集上命中 92 个框，误检 11 个，漏检 24 个。置信度阈值 0.48，NMS 阈值 0.45，匹配 IoU 至少 0.50。运行时补漏还要求置信度至少 0.62 和己方血条。

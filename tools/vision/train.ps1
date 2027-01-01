@@ -4,6 +4,10 @@ param(
   [Parameter(Mandatory)][string]$Python,
   [string]$Work = '.work/ml',
   [string]$Library = 'GoldenSpatulaBuddy/data/library.json',
+  [string]$SceneRecords,
+  [string]$BadgeRecords,
+  [ValidateSet('prepare','fit','evaluate')][string]$Step,
+  [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$')][string]$Experiment,
   [string]$IdentityRecords,
   [switch]$BalanceZones,
   [switch]$EvaluateIdentity,
@@ -25,6 +29,15 @@ param(
   [switch]$Deploy
 )
 $ErrorActionPreference = 'Stop'
+if ($Step -or $SceneRecords -or $BadgeRecords -or $Experiment) {
+  if (!$Step -or ([bool]$SceneRecords -eq [bool]$BadgeRecords) -or
+      $Deploy -or $IdentityRecords -or $IdentityModel -or $AugmentModel -or $AugmentsOnly -or
+      $AugmentsOffline -or $AugmentCatalog -or $OfficialAugmentCatalog -or $BalanceZones -or
+      $EvaluateIdentity -or $CompareReport -or $NamesOnly -or $PackageVision -or $CheckVision -or
+      $VerifyOnly -or $ReuseSplit) {
+    throw 'Use -Step with either -SceneRecords or -BadgeRecords. Offline experiments cannot be deployed or packaged.'
+  }
+}
 if ($CheckVision -and ($PackageVision -or $Deploy -or $InstallDependencies -or $AugmentsOnly -or
     $IdentityRecords -or $NamesOnly -or $ReuseSplit)) {
   throw 'Use -CheckVision separately. It validates the cached release inputs offline and writes no package.'
@@ -75,6 +88,23 @@ try {
   }
   if ($InstallDependencies) {
     Invoke-VisionPython -m pip install --target "$workDir\packages" --only-binary=:all: --no-deps -r "$PSScriptRoot/requirements.txt"
+  }
+  if ($Step) {
+    $outRoot = if ($Experiment) { "$workDir/experiments/$Experiment" } else { $workDir }
+    $file = if ($BadgeRecords) { $BadgeRecords } else { $SceneRecords }
+    $records=(Get-Item -LiteralPath ([IO.Path]::GetFullPath($file,$root))).FullName
+    if (!$records.StartsWith("$root\.work\", [StringComparison]::OrdinalIgnoreCase)) {
+      throw 'Keep reviewed records and crops inside the ignored .work folder.'
+    }
+    if ($BadgeRecords) {
+      Invoke-VisionPython "$PSScriptRoot/train_badges.py" $Step.ToLowerInvariant() --records $records --out "$outRoot/badges"
+    } else {
+      $options = @()
+      if ($Step -eq 'prepare') { $options+='--check-only' }
+      if ($Step -eq 'evaluate') { $options+='--evaluate' }
+      Invoke-VisionPython "$PSScriptRoot/train_scenes.py" --records $records --out "$outRoot/scenes" @options
+    }
+    return
   }
   $releaseArgs=@('--work',$workDir)
   if ($IdentityModel) { $releaseArgs+=@('--identity',[IO.Path]::GetFullPath($IdentityModel,$root)) }
