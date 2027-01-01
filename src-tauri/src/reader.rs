@@ -21,6 +21,8 @@ pub(crate) mod lineup;
 pub mod missions;
 #[path = "pieces.rs"]
 pub mod pieces;
+#[path = "poster_labels.rs"]
+pub(crate) mod poster_labels;
 #[path = "readouts.rs"]
 pub(crate) mod readouts;
 #[path = "scenes.rs"]

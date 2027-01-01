@@ -62,7 +62,11 @@ fn sync(app: AppHandle) {
             Ok(db) => {
                 let note = data::sync_summary(&old, &db);
                 let db = Arc::new(db);
-                *state.lib.write().unwrap() = db.clone();
+                {
+                    let mut lib = state.lib.write().unwrap();
+                    crate::coach::cancel_poster();
+                    *lib = db.clone();
+                }
                 let _ = state.tx.send(Task::Library);
                 post(&app, "library", db.as_ref());
                 let _ = state.model_checks.try_send(());
@@ -132,6 +136,7 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
         "appUpdateState" | "checkAppUpdate" | "downloadAppUpdate" | "showAppUpdate"
         | "installAppUpdate" | "openAppRelease" => crate::app_update::dispatch(&app, kind)?,
         "ready" => {
+            crate::coach::reset_poster_session();
             post(&app, "appVersion", env!("BUDDY_APP_VERSION"));
             post(&app, "diagnostics", state.log.enabled());
             let mut rows: Vec<_> = roster_import(&state.dir, "roster-import.json")
@@ -170,6 +175,9 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
         "sync" => sync(app.clone()),
         "syncVision" => {
             let _ = state.model_checks.try_send(());
+        }
+        "readPoster" | "readPosterAI" | "cancelPoster" => {
+            crate::coach::dispatch_poster(&app, &state.dir, msg)?
         }
         "config" | "saveCoach" | "selectCoach" | "listCoachModels" | "testCoach"
         | "enableCoach" | "disableCoach" | "resetCoach" | "ask" | "cancelCoach" | "buildRoster"
@@ -569,6 +577,14 @@ pub fn run(base: PathBuf) {
                         uri.host_str() == Some("tauri.localhost") || uri.scheme() == "tauri"
                     })
                     .build()?;
+            window.on_window_event(|event| {
+                if matches!(
+                    event,
+                    tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
+                ) {
+                    crate::coach::cancel_poster();
+                }
+            });
             let _ = set_taskbar_icon(&window);
             crate::overlay::load_fonts(&handle);
             state.hud.launch(state.dir.join("img"), handle.clone());

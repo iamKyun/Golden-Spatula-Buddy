@@ -115,9 +115,15 @@ fn settings(root: &Path) -> PathBuf {
 mod builder;
 mod formation;
 mod models;
+mod poster;
+mod poster_import;
+mod poster_local;
 mod profiles;
 mod reasoning;
 mod search;
+pub(crate) use poster_import::{
+    cancel_all as cancel_poster, dispatch as dispatch_poster, reset_session as reset_poster_session,
+};
 use profiles::Profiles;
 static CONFIG_LOCK: Mutex<()> = Mutex::new(());
 
@@ -197,6 +203,7 @@ pub fn dispatch(app: &tauri::AppHandle, dir: &Path, msg: &Value) -> Result<()> {
             profiles.update(mode, msg)?;
             profiles.persist(dir)?;
             builder::cancel(None);
+            cancel_poster();
             cancel(None);
             let mut view = profiles.public();
             view["change"] = json!(mode);
