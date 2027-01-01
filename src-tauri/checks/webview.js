@@ -2319,10 +2319,12 @@
       check.teamOffered=!boardNow().lock&&q(offerSelector)?.dataset.id===kayle.compId&&
         hasCaption(offerSelector,'本局锁定')&&hasCaption('#matchPanel [data-do=keepTeam]','继续自动')&&
         !!q('#matchPanel .matchPivot p')?.textContent.includes('适合');
+      const singleConfirm=!q('#guideBar [data-coach=lock]')?.clientWidth&&hasCaption('#guideBar [data-do=detail]','阵容详情');
       audit();await snap('matchLockOffer');
       q('#matchPanel [data-do=keepTeam]').click();
       sendMock(strong);sendMock({...strong,round:'4-3'});
       check.teamSkip=!boardNow().lock&&!q(offerSelector);
+      check.teamSingle=singleConfirm&&hasCaption('#guideBar [data-coach=lock]','本局使用');
       newMatch();
       const expired=q(offerSelector);
       sendMock({...strong,economy:{...strong.economy,timer:7}});
