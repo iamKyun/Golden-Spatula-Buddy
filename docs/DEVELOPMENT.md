@@ -34,6 +34,7 @@ rustc --version
 | `./tools/build-rust.ps1 -CheckOnly` | 仓库一致性、样本隔离、JavaScript 语法、合成棋盘和 Rust 常规测试，不覆盖运行目录 |
 | `node tests/rounds.cjs` | 在固定的合成回合上核对本地决策、运营目标、预算和升后落点。也包含在 `node tests/coach.cjs` 中 |
 | `node tests/decision.cjs` | 分开检查升级建议、原生显示回执、上场、羁绊与未知结果。桌面检查再核对复盘切换与历史选择 |
+| `node tests/position-study.cjs` | 离线比较原位和同排空格，检查前排挡路、己方保护、朝向、过期和抢牌优先级。可加参数 `.work/sync-test/library.json` 对照 S19 19.2d 的三套参考站位 |
 | `node tests/scouting.cjs` | 检查匿名记录、不同对手同阵容、同一对手换阵、过期与拒绝。指定对手的问询仅在合成输入中验证 |
 | `./tools/build-rust.ps1` | 构建 alpha 测试版到 `GoldenSpatulaBuddy/`。启动时按需获取数据 |
 | `./tools/build-rust.ps1 -Test -Package` | 运行测试，生成 alpha 便携包和 SHA-256 |
