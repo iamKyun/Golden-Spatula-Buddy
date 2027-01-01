@@ -24,6 +24,21 @@ pub(crate) const IDENTITY_SPEC_BYTES: u64 = 64 * 1024;
 pub(crate) const IDENTITY_MODEL_BYTES: u64 = 2 * 1024 * 1024;
 static RUNTIME_OK: OnceLock<bool> = OnceLock::new();
 
+pub(crate) fn augment_digest(db: &Value) -> Option<String> {
+    let hex = db["hex"].as_object()?;
+    let mut rows = Vec::with_capacity(hex.len());
+    for (id, value) in hex {
+        let name = value.as_str()?;
+        if !crate::data::valid_id(id) || name.trim().is_empty() {
+            return None;
+        }
+        rows.push((id, name));
+    }
+    rows.sort_unstable();
+    (rows.len() >= 2).then_some(())?;
+    Some(digest(&serde_json::to_vec(&rows).ok()?))
+}
+
 pub(crate) fn digest(bytes: &[u8]) -> String {
     hex_digest(&Sha256::digest(bytes))
 }

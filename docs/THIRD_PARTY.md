@@ -24,8 +24,8 @@
 | --- | --- |
 | 棋子定位 | [Carey8175 的金铲铲 S13 标注集](https://huggingface.co/datasets/Carey8175/spatula_s13_yolo_detection) 的数据卡标注 Apache-2.0。游戏画面及素材仍归各权利方所有 |
 | 模型微调 | [Ultralytics YOLO11](https://docs.ultralytics.com/models/yolo11/) 和 [基础权重](https://github.com/ultralytics/assets/releases/tag/v8.4.0)。微调后的定位权重按 [AGPL-3.0](https://www.ultralytics.com/license) 提供，附可编辑参数、训练脚本和对应版本框架源码 |
-| 卡名分类 | [DataJ](https://www.dataj.cc/comp) 的赛季名单和本机 Windows 中文字体。本机合成训练字图，原创卡名模型按 MIT 提供 |
-| 已选强化与弈子身份 | 本项目从零训练的分类器和对应的可编辑参数按 MIT 提供。强化图标来自 DataJ 与[腾讯官方图鉴](https://jcc.qq.com/ingame/#/view-buff-mode19s20-l3)，弈子身份训练使用公开 PC 录像的局部弱标注。图标、视频、画面、标注和原始检查点不随包分发，原始资料归各权利方所有。详见[包内说明](../tools/vision/PACK.md) |
+| 卡名分类 | 已发布 S19 包训练时使用的历史 DataJ 名单和本机 Windows 中文字体。本机合成训练字图，原创卡名模型按 MIT 提供 |
+| 已选强化与弈子身份 | 本项目从零训练的分类器和对应的可编辑参数按 MIT 提供。已发布 S19 包训练时的强化图标来自 DataJ 与[腾讯官方图鉴](https://jcc.qq.com/ingame/#/view-buff-mode19s20-l3)，弈子身份训练使用公开 PC 录像的局部弱标注。图标、视频、画面、标注和原始检查点不随包分发，原始资料归各权利方所有。详见[包内说明](../tools/vision/PACK.md) |
 | 文本识别 | [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 的 PP-OCRv4 中文识别权重，取自 [RapidOCR 的 ONNX 包](https://pypi.org/project/rapidocr-onnxruntime/1.4.4/)，按 [Apache-2.0](https://github.com/RapidAI/RapidOCR/blob/main/python/MODEL_LICENSES.md) 提供 |
 | 推理 | [ONNX Runtime](https://github.com/microsoft/onnxruntime/tree/v1.22.1) 的 Windows x64 CPU DLL，附上游许可。Rust 端使用 [ort](https://github.com/pykeio/ort) 动态加载 |
 | 跟踪思路 | [ByteTrack](https://github.com/FoundationVision/ByteTrack) 的高低分两步关联。Rust 实现使用位置预测和双向唯一外观匹配，不依赖上游跟踪器 |
@@ -34,8 +34,8 @@
 
 - 在设置中主动检查主程序更新时，搭子从 [GitHub Releases](https://github.com/iamKyun/Golden-Spatula-Buddy/releases/latest) 查询最新正式版。选择下载后，程序按当前安装方式获取安装包或便携包并在本机校验。
 - [腾讯官方图鉴](https://jcc.qq.com/ingame/#/view-buff-mode19s20-l3)用于本机核对强化、弈子解锁条件、装备和羁绊。图标、原始表和训练输出保留在维护者本机，不随基础安装包或便携包分发。处理方法见[图鉴维护](OFFICIAL_CATALOG.md)。
-- [金铲铲大数据](https://www.dataj.cc/comp) 提供阵容、阵容码、对局样本和图标。[英雄统计](https://www.dataj.cc/hero)用于英雄出装和版本表现。
-- 金铲铲搭子根据 DataJ 当前版本的过渡样本、成型名单、弈子任务和羁绊资料生成本地提示。推算由金铲铲搭子完成。
+- [DataTFT 阵容榜](https://jcc.datatft.com/comps)提供版本、阵容码、阵容榜和对局统计。[赛季资料库](https://jcc.datatft.com/database)提供弈子、技能、羁绊、解锁、强化、装备和商店概率。图标按需缓存到本机，来源包括 DataTFT 和[游戏官方图鉴](https://jcc.qq.com/ingame/#/view-buff-mode19s20-l3)。
+- 搭子根据成型名单、解锁要求和当前持牌在本机推算运营建议。攻略中的站位和过渡只供参考。
 - S19 的解锁与棱彩任务规则依据[赛季公告](https://weibo.com/ttarticle/p/show?id=2309405371782596264153)。[开季运营参考](https://post.smzdm.com/p/az8zx6p5/)按版本与阵容筛选。[薇恩的解锁说明](https://shouyou.3dmgame.com/gl/645250.html)仅用于补充该补丁缺失的星级数。程序不抓取这些网站的全文。
 - 如启用 AI 教练，模型由用户指定的 OpenAI 兼容服务提供。密钥和配置不会随源码或发布包提供。
 

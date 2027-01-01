@@ -43,7 +43,7 @@ rustc --version
 | `./tools/build-rust.ps1 -Test -Package` | 运行测试，生成 beta 便携包和 SHA-256 |
 | `./tools/build-rust.ps1 -Test -Installer` | 生成 beta 安装包、便携包和各自的 SHA-256。首次构建从 Tauri 二进制发布页下载 NSIS 3.13，校验后缓存在 `.work/installer-tools/` |
 | `./tests/installer.ps1` | 在没有既有安装或同名快捷方式、已安装 WebView2 的测试账户运行。实际写入用户卸载项和快捷方式，校验中文路径安装、占用拦截、拒绝降级、同版修复、保留资料卸载和重装后清理 |
-| `./tools/build-rust.ps1 -SyncData -CheckOnly` | 主动联网验证数据与知识库，并将测试数据写入 .work/sync-test |
+| `./tools/build-rust.ps1 -SyncData -CheckOnly` | 主动联网验证数据与知识库，并将 DataTFT 同步结果写入 .work/datatft-test |
 | `./tools/build-rust.ps1 -Test -Smoke` | 使用额外画面和交互桌面跑完整回归，详见下节 |
 
 已有本季头像缓存时，运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml preview_conditional_plans -- --ignored`，会调用 `node tests/outlook.cjs --preview`，将六组本地合成棋盘的实际规划结果交给原生置顶，在 `.work/temp/hud-conditional.png` 核对缩略与展开。图片留在本机。
@@ -116,7 +116,7 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update
 
 **图形与 OCR 测试**需要交互桌面及额外数据。为避免发布游戏图像和本机数据，仓库不包含这些输入。完整回归使用 S19 的固定基线，换赛季要同时更新样本、预期值与脚本。
 
-1. 在 `.work/sync-test` 准备匹配版本的 library.json、knowledge.sqlite3 与 img 目录。
+1. 在 `.work/sync-test` 准备固定桌面回归用的 library.json、knowledge.sqlite3 与 img 目录。此目录独立于联网同步测试，保留原始场景以便比较识别结果。
 2. 提供 12 张基线图，文件名格式为 `.work/test-{宽度}-{序号}.png`。宽度为 1280、1920、2560，每组序号 0 到 3 依次验证护卫、五杀摇滚、高能流行和非棋盘画面。另需提供 `.work/full-sim.png`。
 3. 如需生成 2K 模拟图，在 `.work/research/jinchan-tft-assistant/tests/images` 放入有权使用的 board_ingame、reward_balls、bench_forge、augment_choose 四个 PNG。开发辅助脚本通过 `npm install --prefix .work sharp@0.35.6` 安装图像处理依赖。运行 `node tools/game-2k.cjs`。再用 `./tools/task-fixtures.ps1` 在模拟图上生成左、右、中间任务栏、缩放、数字变化、遮挡和干扰图。它们用于测试 OCR 和去重，不能代替当前客户端实拍。样本齐全时 `./tools/build-rust.ps1 -Test -CheckOnly` 会自动执行这两步并跑离线识别测试，不会覆盖正在使用的程序。
 4. 关闭助手，在可用的 2560 × 1440 桌面运行 `./tools/build-rust.ps1 -Test -Smoke`。每次在 `.work/temp/buddy-test-*` 新建空目录，包括测试专用的 WebView 和接口配置。验证使用当次生成的报告、图片与阵容库。成功后将报告和图片复制到 `.work/smoke/`，再移除当次临时目录。失败时控制台会给出保留目录，可以运行 `node tests/verify.cjs <目录>` 定位失败的断言。不要把之前的成功报告当成本次结果。

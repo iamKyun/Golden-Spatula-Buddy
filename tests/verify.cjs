@@ -48,7 +48,7 @@ assert.equal(logSample.quest.count,5);
 assert.equal(logSample.moves[0].in,'4561');
 assert.equal(logSample.moves[0].out,'2556');
 assert.equal(JSON.stringify(logSample).includes('private_'),false);
-assert.deepEqual(smoke.sourceLinks,['https://www.dataj.cc/comp']);
+assert.deepEqual(smoke.sourceLinks,['https://jcc.datatft.com/comps']);
 for(const key of ['creditsTip','creditPlacement','creditsFit','creditsGrouped'])assert.equal(smoke[key],true,key);
 for(const field of ['fromList','guideOpen','stageHero','hexHero','keepGuide','equipHero','lockGuide','listTop','libraryGuide','noCodeGuide','manualGuide','sideHero','sideRemove','liveGuide','coachHero','stayList','coachGuide','guideFits','heroFits']){
   assert.equal(smoke[field],true,field);
@@ -242,7 +242,7 @@ assert.deepEqual(smoke.maximized.slice(0,2),[true,'还原']);
 assert.deepEqual(smoke.restoredSize,[...smoke.initial,'最大化']);
 assert.equal(smoke.escape,true);
 assert.equal(smoke.reason,true);
-for(const label of ['本地推算','DataJ 对局样本'])assert.ok(smoke.origins.includes(label));
+for(const label of ['本地推算','对局样本'])assert.ok(smoke.origins.includes(label));
 if(live.set===19){
   assert.ok(live.heroes.filter(h=>h.unlock).length>=32);
   assert.equal(smoke.heroGate,true);assert.equal(smoke.guideRules,true);
@@ -254,7 +254,7 @@ assert.deepEqual(smoke.initial,smoke.expanded.slice(0,2));
 assert.ok(smoke.sharedLineup.width>=800);
 for(const k of ['posterEntry','posterLocal','posterSelect','posterNarrow','posterConsent','posterReject','posterSync','posterAI','posterDraft','posterSave','posterCancel'])assert.equal(smoke[k],true,k);
 for(const k of ['posterImport','posterSmall','myRosters','rosterPanel','rosterEdit','rosterBoard','scanTarget','markerTurn','rosterLocked'])assert.ok(smoke[k].width>=800,k);
-for(const k of ['rosterReject','rosterSave','rosterList','rosterGuide','rosterBoardFits','rosterEditSaved','rosterTarget','editLocked','applyEdited','copyRoster','datajList','rosterRemove','rosterPin','rosterCreate','formationEditor','formationSplit','rosterUnpin','rosterNoRestore','rosterReload','rosterFile'])assert.equal(smoke[k],true,k);
+for(const k of ['rosterReject','rosterSave','rosterList','rosterGuide','rosterBoardFits','rosterEditSaved','rosterTarget','editLocked','applyEdited','copyRoster','mainListReady','rosterRemove','rosterPin','rosterCreate','formationEditor','formationSplit','rosterUnpin','rosterNoRestore','rosterReload','rosterFile'])assert.equal(smoke[k],true,k);
 for(const k of ['targetSmall','targetUnpinned','targetArmed','targetWait','targetFold',
   'targetApplied','targetFollows','targetQuest','targetPending','targetCompleted','targetAgain','targetOverride','targetTimeout','targetDirect','targetPaused'])assert.equal(smoke[k],true,k);
 assert.equal(smoke.board.width,2560);assert.equal(smoke.board.height,1440);

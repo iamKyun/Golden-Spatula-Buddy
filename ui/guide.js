@@ -23,6 +23,16 @@ const Guide=(()=>{
     }).join('')+'</div>').join('')+'</div>';
   }
 
+  function guideBoard(c){
+    if(c.heroes.length&&c.heroes.every(h=>h.position))return grid(c.heroes);
+    if(c.kind==='guide')return action('strategyDetail','refresh','从 DataTFT 加载攻略站位',c.compId,'outline',null,'加载攻略站位');
+    return '<p class="smallnote">这组对局只统计了阵容，未提供站位。</p>';
+  }
+  function diagramReady(team){
+    if(selected!==team.compId||tab!=='library'||current()!==team)return;
+    lastData=null;
+    paint(team,boardNow());
+  }
   function planHint(c,b,playing){
     const active=playing?Coach.current():null;
     const profile=active?.route.plan||E.profile(c);
@@ -56,7 +66,7 @@ const Guide=(()=>{
       (E.core(h)||h===front||h===support)&&!b.tasks[h.heroId]?.blocked).slice(0,3);
     const late=reserve.map(h=>portrait(h.heroId,'成型补位')).join('');
     const detail=active?.play.adjustment||'';
-    const premise=first?'开局参考 '+first.n+' 人口 DataJ 过渡样本（'+num(first.build.sampleCount)+' 局）。':'按本套弈子、费用和站位推算。';
+    const premise=first?'开局参考 '+first.n+' 人口过渡样本（'+num(first.build.sampleCount)+' 局）。':(team.some(h=>h.position)?'按本套弈子、费用和站位推算。':'按本套弈子和费用推算。');
     return '<div class="strategy compRoute">'+line('分工',roles)+
       line(retained.length?'开局留':'过渡',initial)+line('节奏',pace)+line('成型补',late)+
       (detail?line('本轮',esc(detail)):'')+'</div>'+
@@ -102,7 +112,7 @@ const Guide=(()=>{
         heroButton(h.heroId,image('h',h.heroId))+'<strong>'+esc(short(h.heroName))+'</strong>'+
         gear.map(item=>'<span title="'+esc(item.name)+'">'+image('i',item.id,'item')+'</span>').join('')+'</div>';
     }).join('');
-    return rows?section('核心出装',source||(c.archive?'游戏画面识别':'DataJ'))+'<div class="equipment">'+rows+'</div>':'';
+    return rows?section('核心出装',source||(c.archive?'游戏画面识别':'DataTFT'))+'<div class="equipment">'+rows+'</div>':'';
   }
   function taskAdvice(t,plan){
     if(!t||t.blocked)return '';
@@ -156,11 +166,11 @@ const Guide=(()=>{
     const rows=traits.map(t=>{
       const n=b.traits[t.name];
       const line=t.rule.replaceAll('|',' · ');
-      const tiers=t.tiers&&t.tiers!==t.rule&&t.tiers.includes('|')?'<p>'+esc(t.tiers.replaceAll('|',' · '))+'</p>':'';
+      const tiers=t.tiers&&t.tiers!==t.rule?'<p>'+esc(t.tiers.replaceAll('|',' · '))+'</p>':'';
       return '<details data-rule="'+esc(t.id)+'"><summary>'+image('t',t.id,'traitIcon')+esc(t.name)+'<small>'+esc(t.numList?.replaceAll('|',' / ')||'')+'</small>'+
         (n?'<em>已读 '+esc(n)+'</em>':'')+'</summary><p>'+esc(line)+'</p>'+tiers+'</details>';
     }).join('');
-    return section('羁绊机制','DataJ')+'<div class="traitRules">'+rows+'</div>';
+    return section('羁绊机制','DataTFT')+'<div class="traitRules">'+rows+'</div>';
   }
   function rule(id){
     const row=$$('.traitRules details').find(el=>el.dataset.rule===id);
@@ -246,18 +256,19 @@ const Guide=(()=>{
         (locked?'<small>已锁定</small>':playing&&!b.lock?'<small>推荐</small>':'')+'<div class="guideActions">'+
         (c.archive&&(Object.keys(c.archive.stages).length||c.archive.boards)?action('guideJump','board','定位到阶段站位与出装','','text'):'')+
         edit+(mine?Roster.flags(c):c.imported?forget:action('guideJump','board','定位到成型站位与出装','','text')+
-        action('source','link','在 DataJ 查看原页',c.compId,'text'))+
+        action('source','link','在 DataTFT 查看原页',c.compId,'text'))+
         Mains.button(c)+lockAction+(c.archive?'':copyButton(c,true))+'</div>';
       wrap.innerHTML='<div class="guideSummary"><div class="row">'+stats(c)+
-        (c.imported?'':'<span class="smallnote">'+num(c.sampleCount)+' 局'+(c.sampleCount<50?' · 小样本':'')+'</span>')+'</div>'+
+        (c.imported?'':'<span class="smallnote">'+(Number.isFinite(c.sampleCount)?num(c.sampleCount)+' 局'+(c.sampleCount<50?' · 小样本':''):'攻略阵容')+'</span>')+'</div>'+
         '<div class="lineup">'+units.map(h=>face(h,b.units.includes(h.heroId),b.shop.includes(h.heroId),h.isCarry)).join('')+'</div>'+
         traitsHTML(c,b,true)+(c.conditions.length?'<div class="guideFlag">需强化　'+esc(requirements(c))+'</div>':'')+
         (chase.length?'<div class="guideFlag">追三星　'+esc(names(chase))+'</div>':'')+'</div>'+
         '<div class="guideColumns"><div class="guidePlay">'+Roster.notes(c,section)+missions(c,b,active)+(c.archive&&(!c.archive.carry||Season.blueprint95(db,c))?'':section('运营思路','本地推算',true)+'<div id="compRoute">'+planHint(c,b,playing)+'</div>')+
-        (c.imported?'':section('过渡与变阵','DataJ 对局样本')+'<div id="stage">'+(c.steps?.length?'':'暂无过渡样本')+'</div>')+'</div>'+
-        '<div class="guideBuild">'+(c.archive?Roster.positions(c,section,grid,equipment):c.imported?'':section('成型站位','DataJ')+grid(c.heroes)+equipment(c,units))+
-        (c.augments?.length?section('常见强化','DataJ')+'<div class="chipwrap">'+c.augments.map(a=>'<span class="chip">'+esc(a)+'</span>').join('')+'</div>':'')+
-        (unlocks?section('解锁条件','DataJ')+'<div class="describe">'+unlocks+'</div>':'')+mechanics(c,b)+
+        (c.imported?'':c.steps?.length?section('过渡与变阵','对局样本')+'<div id="stage"></div>':
+          c.opening?.length?section('前期过渡','DataTFT 攻略示意')+grid(c.opening):'')+'</div>'+
+        '<div class="guideBuild">'+(c.archive?Roster.positions(c,section,grid,equipment):c.imported?'':section('成型站位','DataTFT')+guideBoard(c)+equipment(c,units))+
+        (c.augments?.length?section('常见强化','DataTFT')+'<div class="chipwrap">'+c.augments.map(a=>'<span class="chip">'+esc(a)+'</span>').join('')+'</div>':'')+
+        (unlocks?section('解锁条件','DataTFT')+'<div class="describe">'+unlocks+'</div>':'')+mechanics(c,b)+
         (c.archive?'':c.gameCode?'<details class="guideCode"><summary>阵容码</summary><code>'+esc(c.gameCode)+'</code></details>':'<p class="smallnote">暂无阵容码</p>')+
         '</div></div>';
     }
@@ -404,11 +415,11 @@ const Guide=(()=>{
     const unit=c&&E.playable(c).find(m=>m.heroId===id);
     const row=db.heroStats?.[id];
     const equips=(c?.equips||[]).filter(e=>e.heroId===id&&items[e.equipId]);
-    const global=(row?.recommendedEquips||[]).filter(e=>items[e.equipId]);
+    const global=(row?.recommendedEquips||(h.recommended||[]).map(equipId=>({equipId}))).filter(e=>items[e.equipId]);
     const chosen=equips.length?equips:global.slice(0,3);
     const labels=h.traits.map(name=>'<span>'+(traitMap[name]?image('t',traitMap[name].id,'traitIcon'):'')+esc(name)+'</span>').join('');
     const role=unit?.isCarry?'主 C':unit?.isSubCarry?'副 C':unit?.isCore?'核心':'';
-    const metadata=[unit&&c.name,role,unit?.heroStarNum===3?'追三星':''].filter(Boolean).map(esc).join(' · ');
+    const metadata=[unit&&c.name,role,unit?.heroStarNum===3?'追三星':'',h.role].filter(Boolean).map(esc).join(' · ');
     const rate=(field,decimals=2,suffix='%')=>Number.isFinite(row?.[field])?row[field].toFixed(decimals)+suffix:'–';
     const metrics=[['前四率',rate('top4Rate')],['登顶率',rate('topRate')],['均排',rate('avgPlacement',2,'')],['三星率',rate('threeStarRate')]];
     const stats=row?'<div class="heroStats">'+metrics.map(([n,v])=>'<div><small>'+n+'</small><b>'+v+'</b></div>').join('')+'</div>':'';
@@ -424,24 +435,25 @@ const Guide=(()=>{
         '<div><strong>'+esc(item.name)+'</strong>'+(state?'<em>'+state+'</em>':'')+'<small>'+esc(item.basicDesc||item.type||'')+'</small></div>'+
         recipe+(item.descText?'<details><summary>效果</summary><p>'+esc(item.descText)+'</p></details>':'')+'</div>';
     }).join('');
-    const alternatives=global.map(e=>{
+    const alternatives=global.filter(e=>row||!chosen.some(a=>a.equipId===e.equipId)).map(e=>{
       const item=items[e.equipId];
       const sample=Number.isFinite(e.sampleCount)?num(e.sampleCount)+' 局':'';
       const parts=[item.synthesis1,item.synthesis2].map(k=>items[k]?.name).filter(Boolean).join(' + ');
       return '<div title="'+esc([item.name,sample,parts,item.descText].filter(Boolean).join('\n'))+'">'+image('i',item.id)+
         '<span>'+esc(item.name)+'</span><small>'+sample+'</small></div>';
     }).join('');
-    const caption=equips.length?'本阵容出装':'版本推荐出装';
-    const note=equips.length?'':unit?'该阵容未标注专属装备':'DataJ 英雄统计';
+    const caption=equips.length?'本阵容出装':row?'版本推荐出装':'图鉴推荐出装';
+    const note=equips.length?'':unit?'该阵容未标注专属装备':row?'英雄统计':'';
     const stamp=row&&Number.isFinite(row.sampleCount)?' · '+num(row.sampleCount)+' 局':'';
     showModal('<div class="heroProfile"><div class="popupTitle">'+
       '<div class="heroPhoto" style="--price:'+accent[h.price]+'">'+image('h',id)+'</div><div class="heroIdentity"><h2>'+esc(h.name)+' <span>'+h.price+' 费</span></h2><div class="traits">'+labels+'</div></div>'+
       action('watch','star',Coach.watching(id)?'取消本局关注':'本局关注 · 商店标记',id,Coach.watching(id)?'text watching':'text')+
-      action('heroSource','link','在 DataJ 查看英雄',id,'text')+closeBtn+'</div>'+
-      '<div class="heroMeta"><span>'+metadata+'</span><small>DataJ · '+esc(db.version)+stamp+'</small></div>'+
+      action('heroSource','link','打开 DataTFT 图鉴',id,'text')+closeBtn+'</div>'+
+      '<div class="heroMeta"><span>'+metadata+'</span><small>DataTFT · '+esc(db.version)+stamp+'</small></div>'+
       (b.tasks[id]?'<div class="taskDeck">'+taskRow(b.tasks[id],b,false,Coach.inGame()&&!Coach.refreshing()?Coach.current():null)+'</div>':'')+stats+
+      (h.skill&&h.skillText?'<details class="heroSkill"><summary>'+esc(h.skill)+'<small>技能详情</small></summary><p>'+esc(h.skillText)+'</p></details>':'')+
       (itemRows?'<div class="heroTitle"><h3>'+caption+'</h3><small>'+esc(note)+'</small></div><div class="heroItems">'+itemRows+'</div>':'<p class="smallnote">当前版本暂无出装数据</p>')+
-      (alternatives?'<div class="heroTitle"><h3>版本常用装备</h3><small>装备样本数</small></div><div class="heroPopular">'+alternatives+'</div>':'')+
+      (alternatives?'<div class="heroTitle"><h3>'+(row?'版本常用装备':'图鉴推荐出装')+'</h3><small>'+(row?'装备样本数':'')+'</small></div><div class="heroPopular">'+alternatives+'</div>':'')+
       (h.unlock&&!b.tasks[id]?'<div class="heroUnlock"><b>解锁</b>'+esc(h.unlock)+'</div>':'')+'</div>');
   }
   function returnToPicker(){
@@ -451,5 +463,5 @@ const Guide=(()=>{
     pickerReturn=null;
     return true;
   }
-  return {open,back,choose,jump,rule,observe,suspend,reset,clearLibraryView:()=>{libraryView=null;},preview,hero,followTarget,recommend,returnToPicker,active:()=>!!selected};
+  return {open,diagramReady,back,choose,jump,rule,observe,suspend,reset,clearLibraryView:()=>{libraryView=null;},preview,hero,followTarget,recommend,returnToPicker,active:()=>!!selected};
 })();

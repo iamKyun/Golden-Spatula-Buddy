@@ -663,8 +663,8 @@ const Settings=(()=>{
     $('#forgetSamples').disabled=!db;
     if(!$('#aiPane').hidden)Notebook.paint();
     if($('#dataPane').hidden)return;
-    $('#dataStatus').textContent=db?'DataJ · S'+db.set+' · '+db.version+'　'+$('#source').textContent+
-      '　榜单 '+db.comps.filter(c=>c.sampleCount>=(db.rankMinSample??50)).length+' 套 · 全库 '+db.comps.length+' 套':'暂无本地数据';
+    $('#dataStatus').textContent=db?'DataTFT · S'+db.set+' · '+db.version+'　'+$('#source').textContent+
+      '　'+(db.provider==='datatft'?'近 7 天 · 宗师及以上　攻略 '+db.comps.filter(c=>c.kind==='guide').length+' 套 · 统计阵容 '+db.comps.filter(c=>c.kind==='roster').length+' 套':'共 '+db.comps.length+' 套'):'暂无本地数据';
     $('#sync').disabled=progress;
   }
   function open(section='general'){

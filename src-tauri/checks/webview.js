@@ -122,7 +122,7 @@
     const fullShelfHeight=q('#teamShelf').clientHeight;
     check.loaded=all('article').length;
     check.boardOrder=all('#list .card').map(el=>el.dataset.id);
-    check.datajList=q('#title').textContent==='主玩阵容'&&q('#libraryQuery').hidden&&q('#filters').hidden&&!!q('.mainIntro');
+    check.mainListReady=q('#title').textContent==='主玩阵容'&&q('#libraryQuery').hidden&&q('#filters').hidden&&!!q('.mainIntro');
     check.mainCaptions=hasCaption('#scanTarget','识别阵容')&&hasCaption('#importCode','导入码')&&
       hasCaption('.assistantBtn','对局工具')&&hasCaption('#mainActions [data-do=buildTeam]','AI 构筑')&&
       hasCaption('#list .card [data-do=mainToggle]','加入主玩')&&hasCaption('#settingsButton','设置');
@@ -754,7 +754,7 @@
     audit();check.origins=all('.origin').map(el=>el.textContent);
     check.roleFaces=!!q('.compRoute .rolePair button[data-do="hero"]')&&!!q('.compRoute .routeItem');
     q('.reason summary').click();
-    check.reason=q('.reason').open && q('.reason p').textContent.includes('DataJ 过渡样本');
+    check.reason=q('.reason').open && q('.reason p').textContent.includes('人口过渡样本');
     q('.reason summary').click();
     check.steps=all('[data-do=stage]').length;
     q('[data-do=stage][data-id="2"]').click();

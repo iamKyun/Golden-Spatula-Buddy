@@ -141,7 +141,9 @@
       const matchT=traitTotal ? traitMatch/traitTotal : 0;
       const w=have.size && traitTotal ? Math.min(.76,.42+.085*have.size) : (have.size ? 1 : 0);
       const fit=ownedScore*w+matchT*(1-w);
-      const reliability=c.sampleCount/(c.sampleCount+120);
+      // The guide feed publishes rates but no sample counts. Use a neutral
+      // confidence prior instead of inferring a sample size from popularity.
+      const reliability=Number.isFinite(c.sampleCount)?c.sampleCount/(c.sampleCount+120):0;
       const stats=clamp(.5+reliability*((c.top4Rate-50)/42+(4.5-c.avgPlacement)*.24));
       const shopScore=Math.min(1,buying.reduce((s,h)=>s+(core(h)?.53:.25),0));
       const contested=competition(c,board.rivals,board.round);
@@ -154,7 +156,7 @@
       const selected=board.augments||[];
       const required=c.conditions.filter(t=>!selected.includes(String(t.value)));
       const common=selected.filter(id=>c.augments?.includes(db.hex[id]));
-      const discount=(c.sampleCount<50?.05:0)+(required.length?.085:0);
+      const discount=(Number.isFinite(c.sampleCount)&&c.sampleCount<50?.05:0)+(required.length?.085:0);
       let score=hasBoard ? fit*.76+stats*.16+shopScore*.08-discount : stats-discount;
       if(hasBoard && !overlap.length && !matched.length)score-=.3;
       score+=Math.min(.21,good*.079+(gears.length>good?.021:0))+
@@ -177,6 +179,11 @@
       if(options.sort==='win') return b.c.topRate-a.c.topRate || b.c.sampleCount-a.c.sampleCount;
       if(options.sort==='sample') return b.c.sampleCount-a.c.sampleCount;
       const pinned=board.lock?Number(b.c.compId===board.lock)-Number(a.c.compId===board.lock):0;
+      if(!options.pool&&!hasBoard&&db.provider==='datatft'&&!options.target){
+        // In the library, keep the published guide order. Conditional roster
+        // groups are a separate population, with no comparable tier.
+        return pinned||Number(b.c.kind==='guide')-Number(a.c.kind==='guide');
+      }
       return pinned || b.score-a.score || b.c.sampleCount-a.c.sampleCount;
     });
   }
@@ -431,14 +438,17 @@
     return {team:{imported:true,compId:'imported',name:heroes[0].heroName+' · 自选',gameCode:code,
       heroes,traits,conditions:[],steps:[],augments:[],equips:[],sampleCount:0,tier:'',top4Rate:null,topRate:null,avgPlacement:null}};
   }
-  // Preserve DataJ's input order when rounded pick rates tie. The full
-  // library and the coach still have the low-sample compositions.
+  // Keep the publisher's guide ranking separate from conditional roster
+  // samples, which cannot be used as an overall popularity ranking.
+  function onChart(c,min){
+    return c.kind==='guide'||(!c.kind&&c.sampleCount>=min);
+  }
   function leaderboard(db,sort='fit'){
     const min=Number.isSafeInteger(db.rankMinSample)?db.rankMinSample:50;
     const all=rank(db,{}, {sort:sort==='fit'?'pick':sort});
-    return {min,rows:all.filter(r=>r.c.sampleCount>=min)};
+    return {min,rows:all.filter(r=>onChart(r.c,min))};
   }
-  const api={levelCost:tempo.levelCost,leaderboard,profile:c=>strategy.profile(api,c),splitShares,resolveCode,customTeam,recruits,reconsider,possible,route,age,damage,rivalAge,scoutedCopies,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer,shopCost,shopRates,verifiedPosition,verifiedStar,mergeStar,benchFull};
+  const api={levelCost:tempo.levelCost,leaderboard,onChart,profile:c=>strategy.profile(api,c),splitShares,resolveCode,customTeam,recruits,reconsider,possible,route,age,damage,rivalAge,scoutedCopies,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer,shopCost,shopRates,verifiedPosition,verifiedStar,mergeStar,benchFull};
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   else root.Engine=api;
 })(globalThis);

@@ -72,7 +72,6 @@ fn sync(app: AppHandle) {
                 let _ = state.model_checks.try_send(());
                 #[cfg(not(feature = "smoke"))]
                 worker::startup_preview(&app, &state);
-                post(&app, "art", true);
                 post(&app, "progress", "更新攻略与对局知识库…");
                 if crate::knowledge::sync(&state.dir, &db).is_ok() {
                     if let Ok(info) = crate::knowledge::summary(&state.dir, &db) {
@@ -82,6 +81,11 @@ fn sync(app: AppHandle) {
                     post(&app, "toast", "知识库更新失败，保留本地资料");
                 }
                 post(&app, "toast", note);
+                let _ = data::icons(&state.dir, &db, |line| {
+                    post(&app, "progress", line);
+                    post(&app, "art", true);
+                });
+                post(&app, "art", true);
             }
             Err(e) => {
                 let _ = state.model_checks.try_send(());
@@ -92,6 +96,59 @@ fn sync(app: AppHandle) {
         post(&app, "progress", "");
     });
 }
+fn fetch_diagram(app: AppHandle, id: String, version: String, set: u64) {
+    let state = app.state::<StateRef>().inner().clone();
+    if state.busy.swap(true, Ordering::SeqCst) {
+        post(&app, "toast", "正在同步资料，请稍后再加载站位");
+        return;
+    }
+    thread::spawn(move || {
+        low_priority();
+        let active = state.lib.read().unwrap().clone();
+        let result = (|| -> Result<Value> {
+            anyhow::ensure!(
+                active["set"] == set && active["version"] == version,
+                "赛季资料已变化"
+            );
+            let item = data::detail(&state.dir, &active, &id)?;
+            let mut fresh = active.as_ref().clone();
+            let team = fresh["comps"]
+                .as_array_mut()
+                .and_then(|items| items.iter_mut().find(|e| e["compId"] == id))
+                .context("阵容已更新")?;
+            *team = item.clone();
+            let mut current = state.lib.write().unwrap();
+            anyhow::ensure!(
+                Arc::ptr_eq(&current, &active) && data::valid(&fresh),
+                "阵容已更新，请重试"
+            );
+            data::atomic(
+                &state.dir.join("library.json"),
+                &serde_json::to_vec(&fresh)?,
+            )?;
+            let db = Arc::new(fresh);
+            *current = db.clone();
+            drop(current);
+            let _ = state.tx.send(Task::Library);
+            if crate::knowledge::sync(&state.dir, &db).is_ok() {
+                if let Ok(info) = crate::knowledge::summary(&state.dir, &db) {
+                    post(&app, "knowledge", info);
+                }
+            }
+            Ok(item)
+        })();
+        state.busy.store(false, Ordering::SeqCst);
+        match result {
+            Ok(comp) => post(
+                &app,
+                "strategyDetail",
+                json!({"comp":comp,"set":set,"version":version}),
+            ),
+            Err(e) => post(&app, "toast", format!("加载站位失败 · {e}")),
+        }
+    });
+}
+
 fn copy(app: &AppHandle, id: Option<&str>) -> Result<()> {
     let state = app.state::<StateRef>();
     let id = id.context("当前没有可复制的推荐码")?;
@@ -348,10 +405,19 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                 .context("阵容码格式不正确")?;
             copy_code(&app, "imported", code, "本局阵容".into());
         }
+        "strategyDetail" => {
+            let id = id.filter(|id| data::valid_id(id)).context("阵容编号无效")?;
+            fetch_diagram(
+                app.clone(),
+                id.to_owned(),
+                msg["version"].as_str().unwrap_or("").to_owned(),
+                msg["set"].as_u64().unwrap_or(0),
+            );
+        }
         "heroSource" => {
-            if let Some(n) = id.filter(|n| data::valid_id(n)) {
+            if id.is_some_and(data::valid_id) {
                 std::process::Command::new("explorer.exe")
-                    .arg(format!("https://www.dataj.cc/hero/{n}"))
+                    .arg(data::DATABASE_URL)
                     .spawn()?;
             }
         }
@@ -362,8 +428,7 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                     "https://www.18183.com/gonglue/202612/7q0fe591.html".to_owned()
                 }
                 Some("smeech-bench") => "https://www.yxss.com/gl/159132.html".to_owned(),
-                Some(n) if data::valid_id(n) => format!("https://www.dataj.cc/comp/{n}"),
-                _ => "https://www.dataj.cc/comp".to_owned(),
+                _ => data::comp_url(id.unwrap_or("")),
             };
             #[cfg(feature = "smoke")]
             post(&app, "smokeLink", &link);

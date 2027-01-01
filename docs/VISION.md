@@ -47,7 +47,7 @@ $python = 'D:\path\to\venv\Scripts\python.exe'
 ```
 
 1. [训练脚本](../tools/vision/train_board.py)固定[公开金铲铲数据版本](https://huggingface.co/datasets/Carey8175/spatula_s13_yolo_detection/tree/afca42540aca3952b3b7dbf73ee3ac074dd69100)和[基础权重](https://github.com/ultralytics/assets/releases/tag/v8.4.0)，校验 SHA-256。只读取图片和标签，丢弃预增强副本及原始英雄类别。以棋盘中心缩略图的平均像素差分组，组内不跨集合。相似度分组无法保证所有图片都来自不同对局。
-2. [卡名训练](../tools/vision/train_names.py)使用本地同步的 [DataJ](https://www.dataj.cc/comp) 名单和系统字体合成不同大小、粗细、模糊程度的字图。加入非英雄文字作为拒识类。训练和测试使用不同字体文件，均不分发字库。
+2. [卡名训练](../tools/vision/train_names.py)使用本地同步的 [DataTFT](https://jcc.datatft.com/database) 名单和系统字体合成不同大小、粗细、模糊程度的字图。加入非英雄文字作为拒识类。训练和测试使用不同字体文件，均不分发字库。
 3. [定位评估](../tools/vision/eval_board.py)从压缩包读留出集的原图，用导出的 ONNX 评估。报告在 `.work/ml/board-eval.json` 和 `.work/ml/names-eval.json`，划分在 `.work/ml/board/split.json`。核对误检、漏检和耗时后，退出正在运行的客户端，再将验证过的文件装入本机。
 
 ```powershell
@@ -62,7 +62,7 @@ $python = 'D:\path\to\venv\Scripts\python.exe'
 
 ### 获取与训练
 
-训练仅用本地赛季库对应的 [DataJ](https://www.dataj.cc/comp) 与[腾讯官方图鉴](https://jcc.qq.com/ingame/#/view-buff-mode19s20-l3)公开图标。先同步赛季资料并按上文准备 Python 环境。在项目根目录运行下列命令。首次同步会下载官网版本表、图鉴和 PNG，训练脚本只补本地缺失的 DataJ 图标。旧库的强化记录如果没有 `icon`，先重新同步，也可用 `-AugmentCatalog` 传入同季含 `hex` 或 `data.hex` 的 DataJ 原始 JSON。
+训练仅用本地赛季库对应的 [DataTFT](https://jcc.datatft.com/database) 与[腾讯官方图鉴](https://jcc.qq.com/ingame/#/view-buff-mode19s20-l3)公开图标。先同步赛季资料并按上文准备 Python 环境。首次同步会下载官网版本表、图鉴和 PNG，训练脚本只补本地缺失的图标。旧库的强化记录如果没有 `icon`，先重新同步。
 
 ```powershell
 $library = 'GoldenSpatulaBuddy/data/library.json'

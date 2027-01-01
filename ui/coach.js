@@ -1203,9 +1203,7 @@ const Coach=(()=>{
           break;
         }
         case 'cancelScout':clearTimeout(scoutTimer);scoutRequest++;scout=0;open('rivals');break;
-        case 'ref':
-          if(id.startsWith('https://www.dataj.cc/comp'))send('source',{id:id.split('/').at(-1)});
-          else send('reference',{url:id});break;
+        case 'ref':send('reference',{url:id});break;
         default:if(el.closest('#aiForm'))AIProfiles.handle(k,confirm);
       }
     }catch(error){toast(String(error));}

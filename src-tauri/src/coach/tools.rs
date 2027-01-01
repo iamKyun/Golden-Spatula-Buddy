@@ -1178,7 +1178,7 @@ impl Snapshot {
     }
     // Only the selected build at this exact level can extend the shopping list.
     // Re-read the roster and sample count from this version of the library.
-    // A personal board is a plan for this population, not a DataJ sample
+    // A personal board is a plan for this population, not a DataTFT sample
     // or an observation. Require exact IDs, coordinates, and eligibility.
     fn validate_formation(&self) -> Result<()> {
         let b = &self.b;

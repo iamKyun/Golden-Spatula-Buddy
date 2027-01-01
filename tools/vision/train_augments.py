@@ -84,7 +84,7 @@ def catalog(work, db, raw, official, offline=False):
         key, url = str(a['id']), a.get('icon', '')
         if (key in labels or expected.get(key) != a['name'] or
                 str(a.get('setId', db['set'])) != str(db['set']) or
-                not re.fullmatch(r'https://img\.dataj\.cc/images/hex/[\w%-]+\.png', url)):
+                not re.fullmatch(r'https://static\.datatft\.com/images/hex2/[A-Za-z0-9_-]+(?:\.TFT_Set\d{1,12})?\.png', url or '')):
             raise ValueError(f'Invalid augment or missing icon URL for {key}. Sync a complete season first.')
         labels[key] = a['name']
         path = root / (hashlib.sha256(url.encode()).hexdigest()[:22]+'.png')

@@ -806,7 +806,7 @@ fn local_tool_results_and_validation() -> Result<()> {
     std::fs::create_dir_all(&dir)?;
     let db = rusqlite::Connection::open(dir.join("knowledge.sqlite3"))?;
     db.execute_batch("DROP TABLE IF EXISTS facts; CREATE TABLE facts(version TEXT, comp TEXT, kind TEXT, heading TEXT, body TEXT,url TEXT,stamp TEXT);
-      INSERT INTO facts VALUES ('old','A','DataJ','五杀摇滚','旧攻略','',''),('test','B','DataJ','五杀摇滚','同名其他阵容','',''),('test','A','DataJ','五杀摇滚','本赛季','','');")?;
+      INSERT INTO facts VALUES ('old','A','DataTFT','五杀摇滚','旧攻略','',''),('test','B','DataTFT','五杀摇滚','同名其他阵容','',''),('test','A','DataTFT','五杀摇滚','本赛季','','');")?;
     drop(db);
     let events = Arc::new(Mutex::new(Vec::new()));
     let out = events.clone();

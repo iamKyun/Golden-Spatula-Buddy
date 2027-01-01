@@ -130,6 +130,10 @@
 .heroStats div+div {border-left:1px solid var(--line)}
 .heroStats b {font:600 17px/1.4 var(--font)}
 .heroStats div:first-child b {color:var(--mint)}
+.heroSkill {border:1px solid var(--line);border-radius:11px;padding:9px 12px;font-size:13px}
+.heroSkill summary {cursor:pointer;font-weight:650}
+.heroSkill summary small {float:right;font-weight:400}
+.heroSkill p {margin:8px 0 2px;line-height:1.75;overflow-wrap:anywhere;user-select:text}
 .heroTitle {margin:17px 0 9px}
 .heroTitle h3 {font-size:15px}
 .heroItems {border-radius:11px;border:1px solid var(--line);padding:0 12px}

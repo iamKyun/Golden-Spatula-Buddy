@@ -271,6 +271,23 @@ require('./position-study.cjs');
   strict.deepEqual(ids({...db,comps:rows}),['2','1','4']);
   strict.deepEqual(ids({...db,comps:rows,rankMinSample:49}),['3','2','1','4']);
   strict.equal(E.rank({...db,comps:rows},{}).length,4);
+  const M=require('../ui/mains');
+  const ordinary={...team,kind:'guide',sampleCount:null,pickRate:1.04};
+  const second={...ordinary,compId:'5',pickRate:.97};
+  const gated={...ordinary,compId:'6',pickRate:1.25,conditions:[{type:'hex',value:'8888'}]};
+  const conditional={...team,kind:'roster',compId:'roster-'+'1'.repeat(64),sampleCount:250,pickRate:.04,top4Rate:89};
+  const guideDb={...db,provider:'datatft',comps:[ordinary,second,gated,conditional]};
+  strict.deepEqual(ids(guideDb),['6','1','5']);
+  strict.deepEqual(M.decide(guideDb,{},[]).rows.map(r=>r.c.compId),['1','5']);
+  strict.equal(M.decide(guideDb,{augments:['8888']},[]).rows[0].c.compId,'6');
+  strict.deepEqual(M.decide(guideDb,{},[conditional]).rows.map(r=>r.c.compId),[conditional.compId]);
+  strict.deepEqual(E.rank(guideDb,{}).map(r=>r.c.compId),['1','5','6',conditional.compId]);
+  strict.equal(E.rank(guideDb,{},{sort:'sample'})[0].c,conditional);
+  const neutral=E.rank({...db,comps:[ordinary]},{}).at(0);
+  strict.equal(neutral.score,.5);
+  strict.equal(E.profile({...ordinary,steps:[],opening:[{heroId:'1234',position:'1,1'}]}).stages.length,0);
+  strict.equal(E.shopCost(86,7,{protect:80}),null);
+  strict.equal(E.shopCost(87,7,{protect:80}).left,80);
 }
 {
   const payload='MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkw';

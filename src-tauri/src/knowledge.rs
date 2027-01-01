@@ -1,4 +1,4 @@
-use crate::data::{list, valid_id};
+use crate::data::{list, valid_comp_id};
 use anyhow::{ensure, Context, Result};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value as V};
@@ -18,13 +18,15 @@ fn open(dir: &Path) -> Result<Connection> {
 pub(crate) mod guides;
 pub(crate) mod routes;
 pub(crate) mod strategy;
-const REVISION: i64 = 8;
+const REVISION: i64 = 9;
 const SEASON: &str = "https://weibo.com/ttarticle/p/show?id=2309405371782596264153";
 const STARTERS: &str = "https://post.smzdm.com/p/az8zx6p5/";
 const VAYNE: &str = "https://shouyou.3dmgame.com/gl/645250.html";
 
 pub fn reference_allowed(url: &str) -> bool {
-    matches!(url, SEASON | STARTERS | VAYNE) || guides::GUIDES.iter().any(|g| g.url == url)
+    crate::data::allowed_url(url)
+        || matches!(url, SEASON | STARTERS | VAYNE)
+        || guides::GUIDES.iter().any(|g| g.url == url)
 }
 
 fn transition(lib: &V, c: &V) -> Option<String> {
@@ -96,7 +98,7 @@ pub fn sync(dir: &Path, lib: &V) -> Result<usize> {
         !v.is_empty()
             && list(&lib["comps"])
                 .iter()
-                .any(|c| valid_id(s(&c["compId"]))),
+                .any(|c| valid_comp_id(s(&c["compId"]))),
         "缺少有效的阵容资料"
     );
     tx.execute("DELETE FROM facts", [])?;
@@ -108,10 +110,10 @@ pub fn sync(dir: &Path, lib: &V) -> Result<usize> {
     }
     for c in list(&lib["comps"]) {
         let id = s(&c["compId"]);
-        if !valid_id(id) {
+        if !valid_comp_id(id) {
             continue;
         }
-        let url = format!("https://www.dataj.cc/comp/{id}");
+        let url = crate::data::comp_url(id);
         let name = s(&c["name"]);
         let carry = routes::lead(c);
         let main = carry.map(|h| s(&h["heroName"])).unwrap_or("未标注");
@@ -131,17 +133,24 @@ pub fn sync(dir: &Path, lib: &V) -> Result<usize> {
             .filter_map(V::as_str)
             .take(4)
             .collect::<Vec<_>>();
+        let mut lines = vec![format!("主力 {main}")];
+        if !targets.is_empty() {
+            lines.push(format!("推荐装备 {}", targets.join("、")));
+        }
+        if !aug.is_empty() {
+            lines.push(format!("推荐强化 {}", aug.join("、")));
+        }
+        if let Some(count) = c["sampleCount"].as_u64() {
+            lines.push(format!("统计样本 {count} 局"));
+        }
+        if let Some(value) = c["top4Rate"].as_f64() {
+            lines.push(format!("前四率 {value}%"));
+        }
         insert(
             id,
-            "DataJ",
+            "DataTFT",
             name,
-            &format!(
-                "主力 {main}　推荐装备 {}。常见强化 {}。统计样本 {}，前四率 {}%。",
-                targets.join("、"),
-                aug.join("、"),
-                c["sampleCount"],
-                c["top4Rate"]
-            ),
+            &format!("{}。", lines.join("。")),
             &url,
             date,
         )?;
@@ -241,13 +250,20 @@ pub fn sync(dir: &Path, lib: &V) -> Result<usize> {
         )?;
         for t in list(&lib["traits"]) {
             let rule = s(&t["rule"]);
-            if !rule.is_empty() {
+            let tiers = s(&t["tiers"]);
+            let text = if !tiers.is_empty() && tiers != rule {
+                format!("{rule}  {tiers}")
+            } else {
+                rule.to_owned()
+            }
+            .replace('|', "　");
+            if !text.trim().is_empty() {
                 insert(
                     "",
                     "羁绊机制",
                     s(&t["name"]),
-                    rule,
-                    "https://www.dataj.cc/comp",
+                    &text,
+                    crate::data::DATABASE_URL,
                     date,
                 )?;
             }
@@ -279,12 +295,21 @@ pub fn sync(dir: &Path, lib: &V) -> Result<usize> {
             } else {
                 format!("{} {}", s(&item["basicDesc"]), s(&item["descText"]))
             };
+            let mut body = body.trim().to_owned();
+            if key == "heroes" && !s(&item["skill"]).is_empty() {
+                body.push_str(&format!(
+                    "　{} · {}　{}",
+                    s(&item["role"]),
+                    s(&item["skill"]),
+                    s(&item["skillText"])
+                ));
+            }
             insert(
                 "",
                 kind,
                 s(&item["name"]),
                 body.trim(),
-                "https://www.dataj.cc/comp",
+                crate::data::DATABASE_URL,
                 date,
             )?;
         }
@@ -309,7 +334,7 @@ pub fn summary(dir: &Path, lib: &V) -> Result<V> {
     } else {
         count
     };
-    let mut stmt=db.prepare("SELECT comp,kind,heading,body,url,stamp FROM facts WHERE version=?1 AND kind IN ('DataJ','本地推算','社区攻略','教练策略','阵容运营','运营参考') ORDER BY CASE kind WHEN '社区攻略' THEN 2 WHEN '本地推算' THEN 3 WHEN '教练策略' THEN 5 ELSE 4 END, rowid")?;
+    let mut stmt=db.prepare("SELECT comp,kind,heading,body,url,stamp FROM facts WHERE version=?1 AND kind IN ('DataTFT','本地推算','社区攻略','教练策略','阵容运营','运营参考') ORDER BY CASE kind WHEN '社区攻略' THEN 2 WHEN '本地推算' THEN 3 WHEN '教练策略' THEN 5 ELSE 4 END, rowid")?;
     let mut records = vec![];
     for row in stmt.query_map([version],|r|Ok(json!({"id":r.get::<_,String>(0)?,"source":r.get::<_,String>(1)?,"title":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?,"url":r.get::<_,String>(4)?,"date":r.get::<_,String>(5)?})))?{records.push(row?);}
     for row in &mut records {
@@ -352,7 +377,7 @@ pub fn browse(dir: &Path, version: &str, kind: &str, offset: usize) -> Result<V>
 pub(crate) fn for_comp(dir: &Path, version: &str, id: &str) -> Result<V> {
     let db = open(dir)?;
     let mut q=db.prepare("SELECT kind,heading,body,stamp FROM facts WHERE version=?1 AND comp=?2
-        AND kind IN ('DataJ','本地推算','社区攻略','阵容运营') ORDER BY CASE kind WHEN 'DataJ' THEN 0 WHEN '阵容运营' THEN 1 WHEN '社区攻略' THEN 2 ELSE 3 END, rowid LIMIT 3")?;
+        AND kind IN ('DataTFT','本地推算','社区攻略','阵容运营') ORDER BY CASE kind WHEN 'DataTFT' THEN 0 WHEN '阵容运营' THEN 1 WHEN '社区攻略' THEN 2 ELSE 3 END, rowid LIMIT 3")?;
     let rows=q.query_map([version,id],|r|Ok(json!({"source":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"body":r.get::<_,String>(2)?,"date":r.get::<_,String>(3)?})))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(V::Array(rows))
@@ -365,7 +390,7 @@ pub fn search(dir: &Path, v: &str, query: &str) -> Result<V> {
 #[test]
 #[ignore = "public dataset integration"]
 fn generate() -> Result<()> {
-    let dir = Path::new("../.work/sync-test");
+    let dir = Path::new("../.work/datatft-test");
     let lib = crate::data::load(dir).unwrap();
     let n = sync(dir, &lib)?;
     let head = summary(dir, &lib)?;
@@ -394,7 +419,23 @@ fn generate() -> Result<()> {
         plans.len(),
         unique.len()
     );
-    ensure!(n > 1000, "知识库未构建");
+    let counts = head["counts"].as_object().context("知识库缺少分类")?;
+    for (kind, key) in [
+        ("DataTFT", "comps"),
+        ("弈子", "heroes"),
+        ("强化", "augments"),
+        ("装备", "items"),
+    ] {
+        let expected = list(&lib[key]).len();
+        ensure!(
+            expected > 0 && counts[kind].as_u64() == Some(expected as u64),
+            "{kind} 未完整收录"
+        );
+    }
+    ensure!(
+        counts.values().filter_map(V::as_u64).sum::<u64>() == n as u64,
+        "分类计数与资料数不一致"
+    );
     Ok(())
 }
 
@@ -403,7 +444,7 @@ fn replace_same_patch_cache_offline() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("buddy-facts-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let db = open(&dir)?;
-    db.execute_batch("PRAGMA user_version=7;DELETE FROM facts;
+    db.execute_batch("PRAGMA user_version=8;DELETE FROM facts;
       INSERT INTO facts VALUES ('19.2d','123','版本公告','旧改动','当期削弱','','');
       INSERT INTO facts VALUES ('19.2d','','运营参考','旧版参考','待更新','https://example.org/old-guide','2026-12-01');
       INSERT INTO facts VALUES ('19.2d','123','已停用','旧攻略','旧资料','https://example.org/retired','');")?;
@@ -448,7 +489,7 @@ fn replace_same_patch_cache_offline() -> Result<()> {
     );
     assert_eq!(for_comp(&dir, "19.2d", "123")?[1]["source"], routes::SOURCE);
     assert_eq!(search(&dir, "19.2d", "低血稳场")?[0]["id"], "stabilize");
-    assert_eq!(for_comp(&dir, "19.2d", "123")?[0]["source"], "DataJ");
+    assert_eq!(for_comp(&dir, "19.2d", "123")?[0]["source"], "DataTFT");
     assert!(list(&for_comp(&dir, "19.2d", "999")?).is_empty());
     assert!(list(&rows["entries"])
         .iter()

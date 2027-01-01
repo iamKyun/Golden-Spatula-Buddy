@@ -34,7 +34,7 @@ const HOSTS: &[&str] = &[
     "www.wywyx.com",
     "www.gamekee.com",
     "www.17173.com",
-    "www.dataj.cc",
+    "jcc.datatft.com",
 ];
 
 pub(super) fn source(s: &str) -> Option<Url> {

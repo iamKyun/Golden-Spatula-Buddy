@@ -1,6 +1,6 @@
 # 腾讯公开图鉴核对与强化图标准备
 
-工具从[金铲铲之战官方图鉴](https://jcc.qq.com/ingame/#/view-buff-mode19s20-l3)使用的[公开版本清单](https://game.gtimg.cn/images/lol/act/jkzlk/js/config/versiondataconfig.js)选择国服模式 19、S20 的最新资料。官网版本号和 DataJ 的补丁号各自保留。不能把本地版本号中的数字直接拼成官网版本。
+工具从[金铲铲之战官方图鉴](https://jcc.qq.com/ingame/#/view-buff-mode19s20-l3)使用的[公开版本清单](https://game.gtimg.cn/images/lol/act/jkzlk/js/config/versiondataconfig.js)选择国服模式 19、S20 的最新资料。官网版本号和 DataTFT 的补丁号各自保留。不能把本地版本号中的数字直接拼成官网版本。
 
 这是维护者主动运行的离线资料准备步骤。启动搭子、更新阵容库和实战读盘均无需运行这个脚本。脚本只读本地赛季库并下载公开表与强化图标，不读取对局、玩家截图、笔记或 AI 配置。
 
@@ -17,7 +17,7 @@ $python = 'D:\path\to\venv\Scripts\python.exe'
 
 单元测试全程使用合成小样本。第二条命令联网同步，第三条只从缓存重新计算，并逐字节核对三份输出。复验不会改写文件。需要用现有原始缓存重新生成输出时，运行 `& $python -B ./tools/vision/official_catalog.py --offline`。若换了本地赛季库、对照图标目录或比较版本，要先核实变化，再决定是否重新生成。
 
-默认工作目录为 `.work/ml/qq19/`。可用 `--library`、`--work`、`--reference` 指定本地库、独立工作目录和已有的 DataJ 图标清单。脚本默认另核对官网 `19.19.2`，该结果只进入报告。可以用 `--compare` 改成清单中的其他同赛季版本。复验时须使用相同参数。
+默认工作目录为 `.work/ml/qq19/`。可用 `--library`、`--work`、`--reference` 指定本地库、独立工作目录和已有的 DataTFT 图标清单。脚本默认另核对官网 `19.19.2`，该结果只进入报告。可以用 `--compare` 改成清单中的其他同赛季版本。复验时须使用相同参数。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -43,13 +43,13 @@ $python = 'D:\path\to\venv\Scripts\python.exe'
 
 ## 生成训练输入与部署
 
-沿用[视觉训练入口](../tools/vision/train.ps1)。`-AugmentCatalog` 传入同赛季 DataJ 公开图鉴原始 JSON，要求包含 `data.hex` 或 `hex` 数组和完整图标 URL。示例假设已将这份数据保存到 `.work/gamedata.json`。它和官网 `catalog.json` 的结构不同。若本地赛季库的 `augments` 已带完整 DataJ 图标地址，可省略 `-AugmentCatalog`。
+沿用[视觉训练入口](../tools/vision/train.ps1)。直接使用搭子已同步的赛季库，`augments` 在每个条目中保存 DataTFT 图标地址。官网对照表使用单独的 `-OfficialAugmentCatalog` 参数，切换来源后须先重新生成。
 
 ```powershell
-./tools/vision/train.ps1 -Python $python -AugmentsOnly -AugmentCatalog .work/gamedata.json -OfficialAugmentCatalog .work/ml/qq19/catalog.json
+./tools/vision/train.ps1 -Python $python -AugmentsOnly -Library GoldenSpatulaBuddy/data/library.json -OfficialAugmentCatalog .work/ml/qq19/catalog.json
 ```
 
-训练时保留本地完整名单，将腾讯图标的不同画法加入对应类别。首次训练可能需要下载缺失的 DataJ 图标。模型产物位于 `.work/ml/augments/`，用 `-Deploy` 才会同时复制到程序的 `models/augments/`。合成变体评估不能代替真实对局验证。
+训练时保留本地完整名单，将腾讯图标的不同画法加入对应类别。首次训练可能需要下载缺失的 DataTFT 图标。模型产物位于 `.work/ml/augments/`，用 `-Deploy` 才会同时复制到程序的 `models/augments/`。合成变体评估不能代替真实对局验证。
 
 确认报告、版本与训练结果后，可以独立部署图鉴。以下命令只复制补充文件，不改 `library.json` 或训练模型。
 

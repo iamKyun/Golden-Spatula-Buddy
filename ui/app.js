@@ -187,9 +187,9 @@ function stats(c){
 }
 function requirements(c){return c.conditions.map(k=>db.hex[k.value]||k.tag||'特定强化符文').join('、');}
 function headline(c,lead=false){
-  const badge=c.archive?'<span class="customTag">自定义</span>':'<span class="tier '+esc(c.tier)+'">'+esc(c.tier||'–')+'</span>';
+  const badge=c.archive?'<span class="customTag">自定义</span>':c.kind==='roster'?'<span class="customTag" title="对局统计阵容">统计</span>':'<span class="tier '+esc(c.tier)+'">'+esc(c.tier||'–')+'</span>';
   return '<div class="rtitle">'+badge+'<h2 title="'+esc(c.name)+'" class="'+(c.name.length>9?'long':'')+'">'+esc(c.name)+'</h2>'+
-    (lead?'<span class="mini-tag">首选</span>':'')+(!c.imported&&c.sampleCount<50?'<span class="mini-tag low">小样本</span>':'')+'</div>';
+    (lead?'<span class="mini-tag">首选</span>':'')+(!c.imported&&Number.isFinite(c.sampleCount)&&c.sampleCount<50?'<span class="mini-tag low">小样本</span>':'')+'</div>';
 }
 function nextStep(r){
   const c=r.c;
@@ -218,7 +218,7 @@ function why(r,b){
     const carry=E.playable(c).find(h=>h.isCarry);
     if(c.imported)lines.push(esc(nextStep(r)));
     else lines.push((carry&&(!gate||gate.ready)?'主 C <em>'+esc(short(carry.heroName))+'</em>　':'')+
-        (Number.isFinite(c.pickRate)?'出场率 '+c.pickRate.toFixed(2)+'　':'')+num(c.sampleCount)+' 个样本');
+        (Number.isFinite(c.pickRate)?'出场率 '+c.pickRate.toFixed(2)+'　':'')+(Number.isFinite(c.sampleCount)?num(c.sampleCount)+' 个样本':''));
   }
   return lines.join('　');
 }
@@ -284,6 +284,7 @@ function paintTeams(b,pool,reset){
       (b.lock?'本局使用 · '+esc(pool.rows[0]?.c.name):pool.only?'只玩 · '+esc(pool.only.name):hot?pool.selected.length?'等待专属强化':'从这里选出你常玩的阵容':'按局势自动选阵')+
       '</b><small>'+(b.lock?'本局结束后恢复主玩设置':pool.only?'跨局保留，点「取消固定」恢复自动选阵':hot?'暂用热门阵容，点「加入主玩」添加':'综合来牌、装备、血量、经济与同行，已选专属强化单独考虑')+'</small></div>'+
       (pool.only&&!b.lock?Mains.fixButton(pool.only):action('showLibrary','library','从阵容库添加主玩','','text',null,'选阵容'))+'</div>'+
+      (pool.unavailable?'<p class="smallnote">'+pool.unavailable+' 套旧主玩的名单或编号已变，暂不参与选阵。可在阵容库重新选择。</p>':'')+
       (hot?'<div class="poolSection">热门备选</div>':'');
   }
   if(!isLib&&state?.held)filters+='<div class="noticebar">当前画面不完整，暂时保留最近一次识别。</div>';
@@ -500,6 +501,7 @@ document.addEventListener('click',e=>{
     case 'hero':Guide.hero(id,el.closest('[data-comp]')?.dataset.comp);break;
     case 'stage':case 'plan':Guide.choose(action,Number(id));break;
     case 'copy':Lineup.copy(id);break;
+    case 'strategyDetail':send(action,{id,set:db.set,version:db.version});break;
     case 'sync':case 'syncVision':case 'source':case 'heroSource':send(action,{id});break;
   }
 });
@@ -656,6 +658,15 @@ function receive(msg){
         }
       }
       break;
+    case 'strategyDetail':{
+      if(!db||db.set!==data.set||db.version!==data.version||data.comp?.kind!=='guide')break;
+      const team=db.comps.find(c=>c.compId===data.comp.compId&&c.kind==='guide');
+      if(!team||team.heroes.length!==data.comp.heroes.length||
+        team.heroes.some((h,i)=>h.heroId!==data.comp.heroes[i].heroId))break;
+      Object.assign(team,data.comp);
+      Guide.diagramReady(team);
+      break;
+    }
     case 'art':artRev++;render();break;
     case 'coachDetailed':Settings.coachDetailed(data);break;
     case 'coachPosition':Settings.coachPosition(data);break;

@@ -114,7 +114,7 @@ $dest=Join-Path $root 'GoldenSpatulaBuddy'
 New-Item -Path "$dest\data\img" -ItemType Directory -Force|Out-Null
 Copy-Item -LiteralPath $binary -Destination "$dest\GoldenSpatulaBuddy.exe" -Force
 if ($SyncData -and !(Test-Path "$dest\data\library.json")) {
-  Copy-BuddyLibrary "$work/sync-test" "$dest/data"
+  Copy-BuddyLibrary "$work/datatft-test" "$dest/data"
 }
 Copy-BuddyBaseModels "$root/models" "$dest/models"
 Write-Output "$dest\GoldenSpatulaBuddy.exe"

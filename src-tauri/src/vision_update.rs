@@ -79,7 +79,12 @@ impl Release {
         };
         let supported = match self.format {
             1 => self.augments.is_none(),
-            2 => self.augments.is_some() && self.augments == key.augments,
+            2 => self.augments.as_deref().is_some_and(|trained| {
+                key.augments.as_deref().is_some_and(|active| {
+                    trained == active
+                        || data::compatible_augment_roster(key.set, active) == Some(trained)
+                })
+            }),
             _ => false,
         };
         supported
@@ -108,19 +113,7 @@ struct Key {
 fn key(db: &Value) -> Result<Key> {
     let names = vision::labels(db)?;
     // Missing or damaged augment data can still use the legacy base pack.
-    let augments = db["hex"].as_object().and_then(|hex| {
-        let mut rows = Vec::with_capacity(hex.len());
-        for (id, value) in hex {
-            let name = value.as_str()?;
-            if !data::valid_id(id) || name.trim().is_empty() {
-                return None;
-            }
-            rows.push((id, name));
-        }
-        rows.sort_unstable();
-        (rows.len() >= 2).then_some(())?;
-        Some(vision::digest(&serde_json::to_vec(&rows).ok()?))
-    });
+    let augments = vision::augment_digest(db);
     Ok(Key {
         set: db["set"].as_u64().filter(|s| *s > 0).context("赛季")?,
         roster: vision::digest(&serde_json::to_vec(&names)?),

@@ -3,7 +3,7 @@
 use super::Line;
 use std::collections::BTreeMap;
 
-// DataJ gamedata?setId=16, compared with set 19. Do not include 护卫、主宰、法师.
+// Previously reviewed set 16 traits, compared with set 19. Do not include 护卫、主宰、法师.
 // One regional or distinctive name plus a second, different name is required.
 const DISTINCT: &[&str] = &[
     "巨神峰",

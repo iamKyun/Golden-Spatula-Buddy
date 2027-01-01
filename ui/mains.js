@@ -12,7 +12,7 @@ const Mains=(()=>{
     const fallback=!eligible.length;
     const byPick=(a,z)=>(z.pickRate||0)-(a.pickRate||0);
     const ordinary=fallback?data.comps.filter(c=>!c.conditions.length).sort(byPick):[];
-    const popular=ordinary.filter(c=>c.sampleCount>=(data.rankMinSample??50));
+    const popular=ordinary.filter(c=>engine.onChart(c,data.rankMinSample??50));
     const base=only?[only]:fallback?(popular.length?popular:ordinary).slice(0,10):eligible;
     const options=only?base:[...new Set([...base,...exclusive])];
     const pool=manual?[manual,...(only?[]:options.filter(c=>c.compId!==manual.compId&&c.compId!==manual.archive?.id))]:options;
@@ -98,9 +98,9 @@ const Mains=(()=>{
   }
   function orderButtons(c){
     if(!has(c))return '';
-    const i=state.entries.findIndex(e=>e.id===c.compId&&(c.archive||stamp(c)===e.list));
+    const active=entries(),i=active.findIndex(a=>a.compId===c.compId);
     if(i<0)return '';
-    const n=state.entries.length;
+    const n=active.length;
     return '<span class="mainOrder" aria-label="主玩优先级 '+(i+1)+'">'+
       '<b aria-hidden="true">'+(i+1)+'</b>'+
       Actions.button('class="mainMove up" data-do="mainMove" data-id="'+esc(c.compId)+'" data-dir="-1"'+(i===0?' disabled':'')+'','arrowDown','主玩优先级上移')+
@@ -110,10 +110,13 @@ const Mains=(()=>{
   function move(id,delta,el){
     if(tab!=='live'||!el?.closest('#teamShelf:popover-open'))return;
     read();
-    const i=state.entries.findIndex(e=>e.id===id),j=Math.max(0,Math.min(state.entries.length-1,i+Number(delta||0)));
-    if(i<0||i===j)return;
-    const entries=state.entries.slice(),[entry]=entries.splice(i,1);entries.splice(j,0,entry);
-    const next={...state,entries};
+    const active=entries().map(c=>c.compId),at=active.indexOf(id);
+    if(at<0||Math.abs(delta)!==1||!active[at+delta])return;
+    const sorted=state.entries.slice();
+    // Unavailable entries stay dormant and never create gaps in the priority list.
+    const i=sorted.findIndex(e=>e.id===id),j=sorted.findIndex(e=>e.id===active[at+delta]);
+    [sorted[i],sorted[j]]=[sorted[j],sorted[i]];
+    const next={...state,entries:sorted};
     try{localStorage.setItem(key,JSON.stringify(next));}catch{toast('主玩顺序保存失败，请检查本机存储空间');return;}
     const mark=LiveDesk.remember(el);
     state=next;previous='';renderList(boardNow());
@@ -134,6 +137,7 @@ const Mains=(()=>{
     const rest=selected.filter(c=>!choices.includes(c)&&!(manual?.archive&&manual.archive.id===c.compId));
     plan.visible=plan.rows.concat(rest.length?Engine.rank(db,b,{pool:rest}):[]);
     plan.selected=selected;
+    plan.unavailable=state.entries.length-selected.length;
     return plan;
   }
   return {read,entries,rank,change,move,button,orderButtons,fixButton,pinned,has,decide,special,qualifies,stamp,reset(){previous='';},get fixed(){return state.fixed;}};

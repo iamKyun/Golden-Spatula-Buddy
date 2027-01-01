@@ -44,13 +44,34 @@ impl Spec {
                     && g.iter().all(|(id, name)| {
                         !name.trim().is_empty()
                             && crate::data::valid_id(id)
-                            && db["hex"][id] == *name
                             && found.insert(id)
                     })
             })
-            && db["hex"]
-                .as_object()
-                .is_some_and(|m| m.len() == found.len())
+            && self.matches_roster(db)
+    }
+
+    fn matches_roster(&self, db: &Value) -> bool {
+        let Some(active) = super::augment_digest(db) else {
+            return false;
+        };
+        let mut rows: Vec<_> = self.groups.iter().flatten().collect();
+        rows.sort_unstable();
+        let Ok(bytes) = serde_json::to_vec(&rows) else {
+            return false;
+        };
+        let trained = super::digest(&bytes);
+        active == trained
+            || crate::data::compatible_augment_roster(self.set, &active) == Some(&trained)
+    }
+
+    fn suppress_mismatches(&mut self, db: &Value) {
+        // Dropping just one name could make a shared icon look unambiguous.
+        // Keep the logit column and suppress the entire affected group.
+        for group in &mut self.groups {
+            if group.iter().any(|(id, name)| db["hex"][id] != *name) {
+                group.clear();
+            }
+        }
     }
     fn read(&self, scores: &[f32]) -> Vec<String> {
         if scores.len() != self.groups.len() + 1 || scores.iter().any(|v| !v.is_finite()) {
@@ -163,7 +184,7 @@ impl Classifier {
     }
 
     fn read(dir: &Path, manifest: Option<&Value>, db: &Value) -> Option<Self> {
-        let (pack, spec) = Pack::classifier(
+        let (pack, mut spec) = Pack::classifier(
             dir,
             manifest,
             "augments.json",
@@ -175,6 +196,7 @@ impl Classifier {
         if !spec.valid(db) {
             return None;
         }
+        spec.suppress_mismatches(db);
         Some(Self {
             spec,
             pack,
@@ -265,6 +287,17 @@ mod tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn one_removed_variant_disables_the_whole_visual_class() {
+        let db = json!({"set":19,"hex":{"20009":"投资+","1713":"对冲基金"}});
+        let mut model: Spec = serde_json::from_value(json!({"set":19,"format":1,"threshold":0.99,
+            "sha256":"a".repeat(64),"groups":[[["1713","对冲基金"]],[["20009","投资+"],["30009","投资++"]]]})).unwrap();
+        assert!(!model.valid(&db));
+        model.suppress_mismatches(&db);
+        assert!(model.read(&[0., 1., 20.]).is_empty());
+        assert_eq!(model.read(&[0., 20., 1.]), ["1713"]);
     }
 
     #[test]
