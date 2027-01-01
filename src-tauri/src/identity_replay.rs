@@ -1,5 +1,7 @@
 //! Offline comparison on native-size, anonymized board images. These are
 //! sparse annotations: a missing label is not an empty square or a false alarm.
+#[path = "badge_replay.rs"]
+mod badge;
 use super::{
     pieces::{self, BarStyle, Piece},
     Local, Pixels,
@@ -33,6 +35,7 @@ struct Zone {
     no_star: usize,
     checked_stars: usize,
     wrong_star: usize,
+    unverified_star: usize,
     name_with_verified_star: usize,
     wrong_name_with_verified_star: usize,
     unverified_name_with_star: usize,
@@ -57,12 +60,13 @@ impl Zone {
         trial: &mut Local,
         high_res: bool,
     ) {
-        self.checked_stars += 1;
-        if before.star != 0 {
-            self.wrong_star += usize::from(before.star != star);
+        if star == 0 {
+            self.unverified_star += usize::from(before.star != 0);
             return;
         }
-        if star == 0 {
+        if before.star != 0 {
+            self.checked_stars += 1;
+            self.wrong_star += usize::from(before.star != star);
             return;
         }
         let mut simulated = [before.clone()];
@@ -113,13 +117,8 @@ fn dataset_file(root: &Path, name: &str) -> Result<PathBuf> {
     Ok(file)
 }
 
-#[test]
-fn replay_counts_known_and_unverified_positions_separately() {
-    let mut field = Zone::default();
-    field.score("1", None);
-    field.score("?", None);
-    assert_eq!((field.known, field.unverified, field.no_bar), (1, 1, 1));
-    let before = Piece {
+fn empty_piece() -> Piece {
+    Piece {
         x: 400,
         y: 450,
         slot: None,
@@ -129,7 +128,16 @@ fn replay_counts_known_and_unverified_positions_separately() {
         name: None,
         confidence: 0,
         recovered: false,
-    };
+    }
+}
+
+#[test]
+fn replay_counts_known_and_unverified_positions_separately() {
+    let mut field = Zone::default();
+    field.score("1", None);
+    field.score("?", None);
+    assert_eq!((field.known, field.unverified, field.no_bar), (1, 1, 1));
+    let before = empty_piece();
     let after = Piece {
         name: Some("2".into()),
         ..before.clone()
@@ -178,6 +186,7 @@ fn paired_board_names() -> Result<()> {
         .verify()?;
     let mut trial = Local::open(&dir.join("img"), &db);
     trial.select_replay_identity()?;
+    let mut badges = badge::Trial::open(&dir.join("img"), &db)?;
     let mut simulated = if data.frames.iter().any(|f| !f.stars.is_empty()) {
         let mut model = Local::open(&dir.join("img"), &db);
         model.select_replay_identity()?;
@@ -214,6 +223,15 @@ fn paired_board_names() -> Result<()> {
         let mut b = a.clone();
         baseline.identify(&mut a, width >= 2400, |_| true);
         trial.identify(&mut b, width >= 2400, |_| true);
+        let proposed = if let Some(model) = badges.as_mut() {
+            ensure!(
+                !frame.stars.is_empty(),
+                "badge replay needs independent star annotations"
+            );
+            Some(model.supplement(&src, &b)?)
+        } else {
+            None
+        };
         let mut used = BTreeSet::new();
         let mut locations = BTreeSet::new();
         ensure!(
@@ -240,6 +258,14 @@ fn paired_board_names() -> Result<()> {
             );
             if let Some((n, _)) = matched {
                 ensure!(used.insert(n), "two labels matched the same bar");
+                if let (Some(model), Some(after)) = (badges.as_mut(), proposed.as_ref()) {
+                    model.zones[usize::from(is_bench)].observe(
+                        &b[n],
+                        &after[n],
+                        frame.stars[index],
+                        id,
+                    );
+                }
             }
             let zone = if is_bench { &mut bench } else { &mut field };
             let position = matched.map(|(i, p)| (p, &b[i]));
@@ -257,6 +283,13 @@ fn paired_board_names() -> Result<()> {
             .enumerate()
             .filter(|(i, p)| !used.contains(i) && p.name.is_some() && p.name != a[*i].name)
             .count();
+        if let (Some(model), Some(after)) = (badges.as_mut(), proposed.as_ref()) {
+            model.unlabelled += after
+                .iter()
+                .enumerate()
+                .filter(|(n, p)| !used.contains(n) && b[*n].star == 0 && p.star != 0)
+                .count();
+        }
     }
     println!(
         "frames {} new names outside labels {unmatched}",
@@ -265,7 +298,22 @@ fn paired_board_names() -> Result<()> {
     println!("field {field:?}\nbench {bench:?}");
     // Emit counts only. Never export filenames, positions or screenshots.
     println!("identity_by_label {}", serde_json::to_string(&by_id)?);
+    if let Some(model) = badges {
+        println!("supplemental stars outside labels {}", model.unlabelled);
+        println!(
+            "field badges {:?}\nbench badges {:?}",
+            model.zones[0], model.zones[1]
+        );
+        ensure!(
+            model.zones.iter().all(badge::Score::clean) && model.unlabelled == 0,
+            "additional stars require review"
+        );
+    }
     ensure!(field.known > 0 && bench.known > 0 && field.base_correct + bench.base_correct > 0);
+    ensure!(
+        unmatched == 0,
+        "additional names outside labelled positions require review"
+    );
     for zone in [field, bench] {
         ensure!(
             zone.lost == 0 && zone.new_wrong == 0 && zone.new_unverified == 0,
