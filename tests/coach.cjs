@@ -29,6 +29,7 @@ const E=require('../ui/engine');
 require('./tempo.cjs');
 require('./season-rules.cjs');
 require('./rounds.cjs').regressions();
+require('./opening.cjs');
 require('./outlook.cjs');
 require('./decision.cjs');
 require('./scouting.cjs');

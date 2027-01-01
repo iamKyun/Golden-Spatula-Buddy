@@ -740,7 +740,7 @@ const Timeline=(()=>{
       }else if(tempo.roll||tempo.upgrade&&!tempo.purchase)route.append(node('p','',tempo.action+' · '+tempo.budget));
       if(play.goal&&!plan.quest)route.append(node('p','','成型计划 · '+play.goal));
       if(transition.find.length)route.append(node('p','','优先找 '+transition.find.map(id=>heroes[id].name).join('、')));
-      if(transition.temporary)route.append(node('p','',transition.temporary));
+      if(transition.opening||transition.temporary)route.append(node('p','',transition.opening||transition.temporary));
       if(transition.returnTo)route.append(node('p','','换回 · '+transition.swap));
       route.append(node('p','','再下一轮 · '+plan.route.later));
       if(plan.play.preference)route.append(node('p','',plan.play.preference));

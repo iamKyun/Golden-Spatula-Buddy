@@ -18,7 +18,7 @@ fn open(dir: &Path) -> Result<Connection> {
 pub(crate) mod guides;
 pub(crate) mod routes;
 pub(crate) mod strategy;
-const REVISION: i64 = 9;
+const REVISION: i64 = 10;
 const SEASON: &str = "https://weibo.com/ttarticle/p/show?id=2309405371782596264153";
 const STARTERS: &str = "https://post.smzdm.com/p/az8zx6p5/";
 const VAYNE: &str = "https://shouyou.3dmgame.com/gl/645250.html";

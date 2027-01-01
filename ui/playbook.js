@@ -349,6 +349,32 @@ function positioning(db,b,r,review,swap){
     const last=picks.at(-1);
     return last.score<13&&picks[0].score<25?last.i:null;
   }
+  // A published diagram can explain the roles of cards we actually hold.
+  // It is not a statistical stage, a recruit list or permission to swap.
+  function openingHint(db,b,r){
+    const {c}=r,level=b.economy.level,grid=c.opening;
+    if(db.provider!=='datatft'||!db.version||!db.set||c.kind!=='guide'||!db.comps?.includes(c)||
+      c.archive||c.imported||r.required?.length||c.conditions?.some(t=>!b.augments?.includes(String(t.value)))||
+      !Array.isArray(grid)||grid.length!==level||level<2||level>7||b.economy.levelHeld)return '';
+    const {h}=index(db),ids=new Set(),cells=new Set();
+    for(const cell of grid){
+      const id=cell?.heroId,pos=cell?.position;
+      if(!h[id]?.name||ids.has(id)||!(/^[1-4],[1-7]$/).test(pos)||cells.has(pos)||
+        b.tasks[id]?.blocked||(b.tasks[id]||h[id].unlock)&&!b.tasks[id]?.ready)return '';
+      ids.add(id);
+      cells.add(pos);
+    }
+    const pieces=b.pieces.filter(p=>ids.has(p[0])&&trusted(p,b));
+    const held=E.unique(pieces.map(p=>p[0]));
+    if(held.length<2||!pieces.some(p=>p[1]==null))return '';
+    const final=new Set(E.playable(c).map(u=>u.heroId));
+    const role=(keep,tip)=>{
+      const names=held.filter(id=>final.has(id)===keep).map(id=>h[id].name);
+      return names.length?names.join('、')+tip:'';
+    };
+    const roles=[role(true,'也在成型阵容里'),role(false,'只作前期过渡')].filter(Boolean);
+    return 'DataTFT '+level+' 人口参考 · 已有的'+roles.join('，')+'。';
+  }
   // Prefer a named task helper only if it belongs to the selected team or
   // current build. Never add a new recruit by matching arbitrary guide text.
   function transitionPlan(db,b,r,review,quest,recruits,route){
@@ -413,7 +439,8 @@ function positioning(db,b,r,review,swap){
       swap=when+'，优先补 '+names(replace);
     }else if(missing.length&&level&&level<route.target)swap='升到 '+(level+1)+' 级后，按新人口重排';
     const temporary=ids.length?level+' 级'+(review?.personal?source:source==='本地推算'?'留牌参考':'过渡')+' · '+names(ids):'';
-    return {ids,source,missing,find,temporary,swap,returnTo,phase:review?.phase,carry:review?.carry,note:review?.note};
+    const opening=!review&&!quest?openingHint(db,b,r):'';
+    return {ids,source,missing,find,temporary,opening,swap,returnTo,phase:review?.phase,carry:review?.carry,note:review?.note};
   }
   // A projection prices exactly one visible card. The actual state, the
   // interest line and the level are unchanged until the next full reading.

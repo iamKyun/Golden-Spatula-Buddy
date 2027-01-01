@@ -118,13 +118,30 @@ pub fn stale(db: &V) -> bool {
         || DateTime::parse_from_rfc3339(strval(&db["updated"]))
             .map_or(true, |t| (Utc::now() - t.to_utc()).num_hours() >= 4)
 }
+fn valid_position(s: &str) -> bool {
+    matches!(s.as_bytes(), [b'1'..=b'4', b',', b'1'..=b'7'])
+}
+
+pub(crate) fn opening(c: &V) -> Option<&[V]> {
+    let grid = c["opening"].as_array()?;
+    let mut ids = BTreeSet::new();
+    let mut cells = BTreeSet::new();
+    (c["kind"] == "guide"
+        && (2..=7).contains(&grid.len())
+        && grid.iter().all(|u| {
+            let id = strval(&u["heroId"]);
+            let cell = strval(&u["position"]);
+            valid_id(id) && ids.insert(id) && valid_position(cell) && cells.insert(cell)
+        }))
+    .then_some(grid.as_slice())
+}
+
 fn current_team(c: &V, heroes: &BTreeSet<&str>, items: &BTreeSet<&str>, hex: &V) -> bool {
     let id = strval(&c["compId"]);
     let group = c["kind"] == "roster";
     let units = list(&c["heroes"]);
     let mut cells = BTreeSet::new();
     let mut members = BTreeSet::new();
-    let valid_position = |s: &str| matches!(s.as_bytes(), [b'1'..=b'4', b',', b'1'..=b'7']);
     if group {
         if !lineup::group_id(id)
             || !c["sampleCount"].as_u64().is_some_and(|n| n > 0)
@@ -139,8 +156,6 @@ fn current_team(c: &V, heroes: &BTreeSet<&str>, items: &BTreeSet<&str>, hex: &V)
     {
         return false;
     }
-    let mut early = BTreeSet::new();
-    let mut opening_cells = BTreeSet::new();
     (2..=12).contains(&units.len())
         && units.iter().filter(|u| u["isCarry"] == true).count() == 1
         && units.iter().all(|u| {
@@ -153,15 +168,10 @@ fn current_team(c: &V, heroes: &BTreeSet<&str>, items: &BTreeSet<&str>, hex: &V)
         })
         && (cells.is_empty() || cells.len() == units.len())
         && list(&c["steps"]).is_empty()
-        && list(&c["opening"]).iter().all(|u| {
-            let id = strval(&u["heroId"]);
-            let cell = strval(&u["position"]);
-            !group
-                && heroes.contains(id)
-                && early.insert(id)
-                && valid_position(cell)
-                && opening_cells.insert(cell)
-        })
+        && (c["opening"].is_null()
+            || c["opening"].as_array().is_some_and(Vec::is_empty)
+            || opening(c)
+                .is_some_and(|grid| grid.iter().all(|u| heroes.contains(strval(&u["heroId"])))))
         && list(&c["equips"]).iter().all(|e| {
             members.contains(strval(&e["heroId"])) && items.contains(strval(&e["equipId"]))
         })

@@ -135,6 +135,28 @@ pub(super) fn plan(lib: &V, c: &V) -> Option<String> {
             }
         }
     }
+    // The snapshot was matched to this patch, carry and final roster
+    // during import. It is a guide diagram, never a measured sample.
+    if stages.is_empty() && lib["provider"] == crate::data::PROVIDER {
+        if let Some(opening) =
+            crate::data::opening(c).filter(|g| g.iter().all(|u| hero(&u["heroId"]).is_some()))
+        {
+            let (keep, temp): (Vec<_>, Vec<_>) = opening.iter().partition(|u| member(&u["heroId"]));
+            let mut tips = Vec::new();
+            let names = |cards: Vec<&V>| cards.into_iter().map(name).collect::<Vec<_>>().join("、");
+            if !keep.is_empty() {
+                tips.push(format!("{}也在成型阵容里", names(keep)));
+            }
+            if !temp.is_empty() {
+                tips.push(format!("{}只作过渡", names(temp)));
+            }
+            lines.push(format!(
+                "DataTFT {} 人口示意中，{}",
+                opening.len(),
+                tips.join("，")
+            ));
+        }
+    }
     let price = |h: &V| {
         h["price"]
             .as_u64()
@@ -197,4 +219,29 @@ pub(super) fn plan(lib: &V, c: &V) -> Option<String> {
         lines.push(gear.join("，"));
     }
     Some(lines.join("。") + "。")
+}
+
+#[cfg(test)]
+#[test]
+fn opening_guide_distinguishes_temporary_units_without_claiming_samples() {
+    use serde_json::json;
+    let lib = json!({"provider":"datatft","heroes":[{"id":"1","name":"甲"},{"id":"2","name":"乙"},{"id":"3","name":"丙"}]});
+    let mut c = json!({"kind":"guide","heroes":[{"heroId":"1","isCarry":true},{"heroId":"2"}],
+        "opening":[{"heroId":"2","position":"1,3"},{"heroId":"3","position":"4,2"}]});
+    let text = plan(&lib, &c).unwrap();
+    assert!(text.contains("DataTFT 2 人口示意中，乙也在成型阵容里，丙只作过渡"));
+    assert!(!text.contains("样本"));
+    for bad in [
+        json!({"heroId":"3","position":"1,3"}),
+        json!({"heroId":"4","position":"2,3"}),
+        json!({"heroId":"2","position":"1,4"}),
+    ] {
+        c["opening"][1] = bad;
+        assert!(!plan(&lib, &c).unwrap().contains("示意"));
+    }
+    c["opening"][1] = json!({"heroId":"3","position":"4,2"});
+    c["steps"] =
+        json!([{"peopleNum":4,"builds":[{"sampleCount":3,"heroes":[{"heroBaseId":"2"}]}]}]);
+    let text = plan(&lib, &c).unwrap();
+    assert!(text.contains("4人口样本") && !text.contains("示意"));
 }

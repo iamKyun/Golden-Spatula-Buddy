@@ -74,7 +74,7 @@ pub(super) fn apply(c: &mut V, source: &V, catalog: &Catalog) -> bool {
         }
     }
     // Keep the opening separate from steps, which represent measured samples
-    // and can affect live purchases. These are diagrams for the guide only.
+    // and can affect live purchases. The opening is a read-only reference.
     for h in c["heroes"].as_array_mut().unwrap() {
         if let Some((_, p)) = cells.iter().find(|(id, _)| h["heroId"] == *id) {
             h["position"] = json!(p);
