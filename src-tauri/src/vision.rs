@@ -534,10 +534,11 @@ impl Local {
             self.names.get_or_init(|| pack.load("names.onnx").ok());
         }
         let mut budget = 2;
-        for (i, slot) in strip.ids.iter_mut().enumerate() {
-            if slot.is_some() {
+        for i in 0..strip.ids.len() {
+            if strip.ids[i].is_some() || strip.guarded(i) {
                 continue;
             }
+            let slot = &mut strip.ids[i];
             let Some(rect) = title(b, strip.pc, strip.rail, i, band) else {
                 continue;
             };

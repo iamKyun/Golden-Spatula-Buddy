@@ -126,7 +126,12 @@ impl Row {
         }
         Ok(())
     }
-    fn pass(&self, engine: &OcrEngine, keys: &Keys, strip: &mut Strip) -> anyhow::Result<()> {
+    pub(super) fn pass(
+        &self,
+        engine: &OcrEngine,
+        keys: &Keys,
+        strip: &mut Strip,
+    ) -> anyhow::Result<Vec<super::Line>> {
         let image = Pixels {
             data: &self.bytes,
             width: self.width,
@@ -136,7 +141,7 @@ impl Row {
         };
         let lines = Reader::ocr_text(engine, &image, self.area, self.scale, self.boost, false)?;
         parse(&lines, self.area, self.scale, strip.pc, keys, strip);
-        Ok(())
+        Ok(lines)
     }
 }
 

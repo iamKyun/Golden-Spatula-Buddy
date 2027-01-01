@@ -1,0 +1,292 @@
+//! A short title is not a form. Recheck the trait text inside the same
+//! card, and keep that evidence out of all title-only caches.
+use super::{lower_band, normalize, title_slot, Line, Pixels, Rail, Reader, Region, Row, Strip};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Evidence {
+    rail: Rail,
+    slots: u8,
+    ink: u64,
+}
+
+// The left edge excludes the icon and the bottom edge excludes the title.
+// Use the same lower-band coordinates for a full read and for a quick probe.
+fn traits(rail: Rail, slot: usize) -> Region {
+    let (start, pitch) = rail.grid();
+    let left = start + pitch * slot;
+    let card = 1000 - i32::from(rail.edge);
+    Region(
+        (left + pitch * 16 / 100) as u16,
+        rail.line(card / 10, true),
+        (left + pitch * 70 / 100) as u16,
+        rail.line(card * 71 / 100, true),
+    )
+}
+
+impl Evidence {
+    fn capture(band: &Pixels, rail: Rail, slots: u8) -> Self {
+        use std::hash::{DefaultHasher, Hasher};
+        let mut ink = DefaultHasher::new();
+        for slot in 0..5 {
+            if slots & (1 << slot) == 0 {
+                continue;
+            }
+            let (x, y, w, h) = traits(rail, slot).bounds(band);
+            for v in y..y + h {
+                for u in (x..x + w).step_by(2) {
+                    ink.write_u8(u8::from(band.gray(u, v) >= 205));
+                }
+            }
+        }
+        Self {
+            rail,
+            slots,
+            ink: ink.finish(),
+        }
+    }
+
+    pub(super) fn changed(self, band: &Pixels) -> bool {
+        self != Self::capture(band, self.rail, self.slots)
+    }
+}
+
+impl Strip {
+    pub(in crate::reader) fn guarded(&self, slot: usize) -> bool {
+        self.forms
+            .is_some_and(|proof| proof.slots & (1 << slot) != 0)
+    }
+
+    pub(in crate::reader) fn changed_form(&self, image: &Pixels) -> bool {
+        self.forms
+            .is_some_and(|proof| proof.changed(&lower_band(image)))
+    }
+}
+
+// Use the season catalogue's already disambiguated labels. Common traits
+// are deliberately absent. A conflicting pair of hints is not a vote.
+fn resolve(
+    base: &str,
+    lines: &[Line],
+    keys: &[(String, String)],
+    forms: &BTreeSet<String>,
+) -> Option<String> {
+    let mut ids = BTreeSet::new();
+    for line in lines {
+        let hint = normalize(&line.s);
+        if hint.is_empty() || hint.contains('费') {
+            continue;
+        }
+        let label = format!("{base}{hint}");
+        for (key, id) in keys {
+            if *key == label && forms.contains(id) {
+                ids.insert(id);
+            }
+        }
+    }
+    (ids.len() == 1).then(|| ids.pop_first().unwrap().clone())
+}
+
+impl Reader {
+    pub(in crate::reader) fn pc_names(
+        &mut self,
+        b: &Pixels,
+        strip: &mut Strip,
+    ) -> anyhow::Result<()> {
+        let Some(row) = Row::names(b, strip, false) else {
+            return Ok(());
+        };
+        self.calls += 1;
+        let lines = row.pass(&self.engine, &self.hero_keys, strip)?;
+        let Some(rail) = strip.rail else {
+            return Ok(());
+        };
+        if self.form_bases.is_empty() || strip.fully_read() {
+            return Ok(());
+        }
+        let mut slots = 0;
+        let band = lower_band(b);
+        for slot in 0..5 {
+            if strip.ids[slot].is_some() || strip.empty[slot] {
+                continue;
+            }
+            let mut here = lines
+                .iter()
+                .filter(|l| title_slot(l, row.area, row.scale, true, Some(rail)) == Some(slot));
+            let Some(title) = here.next() else { continue };
+            let base = super::super::card_label(&normalize(&title.s));
+            if here.next().is_some() || !self.form_bases.contains(&base) {
+                continue;
+            }
+            slots |= 1 << slot;
+            // Only a full, low-priority capture may run another OCR pass.
+            // Failure to read this hint must not discard the other four cards.
+            if let Ok(details) = self.read_text(&band, traits(rail, slot), 4850, false) {
+                strip.ids[slot] = resolve(&base, &details, &self.hero_keys, &self.form_ids);
+            }
+        }
+        if slots != 0 {
+            strip.forms = Some(Evidence::capture(&band, rail, slots));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Shop, Stamp};
+    use super::*;
+
+    #[test]
+    fn shared_price_or_conflicting_hints_do_not_name_the_card() {
+        let keys = vec![
+            ("青羽AB".into(), "1".into()),
+            ("青羽A/B".into(), "1".into()),
+            ("青羽乐队".into(), "2".into()),
+            ("青羽诗人".into(), "2".into()),
+            ("青羽5费".into(), "2".into()),
+        ];
+        let forms = BTreeSet::from(["1".into(), "2".into()]);
+        let choose = |texts: &[&str]| {
+            let lines = texts
+                .iter()
+                .map(|s| Line {
+                    s: s.to_string(),
+                    x: 0.,
+                    y: 0.,
+                    h: 12.,
+                })
+                .collect::<Vec<_>>();
+            resolve("青羽", &lines, &keys, &forms)
+        };
+        assert_eq!(choose(&["a／B", "护卫"]), Some("1".into()));
+        assert_eq!(choose(&["乐队", "诗人"]), Some("2".into()));
+        for hints in [
+            &[][..],
+            &["护卫"],
+            &["5费"],
+            &["AB", "乐队"],
+            &["非乐队"],
+            &["邻格AB"],
+        ] {
+            assert_eq!(choose(hints), None);
+        }
+    }
+
+    #[test]
+    fn quick_probe_cannot_reuse_a_title_after_its_trait_changes() {
+        let rail = Rail {
+            top: 850,
+            edge: 850,
+            centers: [340, 447, 554, 661, 768],
+        };
+        let (w, h) = (1280, 720);
+        let mut bytes = vec![0u8; w * h * 4];
+        fn pixels(data: &[u8]) -> Pixels<'_> {
+            Pixels {
+                data,
+                width: 1280,
+                height: 720,
+                stride: 1280 * 4,
+                bgra: false,
+            }
+        }
+        let b = pixels(&bytes);
+        let band = lower_band(&b);
+        let (x, y, _, _) = traits(rail, 1).bounds(&band);
+        let (x2, y2, _, _) = traits(rail, 2).bounds(&band);
+        let mut strip = Strip {
+            pc: true,
+            rail: Some(rail),
+            ids: ["a", "b", "c", "d", "e"].map(|s| Some(s.to_owned())),
+            ..Default::default()
+        };
+        strip.forms = Some(Evidence::capture(&band, rail, 2));
+        let stamp = Stamp::capture(&b, &strip);
+        let mut shop = Shop::default();
+        shop.prime(vec![99; 20], strip.clone(), Some("3-1".to_owned()));
+        shop.remember(&[vec![1], vec![2], vec![3], vec![4], vec![5]], &strip);
+        shop.remember_complete();
+        assert!(shop.known.is_empty());
+        assert_eq!(shop.glyphs.len(), 4);
+        assert!(shop.glyphs.iter().all(|(_, id)| id != "b"));
+        assert!(!strip.changed_form(&b) && stamp.matches(&band));
+        let paint = |data: &mut [u8], x, y| {
+            let start = ((h * 730 / 1000 + y) * w + x) * 4;
+            data[start..start + 4].fill(255);
+        };
+        let mut next = bytes.clone();
+        paint(&mut next, x2, y2);
+        assert!(!strip.changed_form(&pixels(&next)));
+        paint(&mut bytes, x, y);
+        let fresh = pixels(&bytes);
+        assert!(strip.changed_form(&fresh));
+        assert!(!stamp.matches(&lower_band(&fresh)));
+        strip.ids[1] = None;
+        strip.forms = None;
+        shop.prime(vec![99; 20], strip, Some("3-1".to_owned()));
+        assert!(shop.strip.ids[1].is_none());
+    }
+
+    #[test]
+    #[ignore = "requires PC shop samples and Windows Chinese OCR"]
+    fn native_split_title_and_trait() -> anyhow::Result<()> {
+        use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+        let root = std::path::Path::new("../.work/datatft-test");
+        let db = crate::data::load(root).unwrap();
+        let mut reader = Reader::new(&db, &root.join("img"))?;
+        // Use real printed trait and name pixels, deliberately making an
+        // ordinary name ambiguous in the test's private dictionary.
+        for (file, slot, base, hint, other) in [
+            ("pc-reference-2", 0, "古拉加斯", "K/DA", "离子火花"),
+            ("pc_replay/s22-before", 1, "凯南", "真实伤害", "海之歌"),
+        ] {
+            let img = image::open(format!("../.work/{file}.png"))?.to_rgba8();
+            let (w, h) = (img.width() as usize, img.height() as usize);
+            let b = Pixels {
+                data: img.as_raw(),
+                width: w,
+                height: h,
+                stride: w * 4,
+                bgra: false,
+            };
+            let rail = super::super::rail::locate(&b).unwrap();
+            reader.hero_keys.retain(|(k, _)| k != base);
+            reader.form_bases.insert(base.into());
+            reader
+                .form_ids
+                .extend(["left".to_owned(), "right".to_owned()]);
+            for label in [hint.to_owned(), hint.replace('/', "")] {
+                reader
+                    .hero_keys
+                    .push((format!("{base}{label}"), "left".into()));
+            }
+            reader
+                .hero_keys
+                .push((format!("{base}{other}"), "right".into()));
+            let mut strip = Strip {
+                pc: true,
+                rail: Some(rail),
+                ..Default::default()
+            };
+            reader.pc_names(&b, &mut strip)?;
+            assert!(strip.guarded(slot), "{file} missing title");
+            assert_eq!(
+                strip.ids[slot].as_deref(),
+                Some("left"),
+                "{file} missing trait"
+            );
+            assert_eq!(
+                strip
+                    .names()
+                    .iter()
+                    .filter(|s| s.as_str() == "left")
+                    .count(),
+                1
+            );
+            assert!(!strip.names().iter().any(|s| s == "right"));
+        }
+        Ok(())
+    }
+}

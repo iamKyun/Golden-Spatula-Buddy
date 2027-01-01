@@ -466,7 +466,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                         may_probe && pace.same_scene(&frame, area),
                     );
                     if may_probe && pace.can_overtake(&frame, area, begin.elapsed()) {
-                        stamp = Some(Stamp::capture(&pixels));
+                        stamp = Some(Stamp::capture(&pixels, &frame.strip));
                     }
                     let frost = (live
                         && !picking

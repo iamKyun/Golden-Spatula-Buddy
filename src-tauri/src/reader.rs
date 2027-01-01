@@ -447,8 +447,7 @@ fn one_purchase_after_a_roll_preserves_duplicates() {
         ids: ["3", "3", "8", "9", "5"].map(|s| Some(s.into())),
         gold: Some(48),
         pc: true,
-        rail: None,
-        empty: [false; 5],
+        ..Default::default()
     };
     a.rolled(&rolled);
     assert_eq!(a.gold, Some(52));
@@ -502,6 +501,7 @@ pub struct Reader {
     trait_keys: Vec<(String, String)>,
     hero_keys: Vec<(String, String)>,
     form_ids: BTreeSet<String>,
+    form_bases: BTreeSet<String>,
     count: Regex,
     round: Regex,
     menu: Regex,
@@ -528,6 +528,7 @@ impl Reader {
         let mut trait_keys = Vec::new();
         let mut hero_keys = Vec::new();
         let mut form_ids = BTreeSet::new();
+        let mut form_bases = BTreeSet::new();
         for t in db["traits"].as_array().context("缺少羁绊")? {
             let name = t["name"].as_str().context("羁绊名称缺失")?;
             trait_keys.push((normalize(name), name.to_owned()));
@@ -551,6 +552,13 @@ impl Reader {
             }
             if !forms.is_empty() {
                 form_ids.insert(id.to_owned());
+                if let Some(base) = h["baseName"]
+                    .as_str()
+                    .map(normalize)
+                    .filter(|s| !s.is_empty())
+                {
+                    form_bases.insert(base);
+                }
             }
             for label in forms.iter().filter_map(Value::as_str) {
                 hero_keys.push((normalize(label), id.to_owned()));
@@ -578,6 +586,7 @@ impl Reader {
             trait_keys,
             hero_keys,
             form_ids,
+            form_bases,
             cache: Cache::default(),
             symbols: Bank::load(db, icons),
             items: readouts::Items::load(db, icons),
@@ -1318,10 +1327,14 @@ impl Reader {
             return Ok(output);
         }
         if !hidden_shop
-            && (self
-                .cache
-                .changed(2, SHOP, &src, force || self.cache.data.strip.rail != rail)
-                || self.cache.data.strip.pc != pc)
+            && (self.cache.changed(
+                2,
+                SHOP,
+                &src,
+                force
+                    || self.cache.data.strip.rail != rail
+                    || self.cache.data.strip.changed_form(&src),
+            ) || self.cache.data.strip.pc != pc)
         {
             let mut strip = shop::Strip {
                 pc,
@@ -1330,7 +1343,7 @@ impl Reader {
             };
             let mut shop = Vec::new();
             if rail.is_some() {
-                self.pc_names(&src, &mut strip, false)?;
+                self.pc_names(&src, &mut strip)?;
             } else {
                 let boosted = self.read_text(&src, Region(95, 940, 963, 1000), 3750, true)?;
                 shop::parse(
@@ -1352,6 +1365,11 @@ impl Reader {
                 let lines = self.read_text(&src, area, res, false)?;
                 shop::parse(&lines, area, res, pc, &self.hero_keys, &mut strip);
                 self.find_heroes(lines, &mut shop, true);
+                // Unpositioned text cannot undo a rejected form or add a
+                // second variant when we have an anchored PC shop.
+                if rail.is_some() {
+                    shop.retain(|id| !self.form_ids.contains(id));
+                }
             }
             let hud = self.cache.data.economy.level.is_some()
                 && self.cache.data.economy.gold.is_some()

@@ -10,6 +10,8 @@ use std::{
 #[cfg(test)]
 #[path = "shop/benchmark.rs"]
 mod benchmark;
+#[path = "shop/forms.rs"]
+mod forms;
 #[path = "shop/rail.rs"]
 pub(crate) mod rail;
 use rail::Rail;
@@ -31,6 +33,8 @@ pub struct Strip {
     pub gold: Option<u16>,
     #[serde(skip)]
     pub(crate) rail: Option<Rail>,
+    #[serde(skip)]
+    pub(crate) forms: Option<forms::Evidence>,
     // Unknown lettering is never proof of a purchase or even of an empty slot.
     #[serde(skip)]
     pub(crate) empty: [bool; 5],
@@ -103,7 +107,11 @@ impl Shop {
     // A full read must not cancel an in-flight supplement for the very same
     // partial row. Never transfer its receipt to another round or wallet.
     fn prime(&mut self, key: Vec<u8>, mut strip: Strip, round: Option<String>) {
-        if self.round != round || self.strip.empty != strip.empty || !similar(&key, &self.last) {
+        if self.round != round
+            || self.strip.empty != strip.empty
+            || self.strip.forms != strip.forms
+            || !similar(&key, &self.last)
+        {
             self.new_observation();
         } else if round.is_none() || strip.gold != self.strip.gold || self.last != key {
             self.pending = None;
@@ -143,7 +151,7 @@ impl Shop {
         };
         let mut strip = self.strip.clone();
         for (i, id) in ids.iter().enumerate() {
-            if strip.ids[i].is_none() && !strip.empty[i] {
+            if strip.ids[i].is_none() && !strip.empty[i] && !strip.guarded(i) {
                 strip.ids[i].clone_from(id);
             }
         }
@@ -158,7 +166,10 @@ impl Shop {
     }
 
     fn remember(&mut self, masks: &[Vec<u8>; 5], strip: &Strip) {
-        for (mask, id) in masks.iter().zip(&strip.ids) {
+        for (slot, (mask, id)) in masks.iter().zip(&strip.ids).enumerate() {
+            if strip.guarded(slot) {
+                continue;
+            }
             if let Some(id) = id {
                 if mask.is_empty() || self.glyphs.iter().any(|(a, _)| a == mask) {
                     continue;
@@ -173,6 +184,7 @@ impl Shop {
 
     fn remember_complete(&mut self) {
         if !self.strip.fully_read()
+            || self.strip.forms.is_some()
             || !self.strip.ids.iter().any(Option::is_some)
             || self.known.iter().any(|(key, _)| similar(key, &self.last))
         {
@@ -195,6 +207,22 @@ fn similar(a: &[u8], b: &[u8]) -> bool {
             .count()
             < 5
 }
+fn title_slot(
+    line: &Line,
+    area: Region,
+    scale: usize,
+    pc: bool,
+    rail: Option<Rail>,
+) -> Option<usize> {
+    let (start, pitch) = rail.map_or_else(|| grid(pc), Rail::grid);
+    let x = area.0 as usize + (line.x * 1000. / scale as f32).round() as usize;
+    if x + 16 < start || x >= start + 5 * pitch {
+        return None;
+    }
+    let i = (x + 16 - start) / pitch;
+    (i < 5 && x <= start + i * pitch + pitch / 2).then_some(i)
+}
+
 pub(super) fn parse(
     lines: &[Line],
     area: Region,
@@ -203,21 +231,15 @@ pub(super) fn parse(
     keys: &[(String, String)],
     out: &mut Strip,
 ) {
-    let (start, pitch) = out.rail.map_or_else(|| grid(pc), Rail::grid);
     for l in lines {
-        let x = area.0 as usize + (l.x * 1000. / scale as f32).round() as usize;
-        if x + 16 < start || x >= start + 5 * pitch {
+        let Some(i) = title_slot(l, area, scale, pc, out.rail) else {
             continue;
-        }
-        let i = (x + 16 - start) / pitch;
-        if i >= 5 || x > start + i * pitch + pitch / 2 {
-            continue;
-        }
+        };
         let text = super::card_label(&normalize(&l.s));
         let Some((_, id)) = keys.iter().find(|(k, _)| &text == k) else {
             continue;
         };
-        if !out.empty[i] {
+        if !out.empty[i] && !out.guarded(i) {
             out.ids[i].get_or_insert_with(|| id.clone());
         }
     }
@@ -307,13 +329,13 @@ fn lower_band<'a>(b: &Pixels<'a>) -> Pixels<'a> {
 
 // Snapshot the actual full capture, including when a cached OCR result was
 // used. A matching five-name list alone does not establish a shared source.
-pub(crate) struct Stamp(Vec<u8>);
+pub(crate) struct Stamp(Vec<u8>, Option<forms::Evidence>);
 impl Stamp {
-    pub(crate) fn capture(b: &Pixels) -> Self {
-        Self(band_key(&lower_band(b)))
+    pub(crate) fn capture(b: &Pixels, strip: &Strip) -> Self {
+        Self(band_key(&lower_band(b)), strip.forms)
     }
     pub(crate) fn matches(&self, b: &Pixels) -> bool {
-        !self.0.is_empty() && self.0 == band_key(b)
+        !self.0.is_empty() && self.0 == band_key(b) && !self.1.is_some_and(|proof| proof.changed(b))
     }
 }
 impl Reader {
@@ -347,14 +369,6 @@ impl Reader {
         current.gold = self.cache.data.economy.gold;
         self.fast
             .prime(band_key(&band), current, self.cache.data.round.clone());
-    }
-
-    pub(super) fn pc_names(&mut self, b: &Pixels, strip: &mut Strip, band: bool) -> Result<()> {
-        if let Some(row) = Row::names(b, strip, band) {
-            self.calls += 1;
-            row.read(&self.engine, &self.hero_keys, strip)?;
-        }
-        Ok(())
     }
 }
 impl Row {
@@ -453,7 +467,9 @@ impl Reader {
             ..Default::default()
         };
         strip.verify_empty(b, true);
-        let same = similar(&key, &self.fast.last) && strip.empty == self.fast.strip.empty;
+        let same = similar(&key, &self.fast.last)
+            && strip.empty == self.fast.strip.empty
+            && !self.fast.strip.forms.is_some_and(|proof| proof.changed(b));
         if same {
             let filled = self.fast.complete(gold);
             self.fast.strip.gold = gold;
