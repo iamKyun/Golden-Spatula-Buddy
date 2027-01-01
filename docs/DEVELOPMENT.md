@@ -61,7 +61,9 @@ rustc --version
 
 ### 应用更新测试
 
-打包时分别校验主程序和安装器里的所有图标尺寸。也可在打包后运行 `node tools/verify-icon.cjs <主程序路径>` 和 `node tools/verify-icon.cjs <安装程序路径> --installer`。前者读取 Tauri 使用的资源编号，后者读取 NSIS 的首个图标组。
+更新 AI 置顶头像或动作图集后，用 `npm install --prefix .work sharp@0.35.6` 准备绘图依赖，再运行 `node tools/coach-guide.cjs` 刷新 README 操作示意图。文字和排版仍可在 SVG 里直接编辑。`node tests/repository.cjs` 会核对头像、图集来源和动作引用。
+
+打包时分别校验主程序和安装器里的所有图标尺寸。也可在打包后运行 `node tools/verify-icon.cjs <主程序路径>` 和 `node tools/verify-icon.cjs <安装程序路径> --installer`。前者读取 Tauri 使用的资源编号，并核对主程序嵌入的柯基头像和动作图集，后者读取 NSIS 的首个图标组。
 
 运行 `./tests/installer-update.ps1` 检查安装版无向导升级。先运行一次 `./tools/build-rust.ps1 -Installer` 准备已校验的 NSIS 缓存。脚本用多版同名测试程序、临时目录和独立的 HKCU 测试项，覆盖更新交接、自动重启一次、个人阵容保留、对局中撤回、路径不符、alpha 和 beta 升级到同号正式版、版本降级、文件占用和暂存文件损坏。加 `-TestTimeout` 另测旧进程 30 秒不退出时取消更新。`./tests/installer.ps1` 会在完整安装测试后运行此隔离检查，完整安装测试仍需独立的干净账户。
 

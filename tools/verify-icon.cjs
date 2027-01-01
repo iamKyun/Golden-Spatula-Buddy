@@ -35,7 +35,8 @@ function iconResources(exe){
 }
 
 const ico=fs.readFileSync(path.join(__dirname,'../src-tauri/icons/icon.ico'));
-const resource=iconResources(fs.readFileSync(process.argv[2]));
+const exe=fs.readFileSync(process.argv[2]);
+const resource=iconResources(exe);
 // NSIS uses its first icon group. Tauri looks up WINDOWS_APP_ICON_RESOURCE_ID.
 const installer=process.argv[3]==='--installer';
 const group=resource(14,installer?undefined:32512);
@@ -49,3 +50,13 @@ for(let i=0;i<count;i++){
     image.equals(ico.subarray(offset,offset+size)),'Stale Windows icon at '+(ico[from]||256)+' px');
 }
 console.log('Verified '+count+' embedded Windows icon sizes in '+(installer?'Setup':'the app'));
+
+// The native coach and field are drawn from Rust include_bytes!, outside
+// both the Windows icon group and the WebView. NSIS compresses its payload.
+if(!installer){
+  for(const name of ['corgi.png','actions.png']){
+    const art=fs.readFileSync(path.join(__dirname,'../src-tauri/assets/overlay',name));
+    assert.ok(art.length && exe.includes(art),'Missing or stale in-game artwork: '+name);
+  }
+  console.log('Verified embedded coach portrait and action sheet');
+}

@@ -66,8 +66,14 @@ for(const id of captures(readme,/<a href="#([^"]+)"/g)){
   assert.ok(sections.has(id),'README navigation points to a missing heading: '+id);
 }
 const guide=readme.match(/!\[.*?\]\((docs\/assets\/coach-guide[^)]+\.svg)\)/)?.[1];
-assert.ok(guide&&read(guide).includes('data:image/png;base64,'+binary('ui/corgi.png').toString('base64')),
-  'README illustration must show the current coach');
+assert.ok(guide,'Missing README guide');
+const diagram=read(guide);
+const actionHash=require('node:crypto').createHash('sha256').update(binary('src-tauri/assets/overlay/actions.png')).digest('hex');
+assert.ok(diagram.includes('data:image/png;base64,'+binary('src-tauri/assets/overlay/corgi.png').toString('base64'))&&
+  diagram.includes('data-sheet-sha256="'+actionHash+'"'),'Refresh the pinned coach in the README with node tools/coach-guide.cjs');
+for(const id of ['corgi','up','down','back','buy']){
+  assert.ok(diagram.includes('<image id="'+id+'"')&&diagram.includes('<use href="#'+id+'"'),'Missing illustrated guide action '+id);
+}
 const refs=captures(html,/<(?:script|link|img)\b[^>]*?\b(?:href|src)=["']([^"']+)["']/gi);
 for(const ref of refs)assert.ok(fs.statSync(path.join(root,'ui',ref)).isFile(),'Missing UI file '+ref);
 // The coach loads these transparent sheets on demand, outside the HTML.
