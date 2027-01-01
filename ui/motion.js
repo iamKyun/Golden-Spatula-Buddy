@@ -104,7 +104,10 @@ const Motion=(()=>{
   // released after its action. Nothing ticks between gestures.
   const rail=document.getElementById('coachRail'),empty=document.getElementById('railEmpty');
   const main=rail.closest('main');
-  let portrait=null,pose='',job=null,idleTimer=0,nextIdle='march';
+  // Both halves of the nap share a drawing with the sleeping still. Leave the
+  // decoded sheet behind when resting, even if recognition stays paused for hours.
+  const asleepFrame=28;
+  let portrait=null,pose='',job=null,idleTimer=0,nextIdle='march',intent=null;
   function cancelGesture(){
     clearTimeout(idleTimer);
     if(job){
@@ -122,25 +125,32 @@ const Motion=(()=>{
       gesture(action);
     },delay);
   }
-  function gesture(action){
-    if(!portrait||job||!enabled()||pose==='paused')return;
+  function gesture(action,{cue,notify}={}){
+    const nap=action==='nap';
+    if(!portrait||job||!enabled()||pose==='paused'&&!nap)return;
     const target=portrait,canvas=target.querySelector('canvas'),sheet=new Image();
-    const clip=job={target,frame:0};
+    const clip=job={target,action,cue,frame:0,index:nap&&rail.hasAttribute('data-asleep')?asleepFrame:0,
+      to:nap&&pose==='paused'?asleepFrame:59,period:action==='salute'?56:nap||action==='cheer'?40:1000/60};
     function finish(){
       if(job!==clip)return;
       cancelGesture();
-      if(pose==='idle')scheduleIdle(5700);
+      if(nap)rail.toggleAttribute('data-asleep',pose==='paused');
+      if(!enabled())return;
+      if(pose==='paused'&&!nap)gesture('nap',{cue:clip.cue});
+      else if(pose==='scan'&&nap)gesture('study');
+      else if(clip.salute&&['idle','match'].includes(pose))gesture('salute',{notify:clip.salute});
+      else if(pose==='idle')scheduleIdle(5700);
+      // An unavailable or malformed sheet should not mute a confirmed lock.
+      notify?.();
     }
     const small=empty.hidden,size=small?96:336;
-    // Keep all 60 drawings of the longer wind-up and landing on the big portrait.
-    const duration=action==='cheer'?2400:1000;
     const file=action+(small?'-small':'')+'.webp';
     sheet.src=new URL('corgi/'+file,target.querySelector('.coachBody').src).href;
     sheet.decode().then(async()=>{
       if(job!==clip)return;
       const ctx=canvas.getContext('2d');
       if(!ctx||sheet.naturalWidth!==size*10||sheet.naturalHeight!==size*6){finish();return;}
-      const edge=Math.min(size,Math.ceil(canvas.clientWidth*devicePixelRatio));
+      const edge=Math.min(size,Math.ceil(canvas.clientWidth*devicePixelRatio*(nap||action==='salute'?600/448:1)));
       if(!edge){finish();return;}
       const tiles=await createImageBitmap(sheet,{
         resizeWidth:edge*10,resizeHeight:edge*6,resizeQuality:'high'
@@ -152,32 +162,74 @@ const Motion=(()=>{
         ctx.clearRect(0,0,edge,edge);
         ctx.drawImage(tiles,index%10*edge,Math.floor(index/10)*edge,edge,edge,0,0,edge,edge);
       }
-      // Prepare the first frame off-screen. Advance at most one drawing per
-      // refresh, without speeding up on a high-refresh-rate monitor.
-      draw(0);
-      let start,last=0;
-      function tick(){
+      draw(clip.index);
+      function tick(now){
         if(job!==clip)return;
-        const now=performance.now();
-        if(start===undefined){
-          target.dataset.action=action;
-          start=now;
+        if(!enabled()){finish();return;}
+        if(clip.start===undefined){
+          target.dataset.action=nap&&pose!=='paused'?'wake':action;
+          clip.start=now;
+          clip.from=clip.index;
+          if(notify){const onStart=notify;notify=null;onStart();}
         }
-        const index=Math.min(last+1,Math.round((now-start)*60/duration));
-        if(index>=60||!enabled()){finish();return;}
-        if(last!==index){draw(index);last=index;}
+        const elapsed=(now-clip.start)/clip.period;
+        if(clip.index===clip.to&&(nap||clip.landing||elapsed>=60)){finish();return;}
+        // Only an interrupted gesture may skip drawings to land early.
+        const distance=Math.min(Math.round(elapsed),Math.abs(clip.to-clip.from),
+          clip.landing?Infinity:Math.abs(clip.index-clip.from)+1);
+        const index=clip.from+Math.sign(clip.to-clip.from)*distance;
+        if(clip.index!==index){
+          draw(index);
+          // The falling spatula has 110 ms of air before its first bounce.
+          if(nap&&index>clip.index&&(index===12&&clip.cue==='nap'||index===30&&clip.cue==='wake')){
+            Sounds.play(clip.cue);
+            clip.cue=null;
+          }
+          clip.index=index;
+        }
         clip.frame=requestAnimationFrame(tick);
       }
       clip.frame=requestAnimationFrame(tick);
     }).catch(finish);
   }
+  function land(){
+    // Finish the wind-up backwards or let the feet land before switching.
+    // Cancelling an airborne gesture would teleport the knight.
+    job.landing=true;
+    job.to=job.index<17?0:59;
+    job.period=Math.min(job.period,360/Math.max(1,Math.abs(job.to-job.index)));
+    job.start=undefined;
+  }
   function syncCoach(){
     const visible=enabled()&&!main.hidden&&!rail.hidden;
     const current=visible?rail.querySelector((empty.hidden?'#railTitle':'#railEmpty')+' .coachMascot'):null;
-    if(current===portrait&&pose===rail.dataset.pose)return;
+    const previous=pose;
+    pose=rail.dataset.pose;
+    if(current===portrait&&pose===previous)return;
+    const paused=pose==='paused';
+    if(!current||current!==portrait){
+      cancelGesture();
+      portrait=current;
+      rail.toggleAttribute('data-asleep',paused);
+      if(!portrait||paused)return;
+    }else if(job?.action==='nap'){
+      // Reversing mid-gesture reuses the current drawing and decoder. A board
+      // refresh during wake-up must not restart it or jump to the idle pose.
+      if(paused!==(previous==='paused')){
+        job.to=paused?asleepFrame:job.index<asleepFrame?0:59;
+        job.start=undefined;
+        job.cue=null;
+      }
+      return;
+    }else if(job?.landing&&pose!=='scan'){
+      job.cue=null;
+      return;
+    }else if(paused&&job?.start!==undefined){
+      land();
+      return;
+    }
     cancelGesture();
-    portrait=current;pose=rail.dataset.pose;
-    if(!portrait)return;
+    if(paused!==rail.hasAttribute('data-asleep')){gesture('nap');return;}
     if(pose==='idle')scheduleIdle(850);
     if(pose==='scan')gesture('study');
   }
@@ -190,9 +242,53 @@ const Motion=(()=>{
     syncCoach();
     if(pose==='match'&&empty.hidden)gesture('hop');
   }
+  function cancelLock(){
+    if(!job)return;
+    job.salute=null;
+    if(job.action!=='salute'||job.landing)return;
+    if(job.start!==undefined)land();
+    else{
+      cancelGesture();
+      if(pose==='idle')scheduleIdle(5700);
+    }
+  }
+  function locked(notify){
+    syncCoach();
+    // Finish idle gestures quickly without cutting an airborne jump in half.
+    // A recognition change always takes priority over a celebration.
+    if(job&&['march','cheer','hop'].includes(job.action)&&['idle','match'].includes(pose)){
+      if(job.start===undefined)cancelGesture();
+      else{job.salute=notify;land();return;}
+    }
+    if(!portrait||!['idle','match'].includes(pose)||job){notify?.();return;}
+    clearTimeout(idleTimer);
+    gesture('salute',{notify});
+  }
+  function recognition(wasLive,isLive){
+    // A native status notification alone is not a request from the player.
+    const request=intent;
+    intent=null;
+    if(!request||request.next!==isLive||wasLive===isLive||performance.now()>request.until||
+      document.hidden||main.hidden||rail.hidden)return;
+    const cue=isLive?'wake':'nap';
+    if(!enabled()){Sounds.play(cue);return;}
+    // The acknowledgement renders the resulting timeline synchronously.
+    // Bind sound to that gesture only, never a later tab visit or redraw.
+    queueMicrotask(()=>{
+      if((pose==='paused')!==isLive&&(job?.action==='nap'||job?.landing))job.cue=cue;
+    });
+  }
   function init(read,save){
+    const start=document.getElementById('start');
+    start.addEventListener('click',()=>{
+      intent={next:start.dataset.glyph==='play',until:performance.now()+3000};
+    });
     for(const group of document.querySelectorAll('#gameGoals,#appearanceModes,#goals'))segmentMotion(group);
     document.getElementById('railTitle').prepend(rail.querySelector('.coachMascot').cloneNode(true));
+    const dream=document.createElement('span');
+    dream.className='coachDream';
+    dream.innerHTML='<i>z</i><i>z</i><i>Z</i>';
+    empty.querySelector('.coachMascot').append(dream);
     const visibility=new MutationObserver(syncCoach);
     for(const el of [main,rail,empty])visibility.observe(el,{attributeFilter:['hidden']});
     const toggle=document.getElementById('motion');
@@ -210,5 +306,5 @@ const Motion=(()=>{
     document.addEventListener('visibilitychange',sync);
     sync();
   }
-  return {init,enter,pulse,navigate,reward,sparkle,point,coach,advise};
+  return {init,enter,pulse,navigate,reward,sparkle,point,coach,advise,locked,cancelLock,recognition};
 })();

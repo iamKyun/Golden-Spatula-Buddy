@@ -29,7 +29,7 @@ assert.ok(icon.equals(binary('ui/mark.ico')),'WebView and Windows icons disagree
 assert.ok(icon.includes(binary('src-tauri/icons/icon.png')),'The README icon differs from the Windows 256px icon');
 const actions=require('node:vm').runInNewContext(read('ui/actions.js')+'\nActions',{MutationObserver:class{},esc:s=>s});
 const artwork=list('ui/icons');
-assert.ok(artwork.includes('sword.png')&&artwork.includes('library.png')&&artwork.includes('chart.png'));
+for(const name of ['sword','library','chart','back'])assert.ok(artwork.includes(name+'.png'),name);
 for(const name of artwork){
   const image=binary('ui/icons/'+name);
   assert.ok(actions.icon(path.parse(name).name).includes('href="icons/'+name+'"'),'Missing icon mapping for '+name);
@@ -47,7 +47,7 @@ assert.ok(guide&&read(guide).includes('data:image/png;base64,'+binary('ui/corgi.
 const refs=captures(html,/<(?:script|link|img)\b[^>]*?\b(?:href|src)=["']([^"']+)["']/gi);
 for(const ref of refs)assert.ok(fs.statSync(path.join(root,'ui',ref)).isFile(),'Missing UI file '+ref);
 // The coach loads these transparent sheets on demand, outside the HTML.
-for(const name of ['march','study','hop','cheer','study-small','hop-small']){
+for(const name of ['march','study','hop','cheer','nap','salute','study-small','hop-small','nap-small','salute-small']){
   const file=fs.readFileSync(path.join(root,'ui','corgi',name+'.webp'));
   const edge=name.endsWith('-small')?96:336;
   assert.equal(file.toString('ascii',8,16),'WEBPVP8X',name);

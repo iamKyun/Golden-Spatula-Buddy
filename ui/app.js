@@ -645,12 +645,16 @@ function receive(msg){
       if(live){signal='切回游戏后继续识别';if(state)state.held=true;render();}
       break;
     case 'frame':frame(data);break;
-    case 'live':
+    case 'live':{
+      const wasLive=live;
       if(!data)TargetScan.cancel();
+      if(wasLive&&!data)Sounds.stopSalute();
+      Motion.recognition(wasLive,!!data);
       live=!!data;mismatch=0;
       if(live){state=null;auto=empty();signal='';source='live';}
-      else if(source==='live'||source==='replay'){source='paused';signal='';}
+      else if((wasLive&&!source)||source==='live'||source==='replay'){source='paused';signal='';}
       render();break;
+    }
     case 'copied':
       for(const el of $$('[data-do="copy"]')){
         if(el.dataset.id!==data)continue;

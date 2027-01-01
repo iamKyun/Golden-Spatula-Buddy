@@ -16,23 +16,28 @@ use windows::{
 pub struct Voice(OnceLock<mpsc::Sender<String>>);
 impl Voice {
     pub fn stop(&self) {
+        crate::sound::speech("");
         if let Some(tx) = self.0.get() {
             let _ = tx.send(String::new());
         }
     }
     pub fn say(&self, app: &AppHandle, line: &str) {
+        crate::sound::speech(line);
         let tx = self.0.get_or_init(|| {
             let (tx, rx) = mpsc::channel::<String>();
             let handle = app.clone();
             std::thread::spawn(move || {
                 crate::low_priority();
                 if speak(rx).is_err() {
+                    crate::sound::speech("");
                     crate::post(&handle, "toast", "本机语音不可用，请检查 Windows 语音包");
                 }
             });
             tx
         });
-        let _ = tx.send(line.chars().take(48).collect());
+        if tx.send(line.chars().take(48).collect()).is_err() {
+            crate::sound::speech("");
+        }
     }
 }
 fn speak(rx: mpsc::Receiver<String>) -> windows::core::Result<()> {

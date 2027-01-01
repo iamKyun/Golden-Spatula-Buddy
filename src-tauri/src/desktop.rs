@@ -40,6 +40,7 @@ fn read(app: &AppHandle, mode: &str) {
         state.log.gap("paused");
     }
     if old != live {
+        crate::sound::stop_recognition_effect();
         post(app, "live", live);
     }
     state.voice.stop();
@@ -251,10 +252,12 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
             state.hud.apply_targets(&msg, &db);
         }
         "sound" | "previewSound" => {
-            if let Some(cue) = crate::sound::from_ui(&msg, kind == "previewSound") {
-                crate::sound::play(cue);
+            let preview = kind == "previewSound";
+            if let Some(cue) = crate::sound::from_ui(&msg, preview) {
+                crate::sound::play_ui(cue, preview);
             }
         }
+        "stopSalute" => crate::sound::stop_salute(),
         "previewVoice" => {
             if !cfg!(any(test, feature = "smoke")) {
                 state.voice.say(&app, "血量危险，先稳血。");

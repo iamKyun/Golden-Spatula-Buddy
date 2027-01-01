@@ -221,6 +221,7 @@
           <span class="coachMascot" aria-hidden="true">
             <img class="coachBody" src="corgi.png" alt="" draggable="false">
             <img class="coachRest" src="corgi/pause.png" alt="" draggable="false">
+            <img class="coachNap" src="corgi/asleep.webp" alt="" draggable="false">
             <canvas width="336" height="336"></canvas>
           </span>
           <span class="droplet"></span><span class="droplet"></span><span class="droplet"></span>
@@ -322,9 +323,15 @@
       <div class="prefBlock">
         <div class="prefRow soundRow">
           <span><label for="uiSounds">操作音效</label><span id="uiSoundSample" class="soundSample" role="status"></span>
-            <small id="uiSoundHint">点击按钮、收藏、加入主玩和锁定阵容时播放不同音效</small></span>
+            <small id="uiSoundHint">点击、收藏、锁阵、暂停和恢复识别时播放短音效</small></span>
           <button type="button" class="outline" id="uiSoundPreview" data-glyph="volume" data-caption="试听" aria-label="试听操作音效，再次点击切换样例"></button>
           <input id="uiSounds" class="prefSwitch" type="checkbox" role="switch" aria-describedby="uiSoundHint">
+        </div>
+        <div class="prefRow soundRow">
+          <span><label for="corgiVoice">柯基语音</label>
+            <small id="corgiVoiceHint">锁定本局阵容时，柯基会说「阵容锁定，出发！」</small></span>
+          <button type="button" class="outline" id="corgiVoicePreview" data-glyph="volume" data-caption="试听" aria-label="试听柯基锁阵语音"></button>
+          <input id="corgiVoice" class="prefSwitch" type="checkbox" role="switch" aria-describedby="corgiVoiceHint">
         </div>
         <div class="prefRow soundRow">
           <span><label for="cueSounds">局内提示音</label><span id="cueSoundSample" class="soundSample" role="status"></span>
@@ -473,7 +480,7 @@
         <p>AI 置顶显示任务缺口、商店格位和换人顺序，可在「设置 → 通用 → 置顶窗口大小」将整个窗口调至 50%–150%。开启实时 AI 和浮层后，按商店的「买」、棋盘的「换下」和备战席的「上场」或「换回」操作。</p>
         <p>点英雄资料中的 <i data-icon="star"></i> 可额外关注。金翼标主力和关注牌，青色菱形标其他目标。商店标记带勾时，AI 已复核这次购买。D 牌时见到目标或到停手金额就停。</p>
         <p>站位标记按已知棋子推算。备战席满时查看可卖提示，先核对装备。选秀与强化会自动切换。</p>
-        <p>在「设置 → 通用 → 声音」分别开启操作音效、局内提示音和 Windows 语音。局内提示音跟随 AI 置顶。反复点「试听」可轮流听各个音效，不改变开关。</p>
+        <p>在「设置 → 通用 → 声音」分别开启操作音效、柯基语音、局内提示音和 Windows 关键语音。柯基在锁定本局阵容时说话，局内提示音跟随 AI 置顶。反复点「试听」可轮流听各个音效，不改变开关。</p>
         <h3>查看建议</h3>
         <p>在「复盘」查看本机对局记录与版本变化。名次未知的对局不计入前四率。</p>
         <p>S19 备战时展开游戏的解锁任务，露出弈子名和进度。展开本局棋盘可查看读数，教练会提醒下一步。满进度需等游戏结算。识别有误可在英雄资料中撤销。</p>

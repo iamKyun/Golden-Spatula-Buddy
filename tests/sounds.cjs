@@ -26,11 +26,11 @@ const context=vm.createContext({
     if(blocked)throw Error('Storage unavailable');
     storage.set(key,value);
   }},
-  Engine:require('../ui/engine'),Formation:{...require('../ui/formation'),bindDrag:noop},
+  Engine:require('../ui/engine'),Formation:{...require('../ui/formation'),bindDrag:noop},setTimeout:fn=>fn(),
   Season:require('../ui/season'),Smeech:require('../ui/smeech'),Tempo:require('../ui/tempo'),data,noop,clearTimeout,
   RosterFile:{season:()=>({records:[sample]}),save:()=>{write=Promise.withResolvers();return write.promise;}},
   Guide:{open:noop,followTarget:noop,active:()=>false,suspend:noop},Journal:{paint:noop},
-  Actions:{install:noop,set:noop,button:noop},Motion:{init:noop,reward:noop,navigate:noop},
+  Actions:{install:noop,set:noop,button:noop},Motion:{init:noop,reward:noop,navigate:noop,locked:cb=>cb(),cancelLock:noop,recognition:noop},
   LiveDesk:{init:noop,remember:noop,restore:noop,section:noop,hide:noop},
   Studio:{init:noop},Notebook:{init:noop,invalidate:noop},
   Timeline:{clear:noop,setVisible:noop,resized:noop,pinHint:noop}
@@ -72,9 +72,16 @@ async function finishWrite(ok){
 }
 async function test(){
   const toggle=element('uiSounds'),cue=element('cueSounds'),voice=element('speakTips');
-  assert.ok(!toggle.checked&&!cue.checked&&!voice.checked);
+  const role=element('corgiVoice');
+  const effects=['tap','switch','main','star','lock','release','nap','wake'];
+  assert.ok(!toggle.checked&&!cue.checked&&!voice.checked&&!role.checked);
   await click();run("Sounds.play('lock')");expect();
-  await samples('uiSound',['tap','switch','main','star','lock','release']);
+  await samples('uiSound',effects);
+  await click({},'corgiVoicePreview');
+  assert.deepEqual(previews.splice(0),[{type:'previewSound',cue:'saluteVoice'}]);
+  assert.ok(!toggle.checked&&!role.checked);
+  change('corgiVoice',true);
+  run('Sounds.locked()');expect('saluteVoice');
   change('cueSounds',true);change('hudEnabled',false);
   assert.ok(cue.disabled&&cue.checked&&!voice.disabled&&!toggle.disabled);
   await samples('cueSound',['buy','deploy','restore','equip','position','hold','level','roll']);
@@ -84,12 +91,17 @@ async function test(){
   assert.ok(!toggle.checked&&!voice.checked&&cue.checked);
   change('uiSounds',true);change('speakTips',true);
   run('Settings.init()');
-  assert.ok(toggle.checked&&voice.checked&&cue.checked&&cue.disabled);
+  assert.ok(toggle.checked&&voice.checked&&cue.checked&&cue.disabled&&role.checked);
+  await click({coach:'lock',id:'A'});expect('salute');
+  await click({coach:'lock',id:'A'});expect('release');
+  run('const syncLock=Motion.locked;let decoded;Motion.locked=cb=>decoded=cb;Sounds.locked()');
+  change('corgiVoice',false);
+  run('decoded();Motion.locked=syncLock');expect();
   change('hudEnabled',true);
   assert.ok(!cue.disabled&&cue.checked);
   change('cueSounds',false);
   assert.ok(!cue.disabled&&!cue.checked&&voice.checked);
-  await samples('uiSound',['tap','switch','main','star','lock','release']);
+  await samples('uiSound',effects);
   await click();expect('tap');
   await click({},'',true);
   for(const id of ['uiSounds','cueSounds','rosterSave','rosterApply','lineupApply'])await click({},id);

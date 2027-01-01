@@ -1,5 +1,6 @@
 'use strict';
-// Rebuild the bundled offline cues with Node alone. Times are in milliseconds.
+// Rebuild the synthetic cues with Node alone. The two recorded salute clips
+// are separate assets and must not be overwritten. Times are in milliseconds.
 // Each strike has a brief contact sound and a set of independently damped modes.
 const fs=require('node:fs');
 const path=require('node:path');
@@ -57,6 +58,19 @@ const effects={
     strike(67,314,22,1),strike(68,645,16,.47,brass),brush(65,30,.8,410,3300,.1)],
   release:[199,-27,
     strike(0,375,18,.84),brush(13,79,.62,740,3800),strike(58,865,22,.55,brass,-.3)],
+  // The wooden grip hits first, then the blade bounces twice. A soft sigh
+  // trails the last contact, leaving room for the character's eyes to shut.
+  nap:[955,-26,
+    brush(0,119,.5,180,1670,.63),strike(110,279,20,.82,wood,.14),
+    strike(114,873,42,.49,brass,.012),brush(108,24,.6,415,3080,.12),
+    strike(252,859,31,.38,brass,.01),strike(253,310,13,.4),
+    strike(331,862,22,.23,brass,.01),strike(332,301,10,.23),
+    brush(360,580,.65,160,1030,.23),brush(388,477,.13,620,2450,.24)],
+  // A short intake of breath, then the knight catches the handle.
+  wake:[961,-26,
+    brush(0,167,.7,230,1740,.69),strike(50,554,47,.48,wood,-.65),
+    brush(585,162,.43,190,1260,.65),strike(744,347,22,.73,wood,.08),
+    brush(746,26,.76,730,3250,.15),strike(753,1090,36,.57,brass,.01)],
   buy:[312,-23,
     strike(0,1046.5,50,.84,brass,0),brush(0,16,.4,900,5700,.09),
     strike(76,1318.51,39,.63,brass,0),strike(130,1046.5,19,.24,brass,0)],
@@ -111,7 +125,8 @@ function render([duration,db,...layers]){
 if(require.main===module){
   fs.mkdirSync(destination,{recursive:true});
   for(const [name,params] of Object.entries(effects)){
-    fs.writeFileSync(path.join(destination,name+'.wav'),render(params));
+    const file=path.join(destination,name+'.wav'),wav=render(params);
+    if(!fs.existsSync(file)||!wav.equals(fs.readFileSync(file)))fs.writeFileSync(file,wav);
   }
   console.log('已生成 '+Object.keys(effects).length+' 个本地短音效。');
 }

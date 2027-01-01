@@ -223,6 +223,7 @@ const Coach=(()=>{
     invoke({type:'cancelCoach',request:inflight}).catch(()=>{});
   }
   function reset(){
+    if(lock)Sounds.stopSalute();
     Mains.reset();
     cancelPending();
     Timeline.clear(true);
@@ -261,7 +262,7 @@ const Coach=(()=>{
   const advice=(title,content,page)=>'<div class="adviceRow"><b>'+title+'</b><span>'+esc(content)+'</span>'+act(page,'查看'+pageNames[page],'','text','arrow')+'</div>';
   const itemAction=(action,id,item,name,cls)=>'<button class="'+cls+'" data-coach="'+action+'" data-id="'+esc(id)+'" aria-label="'+esc(name)+'">'+image('i',item)+'</button>';
   function merge(b){
-    if(lock&&!valid(lock))lock='';
+    if(lock&&!valid(lock)){Sounds.stopSalute();lock='';}
     const economy={...auto.economy,...custom};
     if(custom.level!=null){
       delete economy.levelHeld;
@@ -508,9 +509,9 @@ const Coach=(()=>{
     if(id!=='imported')Lineup.release();
     const changed=lock!==id||id==='imported';
     lock=id;
-    if(changed)Sounds.play('lock');
     if(!quiet&&tab!=='live')showTab('live');else render(true);
     if(quiet)Guide.followTarget(id);else Guide.open(id);
+    if(changed)Sounds.locked();
     toast('本局阵容 · '+valid(id).name);
   }
   function onBoard(){return !TargetScan.pending&&!dirty&&live&&source==='live'&&validFrame();}
@@ -549,7 +550,7 @@ const Coach=(()=>{
     if(onBoard()&&!b.combat&&!b.rolling&&answer&&answerFor!==last.signature){answer='';answerFor='';}
     updateOverlay();
     if(!onBoard()||b.combat||b.rolling||b.draft||lastSent!==last?.signature)cancelPending();
-    if(!last){Timeline.idle('',config.enabled);return;}
+    if(!last){Timeline.idle(source==='paused'?'paused':'',config.enabled);return;}
     if(dialog.open&&$('#coachHome')){
       const keep=$('.sources')?.open;
       $('#coachHome').innerHTML=overview();
@@ -936,12 +937,13 @@ const Coach=(()=>{
           if(id!=='imported'&&valid(id)?.archive){Lineup.useRoster(valid(id));break;}
           if(lock!==id&&inGame()){select(id);break;}
           lock=lock===id?'':id;
-          Sounds.play(lock?'lock':'release');
           if(lock!=='imported')Lineup.release();
           if(el.closest('#guide')){
             render(true);
             if(!lock&&inGame()&&tab==='live')Guide.open(last.r.c.compId,last.b,true);
           }else redraw();
+          if(lock)Sounds.locked();
+          else{Sounds.stopSalute();Sounds.play('release');}
           toast(lock?'已锁定 '+valid(id).name:'已取消锁定');break;
         case 'manual':closeModal();pick('hero');break;
         case 'restore':custom={};signals.setStreak();redraw();break;

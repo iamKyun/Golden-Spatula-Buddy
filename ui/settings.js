@@ -520,12 +520,13 @@ const Settings=(()=>{
         if(id==='hudEnabled')toast(!el.checked?'已关闭局内教练':live?'已置顶 · 回到己方棋盘显示':'已置顶 · 恢复识别后显示');
       };
     }
-    for(const id of ['uiSounds','cueSounds']){
+    for(const id of ['uiSounds','cueSounds','corgiVoice']){
       const el=$('#'+id);
       el.checked=read(id)==='yes';
       el.onchange=()=>{
         save(id,el.checked?'yes':'no');
         if(id==='cueSounds')syncOverlay();
+        else if(!el.checked)Sounds.stopSalute(false);
       };
     }
     Sounds.init();

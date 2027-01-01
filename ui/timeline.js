@@ -268,8 +268,8 @@ const Timeline=(()=>{
   function pinHint(){
     if(empty.hidden||!empty.hasAttribute("data-waiting"))return;
     const pinned=byId('hudEnabled').checked;
-    byId('emptyHint').textContent=!pinned?'点亮右上角图钉，在局内显示':
-      live?'已置顶 · 进入己方棋盘后自动分析':source==='paused'?'点顶部播放键恢复自动识别':'已置顶 · 游戏启动后自动识别';
+    byId('emptyHint').textContent=source==='paused'?'点上方「恢复」继续自动识别':
+      !pinned?'点亮右上角图钉，在局内显示':live?'已置顶 · 进入己方棋盘后自动分析':'已置顶 · 游戏启动后自动识别';
   }
   function idle(mode,enabled){
     empty.removeAttribute('data-waiting');
@@ -278,7 +278,7 @@ const Timeline=(()=>{
     vitals.hidden=true;
     const showPast=kind==='live'&&log.childElementCount&&(paused||hold);
     if(!showPast&&log.childElementCount)clear();
-    Motion.coach(paused||mismatch?'paused':TargetScan.pending?'scan':showPast?'paused':'idle');
+    Motion.coach(paused?'paused':mismatch?'hold':TargetScan.pending?'scan':showPast?'hold':'idle');
     if(TargetScan.pending){
       status('识别阵容','on');
       if(showPast){archive();showStep(-1,TargetScan.hint);}
@@ -752,7 +752,7 @@ const Timeline=(()=>{
     showStep(1,'已读到棋盘');
   }
   function stale(label='商店刷新'){
-    Motion.coach('paused');
+    Motion.coach('hold');
     archive();
     progress.hidden=true;
     status(label);

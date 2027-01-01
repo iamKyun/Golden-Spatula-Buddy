@@ -7,13 +7,35 @@ header nav button.on[data-glyph]::before {
 header nav button.on[data-glyph]::after {pointer-events:none;box-shadow:0 0 9px #79baff66}
 
 /* The still is also the first and last frame of each one-shot action. */
-.coachMascot :is(canvas,.coachRest) {visibility:hidden}
-.coachMascot[data-action] canvas,#coachRail[data-pose=paused] .coachRest {visibility:visible}
-.coachMascot[data-action] img,#coachRail[data-pose=paused] .coachBody {visibility:hidden}
-:root[data-motion=on] #coachRail:is([data-pose=idle],[data-pose=match]) .coachMascot:not([data-action]) .coachRest {animation:blink 4.6s steps(1) infinite}
-:root[data-motion=on] #coachRail:is([data-pose=idle],[data-pose=match]) .coachMascot:not([data-action]) .coachBody {animation:openEyes 4.6s steps(1) infinite}
+.coachMascot :is(canvas,.coachRest,.coachNap) {visibility:hidden}
+.coachMascot[data-action] canvas,#coachRail[data-asleep] .coachMascot:not([data-action]) .coachNap {visibility:visible}
+.coachMascot[data-action] img,#coachRail[data-asleep] .coachBody {visibility:hidden}
+/* The nap and salute include extra transparent space for the spatula. Keep
+   the feet and helmet in exactly the same place as on the 448px portrait. */
+.coachMascot:is([data-action=nap],[data-action=wake],[data-action=salute]) canvas,.coachMascot .coachNap {
+  transform:scale(calc(600 / 448))
+}
+:root[data-motion=on] #coachRail:not([data-asleep]):is([data-pose=idle],[data-pose=match]) .coachMascot:not([data-action]) .coachRest {animation:blink 4.6s steps(1) infinite}
+:root[data-motion=on] #coachRail:not([data-asleep]):is([data-pose=idle],[data-pose=match]) .coachMascot:not([data-action]) .coachBody {animation:openEyes 4.6s steps(1) infinite}
 @keyframes blink {0%,62%,100% {visibility:hidden} 59% {visibility:visible}}
 @keyframes openEyes {0%,62%,100% {visibility:visible} 59% {visibility:hidden}}
+/* Sleep is a still, with a trail of letters on the large portrait only. */
+.coachDream {display:none;position:absolute;inset:0;color:var(--swatch);text-shadow:0 1px 2px var(--gleam)}
+#coachRail[data-asleep] .coachMascot:not([data-action]) .coachDream {display:block}
+.coachDream i {
+  position:absolute;left:84%;top:11%;font:var(--emphasis) clamp(12px,2.1cqw,16px)/1 var(--heading);
+  rotate:-12deg
+}
+.coachDream i:nth-child(2) {left:90%;top:0;rotate:8deg;font-size:clamp(14px,2.5cqw,19px);--delay:.38s}
+.coachDream i:last-child {left:94%;top:-15%;rotate:14deg;font-size:clamp(16px,2.8cqw,21px);--delay:.76s}
+:root[data-motion=on]:not([data-background]) .coachDream i {animation:doze 3.6s ease-in-out var(--delay,0s) infinite both}
+@keyframes doze {
+  0%,64%,100% {opacity:0}
+  0% {translate:-.23em .55em;scale:.74}
+  16%,36% {opacity:.95}
+  32% {translate:.04em -.08em;scale:1}
+  64%,100% {translate:.22em -.6em;scale:1.04}
+}
 #railEmpty .coachMascot[data-action=hop]::before {animation:jumpShadow 1s ease-in-out}
 #railEmpty .coachMascot[data-action=cheer]::before {animation:cheerShadow 2.4s ease-in-out}
 @keyframes cheerShadow {

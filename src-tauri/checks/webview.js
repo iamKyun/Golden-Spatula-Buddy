@@ -170,8 +170,8 @@
       !q('#mini,#autoMini,#dockPeek,.railFoot,[data-do=mini],[data-do=dock],[data-do=fold],[data-do=dockOpen]');
     const rosterKey='buddyGameRosters1:'+db.set;
     if(!sessionStorage.getItem('buddySettingsReload')){
-      if(['uiSounds','cueSounds','speakTips'].some(id=>q('#'+id).checked))throw Error('首次运行默认静音');
-      q('#uiSounds').click();q('#cueSounds').click();
+      if(['uiSounds','cueSounds','speakTips','corgiVoice'].some(id=>q('#'+id).checked))throw Error('首次运行默认静音');
+      q('#uiSounds').click();q('#cueSounds').click();q('#corgiVoice').click();
       if(!q('#autoAppUpdate').checked)throw Error('首次运行应开启自动检查');
       q('#autoAppUpdate').click();
       // An existing file wins on reload, even over a damaged legacy key.
@@ -237,10 +237,10 @@
     check.singleGlass=glassStyle()&&localStorage.getItem('yikeTheme')==='jade';
     check.glassPrimary=getComputedStyle(q('#start')).backgroundImage;
     check.hudRestored=hudSynced(false)&&q('#rapidShop').disabled&&q('#fieldMarks').disabled;
-    const uiSound=q('#uiSounds'),matchSound=q('#cueSounds');
-    check.soundSettings=uiSound.checked&&matchSound.checked&&matchSound.disabled&&
+    const uiSound=q('#uiSounds'),matchSound=q('#cueSounds'),corgiVoice=q('#corgiVoice');
+    check.soundSettings=uiSound.checked&&corgiVoice.checked&&matchSound.checked&&matchSound.disabled&&
       !q('#speakTips').checked&&q('[data-pref=cueSounds]').disabled;
-    uiSound.click();
+    uiSound.click();corgiVoice.click();
     check.modeRestored=localStorage.getItem('coachDetailed')==='yes';
     check.dragRestored=JSON.parse(localStorage.getItem('coachPosition'))?.x===12000;
     check.coachScale=coachSize.value==='91'&&localStorage.getItem('coachScale')==='91'&&
@@ -276,10 +276,10 @@
     check.overlayOn=hudSynced(true)&&!rapid.disabled&&!q('#fieldMarks').disabled&&rapid.checked&&localStorage.getItem('rapidShop')==='yes';
     check.soundSettings&&=matchSound.checked&&!matchSound.disabled;
     matchSound.click();
-    for(const id of ['uiSoundPreview','cueSoundPreview','voicePreview'])q('#'+id).click();
+    for(const id of ['uiSoundPreview','cueSoundPreview','voicePreview','corgiVoicePreview'])q('#'+id).click();
     check.soundSettings&&=q('#uiSoundSample').textContent.includes('点击按钮')&&
       q('#cueSoundSample').textContent.includes('买牌')&&q('#voiceSample').textContent.includes('稳血')&&
-      !uiSound.checked&&!matchSound.checked&&!q('#speakTips').checked;
+      !uiSound.checked&&!corgiVoice.checked&&!matchSound.checked&&!q('#speakTips').checked;
     check.settingsLabels=all('.settingsSide [data-pane]').map(b=>b.textContent.trim());
     check.versionFits=check.versionFits&&versionFits();
     await snap('preferences');
@@ -734,6 +734,32 @@
       !q('#railTitle .coachMascot').clientWidth&&getComputedStyle(keeper).pointerEvents==='none';
     check.pinIdle=!!q('.coachGlass').clientHeight&&!!keeper.clientWidth&&
       q('#emptyHint').textContent.includes('已置顶')&&q('.coachGlass').scrollWidth<=q('.coachGlass').clientWidth+1;
+    {
+      const rail=q('#coachRail'),still=keeper.querySelector('.coachNap');
+      const waitFor=async predicate=>{
+        for(let i=0;i<140&&!predicate();i++)await pause(25);
+        return predicate();
+      };
+      const isAsleep=()=>rail.hasAttribute('data-asleep')&&!keeper.dataset.action&&
+        getComputedStyle(still).visibility==='visible'&&getComputedStyle(keeper.querySelector('.coachBody')).visibility==='hidden';
+      const animate=moving&&!document.hidden;
+      Motion.coach('paused');
+      const dropped=!animate||await waitFor(()=>keeper.dataset.action==='nap');
+      const slept=await waitFor(isAsleep);
+      Motion.coach('idle');
+      const woke=!animate||await waitFor(()=>keeper.dataset.action==='wake');
+      const ready=await waitFor(()=>!rail.hasAttribute('data-asleep')&&!keeper.dataset.action);
+      let salutes=0;
+      Motion.locked(()=>salutes++);
+      const saluted=await activeAction(keeper,'salute');
+      Motion.cancelLock();
+      q('#motion').click();
+      Motion.coach('paused');
+      check.corgiTransitions=dropped&&slept&&woke&&ready&&saluted&&salutes===1&&
+        isAsleep()&&still.naturalWidth===600&&keeper.querySelectorAll('.coachDream i').length===3;
+      Motion.coach('idle');
+      q('#motion').click();
+    }
     check.expanded=[innerWidth,innerHeight,document.body.className];
     check.glassExpanded=glassStyle();
 
