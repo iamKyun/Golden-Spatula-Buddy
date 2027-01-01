@@ -4,6 +4,9 @@ use super::{normalize, readouts, Line, Pixels, Reader, Region};
 use anyhow::Result;
 use std::collections::VecDeque;
 
+#[cfg(test)]
+#[path = "shop/benchmark.rs"]
+mod benchmark;
 #[path = "shop/rail.rs"]
 pub(crate) mod rail;
 use rail::Rail;
@@ -321,6 +324,7 @@ impl Row {
             area: Region(280, 0, 870, 1000),
             scale: if small_gold { 5000 } else { 4000 },
             boost: false,
+            retry: None,
         })
     }
 }

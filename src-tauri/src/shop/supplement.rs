@@ -25,6 +25,8 @@ pub(super) struct Row {
     pub(super) area: Region,
     pub(super) scale: usize,
     pub(super) boost: bool,
+    // Vertical bounds of the printed names within the raw cropped row.
+    pub(super) retry: Option<(usize, usize)>,
 }
 impl Row {
     // Keep only the narrow name rows; the D3D texture is unmapped at the
@@ -48,6 +50,11 @@ impl Row {
                 let to = (v * b.width + x) * 4;
                 bytes[to..to + w * 4].copy_from_slice(&b.data[from..from + w * 4]);
             }
+            let retry = strip.rail.and_then(|rail| {
+                let (a, z) = rail.name_band(true);
+                let (_, top, _, h) = Region(0, a, 1000, z).bounds(b);
+                (top >= y && top + h <= y + height).then(|| (top - y, h))
+            });
             rows.push(Self {
                 bytes,
                 width: b.width,
@@ -55,9 +62,52 @@ impl Row {
                 area: Region(area.0, 0, area.2, 1000),
                 scale,
                 boost,
+                retry,
             });
         }
         rows
+    }
+
+    // Thin white strokes on gold and purple panels can merge after the
+    // first luminance pass. Recover just the still-unknown names from the
+    // green channel of the existing raw row, off the capture thread. Never
+    // copy a neighbouring card or treat a missing label as an empty slot.
+    fn contrast(&self, strip: &Strip) -> Option<Self> {
+        let (top, h) = self.retry?;
+        let rail = strip.rail?;
+        let stride = self.width * 4;
+        let mut bytes = vec![0; h * stride];
+        let mut any = false;
+        for (i, id) in strip.ids.iter().enumerate() {
+            if id.is_some() || strip.empty[i] {
+                continue;
+            }
+            let region = super::name_region(true, Some(rail), i, true);
+            let x = self.width * region.0 as usize / 1000;
+            let w = self.width * (region.2 - region.0) as usize / 1000;
+            for v in 0..h {
+                let start = v * stride + 4 * x;
+                let offset = start + top * stride;
+                for (src, dest) in self.bytes[offset..offset + 4 * w]
+                    .chunks_exact(4)
+                    .zip(bytes[start..start + 4 * w].chunks_exact_mut(4))
+                {
+                    // Green is byte 1 in both BGRA and RGBA.
+                    let value = src[1].saturating_sub(112).saturating_mul(2);
+                    any |= value > 170;
+                    dest[..3].fill(value);
+                }
+            }
+        }
+        any.then_some(Self {
+            bytes,
+            width: self.width,
+            bgra: false,
+            area: Region(280, 0, 870, 1000),
+            scale: 4850,
+            boost: false,
+            retry: None,
+        })
     }
 
     pub(super) fn read(
@@ -66,6 +116,15 @@ impl Row {
         keys: &Keys,
         strip: &mut Strip,
     ) -> anyhow::Result<()> {
+        self.pass(engine, keys, strip)?;
+        if !strip.fully_read() {
+            if let Some(row) = self.contrast(strip) {
+                row.pass(engine, keys, strip)?;
+            }
+        }
+        Ok(())
+    }
+    fn pass(&self, engine: &OcrEngine, keys: &Keys, strip: &mut Strip) -> anyhow::Result<()> {
         let image = Pixels {
             data: &self.bytes,
             width: self.width,
@@ -200,6 +259,50 @@ impl Supplements {
 mod tests {
     use super::super::Shop;
     use super::*;
+
+    #[test]
+    fn contrast_only_reads_ink_from_the_unresolved_slots() {
+        let rail = super::super::Rail {
+            top: 849,
+            edge: 849,
+            centers: [343, 449, 555, 661, 767],
+        };
+        let mut strip = Strip {
+            pc: true,
+            rail: Some(rail),
+            ..Strip::default()
+        };
+        strip.ids[0] = Some("existing".into());
+        strip.empty[1] = true;
+        // Padded stride, bright lettering in the known and empty slots.
+        // No fall-through OCR on the three covered slots.
+        let stride = 4032;
+        let mut data = vec![0u8; stride * 270];
+        let (a, z) = rail.name_band(true);
+        let y = 270 * (a as usize + z as usize) / 2000;
+        let x = |i: usize| (rail.grid().0 + i * rail.grid().1 + 12) * 4;
+        for i in 0..2 {
+            data[y * stride + x(i) + 1] = 255;
+        }
+        let contrast = |bytes: &[u8], bgra| {
+            let band = Pixels {
+                data: bytes,
+                width: 1000,
+                height: 270,
+                stride,
+                bgra,
+            };
+            Row::missing(&band, &strip).pop().unwrap().contrast(&strip)
+        };
+        assert!(contrast(&data, false).is_none());
+        data[y * stride + x(2) + 1] = 255;
+        for bgra in [false, true] {
+            let row = contrast(&data, bgra).unwrap();
+            assert_eq!(row.bytes.iter().filter(|v| **v != 0).count(), 3);
+            let offset = (y - 270 * a as usize / 1000) * row.width * 4 + x(2);
+            assert_eq!(&row.bytes[offset..offset + 3], &[255; 3]);
+        }
+    }
 
     fn shop() -> Shop {
         let mut strip = Strip {

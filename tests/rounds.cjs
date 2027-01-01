@@ -106,5 +106,5 @@ if(baseline){
     const t=turn(key,{goal});
     console.log(key,goal,t.play.immediate,t.tempo.budget,t.tempo.fill?.reason||'');
   }
-}else regressions();
-module.exports={turn,db,sample};
+}else if(require.main===module)regressions();
+module.exports={turn,db,sample,regressions};

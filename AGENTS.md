@@ -65,7 +65,7 @@
 
 `tools/fixtures.ps1` 按清单准备桌面回归。每次从独立空目录启动，不从上次的 `.work/smoke/`、旧版 `app/` 或玩家运行目录补齐输入。验证通过后才复制报告和截图。
 
-原生 PC 商店校准另跑 `bench::pc_sample`。多尺寸回归用 `bench::pc_resolutions` 和 `reader::readouts::low_resolution_xp_needs_matching_gauge`，区分原始客户区、缩放图与模拟黑边。`board_ingame` 只用于旧布局回归，模拟图与裁剪图不能代替原生 PC 全屏图。游戏内回放和实战画面切换用 `bench::pc_replay` 和 `bench::pc_replay_playing` 检查。非活动桌面上的隔离测试可显式设置 `BUDDY_SMOKE_FIXTURE=1`，仅验证窗口尺寸和模拟图，不算实机抓窗通过。完整桌面测试依赖仓库外的图片与固定赛季资料，详见[样本准备](docs/DEVELOPMENT.md#测试范围)。报告里区分单元测试、模拟棋盘、公开画面和真实对局。缺少实战帧率数据时不要推断帧率变化。
+商店分档耗时用 `reader::shop::benchmark::pc_probe_latency`，匿名回合评分用 `tools/vision/event_report.py`。离线槽位耗时不含采集和显示。原生 PC 商店校准另跑 `bench::pc_sample`。多尺寸回归用 `bench::pc_resolutions` 和 `reader::readouts::low_resolution_xp_needs_matching_gauge`，区分原始客户区、缩放图与模拟黑边。`board_ingame` 只用于旧布局回归，模拟图与裁剪图不能代替原生 PC 全屏图。游戏内回放和实战画面切换用 `bench::pc_replay` 和 `bench::pc_replay_playing` 检查。非活动桌面上的隔离测试可显式设置 `BUDDY_SMOKE_FIXTURE=1`，仅验证窗口尺寸和模拟图，不算实机抓窗通过。完整桌面测试依赖仓库外的图片与固定赛季资料，详见[样本准备](docs/DEVELOPMENT.md#测试范围)。报告里区分单元测试、模拟棋盘、公开画面和真实对局。缺少实战帧率数据时不要推断帧率变化。
 
 ## 隐私与发布
 
