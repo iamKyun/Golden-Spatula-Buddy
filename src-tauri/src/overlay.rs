@@ -1423,6 +1423,8 @@ mod paint;
 mod rolling;
 #[cfg(test)]
 mod rolling_checks;
+#[cfg(test)]
+pub(crate) use rolling_checks::replay_merges;
 mod tactics;
 mod wing;
 use canvas::{label, Canvas, Face, Ink};

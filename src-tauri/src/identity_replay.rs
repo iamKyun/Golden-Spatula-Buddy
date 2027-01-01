@@ -2,6 +2,8 @@
 //! sparse annotations: a missing label is not an empty square or a false alarm.
 #[path = "badge_replay.rs"]
 mod badge;
+#[path = "merge_replay.rs"]
+mod merges;
 use super::{
     pieces::{self, BarStyle, Piece},
     Local, Pixels,
@@ -198,6 +200,7 @@ fn paired_board_names() -> Result<()> {
     let mut bench = Zone::default();
     let mut seen = BTreeSet::new();
     let mut unmatched = 0;
+    let mut pairs: [merges::Score; 3] = Default::default();
     let mut by_id = BTreeMap::<&str, [Zone; 2]>::new();
     for frame in &data.frames {
         ensure!(
@@ -232,6 +235,7 @@ fn paired_board_names() -> Result<()> {
         } else {
             None
         };
+        let mut annotations = vec![None; a.len()];
         let mut used = BTreeSet::new();
         let mut locations = BTreeSet::new();
         ensure!(
@@ -258,6 +262,7 @@ fn paired_board_names() -> Result<()> {
             );
             if let Some((n, _)) = matched {
                 ensure!(used.insert(n), "two labels matched the same bar");
+                annotations[n] = frame.stars.get(index).map(|star| (id.as_str(), *star));
                 if let (Some(model), Some(after)) = (badges.as_mut(), proposed.as_ref()) {
                     model.zones[usize::from(is_bench)].observe(
                         &b[n],
@@ -278,6 +283,7 @@ fn paired_board_names() -> Result<()> {
                 zone.check_star(id, *star, before, model, width >= 2400);
             }
         }
+        merges::compare(&mut pairs, frame, &annotations, &a, &b, proposed.as_deref());
         unmatched += b
             .iter()
             .enumerate()
@@ -298,7 +304,14 @@ fn paired_board_names() -> Result<()> {
     println!("field {field:?}\nbench {bench:?}");
     // Emit counts only. Never export filenames, positions or screenshots.
     println!("identity_by_label {}", serde_json::to_string(&by_id)?);
+    if simulated.is_some() {
+        println!(
+            "pairs original {:?}\npairs identity {:?}",
+            pairs[0], pairs[1]
+        );
+    }
     if let Some(model) = badges {
+        println!("pairs badge {:?}", pairs[2]);
         println!("supplemental stars outside labels {}", model.unlabelled);
         println!(
             "field badges {:?}\nbench badges {:?}",
@@ -309,6 +322,10 @@ fn paired_board_names() -> Result<()> {
             "additional stars require review"
         );
     }
+    ensure!(
+        pairs.iter().all(merges::Score::clean),
+        "changed merge requires review"
+    );
     ensure!(field.known > 0 && bench.known > 0 && field.base_correct + bench.base_correct > 0);
     ensure!(
         unmatched == 0,
