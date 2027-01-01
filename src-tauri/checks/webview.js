@@ -701,7 +701,7 @@
         canvas.width===canvas.height&&canvas.width>0;
     };
     check.mascotMotion=pose()==='idle'&&(!moving||document.hidden?!keeper.dataset.action:
-      blinking(keeper)||['march','hop'].includes(keeper.dataset.action));
+      blinking(keeper)||['march','hop','cheer'].includes(keeper.dataset.action));
     check.corgi=check.logo>=256&&q('.brand img').src===q('.appIdentity img').src&&q('.brand img').src.endsWith('/mark.png')&&
       keeper.querySelector('.coachBody').src.endsWith('/corgi.png')&&all('#railEmpty .coachMascot img').every(img=>img.naturalWidth>=img.clientWidth*2)&&
       !!q('#matchTarget img.targetIcon')?.naturalWidth&&!q('#railEmpty :is(button,[tabindex],[role=button])')&&

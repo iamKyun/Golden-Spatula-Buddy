@@ -15,6 +15,11 @@ header nav button.on[data-glyph]::after {pointer-events:none;box-shadow:0 0 9px 
 @keyframes blink {0%,62%,100% {visibility:hidden} 59% {visibility:visible}}
 @keyframes openEyes {0%,62%,100% {visibility:visible} 59% {visibility:hidden}}
 #railEmpty .coachMascot[data-action=hop]::before {animation:jumpShadow 1s ease-in-out}
+#railEmpty .coachMascot[data-action=cheer]::before {animation:cheerShadow 2.4s ease-in-out}
+@keyframes cheerShadow {
+  0%,35%,82%,100% {scale:1;opacity:.24}
+  49%,67% {scale:.68;opacity:.1}
+}
 @keyframes jumpShadow {
   0%,24%,66%,100% {scale:1;opacity:.24}
   44% {scale:.64;opacity:.1}

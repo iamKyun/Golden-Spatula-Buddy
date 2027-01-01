@@ -81,7 +81,7 @@ const Motion=(()=>{
     sparkle(point(icon)||point(button)||origin,color);
   }
   // The two portraits share one player. A sheet is decoded on demand and
-  // released after its one-second action. Nothing ticks between gestures.
+  // released after its action. Nothing ticks between gestures.
   const rail=document.getElementById('coachRail'),empty=document.getElementById('railEmpty');
   const main=rail.closest('main');
   let portrait=null,pose='',job=null,idleTimer=0,nextIdle='march';
@@ -98,7 +98,7 @@ const Motion=(()=>{
     clearTimeout(idleTimer);
     idleTimer=setTimeout(()=>{
       const action=nextIdle;
-      nextIdle=action==='march'?'hop':'march';
+      nextIdle=action==='march'?'cheer':action==='cheer'?'hop':'march';
       gesture(action);
     },delay);
   }
@@ -112,6 +112,8 @@ const Motion=(()=>{
       if(pose==='idle')scheduleIdle(5700);
     }
     const small=empty.hidden,size=small?96:336;
+    // Keep all 60 drawings of the longer wind-up and landing on the big portrait.
+    const duration=action==='cheer'?2400:1000;
     const file=action+(small?'-small':'')+'.webp';
     sheet.src=new URL('corgi/'+file,target.querySelector('.coachBody').src).href;
     sheet.decode().then(async()=>{
@@ -141,7 +143,7 @@ const Motion=(()=>{
           target.dataset.action=action;
           start=now;
         }
-        const index=Math.min(last+1,Math.round((now-start)*60/1000));
+        const index=Math.min(last+1,Math.round((now-start)*60/duration));
         if(index>=60||!enabled()){finish();return;}
         if(last!==index){draw(index);last=index;}
         clip.frame=requestAnimationFrame(tick);

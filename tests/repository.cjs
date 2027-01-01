@@ -34,7 +34,7 @@ assert.ok(guide&&read(guide).includes('data:image/png;base64,'+binary('ui/corgi.
 const refs=captures(html,/<(?:script|link|img)\b[^>]*?\b(?:href|src)=["']([^"']+)["']/gi);
 for(const ref of refs)assert.ok(fs.statSync(path.join(root,'ui',ref)).isFile(),'Missing UI file '+ref);
 // The coach loads these transparent sheets on demand, outside the HTML.
-for(const name of ['march','study','hop','study-small','hop-small']){
+for(const name of ['march','study','hop','cheer','study-small','hop-small']){
   const file=fs.readFileSync(path.join(root,'ui','corgi',name+'.webp'));
   const edge=name.endsWith('-small')?96:336;
   assert.equal(file.toString('ascii',8,16),'WEBPVP8X',name);
