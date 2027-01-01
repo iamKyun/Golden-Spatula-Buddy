@@ -157,8 +157,8 @@ struct Job {
     strip: Strip,
     keys: Arc<Keys>,
     expires: Instant,
-    // Losing the reader, changing shop, game or viewport, or starting a full
-    // scan drops the sole strong reference. No future request shares its ID.
+    // Losing the reader, changing shop, game or viewport, or a conflicting
+    // full read drops the sole strong reference. No future job shares its ID.
     answer: Weak<OnceLock<Answers>>,
 }
 impl Job {
@@ -331,6 +331,46 @@ mod tests {
             strip: strip.strip.clone(),
             expires: pending.expires,
             answer: Arc::downgrade(&pending.answer),
+        }
+    }
+
+    #[test]
+    fn same_source_board_keeps_the_receipt_but_a_new_wallet_starts_a_bounded_retry() {
+        let start = Instant::now();
+        for change in 0..4 {
+            let mut active = shop();
+            active.attempts = 1;
+            active.retry_after = Some(start + Duration::from_millis(200));
+            active.round = Some("5-2".into());
+            let job = queued(&active);
+            let mut observed = active.strip.clone();
+            let mut key = active.last.clone();
+            let mut round = active.round.clone();
+            match change {
+                1 => observed.gold = Some(52),
+                2 => round = Some("5-3".into()),
+                3 => key[0] += 1,
+                _ => {}
+            }
+            active.prime(key, observed, round);
+            if change == 0 {
+                job.answer
+                    .upgrade()
+                    .unwrap()
+                    .set(["A", "B", "A", "D", "E"].map(|v| Some(v.into())))
+                    .unwrap();
+                assert!(active.complete(Some(54)));
+                assert_eq!(active.strip.ids[1].as_deref(), Some("B"));
+                assert!(active.strip.ids[3].is_none());
+            } else {
+                assert!(job.answer.upgrade().is_none());
+                assert!(active.strip.ids[1].is_none());
+                if change == 1 {
+                    assert!(!active.reserve_read(start));
+                    assert!(active.reserve_read(start + Duration::from_millis(200)));
+                    assert!(!active.reserve_read(start + Duration::from_secs(2)));
+                }
+            }
         }
     }
 

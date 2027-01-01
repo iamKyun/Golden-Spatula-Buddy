@@ -2,7 +2,10 @@
 //! when converting to the roster ranker's shop list.
 use super::{normalize, readouts, Line, Pixels, Reader, Region};
 use anyhow::Result;
-use std::collections::VecDeque;
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 #[cfg(test)]
 #[path = "shop/benchmark.rs"]
@@ -76,8 +79,57 @@ pub struct Shop {
     known: VecDeque<(Vec<u8>, [Option<String>; 5])>,
     glyphs: VecDeque<(Vec<u8>, String)>,
     pending: Option<Pending>,
+    attempts: u8,
+    retry_after: Option<Instant>,
+    round: Option<String>,
 }
 impl Shop {
+    fn new_observation(&mut self) {
+        self.pending = None;
+        self.attempts = 0;
+        self.retry_after = None;
+    }
+
+    fn reserve_read(&mut self, now: Instant) -> bool {
+        if self.pending.is_some() || self.attempts >= 2 || self.retry_after.is_some_and(|t| t > now)
+        {
+            return false;
+        }
+        self.attempts += 1;
+        self.retry_after = Some(now + Duration::from_millis(200));
+        true
+    }
+
+    // A full read must not cancel an in-flight supplement for the very same
+    // partial row. Never transfer its receipt to another round or wallet.
+    fn prime(&mut self, key: Vec<u8>, mut strip: Strip, round: Option<String>) {
+        if self.round != round || self.strip.empty != strip.empty || !similar(&key, &self.last) {
+            self.new_observation();
+        } else if round.is_none() || strip.gold != self.strip.gold || self.last != key {
+            self.pending = None;
+        } else if strip.ids != self.strip.ids {
+            // Keep a completed supplemental label only for the exact same
+            // crop, empty mask, wallet, and round. A contradictory ID wins
+            // no such privilege, even in a different slot.
+            if strip
+                .ids
+                .iter()
+                .zip(&self.strip.ids)
+                .all(|(a, b)| a.is_none() || b.is_none() || a == b)
+            {
+                for (id, cached) in strip.ids.iter_mut().zip(&self.strip.ids) {
+                    if id.is_none() {
+                        id.clone_from(cached);
+                    }
+                }
+            }
+            self.pending = None;
+        }
+        self.round = round;
+        self.last = key;
+        self.strip = strip;
+    }
+
     fn complete(&mut self, gold: Option<u16>) -> bool {
         let Some(pending) = self.pending.as_ref() else {
             return false;
@@ -245,19 +297,46 @@ fn band_key(b: &Pixels) -> Vec<u8> {
     key
 }
 
+fn lower_band<'a>(b: &Pixels<'a>) -> Pixels<'a> {
+    let top = b.height * 730 / 1000;
+    Pixels {
+        data: &b.data[top * b.stride..],
+        height: b.height - top,
+        ..*b
+    }
+}
+
+// Snapshot the actual full capture, including when a cached OCR result was
+// used. A matching five-name list alone does not establish a shared source.
+pub(crate) struct Stamp(Vec<u8>);
+impl Stamp {
+    pub(crate) fn capture(b: &Pixels) -> Self {
+        Self(band_key(&lower_band(b)))
+    }
+    pub(crate) fn matches(&self, b: &Pixels) -> bool {
+        !self.0.is_empty() && self.0 == band_key(b)
+    }
+}
 impl Reader {
+    pub(crate) fn discard_transactions(&mut self) {
+        self.previous = Default::default();
+        self.tracks = Default::default();
+    }
+
+    pub(crate) fn reject_conflict(&mut self, strip: &Strip) {
+        self.discard_transactions();
+        self.fast.pending = None;
+        self.fast.strip = strip.clone();
+        self.fast.attempts = 2;
+    }
+
     // A confirmed full read is also a valid baseline for the next quick probe.
     // Preserve exact positions, including repeated names separated by empty slots.
     pub(super) fn prime_shop(&mut self, b: &Pixels, strip: &Strip) {
         if strip.rail.is_none() {
             return;
         }
-        let top = b.height * 730 / 1000;
-        let band = Pixels {
-            data: &b.data[top * b.stride..],
-            height: b.height - top,
-            ..*b
-        };
+        let band = lower_band(b);
         let size = (band.width, band.height, strip.pc);
         if self.fast.size != size || self.fast.strip.rail != strip.rail {
             self.fast = Shop {
@@ -265,9 +344,10 @@ impl Reader {
                 ..Default::default()
             };
         }
-        self.fast.pending = None;
-        self.fast.last = band_key(&band);
-        self.fast.strip = strip.clone();
+        let mut current = strip.clone();
+        current.gold = self.cache.data.economy.gold;
+        self.fast
+            .prime(band_key(&band), current, self.cache.data.round.clone());
     }
 
     pub(super) fn pc_names(&mut self, b: &Pixels, strip: &mut Strip, band: bool) -> Result<()> {
@@ -340,7 +420,15 @@ impl Reader {
     }
 
     pub(crate) fn cancel_supplement(&mut self) {
-        self.fast.pending = None;
+        self.fast.new_observation();
+        self.fast.round = None;
+    }
+
+    pub(crate) fn finish_board(&mut self, round: Option<&str>, safe: bool) {
+        if !safe || round.is_none() || self.fast.round.as_deref() != round {
+            self.fast.new_observation();
+        }
+        self.fast.round = round.map(str::to_owned);
     }
 
     // Only the capture thread owns the cache. A reply is read here, under a
@@ -370,12 +458,22 @@ impl Reader {
         if same {
             let filled = self.fast.complete(gold);
             self.fast.strip.gold = gold;
+            // A full OCR miss, an expired receipt or a wallet animation can
+            // leave a static shop partially read. Retry at most once, on a
+            // later matching capture. Never poll or wait for OCR here.
+            if !self.fast.strip.fully_read()
+                && key.iter().filter(|&&v| v > 160).take(9).count() >= 9
+                && self.fast.reserve_read(Instant::now())
+            {
+                let masks = std::array::from_fn(|i| glyph(b, &self.fast.strip, i));
+                self.fast.pending = queue.submit(b, &self.fast.strip, &self.hero_keys, masks);
+            }
             return Probe {
                 strip: self.fast.strip.clone(),
                 filled,
             };
         }
-        self.fast.pending = None;
+        self.fast.new_observation();
         if let Some((_, ids)) = self
             .fast
             .known
@@ -399,7 +497,7 @@ impl Reader {
                 }
             }
             self.fast.remember(&masks, &strip);
-            if !strip.fully_read() {
+            if !strip.fully_read() && self.fast.reserve_read(Instant::now()) {
                 self.fast.pending = queue.submit(b, &strip, &self.hero_keys, masks);
             }
         }
@@ -446,6 +544,63 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn partial_static_shop_retries_once_without_rearming_on_full_reads() {
+        let start = Instant::now();
+        let mut shop = Shop::default();
+        let mut partial = Strip {
+            gold: Some(58),
+            ..Default::default()
+        };
+        partial.ids[1] = Some("A".into());
+        let key = vec![190; 45];
+        let round = Some("5-2".to_owned());
+        shop.prime(key.clone(), partial.clone(), round.clone());
+        assert!(shop.reserve_read(start));
+        partial.gold = Some(56);
+        shop.prime(key.clone(), partial.clone(), round.clone());
+        assert!(!shop.reserve_read(start + Duration::from_millis(199)));
+        assert!(shop.reserve_read(start + Duration::from_millis(200)));
+        for second in 1..=5 {
+            shop.prime(key.clone(), partial.clone(), round.clone());
+            assert!(!shop.reserve_read(start + Duration::from_secs(second)));
+        }
+        // A newly observed name band, or the next round, has its own budget.
+        shop.prime(vec![0; 45], partial.clone(), round);
+        assert!(shop.reserve_read(start + Duration::from_secs(6)));
+        shop.prime(vec![0; 45], partial, Some("5-3".into()));
+        assert!(shop.reserve_read(start + Duration::from_secs(6)));
+    }
+
+    #[test]
+    fn supplemental_names_require_identical_full_read_evidence() {
+        let mut complete = Strip {
+            gold: Some(58),
+            ..Default::default()
+        };
+        complete.ids[1] = Some("A".into());
+        complete.ids[3] = Some("B".into());
+        let key = vec![190; 45];
+        for change in 0..6 {
+            let mut shop = Shop::default();
+            let mut round = Some("5-2".to_owned());
+            shop.prime(key.clone(), complete.clone(), round.clone());
+            let mut partial = complete.clone();
+            partial.ids[3] = None;
+            let mut fresh = key.clone();
+            match change {
+                1 => fresh[3] += 1,
+                2 => partial.gold = None,
+                3 => partial.empty[3] = true,
+                4 => partial.ids[1] = Some("C".into()),
+                5 => round = Some("5-3".into()),
+                _ => {}
+            }
+            shop.prime(fresh, partial, round);
+            assert_eq!(shop.strip.ids[3].is_some(), change == 0);
+        }
+    }
+
     #[test]
     fn known_holes_and_unknown_names_are_distinct() {
         let mut strip = Strip {

@@ -3,7 +3,7 @@ use crate::{
     post,
     reader::{
         readouts,
-        shop::{Probe, Strip, Supplements},
+        shop::{Probe, Stamp, Strip, Supplements},
         Frame, Reader,
     },
     viewport::Viewport,
@@ -429,10 +429,13 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             let picking = target.is_some();
             let may_probe = fast && !force && !picking && !pace.away && pace.ready;
             let full = !may_probe || pace.needs_board(begin);
+            let mut stamp = None;
             let mut board = if full {
                 let db = (live && (picking || archive_enabled && !pace.ready))
                     .then(|| state.lib.read().unwrap().clone());
-                r.cancel_supplement();
+                if !may_probe {
+                    r.cancel_supplement();
+                }
                 let (frame, frost, area) = c.read(|pixels| {
                     let area = Viewport::detect(&pixels);
                     let pixels = area.pixels(&pixels);
@@ -449,6 +452,13 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                         db.as_deref(),
                         picking,
                     )?;
+                    r.finish_board(
+                        frame.round.as_deref(),
+                        may_probe && pace.same_scene(&frame, area),
+                    );
+                    if may_probe && pace.can_overtake(&frame, area, begin.elapsed()) {
+                        stamp = Some(Stamp::capture(&pixels));
+                    }
                     let frost = (live
                         && !picking
                         && frame.matched
@@ -474,16 +484,16 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             };
             // The same WGC pool may already hold a newer shop after slow full
             // OCR. Never publish an expired board and briefly flash an old buy.
-            if board.is_none()
-                || (may_probe
-                    && board.as_ref().is_some_and(|(frame, _, area)| {
-                        pace.can_overtake(frame, *area, begin.elapsed())
-                    }))
-            {
+            if board.is_none() || stamp.is_some() {
                 let at = Instant::now();
                 let probe = c.shop(pace.area, |px| {
-                    Ok((!readouts::replay_in_strip(&px, pace.area.height))
-                        .then(|| r.quick_probe(&px, pace.strip.pc, &supplements)))
+                    Ok(
+                        (!readouts::replay_in_strip(&px, pace.area.height)).then(|| {
+                            let latest = r.quick_probe(&px, pace.strip.pc, &supplements);
+                            let same = stamp.as_ref().is_some_and(|s| s.matches(&px));
+                            (latest, same)
+                        }),
+                    )
                 })?;
                 if epoch != state.epoch.load(Ordering::SeqCst) {
                     return Ok(None);
@@ -508,7 +518,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                     delay = 65;
                     return Ok(None);
                 }
-                if let Read::Frame(Some(probe)) = probe {
+                if let Read::Frame(Some((probe, same))) = probe {
                     let strip = &probe.strip;
                     if !c.foreground_at(pace.area) {
                         suspended = true;
@@ -517,11 +527,26 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                     // A full read and its matching probe cannot confirm one
                     // another. Only supersede a slow board if the shop moved on.
                     let overtake = board.is_some();
-                    if let Some((frame, _, _)) = &board {
-                        if *strip != frame.strip {
-                            state.hud.await_board(frame);
+                    if let Some((frame, _, _)) = &mut board {
+                        if *strip != frame.strip && same {
+                            // The reader can have fewer labels than the supplement,
+                            // or disagree on gold across the two crop geometries.
+                            // Deliver the board once without an actionable conflict.
+                            // Do not count the quick-read name as independent
+                            // full-board evidence for an unlock.
+                            pace.probed = None;
+                            if !reconcile_same_image(frame, strip) {
+                                r.reject_conflict(&frame.strip);
+                                pace.level = None;
+                            }
+                        } else if *strip != frame.strip {
+                            if pace.overtaken(at) {
+                                state.hud.reset();
+                                r.discard_transactions();
+                            } else {
+                                state.hud.await_board(frame);
+                            }
                             board = None;
-                            pace.full = Some(Instant::now() + Duration::from_millis(115));
                         }
                     }
                     if board.is_none() {
@@ -584,6 +609,7 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
             pace.returned = None;
             pace.dirty = false;
             pace.recheck = false;
+            pace.overtaken_since = None;
             pace.probed = None;
             pace.size = (frame.width, frame.height);
             pace.area = area;
@@ -807,6 +833,7 @@ struct Schedule {
     returned: Option<Instant>,
     dirty: bool,
     recheck: bool,
+    overtaken_since: Option<Instant>,
     full: Option<Instant>,
     burst: Option<Instant>,
     strip: Strip,
@@ -839,6 +866,10 @@ impl Schedule {
     }
 
     fn can_overtake(&self, frame: &Frame, area: Viewport, elapsed: Duration) -> bool {
+        elapsed >= Duration::from_millis(65) && self.same_scene(frame, area)
+    }
+
+    fn same_scene(&self, frame: &Frame, area: Viewport) -> bool {
         self.area == area
             && frame.strip.rail.is_some()
             && self.strip.rail == frame.strip.rail
@@ -852,7 +883,15 @@ impl Schedule {
             && !frame.draft
             && frame.lineup_page.is_none()
             && frame.season_mismatch.is_none()
-            && elapsed >= Duration::from_millis(65)
+    }
+
+    // Continuous real changes must not extend the lifetime of an old
+    // board indefinitely, nor start another slow scan at every poll.
+    fn overtaken(&mut self, now: Instant) -> bool {
+        let since = *self.overtaken_since.get_or_insert(now);
+        let expired = now.saturating_duration_since(since) >= Duration::from_millis(650);
+        self.full = Some(now + Duration::from_millis(if expired { 400 } else { 115 }));
+        expired
     }
 
     fn observe_probe(&mut self, probe: Probe, now: Instant) {
@@ -982,6 +1021,40 @@ impl Schedule {
             165
         }
     }
+}
+// Caller has established an identical name band, geometry and own-board
+// scene. A supplement may fill missing lettering, but two conflicting facts
+// do not resolve one another. Keep the affected slot or balance unknown.
+fn reconcile_same_image(frame: &mut Frame, latest: &Strip) -> bool {
+    let board = &mut frame.strip;
+    let mut consistent = true;
+    if board.gold != latest.gold {
+        board.gold = None;
+        frame.economy.gold = None;
+        consistent = false;
+    }
+    for i in 0..5 {
+        if board.empty[i] != latest.empty[i]
+            || (board.ids[i].is_some() && latest.ids[i].is_some() && board.ids[i] != latest.ids[i])
+        {
+            board.ids[i] = None;
+            board.empty[i] = false;
+            consistent = false;
+        } else if board.ids[i].is_none() {
+            board.ids[i].clone_from(&latest.ids[i]);
+        }
+    }
+    frame.shop = board.names();
+    if !consistent {
+        frame.events.clear();
+        frame.verified_shop.clear();
+    }
+    // A full read can also flag an obscuring panel. Supplemental lettering
+    // must not grant fresh spending permissions over that independent veto.
+    if !consistent || !board.fully_read() {
+        frame.shop_complete = Some(false);
+    }
+    consistent
 }
 fn removed_one(a: &Strip, b: &Strip) -> bool {
     let mut n = 0;
@@ -1309,6 +1382,54 @@ mod tests {
             after(350),
         );
         assert_eq!(pace.full, Some(after(345)));
+    }
+
+    #[test]
+    fn identical_image_supplements_do_not_discard_the_board_or_authorize_spending() {
+        let mut current = Frame {
+            shop_complete: Some(false),
+            shop: vec!["A".into()],
+            ..Default::default()
+        };
+        current.strip.ids[0] = Some("A".into());
+        current.strip.gold = Some(58);
+        current.economy.gold = Some(58);
+        let mut strip = current.strip.clone();
+        strip.ids[2] = Some("B".into());
+        strip.ids[4] = Some("B".into());
+        assert!(reconcile_same_image(&mut current, &strip));
+        assert_eq!(current.strip.ids, strip.ids);
+        assert_eq!(current.shop, ["A", "B"]);
+        assert_eq!(current.shop_complete, Some(false));
+        current.shop_complete = Some(true);
+        current.verified_shop.push("A".into());
+        strip.ids[0] = Some("C".into());
+        strip.ids[4] = None;
+        strip.empty[4] = true;
+        strip.gold = Some(56);
+        assert!(!reconcile_same_image(&mut current, &strip));
+        assert!(current.strip.ids[0].is_none() && !current.strip.empty[0]);
+        assert!(current.strip.ids[4].is_none() && !current.strip.empty[4]);
+        assert_eq!(current.shop, ["B"]);
+        assert!(current.economy.gold.is_none() && current.strip.gold.is_none());
+        assert!(current.verified_shop.is_empty());
+        assert_eq!(current.shop_complete, Some(false));
+    }
+
+    #[test]
+    fn repeatedly_overtaken_boards_expire_without_extending_their_budget() {
+        let start = Instant::now();
+        let mut pace = Schedule::default();
+        for ms in [0, 115, 230, 649, 650, 780, 1300] {
+            let now = start + Duration::from_millis(ms);
+            assert_eq!(pace.overtaken(now), ms >= 650);
+            assert_eq!(
+                pace.full,
+                Some(now + Duration::from_millis(if ms >= 650 { 400 } else { 115 }))
+            );
+        }
+        pace.reset_layout();
+        assert!(!pace.overtaken(start + Duration::from_secs(2)));
     }
 
     #[test]
