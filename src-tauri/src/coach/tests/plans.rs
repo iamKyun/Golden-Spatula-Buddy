@@ -61,6 +61,223 @@ fn make(db: &Value, b: Value) -> Result<tools::Tools> {
     )
 }
 
+fn wounded_pair(gold: u16, max: u16, menu: bool) -> (Value, Value) {
+    let (mut db, mut b) = round("pair");
+    db["hex"]["1003"] = json!("花到上头");
+    b["hp"] = json!(13);
+    b["gold"] = json!(gold);
+    b["timing"] =
+        json!({"id":"4569","max":max,"keep":gold-2*max,"level":false,"pair_reserve":"4558"});
+    if menu {
+        b["plans"]["options"] = json!([
+            {"key":"hold","cost":0,"left":gold},
+            {"key":"level","id":"5557","level":9,"cost":12,"left":gold-12,"now":false,"gap":22-gold,"floor":10},
+            {"key":"roll","id":"4569","star":2,"max":max,"cost":2*max,"left":gold-2*max}
+        ]);
+    } else {
+        b.as_object_mut().unwrap().remove("plans");
+    }
+    (db, b)
+}
+
+#[test]
+fn confirmed_field_pair_has_one_rolling_budget_in_all_tools() -> Result<()> {
+    let rt = tokio::runtime::Builder::new_current_thread().build()?;
+    for (gold, max, menu) in [
+        (10, 3, false),
+        (11, 3, false),
+        (12, 3, true),
+        (15, 3, true),
+        (16, 3, true),
+        (19, 3, true),
+        (10, 2, false),
+    ] {
+        let (db, mut b) = wounded_pair(gold, max, menu);
+        b["shop"] = json!(["2550", "2550", "4559"]);
+        let t = make(&db, b)?;
+        assert_eq!(t.has_plans(), menu);
+        assert!(t.compare_before_deciding() && !t.plans_invalid());
+        let stop = gold - 2 * max;
+        let money = rt.block_on(t.money.run(json!({})))?;
+        let m = money.as_json().unwrap();
+        assert_eq!(m["建议保留"], stop);
+        assert_eq!(m["按上限刷新后停手金币"], stop);
+        assert_eq!(m["低血对子"]["命中并购买后最低余额"], stop - 4);
+        assert_eq!(m["低血对子"]["命中并购买后少息"], 1);
+        assert_eq!(m["升级目标金币"], 22);
+        assert_eq!(m["本轮可升级"], false);
+        let after_buy = rt.block_on(t.money.run(json!({"buy":"安妮"})))?;
+        assert_eq!(after_buy.as_json().unwrap()["保留预算后最多刷新次数"], 0);
+        let tempo = rt.block_on(t.tempo.run(json!({})))?;
+        let row = &tempo.as_json().unwrap()["有限刷新"];
+        assert_eq!(row["上限"], max);
+        assert_eq!(row["最低余额"], stop);
+        assert_eq!(row["命中并购买后最低余额"], stop - 4);
+        if menu {
+            let plans = rt.block_on(t.plans.run(json!({"ids":["roll"]})))?;
+            let row = &plans.as_json().unwrap()["方案"][0];
+            assert_eq!(row["命中后另买一张最低余额"], stop - 4);
+            assert_eq!(row["命中并购买后少息"], 1);
+        }
+        let action = |n| {
+            json!({"action":"roll","amount":n,"reason":"约里克只差一张，见牌就停。"}).to_string()
+        };
+        let line = rt.block_on(t.finish(&action(max)))?;
+        assert!(line.starts_with(&format!("最多 D {max} 次找约里克 · {stop} 金停")));
+        assert!(rt.block_on(t.finish(&action(max + 1))).is_err());
+        assert!(rt
+            .block_on(t.finish(r#"{"action":"level","reason":"沿用对子预算升级。"}"#))
+            .is_err());
+        assert!(rt
+            .block_on(t.finish(
+                r#"{"action":"roll","amount":1,"pair_reserve":"4558","reason":"由模型发放预算。"}"#
+            ))
+            .is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn emergency_roll_cannot_discount_an_alternative_level() -> Result<()> {
+    let (db, mut b) = wounded_pair(18, 3, true);
+    b["xp"] = json!([72, 76]);
+    b["plans"]["options"][1] = json!({"key":"level","id":"5557","level":9,"cost":4,"left":14,"now":true,"gap":0,"floor":10});
+    let rt = tokio::runtime::Builder::new_current_thread().build()?;
+    for chosen in ["roll", "hold", "level"] {
+        let mut trial = b.clone();
+        trial["plans"]["chosen"] = json!(chosen);
+        if chosen != "roll" {
+            trial["timing"] = json!({"level":chosen=="level","id":"","max":0,"keep":0,"fill":"5557","pair_reserve":"4558"});
+        }
+        let t = make(&db, trial.clone())?;
+        assert!(t.has_plans());
+        let m = rt.block_on(t.money.run(json!({})))?;
+        assert_eq!(
+            m.as_json().unwrap()["建议保留"],
+            if chosen == "roll" { 12 } else { 10 }
+        );
+        assert_eq!(m.as_json().unwrap()["升级目标金币"], 14);
+        for (request, title) in [
+            (
+                r#"{"action":"hold","plan":"hold","reason":"先站稳等自然来牌。"}"#,
+                "先留钱，不刷新",
+            ),
+            (
+                r#"{"action":"roll","plan":"roll","amount":3,"reason":"只搜约里克。"}"#,
+                "最多 D 3 次找约里克 · 12 金停",
+            ),
+            (
+                r#"{"action":"level","plan":"level","reason":"补莫德凯撒开羁绊。"}"#,
+                "升到 9 级 · 约 4 金",
+            ),
+        ] {
+            assert!(rt.block_on(t.finish(request))?.starts_with(title));
+        }
+        trial["plans"]["options"][1]["floor"] = json!(0);
+        assert!(make(&db, trial)?.plans_invalid());
+    }
+    Ok(())
+}
+
+#[test]
+fn emergency_search_refuses_ambiguous_evidence_or_an_unfunded_card() -> Result<()> {
+    let rt = tokio::runtime::Builder::new_current_thread().build()?;
+    for menu in [false, true] {
+        let (db, b) = wounded_pair(12, 3, menu);
+        let reject = |db: &Value, board: Value, label: &str| -> Result<()> {
+            let t = make(db, board)?;
+            assert!(t.plans_invalid(), "{label} menu {menu}");
+            assert!(
+                rt.block_on(t.finish(r#"{"action":"roll","amount":1,"reason":"绕过完整读盘。"}"#))
+                    .is_err(),
+                "{label}"
+            );
+            Ok(())
+        };
+        for (key, value) in [
+            ("shop_complete", json!(false)),
+            ("shop", json!(["4569"])),
+            ("shop", json!(["1551"])),
+            ("shop", json!(["unknown"])),
+            ("level_held", json!(true)),
+            ("seconds_left", json!(8)),
+            ("hp", json!(36)),
+            ("hp", json!(0)),
+            ("hp", Value::Null),
+            ("seconds_left", Value::Null),
+            ("field_count", json!(7)),
+            ("bench_count", json!(3)),
+            ("swap", json!("B")),
+            ("choices", json!(["30009"])),
+            ("deployment", json!(["5557", null])),
+            ("augments", json!(["30009"])),
+            ("augments", json!(["20009"])),
+            ("investment_group", json!(true)),
+            ("augments", json!(["1003"])),
+            ("adapt", json!({"seek":"5557"})),
+            (
+                "trait_plan",
+                json!({"goal":"7552","tracked":true,"board":[]}),
+            ),
+        ] {
+            let mut board = b.clone();
+            board[key] = value;
+            reject(&db, board, key)?;
+        }
+        for (path, value) in [
+            ("/pieces/1/2", json!(2)),
+            ("/pieces/9/2", Value::Null),
+            ("/pieces/9/1", json!(false)),
+            ("/pieces/8/2", Value::Null),
+            ("/timing/keep", json!(4)),
+            ("/timing/max", json!(4)),
+            ("/timing/pair_reserve", json!("4569")),
+            ("/timing/stabilize", json!(true)),
+        ] {
+            let mut board = b.clone();
+            if path == "/timing/stabilize" {
+                board["timing"]["stabilize"] = value;
+            } else {
+                *board.pointer_mut(path).unwrap() = value;
+            }
+            reject(&db, board, path)?;
+        }
+        let mut extra = b.clone();
+        extra["pieces"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(["4569", true, 2]));
+        extra["bench_count"] = json!(3);
+        reject(&db, extra, "extra copy")?;
+        let mut ambiguous = db.clone();
+        ambiguous["comps"][0]["heroes"][1]["isCarry"] = json!(true);
+        reject(&ambiguous, b.clone(), "ambiguous carry")?;
+        let mut older = db.clone();
+        older["set"] = json!(18);
+        reject(&older, b, "season")?;
+    }
+    let (db, b) = wounded_pair(10, 3, false);
+    for ix in [0, 2] {
+        let mut expensive = db.clone();
+        expensive["heroes"][ix]["price"] = json!(5);
+        assert!(make(&expensive, b.clone())?.plans_invalid());
+        let (_, smaller) = wounded_pair(10, 2, false);
+        assert!(!make(&expensive, smaller)?.plans_invalid());
+    }
+    let mut ordinary = b;
+    ordinary["timing"]
+        .as_object_mut()
+        .unwrap()
+        .remove("pair_reserve");
+    assert!(rt
+        .block_on(
+            make(&db, ordinary)?
+                .finish(r#"{"action":"roll","amount":1,"reason":"没有保底例外。"}"#)
+        )
+        .is_err());
+    Ok(())
+}
+
 #[test]
 fn plan_numbers_price_a_real_bench_fill_without_permitting_a_marker() -> Result<()> {
     tokio::runtime::Builder::new_current_thread()

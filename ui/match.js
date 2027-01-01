@@ -78,9 +78,9 @@ const Match=(()=>{
       (n>0?n+' 刷见牌约 '+percent(calc.hit):'查看估算')+'</span></summary><div>'+
       '<span>升一级后单刷 '+percent(calc.next)+'</span><span>已侦察占用约 '+calc.others+' 张</span>'+
       (n==null?'':'<span>本轮刷新预算 '+(n*2)+' 金</span>')+
-      (calc.finish==null?'':'<span title="2,048 次模拟，逐张扣除买牌费用，保留利息线">预算内搜齐约 '+percent(calc.finish)+'</span>')+
+      (calc.finish==null?'':'<span title="2,048 次模拟，扣除买牌费用，按本轮停手线估算">预算内搜齐约 '+percent(calc.finish)+'</span>')+
       (calc.cost!=null&&!first.unknown?'<span>原地搜齐均值约 '+calc.cost+' 金</span>':'')+
-      '<small>参考云顶 S19 19.2 商店规则，按已知卡池估算。每次按 5 格计，不计免费刷新和特殊机制。见牌率只算至少出现一次。搜齐率按 2,048 次模拟估算，扣除每张买牌费用并保留利息线。</small></div></details>':'';
+      '<small>参考云顶 S19 19.2 商店规则，按已知卡池估算。每次按 5 格计，不计免费刷新和特殊机制。见牌率只算至少出现一次。搜齐率按 2,048 次模拟估算，扣除买牌费用，按本轮预算估算。</small></div></details>':'';
     return '<section class="playBlock">'+rowTitle('star','追牌进度',danger?'按近期掉血约 '+danger+' 败出局':b.economy.level?b.economy.level+' 级':'')+
       '<div class="chaseLine">'+cards+'</div>'+detail+'</section>';
   }

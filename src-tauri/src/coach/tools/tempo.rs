@@ -292,10 +292,18 @@ impl Snapshot {
         let roll = b.timing.as_ref().and_then(|t| {
             let (limit, keep) = self.roll_plan(gold)?;
             let max = limit.min(left.saturating_sub(keep) / 2);
-            (max > 0).then(|| {
-                json!({"目标":self.name(&t.id),"可合星":self.merge_star(&t.id),"上限":max,
-                "最低余额":left-2*max,"停止":"看到目标、合星或到线即停"})
-            })
+            if max == 0 || !buy.is_empty() && t.pair_reserve.is_some() {
+                return None;
+            }
+            let stop = left - 2*max;
+            let mut facts = json!({"目标":self.name(&t.id),"可合星":self.merge_star(&t.id),"上限":max,
+                "最低余额":stop,"停止":"看到目标、合星或到线即停"});
+            if t.pair_reserve.is_some() {
+                let after = stop.checked_sub(self.price(&t.id)?)?;
+                facts["命中并购买后最低余额"] = json!(after);
+                facts["命中并购买后少息"] = json!(wallet.interest(gold)-wallet.interest(after));
+            }
+            Some(facts)
         });
         json!({"试买":buy,"守息":{"余额":left,"利息":wallet.interest(left),"距投资保留线":wallet.protect.saturating_sub(left)},
             "升一级":level,"有限刷新":roll,"当前局势":self.tempo_facts(),

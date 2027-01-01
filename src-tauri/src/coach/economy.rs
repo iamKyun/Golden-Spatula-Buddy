@@ -76,6 +76,11 @@ impl Funds {
             .min(self.reserve_cap(low))
             .max(self.protect)
     }
+    // Only a separately verified two-star search may risk the first ordinary
+    // interest tier. Never use this for levelling, buying or other searches.
+    pub fn pair_floor(self, gold: u16) -> Option<u16> {
+        ((10..=19).contains(&gold) && self.protect == 0 && self.interest(gold) == 1).then_some(0)
+    }
     pub fn pressure_floor(self, gold: u16) -> u16 {
         self.protect.max((gold / 10 * 10).min(20))
     }
@@ -111,6 +116,27 @@ impl Funds {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn a_pair_can_only_spend_the_first_ordinary_interest_tier() {
+        let standard = Funds::default();
+        let guarded = Funds {
+            protect: 80,
+            ..standard
+        };
+        let no_interest = Funds { cap: 0, ..standard };
+        for gold in 0..=100 {
+            assert_eq!(
+                standard.pair_floor(gold),
+                (10..=19).contains(&gold).then_some(0)
+            );
+            assert_eq!(guarded.pair_floor(gold), None);
+            assert_eq!(no_interest.pair_floor(gold), None);
+        }
+        assert_eq!(standard.floor(12, true), 10);
+        assert_eq!(standard.threshold(12, 12, true), 22);
+        assert_eq!(standard.threshold(12, 4, true), 14);
+    }
+
     #[test]
     fn only_observed_effects_change_the_wallet() {
         let db = json!({"set":19,"hex":{"20009":"投资+","30009":"投资++","1713":"对冲基金","30217":"投资策略 II"}});

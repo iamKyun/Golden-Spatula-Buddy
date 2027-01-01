@@ -57,6 +57,10 @@ function regressions(){
   assert.match(wounded.why,/17 血.*刷 3 次.*48 金/);
   assert.match(wounded.next,/52 金/);
   assert.doesNotMatch(story(run('pair',{goal:'win',history:[{round:'4-7',hp:62}]})).why,/17 血/);
+  const hurt=story(run('pair',{gold:12,hp:13}));
+  assert.match(hurt.why,/13 血.*刷 3 次.*4 金.*2 金/);
+  assert.match(hurt.compare,/少 1 金利息.*约里克/);
+  assert.match(hurt.next,/约里克.*停.*6 金/);
   const low=run('pair',{hp:13,gold:4});
   assert.equal(low.timing.hold,true);
   assert.match(story(low).why,/13 血.*约里克.*刚好够买一张/);

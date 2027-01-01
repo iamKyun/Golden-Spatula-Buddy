@@ -214,6 +214,22 @@
     const finish=budget==null?null:finishChance(rates[price-1],price,left,pool,need,budget);
     return {one:hit(p,1),next:hit(next,1),hit:hit(p,rolls),cost:cost==null?null:Math.round(cost),others,finish};
   }
+  // An estimate for the chosen search must end at that search's actual
+  // stop, including an earlier stop selected by the coach. The same pool
+  // can be reused without changing the estimated odds of a single roll.
+  function withRollBudget(db,b,money,tempo){
+    const roll=tempo.roll||tempo.compare?.roll;
+    const target=money.tracks.find(t=>t.id===roll?.id);
+    if(!target||target.unknown)return money;
+    const rolls=tempo.roll?.max||0;
+    // For a pair we know that the stop reserves exactly one purchase. For
+    // a longer chase the one-card stop does not price the rest of the copies.
+    const budget=target.need===1?2*rolls+target.price:null;
+    const estimate=rolls>0?odds(db,b,target.id,target.have,target.need,rolls,budget):null;
+    const calc=estimate||target.calc&&{...target.calc,hit:null,finish:null};
+    const first={...target,rolls,calc};
+    return {...money,tracks:[first,...money.tracks.filter(t=>t!==target)]};
+  }
   function chase(db,b,r,route,history){
     const {gold,hp,level}=b.economy,roster=E.playable(r.c),tracks=[];
     const prev=history.findLast(t=>t.round!==b.round);
@@ -457,10 +473,12 @@ function positioning(db,b,r,review,swap){
       tempo={...base,roll,stabilize,focus,action:focus,window:{...c.window,keep},
         budget:'到 '+keep+' 金停，'+roll.stop,next:'目标来牌或到停手线就停，重新核对购买预算',
         alternative:'空刷后再升 '+up.level+' 级，留 '+up.floor+' 金'+(gap?'还差 '+gap+' 金':'仍够')};
-      Object.assign(timing,{id,max,keep,...(stabilize?{stabilize:true}:{})});
+      Object.assign(timing,{id,max,keep,...(stabilize?{stabilize:true}:{}),
+        ...(roll.pairReserve?{pair_reserve:roll.pairReserve}:{})});
     }else return;
     tempo.why=[route.situation.summary,tempo.alternative].filter(Boolean).join(' · ');
-    const next={...play,tempo,timing,immediate:tempo.action,adjustment:tempo.why};
+    const next={...play,tempo,timing,money:withRollBudget(db,b,play.money,tempo),
+      immediate:tempo.action,adjustment:tempo.why};
     return {...turn,play:next,route:{...route,next:tempo.action},primary:tempo.action,
       economy:[tempo.action,tempo.budget].join('。')};
   }
@@ -488,7 +506,29 @@ function positioning(db,b,r,review,swap){
       mode==='push'?'守住 '+floor+' 金就升 '+next+' 补'+who+'，'+reason:
       '复核升 '+next+(who?' 补'+who:'，有补位再升')+'，'+(route.cost==null?'先核对经验':reason));
   }
-  function operatingAdvice(b,route,gate,quest,track,offer,stopAt){
+  // Spending one ordinary interest tier is only defensible when the next
+  // copy immediately upgrades a unit on the field. Never lower route.floor:
+  // other purchases, the level option and future shops still use that floor.
+  function fieldPair(db,b,r,carry,track){
+    const {gold,hp,level,levelHeld,timer}=b.economy;
+    if(!track||track.merge!==2||track.have!==2||track.need!==1||track.unknown||track.locked||
+      db.set!==19||!T.turn(b.round)||b.shopComplete!==true||b.previewOnly||b.traitFocus||
+      ![gold,hp,level,timer].every(Number.isInteger)||hp<1||hp>35||gold<10||gold>=20||
+      timer<9||timer>90||levelHeld||level<track.price+2||level>10||
+      b.funds?.protect!==0||b.funds.checking||!(b.funds.cap>0)||
+      !r.c.imported&&String(r.c.compId).startsWith('mine-'))return;
+    const team=E.playable(r.c),main=team.filter(h=>h.isCarry),{h}=index(db);
+    if((r.c.imported?team[0]?.heroId!==carry.heroId:main.length!==1||main[0].heroId!==carry.heroId)||
+      ![carry,track].every(c=>Number.isInteger(c.price)&&c.price>0&&c.price<=5&&h[c.heroId||c.id]?.price===c.price)||
+      b.shop.length>5||b.shop.some(id=>id&&(!h[id]||E.mergeStar(b,id)||team.some(u=>u.heroId===id))))return;
+    const field=b.pieces.filter(p=>p[1]==null);
+    const pair=b.pieces.filter(p=>p[0]===track.id);
+    if(field.length!==level||new Set(field.map(p=>p[0])).size!==level||b.pieces.length>level+9||
+      b.units.some(id=>!b.pieces.some(p=>p[0]===id))||b.pieces.some(p=>!h[p[0]]||!trusted(p,b))||
+      pair.length!==2||pair.some(p=>p[2]!==1)||!pair.some(p=>p[1]!=null)||!pair.some(p=>p[1]==null))return;
+    return carry.heroId;
+  }
+  function operatingAdvice(b,route,gate,quest,track,offer,stopAt,pairReserve){
     const {level,gold,hp}=b.economy,{floor,cost,target}=route;
     const low=hp!=null&&hp<=35,blocked=gate&&!gate.ready||quest&&!quest.ready;
     const purchase=offer?.budget,up=levelBudget(b.economy,route,purchase);
@@ -545,14 +585,16 @@ function positioning(db,b,r,review,swap){
         next:'若一轮掉 12 血或场面落后，再考虑补强'};
     }
     const when=Math.max(target,(track?.price||0)+2);
-    const reserveGold=(stabilize?fastFloor:floor)+Math.max(route.carryPrice||0,track?.price||0);
+    const reserveGold=(pairReserve?0:stabilize?fastFloor:floor)+Math.max(route.carryPrice||0,track?.price||0);
     const available=Math.max(0,Math.floor((gold-Math.max(reserveGold,stopAt??0))/2));
-    const rolls=canSeek&&(level>=when||early)?Math.min(low||early?3:5,track.limit||5,available,stabilize?3:Math.min(track.rolls||0,route.rolls||0)):0;
+    const limit=stabilize||pairReserve?3:Math.min(track?.rolls||0,route.rolls||0);
+    const rolls=canSeek&&(level>=when||early)?Math.min(low||early?3:5,track.limit||5,available,limit):0;
     if(rolls){
       // Keep the actual end balance, including odd gold and the short burst cap.
       // Repeated full reads during a burst must not move that stop lower.
       const keep=gold-2*rolls,stop=track.merge?'合 '+track.merge+' 星停':'来牌即停';
       const roll={id:track.id,max:rolls,keep,reserveGold,stop,star:track.merge||0,level};
+      if(pairReserve&&keep<floor+reserveGold)roll.pairReserve=pairReserve;
       return {roll,stabilize,action:'最多 D '+rolls+' 次'+(low||stabilize?'稳血':''),budget:'到 '+keep+' 金停，'+stop,
         next:'目标来牌、换店或余额不足就停，按新局势重算'};
     }
@@ -690,16 +732,17 @@ function positioning(db,b,r,review,swap){
       if(on){transfer.slot=on[1];transfer.star=on[2];}
       if(off)transfer.offStar=off[2];
     }
-    const gear=equipment(db,b,r,review,transfer,quest),money=chase(db,b,r,route,history);
+    const gear=equipment(db,b,r,review,transfer,quest);
+    let money=chase(db,b,r,route,history);
     if(inactive)gear.assigned=[];
     const transition=transitionPlan(db,b,r,review,quest,recruits,route);
     const layout=positioning(db,b,r,review,s);
-    const refresh=reroll(picks),pick=picks[0],g=gear.assigned[0],t=money.tracks[0];
+    const refresh=reroll(picks),pick=picks[0],g=gear.assigned[0];
     const draft=gear.draft.map(g=>i[g.id].name);
     const change=transfer?.step||'';
     const sell=sale?'备战席满，可卖 '+name(sale.id)+' · 先核对装备':'';
     const equip=g?.receiver?i[g.equipId].name+(g.temp?' 给 '+name(g.temp)+' 代拿':g.mode==='上场后'?' 等 '+name(g.heroId)+' 上场再给':' 给 '+name(g.heroId)):'';
-    const aim=t?name(t.id)+(t.locked?' 待解锁':t.unknown?' 已见 '+t.have+' 张':' 还差 '+t.need+' 张'):'';
+
     const hex=pick?.score?'第 '+(pick.i+1)+' 项 · '+pick.name:'暂无明显偏好';
     const urgentTask=urgent.find(t=>t.fromPanel&&!t.reading?.stale||t.deadline)||
       urgent.find(t=>synergy?.hint&&t.id===synergy.goal&&!synergy.needLevel)||
@@ -737,9 +780,11 @@ function positioning(db,b,r,review,swap){
     const key=b.round&&seek?JSON.stringify([b.round,r.c.compId,b.lock,b.economy.level,seek.id,E.playable(r.c).map(h=>h.heroId).sort()]):'';
     const prior=key&&priorRoll?.key===key?priorRoll:null;
     const stop=prior&&(prior.done||seek.have>prior.have)?Math.max(prior.keep,b.economy.gold??0):prior?.keep;
+    const pairReserve=!inactive&&!quest&&!transfer&&!sell&&!g&&!urgent.length&&!synergy?.goal&&!r.offer&&
+      !route.levelReserve&&fieldPair(db,b,r,carry,seek);
     const baseline=transfer&&!transfer.remove&&!quest&&!r.offer&&!b.funds?.checking&&!((b.funds?.protect||0)>b.economy.gold)?
       {action:transfer.step,budget:transfer.reason,next:'上场后再核对羁绊和花费'}:
-      operatingAdvice(b,route,b.tasks[carry.heroId],quest,seek,r.offer,stop);
+      operatingAdvice(b,route,b.tasks[carry.heroId],quest,seek,r.offer,stop,pairReserve);
     const tempo=comparePlans(b,route,baseline,opportunity,name);
     if(quest?.dynamic||quest?.recovery||quest?.remix&&(transfer||quest.met&&!quest.ready)){
       delete tempo.upgrade;delete tempo.roll;delete tempo.saving;
@@ -755,6 +800,9 @@ function positioning(db,b,r,review,swap){
     if(key&&tempo.compare?.roll?.max)tempo.compare.window={key,keep:tempo.compare.roll.keep,have:seek.have};
     const timing={id:tempo.roll?.id||'',max:tempo.roll?.max||0,keep:tempo.roll?.keep||0,
       level:!inactive&&!tempo.purchase&&tempo.upgrade?.gap===0};
+    if(tempo.roll?.pairReserve)timing.pair_reserve=tempo.roll.pairReserve;
+    if(tempo.roll?.max||tempo.roll?.stopped||tempo.compare)
+      money=withRollBudget(db,b,money,tempo);
     if(tempo.rush)timing.rush=true;
     if(tempo.stabilize)timing.stabilize=true;
     if(tempo.hold||tempo.bank)timing.hold=true;
@@ -784,7 +832,9 @@ function positioning(db,b,r,review,swap){
     const adapt=route.plan?{target:route.target,focus:route.focus,seek:seek?.id||'',front:route.plan.front?.heroId||'',
       support:route.plan.support?.heroId||'',loss:route.plan.loss,gear:card?.items.slice(0,3)||[],
       seen:Math.round(card?.seen||0),contested:!!card?.contested}:undefined;
-    const forecast=t?.calc?.finish==null?'':'按已知卡池和本轮预算模拟，搜齐'+name(t.id)+'约'+t.calc.finish+'%';
+    const first=money.tracks[0];
+    const aim=first?name(first.id)+(first.locked?' 待解锁':first.unknown?' 已见 '+first.have+' 张':' 还差 '+first.need+' 张'):'';
+    const forecast=first?.calc?.finish==null?'':'按已知卡池和本轮预算模拟，搜齐'+name(first.id)+'约'+first.calc.finish+'%';
     const goal=tempo.compare&&tempo.fill?'升 '+tempo.fill.level+' 级后补'+name(tempo.fill.id)+'，'+tempo.fill.reason:
       route.focus?'目标 '+route.target+' 级追'+name(route.focus)+'三星':
       '目标 '+route.target+' 级，主力'+name(carry.heroId);
@@ -1122,7 +1172,8 @@ function positioning(db,b,r,review,swap){
       }else if(title==='先留钱，不刷新'||tempo.hold)pace={kind:'hold'};
       else if(active||allow&&roll?.max){
         const {id,max,keep,star}=active||roll;
-        if(h[id]&&gold-2*max===keep)pace={kind:'roll',id,max,keep,star,...(tempo.stabilize?{stabilize:true}:{})};
+        if(h[id]&&gold-2*max===keep)pace={kind:'roll',id,max,keep,star,...(tempo.stabilize?{stabilize:true}:{}),
+          ...(roll.pairReserve?{pairReserve:roll.pairReserve}:{})};
       }else if((allow||title==='升到 '+up?.level+' 级 · 约 '+up?.cost+' 金')&&up&&!up.afterBuy){
         const later=roll?.level===up.level&&h[roll.id]?roll:null;
         pace={kind:'level',level:up.level,at:up.threshold,now:!up.gap,...(tempo.rush?{rush:true}:{}),

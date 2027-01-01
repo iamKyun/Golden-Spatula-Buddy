@@ -61,6 +61,9 @@ struct Timing {
     rush: bool,
     #[serde(default)]
     stabilize: bool,
+    // ID of the confirmed carry whose price must also be reserved. This
+    // belongs to the roll option only, even when another option is selected.
+    pair_reserve: Option<String>,
     #[serde(default)]
     fill: String,
     #[serde(default)]
@@ -906,6 +909,7 @@ impl Snapshot {
         let b = &self.b;
         if b.round.is_empty()
             || b.plans.is_some()
+            || b.timing.as_ref().is_some_and(|t| t.pair_reserve.is_some())
             || b.choices.iter().any(|id| !id.is_empty())
             || !b.swap.is_empty()
             || b.marks.len() > 16
@@ -1233,7 +1237,9 @@ impl Snapshot {
                 return Some((0, 0));
             }
             price = price.max(self.price(&t.id)?);
-            if t.stabilize {
+            if t.pair_reserve.is_some() {
+                floor = self.pair_roll_floor(gold, t, carry, price)?;
+            } else if t.stabilize {
                 if !self.danger()
                     || self.merge_star(&t.id) != Some(2)
                     || self
@@ -1744,25 +1750,40 @@ impl Snapshot {
         if price > 0 && left < self.funds().protect {
             return json!({"错误":"买后低于投资保留线","保留":self.funds().protect,"买后":left});
         }
-        let floor = self.reserve(gold);
         let level_cost = self.level_cost();
         let priority = self.priority_price();
-        let rolls = self
-            .roll_plan(gold)
-            .map(|(max, keep)| max.min(left.saturating_sub(keep) / 2));
+        let pair = self.b.timing.as_ref().filter(|t| t.pair_reserve.is_some());
+        // A simulated purchase is never evidence that this same exception
+        // is still available on the following board.
+        let rolls = self.roll_plan(gold).map(|(max, keep)| {
+            if pair.is_some() && !buy.is_empty() {
+                0
+            } else {
+                max.min(left.saturating_sub(keep) / 2)
+            }
+        });
         let stop = rolls.filter(|n| *n > 0).map(|n| left - n * 2);
+        // Never present a zero interest floor as permission to roll to zero.
+        let run = stop.zip(pair);
+        let floor = run.map_or_else(|| self.reserve(gold), |(cash, _)| cash);
         let saving = buy.is_empty().then(|| self.saving_target()).flatten();
         let threshold = level_cost
             .filter(|_| saving.is_none())
             .map(|cost| self.level_threshold(gold, cost));
-        json!({"买入":buy,"花费":price,"剩余":left,"按上限刷新后停手金币":stop,"常规利息":self.funds().interest(left),"建议保留":floor,
+        let mut result = json!({"买入":buy,"花费":price,"剩余":left,"按上限刷新后停手金币":stop,"常规利息":self.funds().interest(left),"建议保留":floor,
           "本店优先牌预留":priority,"保留预算后最多刷新次数":rolls,
           "本轮可升级":self.b.timing.as_ref().map(|_| self.can_level() && buy.is_empty()),
           "刷新目标":self.b.timing.as_ref().filter(|_| rolls.is_some_and(|n| n>0)).map(|t| self.name(&t.id)),"升下一级预计费用":level_cost,
           "本轮存钱目标":saving,"升级目标金币":threshold,
           "升完保留建议金币还差":threshold.map(|at|at.saturating_sub(left)),
           "升级后余额":level_cost.and_then(|cost| left.checked_sub(cost)),
-          "估算规则":format!("付费刷新每次2金，{}金买{}经验，当前免费次数未确认", self.funds().xp_price,self.funds().xp_per_buy)})
+          "估算规则":format!("付费刷新每次2金，{}金买{}经验，当前免费次数未确认", self.funds().xp_price,self.funds().xp_per_buy)});
+        if let Some(after) = run.and_then(|(cash, t)| cash.checked_sub(self.price(&t.id)?)) {
+            result["低血对子"] = json!({"命中并购买后最低余额":after,
+                "命中并购买后少息":self.funds().interest(gold)-self.funds().interest(after),
+                "范围":"只用于本轮指定对子，见牌即停，升级仍按原保留线"});
+        }
+        result
     }
     fn lookup(&self, query: &str) -> Value {
         let version = &self.b.version;
@@ -2335,7 +2356,17 @@ impl Tools {
         self.snapshot.has_plans()
     }
     pub(super) fn plans_invalid(&self) -> bool {
-        self.snapshot.b.plans.is_some() && !self.has_plans()
+        let s = &self.snapshot;
+        if s.b.plans.is_some() {
+            return !self.has_plans();
+        }
+        s.b.timing.as_ref().is_some_and(|t| {
+            t.pair_reserve.is_some()
+                && s.b
+                    .gold
+                    .and_then(|g| s.roll_plan(g))
+                    .is_none_or(|p| p.0 == 0)
+        })
     }
     pub(super) fn compare_before_deciding(&self) -> bool {
         let s = &self.snapshot;

@@ -2223,10 +2223,10 @@
       const merged=[...field,bench];
       const pair=[...field.map(p=>p.name===target?{...p,star:1}:p),bench,{...bench,name:target,slot:1,x:320}];
       let localSerial=41000;
-      const feed=(pieces,gold,shop=[],round='5-2',level=8)=>{
+      const feed=(pieces,gold,shop=[],round='5-2',level=8,hp=round==='5-2'?45:54)=>{
         receive({type:'frame',data:{source:'live',serial:++localSerial,frame:{match:true,width:real.width,height:real.height,round,pieces,units:E.unique(pieces.map(p=>p.name)),
           items:[],traits:{},missions:[],events:[],choices:[],shop,shopComplete:true,
-          economy:{level,gold,hp:round==='5-2'?45:54,xp:level===9?[0,80]:round==='5-2'?[64,76]:[68,76],timer:18}}}});
+          economy:{level,gold,hp,xp:level===9?[0,80]:round==='5-2'?[64,76]:[68,76],timer:18}}}});
         return Coach.overlayPlan();
       };
       feed(pair,58);Coach.select(kayle.compId);
@@ -2294,6 +2294,21 @@
         highlight.scrollWidth<=highlight.clientWidth+1);
       showTab('live');
       receive({type:'live',data:false});
+      // At 13 HP this exact field pair can justify one ordinary interest
+      // tier. The previous stop wins even after dropping back below 10 gold.
+      clearBoard();receive({type:'live',data:true});
+      const hurt=(gold,shop=[])=>feed(pair,gold,shop,'5-2',8,13);
+      hurt(12);Coach.select(kayle.compId);
+      const urgent=Coach.overlayPlan(),lowBoard=Coach.current().context;
+      const lowPath=[roll()];
+      hurt(10);lowPath.push(roll());
+      hurt(8);lowPath.push(roll());
+      const end=hurt(6),natural=hurt(6,[target]);
+      check.pairBudget={lowPath,carry:urgent?.hud?.pace?.pairReserve,verified:lowBoard.shop_complete===true,
+        seen:lowBoard.timing?.pair_reserve===urgent?.hud?.pace?.pairReserve,
+        cost:urgent?.brief.compare.includes('少 1 金利息'),stop:end?.rollStop?.keep,
+        buy:natural?.shopHero,revoked:!natural?.hud?.pace&&!natural?.brief?.insight};
+      Journal.discard();receive({type:'live',data:false});
       // Run the 5-2 example through the complete WebView -> Rig -> WebView
       // path. A shorter model-approved roll must raise the stop everywhere.
       clearBoard();receive({type:'live',data:true});

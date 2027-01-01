@@ -4,10 +4,27 @@
 use super::{tactics::Pace, Brief, Plan, State, Strip, Target, Value};
 use crate::coach::economy::Funds;
 
+// This restriction outlives a partially read shop or a rejected suggestion.
+// It cannot authorize purchases, even when fast reading is disabled.
+pub(super) struct Limit {
+    scope: String,
+    round: String,
+    id: String,
+    keep: u16,
+    stopped: bool,
+}
+
+impl Limit {
+    fn matches(&self, scope: &str, round: &str, id: &str) -> bool {
+        self.scope == scope && self.round == round && self.id == id
+    }
+}
+
 pub(super) struct Window {
     scope: String,
     pub(super) id: String,
     price: u16,
+    reserve: u16,
     keep: u16,
     star: u8,
     season: u16,
@@ -89,7 +106,7 @@ impl Window {
                 plan.brief = Brief {
                     phase,
                     why: format!("本店先拿 1 张{}，花 {} 金。{merge}", t.name, t.price),
-                    next: format!("{line} 金是停 D 线，已给目标留出 {} 金。", self.price),
+                    next: format!("{line} 金是停 D 线，已给目标留出 {} 金。", self.reserve),
                     ..Brief::default()
                 };
             } else {
@@ -108,11 +125,18 @@ impl Window {
             Some(g) if self.stopped && g == line => format!("停 D · 保留 {line} 金"),
             Some(g) if self.stopped => format!("停 D · 当前 {g} 金"),
             _ if !strip.fully_read() => "商店待核对，先停 D".into(),
-            _ => format!("见牌即停 · 预留 {} 金", self.price),
+            _ => format!("见牌即停 · 预留 {} 金", self.reserve),
         };
         plan.brief = Brief {
             phase,
-            why: format!("停 D 线是 {line} 金，包含买{name}的 {} 金。", self.price),
+            why: if self.reserve > self.price {
+                format!(
+                    "停 D 线是 {line} 金，买{name}要 {} 金。按主 C 的价格预留 {} 金。",
+                    self.price, self.reserve
+                )
+            } else {
+                format!("停 D 线是 {line} 金，包含买{name}的 {} 金。", self.price)
+            },
             next: "遇到目标先停手。回到完整棋盘后，再核对持牌和下一步。".into(),
             ..Brief::default()
         };
@@ -129,6 +153,9 @@ impl State {
     }
 
     pub(super) fn observe_strip(&mut self, strip: &Strip) {
+        if let Some(limit) = &mut self.roll_limit {
+            limit.stopped |= strip.gold.is_some_and(|g| g < limit.keep.saturating_add(2));
+        }
         if let Some(run) = &mut self.roll {
             run.observe(&self.view.strip, strip, &self.view.plan.targets);
         }
@@ -215,7 +242,7 @@ impl State {
                     && raw["rollStop"]["keep"] == r.keep
                 {
                     r.stopped = true;
-                    plan.banner = format!("停手线 {} 金 · 预留 {} 金", r.keep, r.price);
+                    plan.banner = format!("停手线 {} 金 · 预留 {} 金", r.keep, r.reserve);
                     self.roll = Some(r);
                 } else if plan.focus.offer.is_some() && plan.focus.portrait == r.id {
                     // This is a new, checked full-board offer. Retain the window
@@ -236,7 +263,10 @@ impl State {
         });
         let stale = previous
             .as_ref()
-            .is_some_and(|r| r.id == *id && (r.keep > *keep || r.stopped));
+            .is_some_and(|r| r.id == *id && (r.keep > *keep || r.stopped))
+            || self.roll_limit.as_ref().is_some_and(|r| {
+                r.matches(scope, &plan.round, id) && (r.keep > *keep || r.stopped)
+            });
         if stale
             || !strip.fully_read()
             || verified.is_none()
@@ -252,15 +282,26 @@ impl State {
             return;
         }
         let Some(t) = verified else { return };
+        // Keep the actual unit price for the offer. A higher carry price
+        // reserves cash only, never makes that carry an authorized buy.
+        let reserve = plan.pair_reserve.unwrap_or(t.price);
         if plan.tactics.change.is_none() && plan.tactics.gear.is_empty() {
             let count = if *star > 0 { " 1 张" } else { "" };
-            plan.banner = format!("找{count}{} · 预留 {} 金", t.name, t.price);
+            plan.banner = format!("找{count}{} · 预留 {reserve} 金", t.name);
         }
+        self.roll_limit = Some(Limit {
+            scope: scope.into(),
+            round: plan.round.clone(),
+            id: id.clone(),
+            keep: *keep,
+            stopped: false,
+        });
         if self.fast {
             self.roll = Some(Window {
                 scope: scope.into(),
                 id: id.clone(),
                 price: t.price,
+                reserve,
                 keep: *keep,
                 star: *star,
                 season: plan.season,

@@ -171,6 +171,7 @@ const Coach=(()=>{
     const mark=reviewed&&currentMark();
     if(mark?.kind==='shop')icon.shopHero=mark.id;
     const hud=trial||(reviewed&&icon.shopHero)?undefined:Playbook.hudPlan(db,last,showAI?title||'':'');
+    if(hud?.pace?.pairReserve)add(hud.pace.pairReserve,false);
     if(mark?.kind==='deploy'||mark?.kind==='shop')hints.length=0;
     if(hud&&!icon.shopHero){
       const pace=hud.pace;
@@ -402,7 +403,8 @@ const Coach=(()=>{
       if(commit)agenda.start(JSON.stringify([db.set,db.version,b.lock,r.c.compId,b.goal,Mains.stamp(r.c)]),b.round);
       b.priorTurns=agenda.previous();
     }
-    const play=Playbook.plan(db,b,r,rows,review,route,picks,history,watch,quest,recruits,current?rollWindow:null,synergy);
+    const observed=current&&!hasManualInput()&&!swap&&!dirty&&!TargetScan.pending;
+    const play=Playbook.plan(db,observed?b:{...b,previewOnly:true},r,rows,review,route,picks,history,watch,quest,recruits,current?rollWindow:null,synergy);
     if(commit&&current&&play.tempo.window)rollWindow=play.tempo.window;
     if(quest?.remix&&!quest.transfer&&!r.offer&&!b.combat&&!b.rolling){
       if(quest.ready&&play.tempo.roll?.max)quest.step=play.tempo.focus;
@@ -491,7 +493,9 @@ const Coach=(()=>{
       // It must neither mask the comparison nor become a swap permission.
       delete context.trait_plan;
       Object.assign(context,{plans,shop_complete:true});
-    }
+      const reserve=play.tempo.compare.roll?.pairReserve;
+      if(reserve)context.timing={...context.timing,pair_reserve:reserve};
+    }else if(context.timing.pair_reserve)context.shop_complete=true;
     // Slot numbers are local display evidence only. Moving the bench fill
     // cancels the old action even if the remote list of units is unchanged.
     const signature=Tempo.decisionKey(context,b.funds.checking)+
@@ -536,7 +540,7 @@ const Coach=(()=>{
   }
   function accept(id){
     return busy&&inflight===id&&cancelled!==id&&config.enabled&&realtime()&&
-      lastSent===last?.signature&&(!last.context.plans||secondsLeft()>8);
+      lastSent===last?.signature&&(!(last.context.plans||last.context.timing?.pair_reserve)||secondsLeft()>8);
   }
   // Identity, budget and actions only. Never send the player's roster title,
   // API configuration, saved notes, opponent observations or screenshots.
@@ -637,7 +641,7 @@ const Coach=(()=>{
       return;
     }
     const timer=secondsLeft();
-    if(context.plans&&!(timer>8)){Timeline.local('本地建议','');return;}
+    if((context.plans||context.timing?.pair_reserve)&&!(timer>8)){Timeline.local('本地建议','');return;}
     if(timer!=null&&timer<5){Timeline.local('本地建议','快开战了，先按本店来牌处理');return;}
     const wait=Playbook.reviewDelay(nextReview,last,newCard,timer,Date.now());
     if(wait>0){

@@ -99,6 +99,232 @@ fn probe(hub: &Hub, strip: &Strip) -> View {
     v
 }
 
+fn low_pair() -> (Hub, Frame, Value, Value) {
+    let (hub, mut f, mut db, mut raw) = scene("pair");
+    db["hex"]["1003"] = json!("花到上头");
+    f.economy.hp = Some(13);
+    f.economy.gold = Some(12);
+    f.strip.gold = Some(12);
+    f.strip.ids = [None, None, None, None, None];
+    f.strip.empty = [true; 5];
+    f.shop_complete = Some(true);
+    raw["manual"] = json!(false);
+    raw["rollHold"] = json!(false);
+    raw["hud"]["pace"] =
+        json!({"kind":"roll","id":"4569","max":3,"keep":6,"star":2,"pairReserve":"4558"});
+    raw["targets"].as_array_mut().unwrap().push(json!(
+        {"id":"4558","name":"凯尔","price":4,"priority":false,"recruit":false}
+    ));
+    (hub, f, db, raw)
+}
+
+#[test]
+fn low_pair_crosses_ten_once_and_keeps_the_original_six_gold_stop() {
+    let (hub, mut f, db, mut raw) = low_pair();
+    for (gold, max) in [(12, 3), (10, 2), (8, 1)] {
+        f.economy.gold = Some(gold);
+        f.strip.gold = Some(gold);
+        raw["hud"]["pace"]["max"] = json!(max);
+        if gold < 10 {
+            raw["hud"]["pace"]
+                .as_object_mut()
+                .unwrap()
+                .remove("pairReserve");
+        }
+        let v = full(&hub, &f, &db, &mut raw);
+        assert!(
+            matches!(v.plan.tactics.pace, Some(tactics::Pace::Roll{max:n,keep:6,..}) if n == max)
+        );
+        assert_eq!(v.plan.pair_reserve, (gold >= 10).then_some(4));
+        assert_eq!(v.plan.banner, "找 1 张约里克 · 预留 4 金");
+        assert!(display_log(&v)["tactics"]["pace"]
+            .get("pairReserve")
+            .is_none());
+    }
+    f.economy.gold = Some(6);
+    f.strip.gold = Some(6);
+    assert_eq!(probe(&hub, &f.strip).plan.step, "停 D · 保留 6 金");
+    raw["hud"]["pace"] = json!({"kind":"done","id":"4569"});
+    raw["rollStop"] = json!({"id":"4569","keep":6});
+    assert_eq!(
+        full(&hub, &f, &db, &mut raw).plan.banner,
+        "停手线 6 金 · 预留 4 金"
+    );
+    f.strip.ids[2] = Some("4569".into());
+    f.strip.empty[2] = false;
+    let hit = probe(&hub, &f.strip);
+    assert!(hit.plan.focus.offer.unwrap().buy);
+    assert_eq!(hit.plan.banner, "停 D · 买后余 2 金");
+}
+
+#[test]
+fn low_pair_reserve_uses_the_higher_price_without_buying_the_carry() {
+    let (hub, mut f, db, mut raw) = low_pair();
+    raw["targets"][1] = json!({"id":"5557","name":"莫德凯撒","price":5,"recruit":false});
+    raw["hud"]["pace"]["pairReserve"] = json!("5557");
+    f.economy.gold = Some(10);
+    f.strip.gold = Some(10);
+    raw["hud"]["pace"]["keep"] = json!(4);
+    assert!(full(&hub, &f, &db, &mut raw).plan.tactics.pace.is_none());
+    raw["hud"]["pace"]["keep"] = json!(6);
+    raw["hud"]["pace"]["max"] = json!(2);
+    let v = full(&hub, &f, &db, &mut raw);
+    assert_eq!(v.plan.pair_reserve, Some(5));
+    assert_eq!(v.plan.banner, "找 1 张约里克 · 预留 5 金");
+    f.strip.gold = Some(8);
+    assert_eq!(probe(&hub, &f.strip).plan.step, "见牌即停 · 预留 5 金");
+    f.strip.ids[1] = Some("5557".into());
+    f.strip.empty[1] = false;
+    let carry = probe(&hub, &f.strip);
+    assert!(!carry.plan.focus.offer.is_some_and(|o| o.buy));
+    f.strip.ids[0] = Some("4569".into());
+    f.strip.empty[0] = false;
+    let target = probe(&hub, &f.strip);
+    assert_eq!(target.plan.banner, "停 D · 买后余 4 金");
+    assert_eq!(target.plan.focus.portrait, "4569");
+}
+
+#[test]
+fn low_pair_never_bypasses_a_previous_stop_even_without_fast_reading() {
+    for fast in [true, false] {
+        let (hub, mut f, db, mut raw) = low_pair();
+        hub.configure(&json!({"enabled":true,"fast":fast}));
+        let v = full(&hub, &f, &db, &mut raw);
+        assert!(v.plan.tactics.pace.is_some());
+        f.strip.ids[0] = Some("2550".into());
+        f.strip.empty[0] = false;
+        f.strip.gold = Some(10);
+        f.economy.gold = Some(10);
+        // A rejected reply must not clear the previous verified restriction.
+        raw["hud"]["pace"]["pairReserve"] = json!("999999");
+        assert!(full(&hub, &f, &db, &mut raw).plan.tactics.pace.is_none());
+        raw["hud"]["pace"]["pairReserve"] = json!("4558");
+        raw["hud"]["pace"]["keep"] = json!(4);
+        assert!(full(&hub, &f, &db, &mut raw).plan.tactics.pace.is_none());
+        raw["hud"]["pace"]["keep"] = json!(6);
+        raw["hud"]["pace"]["max"] = json!(2);
+        assert!(full(&hub, &f, &db, &mut raw).plan.tactics.pace.is_some());
+        f.economy.gold = Some(6);
+        f.strip.gold = Some(6);
+        publish(&hub, &f.strip);
+        f.economy.gold = Some(10);
+        f.strip.gold = Some(10);
+        assert!(full(&hub, &f, &db, &mut raw).plan.tactics.pace.is_none());
+        f.round = Some("5-3".into());
+        raw["round"] = json!("5-3");
+        assert!(full(&hub, &f, &db, &mut raw).plan.tactics.pace.is_some());
+    }
+}
+
+#[test]
+fn only_a_fully_verified_field_pair_can_spend_the_first_interest_tier() {
+    for case in [
+        "legacy",
+        "unknown",
+        "weak",
+        "recovered",
+        "timer",
+        "manual",
+        "xp",
+        "empty",
+        "shop",
+        "priority",
+        "unknown_card",
+        "bench",
+        "extra",
+        "one_star",
+        "two_on_bench",
+        "two_on_field",
+        "conflicting_slot",
+        "hp",
+        "dead",
+        "gold",
+        "carry",
+        "price",
+        "wrong_target",
+        "level",
+        "mission",
+        "transfer",
+        "investment",
+        "icon",
+        "no_interest",
+        "window",
+        "scope",
+        "round",
+        "swap",
+        "stabilize",
+        "gear",
+        "full",
+        "season",
+    ] {
+        let (hub, mut f, mut db, mut raw) = low_pair();
+        match case {
+            "legacy" => {
+                raw["hud"]["pace"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("pairReserve");
+            }
+            "unknown" => f.pieces[0].name = None,
+            "weak" => f.pieces.last_mut().unwrap().confidence = 81,
+            "recovered" => f.pieces[2].recovered = true,
+            "timer" => f.economy.timer = Some(8),
+            "manual" => raw["manual"] = json!(true),
+            "xp" => f.economy.level_held = true,
+            "empty" => f.strip.empty[2] = false,
+            "shop" | "priority" | "unknown_card" => {
+                let id = match case {
+                    "shop" => "4569",
+                    "priority" => "4559",
+                    _ => "78787",
+                };
+                f.strip.ids[2] = Some(id.into());
+                f.strip.empty[2] = false;
+                raw["targets"].as_array_mut().unwrap().push(json!(
+                    {"id":"4559","name":"蕾欧娜","price":4,"priority":true,"recruit":false}
+                ));
+            }
+            "bench" => {
+                f.pieces.pop();
+            }
+            "extra" | "conflicting_slot" => {
+                let mut copy = f.pieces.last().unwrap().clone();
+                if case == "extra" {
+                    copy.slot = Some(6);
+                }
+                f.pieces.push(copy);
+            }
+            "one_star" => f.pieces.last_mut().unwrap().star = 2,
+            "two_on_bench" => f.pieces[1].slot = Some(6),
+            "two_on_field" => f.pieces.last_mut().unwrap().slot = None,
+            "hp" => f.economy.hp = Some(36),
+            "dead" => f.economy.hp = Some(0),
+            "gold" => f.economy.gold = Some(10),
+            "carry" => raw["hud"]["pace"]["pairReserve"] = json!("5557"),
+            "price" => raw["targets"][1]["price"] = json!(1),
+            "wrong_target" => raw["targets"][0]["price"] = json!(3),
+            "level" => f.economy.level = Some(5),
+            "mission" => raw["missionId"] = json!("7552"),
+            "transfer" => raw["transfer"] = json!(true),
+            "investment" => raw["augments"] = json!(["30009"]),
+            "icon" => f.augment_icons = vec![vec!["20009".into(), "30009".into()]],
+            "no_interest" => raw["augments"] = json!(["1003"]),
+            "window" => raw["rolling"] = json!(true),
+            "scope" => raw["rollScope"] = Value::Null,
+            "round" => raw["round"] = json!("5-3"),
+            "swap" => raw["rollHold"] = json!(true),
+            "stabilize" => raw["hud"]["pace"]["stabilize"] = json!(true),
+            "gear" => raw["hud"]["gear"] = json!([{"item":"2010","to":"4558","mode":"give"}]),
+            "full" => f.shop_complete = Some(false),
+            "season" => db["set"] = json!(18),
+            _ => unreachable!(),
+        }
+        let v = full(&hub, &f, &db, &mut raw);
+        assert!(v.plan.tactics.pace.is_none(), "{case}");
+        assert!(hub.state.lock().unwrap().roll.is_none(), "{case}");
+    }
+}
+
 #[test]
 fn rapid_duplicate_offer_can_only_spend_the_reserved_four_once() {
     let (hub, mut f, db, mut raw) = scene("pair");

@@ -40,6 +40,9 @@ pub(super) struct Board {
     held_level: bool,
     closing: bool,
     last_second: bool,
+    // A recovered position can still reserve a cell but cannot justify
+    // spending the first tier of interest to chase a pair.
+    pair_frame: bool,
     xp: Option<[u16; 2]>,
     low: bool,
     hp: Option<u16>,
@@ -84,6 +87,12 @@ impl Board {
             held_level: f.economy.level_held,
             closing: f.economy.timer.is_some_and(|t| t < 5),
             last_second: f.economy.timer.is_some_and(|t| t < 2),
+            pair_frame: matches!(f.economy.hp, Some(1..=35))
+                && matches!(f.economy.timer, Some(9..=90))
+                && f.shop_complete == Some(true)
+                && f.pieces
+                    .iter()
+                    .all(|p| !p.recovered && p.slot.is_none_or(|slot| slot < 9)),
             xp: f.economy.xp,
             low: f.economy.hp.is_some_and(|hp| hp <= 35),
             hp: f.economy.hp,
@@ -135,6 +144,110 @@ impl Board {
         board.items.sort_unstable();
         board
     }
+    // The WebView nominates a carry ID, never a price or permission to buy.
+    // Only a full, current board can justify risking one tier of interest.
+    pub(super) fn checked_pair(
+        &self,
+        raw: &Value,
+        plan: &Plan,
+        strip: &Strip,
+        db: &Value,
+    ) -> Option<u16> {
+        let pace = &raw["hud"]["pace"];
+        let carry = pace["pairReserve"].as_str()?;
+        let id = pace["id"].as_str()?;
+        let level = self.level?;
+        let price = |key: &str| {
+            let hero = crate::synergy::hero(db, key)?;
+            let mut matches = plan.targets.iter().filter(|t| t.id == key);
+            let t = matches.next()?;
+            (valid_id(key)
+                && matches.next().is_none()
+                && (1..=5).contains(&t.price)
+                && hero["price"] == t.price
+                && !t.name.is_empty()
+                && hero["name"] == t.name)
+                .then_some(t.price)
+        };
+        let target = price(id)?;
+        let reserve = target.max(price(carry)?);
+        if !self.pair_frame
+            || self.held_level
+            || self.choices
+            || plan.season != 19
+            || db["set"] != 19
+            || self.round.as_deref() != Some(&plan.round)
+            || !matches!(plan.round.as_bytes(), [b'1'..=b'9', b'-', b'1'..=b'7'])
+            || !(target + 2..=10).contains(&level)
+            || raw["manual"] != false
+            || raw["rollHold"] != false
+            || raw["rollScope"]
+                .as_str()
+                .is_none_or(|s| s.is_empty() || s.len() > 2048)
+            || plan.transfer
+            || raw["rolling"] == true
+            || [
+                "shopHero",
+                "missionId",
+                "unlock",
+                "mark",
+                "deployCell",
+                "nextFill",
+            ]
+            .iter()
+            .any(|key| !raw[*key].is_null())
+            || !raw["hud"]["change"].is_null()
+            || !crate::data::list(&raw["hud"]["gear"]).is_empty()
+            || plan
+                .hints
+                .iter()
+                .any(|h| matches!(h.label.as_str(), "上场" | "解锁"))
+            || pace["kind"] != "roll"
+            || pace["star"] != 2
+            || pace["stabilize"] == true
+            || self.missions.iter().any(|m| !m.done)
+            || self
+                .picked
+                .iter()
+                .chain(self.augment_icons.iter().flatten())
+                .any(|id| matches!(id.as_str(), "20009" | "30009" | "1003"))
+            || !strip.fully_read()
+            || strip.ids.iter().flatten().any(|key| {
+                key == id
+                    || key == carry
+                    || self.merge_star(key).is_some()
+                    || plan
+                        .targets
+                        .iter()
+                        .any(|t| t.id == *key && (t.priority || t.recruit))
+                    || crate::synergy::hero(db, key).is_none_or(|h| {
+                        !matches!(h["price"].as_u64(), Some(1..=5))
+                            || h["name"].as_str().is_none_or(str::is_empty)
+                    })
+            })
+        {
+            return None;
+        }
+        let field = self.field.iter().map(|p| &p.0);
+        let all = field.clone().chain(self.bench.iter().map(|p| &p.0));
+        if self.field.len() != usize::from(level)
+            || self.bench.len() > 9
+            || self.field.windows(2).any(|w| w[0].0 == w[1].0)
+            || all
+                .clone()
+                .any(|key| crate::synergy::name(db, key).is_none())
+            || self
+                .owned
+                .iter()
+                .any(|key| !all.clone().any(|known| key == known))
+            || !self.field.iter().filter(|p| p.0 == id).map(|p| p.1).eq([1])
+            || !self.bench.iter().filter(|p| p.0 == id).map(|p| p.2).eq([1])
+        {
+            return None;
+        }
+        Some(reserve)
+    }
+
     // Unknown slots still occupy the bench. Only two independently read
     // one-stars can make room immediately when buying with a full bench.
     pub(super) fn can_buy(&self, id: &str) -> bool {
@@ -603,6 +716,9 @@ impl Tactics {
                 }
         });
         data.pace = data.pace.filter(|p| {
+            if raw["pace"].get("pairReserve").is_some() && plan.pair_reserve.is_none() {
+                return false;
+            }
             if board.low && matches!(p, Pace::Level { rush: false, .. }) && data.change.is_some() {
                 return false;
             }
@@ -625,6 +741,7 @@ impl Tactics {
                     &plan.targets,
                     plan.funds,
                     plan.next_fill.as_ref(),
+                    plan.pair_reserve,
                 )
         });
         (data != Self::default()).then_some(data)
@@ -633,7 +750,7 @@ impl Tactics {
 impl Pace {
     #[cfg(test)]
     fn allowed(&self, b: &Board, strip: &Strip, targets: &[Target]) -> bool {
-        self.with_budget(b, strip, targets, Funds::default(), None)
+        self.with_budget(b, strip, targets, Funds::default(), None, None)
     }
     fn with_budget(
         &self,
@@ -642,6 +759,7 @@ impl Pace {
         targets: &[Target],
         funds: Funds,
         next_fill: Option<&NextFill>,
+        pair_reserve: Option<u16>,
     ) -> bool {
         let Some(gold) = strip.gold else {
             return false;
@@ -699,7 +817,15 @@ impl Pace {
                 star,
                 stabilize,
             } => {
-                let floor = if *stabilize {
+                let floor = if let Some(reserve) = pair_reserve {
+                    let Some(floor) = funds.pair_floor(gold) else {
+                        return false;
+                    };
+                    if *keep < reserve + floor {
+                        return false;
+                    }
+                    floor
+                } else if *stabilize {
                     let ones = b.field.iter().filter(|p| p.0 == *id && p.1 == 1).count()
                         + b.bench.iter().filter(|p| p.0 == *id && p.2 == 1).count();
                     if ones != 2 || *star != 2 {

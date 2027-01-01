@@ -328,7 +328,7 @@ impl<'a> Caption<'a> {
                         return None;
                     }
                     let room = budget - if portrait { 41. * u } else { 0. };
-                    roll_reserve(*max, *keep, t.price, room, font)
+                    roll_reserve(*max, *keep, p.pair_reserve.unwrap_or(t.price), room, font)
                 })
             }
             _ => None,

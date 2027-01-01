@@ -64,6 +64,58 @@ function regressions(){
     const buy=turn('buy',{goal});
     assert.deepEqual([buy.r.offer.targets[0].heroId,buy.tempo.purchase.left,buy.timing.max],['4558',36,0]);
   }
+  // A low-health field pair, one copy on each side. Buying the third
+  // costs four. Neither a prior stop nor the investment floor can move.
+  const hurt=opts=>turn('pair',{gold:12,hp:13,shopComplete:true,...opts});
+  const startSearch=hurt();
+  assert.deepEqual([startSearch.timing.max,startSearch.timing.keep,startSearch.timing.pair_reserve,
+    startSearch.hud.pace.pairReserve,startSearch.route.floor],[3,6,'4558','4558',10]);
+  assert.equal(startSearch.tempo.compare.upgrade.floor,10);
+  assert.equal(startSearch.tempo.compare.upgrade.threshold,22);
+  const reduced=P.selectPlan(db,startSearch,'roll','最多 D 1 次找约里克 · 10 金停');
+  assert.equal(reduced.play.money.tracks[0].rolls,1);
+  assert.equal(reduced.play.timing.pair_reserve,'4558');
+  assert.equal(startSearch.play.money.tracks[0].rolls,3);
+  assert.equal(hurt({prior:reduced.play.tempo.window,gold:10}).tempo.roll.stopped,true);
+  let prior,previousChance=101;
+  for(const [gold,remaining] of [[12,3],[10,2],[8,1],[6,0]]){
+    const t=hurt({prior,gold}),first=t.play.money.tracks[0];
+    assert.deepEqual([t.timing.max,t.timing.keep,first.id,first.rolls],[remaining,6,'4569',remaining]);
+    assert.equal(t.timing.pair_reserve,gold>=10?'4558':undefined);
+    assert.equal(t.hud.pace.kind,remaining?'roll':'done');
+    if(remaining){
+      assert.ok(+first.calc.finish>0&&+first.calc.finish<previousChance);
+      previousChance=+first.calc.finish;
+      assert.doesNotMatch(t.play.memory,/搜齐约里克约0%/);
+    }else assert.equal(first.calc.finish,null);
+    prior=t.tempo.window;
+  }
+  const lateDraw=hurt({prior,gold:6,shop:['4569']});
+  assert.equal(lateDraw.timing.max,0);
+  assert.equal(lateDraw.tempo.purchase.left,2);
+  assert.equal(lateDraw.timing.pair_reserve,undefined);
+  for(const goal of ['win','safe','balance']){
+    for(let gold=9;gold<=20;gold++){
+      const t=hurt({gold,goal});
+      assert.equal(t.timing.max,gold===9?2:3);
+      assert.equal(t.timing.keep,gold-2*t.timing.max);
+      assert.ok(t.timing.keep>=4);
+      assert.equal(t.timing.pair_reserve,gold>=10&&gold<20?'4558':undefined);
+    }
+  }
+  const orig=startSearch.b.pieces;
+  for(const change of [{previewOnly:true},{timer:8},{timer:null},{shopComplete:false},{shopComplete:undefined},
+    {shop:['4558']},{shop:['4569']},{shop:['3563']},{shop:['invalid']},{augments:['30009']},
+    {hp:36},{hp:null},{gold:null},{checkingInvestment:true},{traitFocus:'4569'},{round:'5-8'},
+    {tasks:{'4569':{id:'4569',ready:false}}},{combat:true},{rolling:true},{draft:true},{choices:['30009']},
+    {pieces:orig.map((p,i)=>i===1?[...p.slice(0,5),81]:p)},{pieces:orig.map((p,i)=>i===1?[p[0],6,...p.slice(2)]:p)},
+    {pieces:orig.map((p,i)=>i===1?[p[0],p[1],2,...p.slice(3)]:p)},
+    {pieces:[...orig,['4569',6,1,636,650,98]]},{pieces:orig.slice(1)}]){
+    const t=hurt(change);
+    assert.equal(t.timing.pair_reserve,undefined,JSON.stringify(change));
+    assert.equal(t.hud?.pace?.pairReserve,undefined);
+    if(t.b.economy.gold===12&&t.b.economy.hp>=1)assert.equal(t.timing.max,0,JSON.stringify(change));
+  }
   const start=turn('level'),pieces=start.b.pieces;
   for(const change of [
     {bench:[]},{bench:[['5557',1,2],['5557',1,3]]},{bench:[['5557',null,4]]},

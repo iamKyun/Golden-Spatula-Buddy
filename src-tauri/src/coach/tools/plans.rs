@@ -4,6 +4,7 @@ use super::{json, list, smeech, tempo, text, Layout, Snapshot, Timing, Value};
 use crate::synergy::Delta;
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 #[derive(Deserialize)]
@@ -53,27 +54,22 @@ struct Checked {
 }
 
 impl Snapshot {
-    // Reject the whole set on any disagreement. Silently dropping a stale
-    // option could turn the other option into the only apparent choice.
-    fn check_choices(&self, choices: &Choices) -> Option<Vec<Checked>> {
+    // The same whole-board evidence is required for a shortlist and a
+    // one-off pair search, even if upgrading is too costly to compare.
+    fn decision_field(&self, carry: &str) -> Option<BTreeMap<&str, u8>> {
         let b = &self.b;
-        let t = b.timing.as_ref()?;
         let gold = b.gold?;
         let level = b.level?;
-        let funds = self.funds();
-        let comp = self.target_comp();
-        let carry = Self::carry_id(comp)?;
         let field = self.verified_field()?;
         let count = b.pieces.iter().filter(|p| p.1).count();
         if self.db["set"] != 19
-            || !(2..=3).contains(&choices.options.len())
             || tempo::elapsed(&b.round, &b.round).is_none()
             || !matches!(b.seconds_left, Some(9..=90))
             || !matches!(b.hp, Some(1..=100))
-            || !(1..=9).contains(&level)
+            || !(1..=10).contains(&level)
             || b.level_held
             || gold > 999
-            || gold < funds.protect
+            || gold < self.funds().protect
             || !b.shop_complete
             || b.shop.len() > 5
             || b.shop.iter().any(|id| {
@@ -104,9 +100,83 @@ impl Snapshot {
             || b.recovery.is_some()
             || self.smeech_active()
             || self.solving()
-            || t.hold
-            || t.rush
         {
+            return None;
+        }
+        Some(field)
+    }
+
+    // The browser supplies the carry ID, never a monetary allowance. Match
+    // it to the active composition and re-price both cards from the season DB.
+    pub(super) fn pair_roll_floor(
+        &self,
+        gold: u16,
+        t: &Timing,
+        carry: &str,
+        price: u16,
+    ) -> Option<u16> {
+        let b = &self.b;
+        let floor = self.funds().pair_floor(gold)?;
+        let team = list(&self.target_comp()["heroes"]);
+        let playable = || {
+            team.iter()
+                .filter(|h| h["heroType"].as_u64().unwrap_or(0) == 0)
+        };
+        if t.pair_reserve.as_deref() != Some(carry)
+            || !playable()
+                .filter(|h| h["isCarry"] == true)
+                .map(|h| text(&h["heroId"]))
+                .eq([carry])
+            || b.gold != Some(gold)
+            || !matches!(b.hp, Some(1..=35))
+            || price > 5
+            || u16::from(b.level?) < self.price(&t.id)? + 2
+            || t.stabilize
+            || t.saving.is_some()
+            || t.checkpoint.is_some()
+            || !(1..=3).contains(&t.max)
+            || gold.checked_sub(2 * t.max)? != t.keep
+            || t.keep < price
+            || b.trait_plan
+                .as_ref()
+                .is_some_and(|p| p.tracked || !p.goal.is_empty())
+            || !b.sequence.is_empty()
+            || b.adapt
+                .as_ref()
+                .is_some_and(|a| !a.seek.is_empty() && a.seek != t.id)
+            || b.shop
+                .iter()
+                .any(|id| playable().any(|h| h["heroId"] == *id))
+            || self.decision_field(carry)?.get(t.id.as_str()) != Some(&1)
+            || !b
+                .pieces
+                .iter()
+                .filter(|p| p.1 && p.0 == t.id)
+                .map(|p| p.2)
+                .eq([Some(1)])
+        {
+            return None;
+        }
+        let regular = self.reserve(gold);
+        Some(if t.keep < regular + price {
+            floor
+        } else {
+            regular
+        })
+    }
+
+    // Reject the whole set on any disagreement. Silently dropping a stale
+    // option could turn the other option into the only apparent choice.
+    fn check_choices(&self, choices: &Choices) -> Option<Vec<Checked>> {
+        let b = &self.b;
+        let t = b.timing.as_ref()?;
+        let gold = b.gold?;
+        let level = b.level?;
+        let funds = self.funds();
+        let comp = self.target_comp();
+        let carry = Self::carry_id(comp)?;
+        let field = self.decision_field(carry)?;
+        if !(2..=3).contains(&choices.options.len()) || level > 9 || t.hold || t.rush {
             return None;
         }
 
@@ -210,6 +280,7 @@ impl Snapshot {
                     timing.max = max;
                     timing.keep = left;
                     timing.stabilize = stabilize;
+                    timing.pair_reserve.clone_from(&t.pair_reserve);
                     if !(1..=5).contains(&max)
                         || price > 5
                         || u16::from(level) < price + 2
@@ -235,6 +306,7 @@ impl Snapshot {
                         json!({
                             "目标":self.name(id),"命中可合星":(star>0).then_some(star),
                             "上限":max,"空刷停手余额":left,"单张价格":price,"命中后另买一张最低余额":left-price,
+                            "命中并购买后少息":funds.interest(gold)-funds.interest(left-price),
                             "停手条件":"出现目标或其他关键牌即停，按新商店核对购买和合星",
                             "失败后":"空刷到上限或停手余额就保留现阵，不追加预算"
                         }),
@@ -263,6 +335,7 @@ impl Snapshot {
             .timing;
         (rows.iter().any(|r| r.key == "hold")
             && rows.iter().any(|r| r.key == "level")
+            && (t.pair_reserve.is_none() || rows.iter().any(|r| r.key == "roll"))
             && rows.iter().any(|r| r.key != "hold" && r.available)
             && local.level == t.level
             && local.id == t.id

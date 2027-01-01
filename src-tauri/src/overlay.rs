@@ -69,6 +69,7 @@ struct Plan {
     focus: Focus,
     tactics: tactics::Tactics,
     funds: crate::coach::economy::Funds,
+    pair_reserve: Option<u16>,
     next_fill: Option<tactics::NextFill>,
     transfer: bool,
     watch: String,
@@ -184,13 +185,15 @@ struct State {
     focus_epoch: u64,
     view: View,
     board: Option<tactics::Board>,
-    // Even an identical full-board snapshot cannot license a newer fast strip.
-    insight_ready: bool,
+    // A fast strip cannot renew full-board evidence for a conditional
+    // explanation or for risking interest on a two-star search.
+    full_read: bool,
     anchors: Vec<(String, i32, i32)>,
     until: Option<Instant>,
     enabled: bool,
     fast: bool,
     roll: Option<rolling::Window>,
+    roll_limit: Option<rolling::Limit>,
     cues: cues::Feedback,
 }
 impl State {
@@ -213,8 +216,9 @@ impl State {
         self.cues.invalidate();
         self.until = None;
         self.board = None;
-        self.insight_ready = false;
+        self.full_read = false;
         self.roll = None;
+        self.roll_limit = None;
         self.anchors.clear();
         self.serial = self.serial.wrapping_add(1);
         self.view.plan = Plan::default();
@@ -225,7 +229,7 @@ impl State {
         use tactics::Pace;
         let text = raw["brief"]["insight"].as_str()?;
         let board = self.board.as_ref()?;
-        if !self.insight_ready
+        if !self.full_read
             || self.view.combat
             || !self.can_show(&self.view)
             || board.choices
@@ -562,7 +566,7 @@ impl Hub {
         s.serial = s.serial.wrapping_add(1);
         s.cues.invalidate();
         s.board = None;
-        s.insight_ready = false;
+        s.full_read = false;
         s.anchors.clear();
         s.roll = None;
         let plan = &mut s.view.plan;
@@ -586,12 +590,13 @@ impl Hub {
             let mut s = self.state.lock().unwrap();
             if s.serial == serial {
                 s.cues.invalidate();
-                s.insight_ready = false;
+                s.full_read = false;
             }
             if s.serial == serial
                 && (s.view.plan.next_fill.is_some()
                     || s.roll.is_some()
-                    || !s.view.plan.brief.insight.is_empty())
+                    || !s.view.plan.brief.insight.is_empty()
+                    || s.view.plan.pair_reserve.is_some())
             {
                 s.serial = s.serial.wrapping_add(1);
                 s.roll = None;
@@ -619,7 +624,7 @@ impl Hub {
         // A changed board can have the exact same shop. Invalidate old
         // arrows before the WebView has even had time to plan the new frame.
         let board = tactics::Board::read(frame);
-        s.insight_ready = !board.choices
+        s.full_read = !board.choices
             && !frame.economy.level_held
             && matches!(frame.economy.timer, Some(5..=90))
             && matches!(frame.economy.hp, Some(1..=100))
@@ -629,7 +634,8 @@ impl Hub {
             && matches!(frame.strip.gold, Some(0..=999))
             && frame.strip.gold == frame.economy.gold;
         if s.board.as_ref().is_some_and(|old| *old != board)
-            || !s.insight_ready && !s.view.plan.brief.insight.is_empty()
+            || !s.full_read
+                && (!s.view.plan.brief.insight.is_empty() || s.view.plan.pair_reserve.is_some())
         {
             s.serial = s.serial.wrapping_add(1);
             s.forget_roll();
@@ -645,6 +651,7 @@ impl Hub {
                 if s.view.plan.next_fill.is_some()
                     || s.roll.is_some()
                     || !s.view.plan.brief.insight.is_empty()
+                    || s.view.plan.pair_reserve.is_some()
                 {
                     s.forget_roll();
                     s.view.plan.clear_actions();
@@ -718,6 +725,7 @@ impl Hub {
                 .unwrap_or_default() as u16,
             tactics: tactics::Tactics::default(),
             funds: crate::coach::economy::Funds::from_message(db, v),
+            pair_reserve: None,
             next_fill: None,
             focus: Focus {
                 portrait: icon("portrait"),
@@ -807,6 +815,9 @@ impl Hub {
             if v["rolling"] != true && v["hud"].is_object() {
                 if let Some(checked) = s.board.as_ref().and_then(|board| {
                     plan.next_fill = board.next_fill(&plan, &v["nextFill"], db);
+                    if s.full_read && s.can_show(&s.view) {
+                        plan.pair_reserve = board.checked_pair(v, &plan, &s.view.strip, db);
+                    }
                     tactics::Tactics::checked(&v["hud"], board, &s.view.strip, &plan)
                 }) {
                     plan.tactics = checked;
@@ -961,7 +972,7 @@ impl Hub {
             s.invalidate();
         } else if s.view.strip != strip || s.view.combat != combat {
             s.cues.invalidate();
-            s.insight_ready = false;
+            s.full_read = false;
             s.serial = s.serial.wrapping_add(1);
             if s.view.combat != combat {
                 s.forget_roll();
@@ -1443,6 +1454,7 @@ impl Plan {
         self.ai.clear();
         self.focus = Focus::default();
         self.tactics = tactics::Tactics::default();
+        self.pair_reserve = None;
         self.next_fill = None;
         self.transfer = false;
         self.hints.clear();
@@ -1844,6 +1856,7 @@ impl Windows {
                     && old.plan.season == v.plan.season
                     && old.plan.focus == v.plan.focus
                     && old.plan.tactics == v.plan.tactics
+                    && old.plan.pair_reserve == v.plan.pair_reserve
                     && old.plan.next_fill == v.plan.next_fill
                     && old.plan.transfer == v.plan.transfer
                     && old.plan.watch == v.plan.watch

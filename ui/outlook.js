@@ -82,7 +82,9 @@
       const left=keep-target.price;
       const why=pressure+(merge===2?'手里有两张一星'+target.name+'。':trigger+'。')+
         '刷 '+max+' 次再花 '+target.price+' 金买一张，还剩 '+left+' 金。';
-      const compare=gap?'空刷到 '+keep+' 金。升 '+(level+1)+' 后留 '+upgrade.floor+' 金'+
+      const compare=t.roll.pairReserve&&income(gold,funds.cap)>income(left,funds.cap)?
+        '买完少 1 金利息，换一次让场上'+target.name+'合两星的机会。':
+        gap?'空刷到 '+keep+' 金。升 '+(level+1)+' 后留 '+upgrade.floor+' 金'+
         (upgrade.gap?'的缺口从 '+upgrade.gap+' 金变成 ':'还差 ')+gap+' 金。':
         priced&&ready?'就算没出，剩下的 '+keep+' 金也够升 '+fill.level+' 补'+ready+'。':
         funds.cap&&income(gold,funds.cap)>income(left,funds.cap)?
