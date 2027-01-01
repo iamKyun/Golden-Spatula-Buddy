@@ -275,6 +275,22 @@ fn paired_board_names() -> Result<()> {
             let zone = if is_bench { &mut bench } else { &mut field };
             let position = matched.map(|(i, p)| (p, &b[i]));
             zone.score(id, position);
+            // Private fixture offsets let a reviewer find uncertain crops
+            // without exporting screenshots, file names, or player details.
+            if let Some((before, after)) = position {
+                if let Some(read) = &after.name {
+                    if before.name != after.name && read != id {
+                        eprintln!(
+                            "review frame {} label {} zone {} expected {} got {}",
+                            seen.len(),
+                            index + 1,
+                            if is_bench { "b" } else { "f" },
+                            id,
+                            read
+                        );
+                    }
+                }
+            }
             let per_id = by_id.entry(id.as_str()).or_default();
             per_id[usize::from(is_bench)].score(id, position);
             if let (Some((_, before)), Some(star), Some(model)) =
