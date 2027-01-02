@@ -226,6 +226,14 @@ try {
 
 多批样本可按录像分目录存放。例如将另一场录像和标注放入 `identity-replay/game02/`，运行测试前设置 `$env:BUDDY_IDENTITY_REPLAY = 'game02'`。用完清除该变量即可重新读取顶层样本。测试输出 `identity_by_label`，按标注编号列出场上、备战席两组识别计数。新增的错名和未核实名字会列出帧序号、标注序号和预测编号，前两项从 1 开始，便于回查本机样本。`?` 表示未核实的位置。星级试算只看分区汇总。
 
+要报告独立回放成绩，先用[来源核对工具](../tools/vision/replay_sources.py)和两份模型的实际训练清单检查。每个 `labels.json` 顶层填匿名 `source`，一批有多段录像时按帧填写。已知的 `session`、`game`、`cluster` 分别对应直播、整局和近重复组，标识规则和训练清单保持一致。文件名、画面相似和模型预测都不能替代来源。
+
+```powershell
+& $python -B tools/vision/replay_sources.py --records .work/ml/ident19/records.json --records .work/ml/ident19/expanded.json .work/ml/identity-replay/game02/labels.json .work/ml/identity-replay/game03/labels.json
+```
+
+命令只输出批次序号和数量。与训练或验证集同组、标注位置裁出的弈子像素完全相同、不同批次间同组或共享画面与裁片时，命令会失败。把重合的批次单列做回归。`linked_to_test` 与 `known_test_pixels` 标出用过的测试材料，不算新的留出录像。`repeated_frames` 表示本批次重复帧数。`missing_groups` 记录缺少直播、整局或近重复信息的帧数，不能把缺失当作独立证据。工具按标注坐标裁图，无法排除坐标偏移、重新压缩或未登记的同局片段。
+
 可以在每帧加入和标注逐项对应的 `stars` 数组。用 1 到 3 标出目视核对的星级，无法辨认填 0。测试会单独统计已读错星级的位置。对原先没有读出星级的位置，额外试算补对星级后能多认对几名、又会认错几名。试算使用独立缓存，不改变模型对照结果或真实读盘。
 
 要核对冻结的星级模型，可在上述身份对照测试中加设 `$env:BUDDY_BADGE_TRIAL = 'star01'`。这个名字对应 `-BadgeRecords` 训练和评测时的实验目录。每帧必须有 `stars`，支持 1280 × 720、1920 × 1080 和 2560 × 1440。测试从检测到的血条截取徽标，只补读原先星级和名字都空缺的位置。另行记录补对的星级、同时认对星级和身份的位置、冲突与无法核对的新增结果。试算结束后清除变量。普通构建、增强包和实战读盘都不读取这份候选。
