@@ -48,6 +48,15 @@ impl Crest<'_> {
         ink >= 110 && dark < 68 && ink - dark > 65
     }
 
+    // Orange combat text can cover the lower half of a silver diamond,
+    // including the metal strip. Check the original anchor before looking
+    // for a neighbouring shape. A colour change alone never grants a star.
+    fn obscured_bronze(self) -> bool {
+        let upper = &[(5, 0), (5, -1), (10, 0), (11, 0), (13, -1)];
+        let lower = &[(5, 5), (7, 6), (9, 6), (12, 6)];
+        self.tint(upper) < -5 && self.intensity(upper) > 96 && self.tint(lower) > 45
+    }
+
     // The dark notch and both corners distinguish a small bronze arrow
     // from the inner half of a larger gold chevron.
     fn bronze(self) -> bool {
@@ -155,6 +164,14 @@ pub(super) fn verified(b: &Pixels, x: usize, y: usize, votes: [usize; 3], strip:
         None if votes[0] == 0 && votes[2] == 0 => 2,
         None => return 0,
     };
+    let anchor = Crest {
+        pixels: b,
+        x: x as i32,
+        y: y as i32,
+    };
+    if expected == 1 && anchor.obscured_bronze() {
+        return 0;
+    }
     let metal = &[(5, 2), (5, 4), (5, 6)];
     let mut matched = false;
     for dy in [0, -1, 1, -2, 2] {
@@ -291,6 +308,14 @@ mod tests {
                     paint(&[(16, 3), (16, 4), (16, 5), (17, 4), (15, 4)], blue);
                 }
             }
+            9 => {
+                paint(&metal, [218, 112, 62]);
+                paint(
+                    &[(5, 0), (5, -1), (10, 0), (11, 0), (13, -1)],
+                    [147, 177, 196],
+                );
+                paint(&[(5, 5), (7, 6), (9, 6), (12, 6)], [224, 120, 63]);
+            }
             _ => paint(&metal, [238, 185, 70]),
         }
         let src = Pixels {
@@ -301,6 +326,15 @@ mod tests {
             bgra: false,
         };
         verified(&src, 120, 16, votes, strip)
+    }
+
+    #[test]
+    fn orange_damage_cannot_demote_an_obscured_silver_diamond() {
+        for width in [1280, 1920] {
+            assert_eq!(check(width, 9, [4, 0, 1], Some(1), 0), 0);
+            assert_eq!(check(width, 9, [4, 0, 0], Some(1), 0), 0);
+            assert_eq!(check(width, 1, [4, 0, 1], Some(1), 0), 1);
+        }
     }
 
     #[test]
