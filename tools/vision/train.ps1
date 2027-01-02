@@ -57,9 +57,12 @@ if ($Step -or $SceneRecords -or $BadgeRecords -or $Experiment) {
     throw 'Use -Step with either -SceneRecords or -BadgeRecords. Offline experiments cannot be deployed or packaged.'
   }
 }
-if ($CheckVision -and ($PackageVision -or $Deploy -or $InstallDependencies -or $AugmentsOnly -or
-    $IdentityRecords -or $NamesOnly -or $ReuseSplit)) {
-  throw 'Use -CheckVision separately. It validates the cached release inputs offline and writes no package.'
+if ($CheckVision -or $PackageVision) {
+  $allowed=@('Python','Work','CheckVision','PackageVision','IdentityModel','AugmentModel','VerifyOnly',
+             'Verbose','Debug','ErrorAction')
+  if (($CheckVision -and $PackageVision) -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
+    throw 'Use -CheckVision or -PackageVision separately, with only the reviewed local models.'
+  }
 }
 if (($IdentityRecipe -ne 'classic' -or $PSBoundParameters.ContainsKey('IdentitySeed') -or
      $PSBoundParameters.ContainsKey('IdentitySyntheticPercent')) -and !$IdentityTrial) {
@@ -168,8 +171,10 @@ try {
   $releaseArgs=@('--work',$workDir)
   if ($IdentityModel) { $releaseArgs+=@('--identity',[IO.Path]::GetFullPath($IdentityModel,$root)) }
   if ($AugmentModel) { $releaseArgs+=@('--augments',[IO.Path]::GetFullPath($AugmentModel,$root)) }
-  if ($CheckVision) {
-    Invoke-VisionPython "$PSScriptRoot/package.py" @releaseArgs --check-only
+  if ($CheckVision -or $PackageVision) {
+    # Candidate preparation never retrains an existing model or touches the running app.
+    if ($CheckVision) { $releaseArgs+='--check-only' }
+    Invoke-VisionPython "$PSScriptRoot/package.py" @releaseArgs
     return
   }
   if ($AugmentsOnly) {
@@ -265,9 +270,6 @@ try {
   }
   Invoke-VisionPython "$PSScriptRoot/eval_board.py" --work $workDir
   Invoke-VisionPython "$PSScriptRoot/install_local.py" --work $workDir --target "$root/.work/models/vision"
-  if ($PackageVision) {
-    Invoke-VisionPython "$PSScriptRoot/package.py" @releaseArgs
-  }
   if ($Deploy) {
     Invoke-VisionPython "$PSScriptRoot/install_local.py" --work $workDir --target "$root/GoldenSpatulaBuddy/models/vision"
   }

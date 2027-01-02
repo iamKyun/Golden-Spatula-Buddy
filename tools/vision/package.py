@@ -1,8 +1,10 @@
-"""Build the optional S19 release asset from reviewed inputs, never the running app."""
+"""Prepare a local, review-only candidate for models/builtin from verified inputs."""
 import argparse
 import io
 import json
+import re
 import shutil
+import tempfile
 import urllib.request
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
@@ -84,7 +86,7 @@ def training_source(work, offline):
     return files
 
 
-def build(work, output, identity=None, augments=None, check_only=False):
+def build(work, identity=None, augments=None, check_only=False):
     identity = identity or work / "identity"
     augments = augments or work / "augments"
     for path in (work, identity, augments):
@@ -111,27 +113,70 @@ def build(work, output, identity=None, augments=None, check_only=False):
         **verified_model("augments", augments),
         **training_source(work, check_only),
     }
-    raw, fields = archive_bytes(files, VERSION)
-    season = fields["set"]
-    target = output / f"GoldenSpatulaBuddy-Vision-v{VERSION}-S{season}.zip"
-    digest = sha(raw)
-    line = f"{digest}  {target.name}\n"
-    print("Validated Vision", fields, len(files) + 1, "files", len(raw), "bytes")
-    if check_only:
-        print("Check only:", line.strip())
-        return
-    output.mkdir(parents=True, exist_ok=True)
-    temp = target.with_suffix(".zip.new")
-    temp.write_bytes(raw)
-    if sha(temp.read_bytes()) != digest:
-        raise ValueError("Release archive mismatch")
-    temp.replace(target)
-    target.with_suffix(".zip.sha256").write_bytes(line.encode("ascii"))
-    print(line.strip(), len(files) + 1, "files")
+    payload = builtin_files(files, VERSION)
+    print("内置模型已核验", len(payload), "个文件", sha(payload["manifest.json"]))
+    if not check_only:
+        print("仅供审核，未替换应用或仓库中的模型", write_candidate(payload))
+
+
+def builtin_files(files, version):
+    # Reuse the full audit of inputs, source files, editable weights and labels.
+    # The intermediate archive never leaves memory.
+    archive_bytes(files, version)
+    aliases = {"ORT-ThirdPartyNotices.txt": "ORT-Notices.txt",
+               "Ultralytics-AGPL-3.0.txt": "AGPL-3.0.txt"}
+    payload = {aliases.get(k, k): v for k, v in files.items() if not k.startswith("source/")}
+    sources = sorted(k for k in files if k.startswith("source/"))
+    if sum(len(files[k]) for k in sources) > MAX_ZIP:
+        raise ValueError("Built-in model sources exceed the reader limit")
+    buf = io.BytesIO()
+    with ZipFile(buf, "w") as z:
+        for name in sources:
+            z.writestr(ZipInfo(name), files[name], compress_type=ZIP_DEFLATED, compresslevel=9)
+    with ZipFile(buf) as z:
+        if z.namelist() != sources or any(z.read(k) != files[k] for k in sources):
+            raise ValueError("Built-in model source archive mismatch")
+    payload["source.zip"] = buf.getvalue()
+    manifest = {k: sha(v) for k, v in payload.items()}
+    payload["manifest.json"] = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
+    validate_builtin(payload)
+    return payload
+
+
+def validate_builtin(payload):
+    # Match the installer exactly. Never take output paths from training metadata.
+    fixtures = (ROOT / "tools/fixtures.ps1").read_text(encoding="utf8")
+    block = re.search(r"^function Get-BuddyBuiltinNames\s*\{([^}]+)\}", fixtures, re.M)
+    allowed = re.findall(r"'([a-zA-Z0-9._-]+)'", block[1]) if block else []
+    if (sorted(payload) != sorted(allowed) or not allowed
+            or any(name in (".", "..") or len(name) > 16 or not 0 < len(data) <= 32 * 1024**2
+                   for name, data in payload.items())):
+        raise ValueError("Files do not match the application model allowlist")
+    expected = {k: sha(v) for k, v in payload.items() if k != "manifest.json"}
+    if json.loads(payload["manifest.json"]) != expected:
+        raise ValueError("Built-in model manifest mismatch")
+
+
+def write_candidate(payload):
+    validate_builtin(payload)
+    root = ROOT / ".work/vision-candidates"
+    if root.resolve() != root:
+        raise ValueError("Expected a local candidate directory")
+    root.mkdir(parents=True, exist_ok=True)
+    target = Path(tempfile.mkdtemp(prefix="review-", dir=root)) / "models/builtin"
+    target.mkdir(parents=True)
+    # Write the manifest last. A failed build cannot appear to be a complete candidate.
+    for name in sorted(payload, key=lambda k: k == "manifest.json"):
+        file = target / name
+        with file.open("xb") as out:
+            out.write(payload[name])
+        if file.read_bytes() != payload[name]:
+            raise ValueError(f"Candidate write mismatch: {name}")
+    return target
 
 
 def archive_bytes(files, version):
-    """Build and re-read the archive before any payload reaches dist."""
+    """Audit the unflattened payload in memory before preparing a candidate."""
     if set(files) != V2:
         raise ValueError("Missing or unexpected Vision v2 component")
     season = json.loads(files["names.json"])["set"]
@@ -145,7 +190,7 @@ def archive_bytes(files, version):
             z.writestr(item, data, compress_type=ZIP_DEFLATED, compresslevel=6)
     raw = buf.getvalue()
     if len(raw) > MAX_ZIP:
-        raise ValueError("Vision archive exceeds the download limit")
+        raise ValueError("Vision audit archive exceeds the size limit")
     return raw, validate_archive(buf, season, version)
 
 
@@ -156,4 +201,4 @@ if __name__ == "__main__":
     parser.add_argument("--augments", type=Path, help="Reviewed augments .pt, .json and .onnx directory")
     parser.add_argument("--check-only", action="store_true", help="Verify cached inputs and archive in memory")
     args = parser.parse_args()
-    build(args.work.resolve(), ROOT / "dist", args.identity, args.augments, args.check_only)
+    build(args.work.resolve(), args.identity, args.augments, args.check_only)

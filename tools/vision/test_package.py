@@ -1,4 +1,4 @@
-"""Offline synthetic regression for the Vision v1/v2 archive and registration.
+"""Offline regression for application model candidates and frozen legacy archives.
 
 Run with python -B tools/vision/test_package.py -v. No ML environment, model
 downloads, user directory, training corpus or changes to index.json needed.
@@ -111,10 +111,10 @@ class VisionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             register.package_guide("dev")
 
-    def test_preserve_old_release_require_monotonic_revision_and_new_tag(self):
+    def test_old_read_only_archive_and_index_compatibility(self):
         v1 = {k: self.files[k] for k in register.V1}
         v1["README.md"] = v1["source/tools/vision/PACK.md"] = self.files["README.md"].replace(
-            self.version.encode(), b"1.1.0")
+            self.version.encode(), b"1.1.0").replace("内置识别模型".encode(), "视觉增强包".encode())
         old = register.entry(self.write("1.1.0", fixture_archive(v1)), 1)
         self.assertEqual(old["format"], 1)
         self.assertNotIn("augments", old)
@@ -126,31 +126,51 @@ class VisionTests(unittest.TestCase):
             package.archive_bytes(v1, self.version)
         raw, _ = package.archive_bytes(self.files, self.version)
         new = register.entry(self.write(self.version, raw), 2)
-        for invalid in [dict(new, revision=1), dict(new, tag=old["tag"])]:
-            with self.assertRaises(ValueError):
-                register.register(index, invalid)
-        register.register(index, new)
-        register.register(index, new)
-        self.assertEqual(index, {"packs": [old, new]})
+        with self.assertRaises(ValueError):
+            register.register(index, new)
+        self.assertEqual(index, {"packs": [old]})
 
-    def test_registration_preview_and_rollback_on_error(self):
+    def test_registration_is_read_only_in_both_modes(self):
         index = self.folder / "index.json"
-        initial = b'{"packs":[]}\n'
-        index.write_bytes(initial)
         raw, _ = package.archive_bytes(self.files, self.version)
         path = self.write(self.version, raw)
         argv = [str(path), "--revision", "2"]
+        initial = b'{"packs":[]}\\n'
+        index.write_bytes(initial)
         with patch.object(register, "INDEX", index), redirect_stdout(io.StringIO()):
-            register.main(argv + ["--check-only"])
-            self.assertEqual(index.read_bytes(), initial)
-            register.main(argv)
-            saved = index.read_bytes()
-            self.assertEqual(json.loads(saved)["packs"], [register.entry(path, 2)])
-            register.main(argv)
-            with self.assertRaises(ValueError):
-                register.main([str(path), "--revision", "1"])
-            self.assertEqual(saved, index.read_bytes())
-            self.assertFalse(index.with_suffix(".json.new").exists())
+            for args in (argv, argv + ["--check-only"]):
+                with self.assertRaises(ValueError):
+                    register.main(args)
+                self.assertEqual(index.read_bytes(), initial)
+                self.assertFalse(index.with_suffix(".json.new").exists())
+
+    def test_flat_builtin_candidate_and_source_allowlist(self):
+        files = package.builtin_files(self.files, self.version)
+        self.assertEqual(len(files), 18)
+        self.assertEqual(files, package.builtin_files(dict(reversed(self.files.items())), self.version))
+        self.assertTrue({"ORT-Notices.txt", "AGPL-3.0.txt"} <= set(files))
+        self.assertEqual(json.loads(files["manifest.json"]), {
+            k: register.sha(v) for k, v in files.items() if k != "manifest.json"})
+        with ZipFile(io.BytesIO(files["source.zip"])) as sources:
+            self.assertEqual(sources.namelist(), sorted(k for k in self.files if k.startswith("source/")))
+            for name in sources.namelist():
+                self.assertEqual(sources.read(name), self.files[name])
+        (self.folder / "tools").mkdir()
+        (self.folder / "tools/fixtures.ps1").write_bytes((package.ROOT / "tools/fixtures.ps1").read_bytes())
+        with patch.object(package, "ROOT", self.folder):
+            first = package.write_candidate(files)
+            second = package.write_candidate(files)
+            self.assertNotEqual(first, second)
+            self.assertTrue(first.is_relative_to(self.folder / ".work/vision-candidates"))
+            self.assertEqual(first.parts[-2:], ("models", "builtin"))
+            self.assertEqual(files, {p.name: p.read_bytes() for p in first.iterdir()})
+            with self.assertRaisesRegex(ValueError, "manifest mismatch"):
+                package.write_candidate({**files, "board.onnx": b"damaged"})
+            for extra in ("../unexpected", "personal.json", "source/records.png"):
+                with self.assertRaises(ValueError):
+                    package.write_candidate({**files, extra: b"n/a"})
+            self.assertFalse((self.folder / "dist").exists())
+            self.assertFalse((self.folder / "models").exists())
 
     def test_reject_incomplete_models_extra_payload_and_changed_release_source(self):
         for name in register.EXTRAS | {"source/tools/vision/train_identity.py", "MIT.txt"}:

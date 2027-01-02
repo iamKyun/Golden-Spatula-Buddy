@@ -376,6 +376,8 @@ cargo test --manifest-path src-tauri/Cargo.toml --release pc_shop_sequence -- --
 
 ## 更新内置模型
 
+使用 `./tools/vision/train.ps1 -Python $python -PackageVision` 在 `.work/vision-candidates/review-*/models/builtin/` 生成待审核的目录。每次使用独立目录，不覆盖项目或应用中的模型。只需在内存中离线复核时，改用 `-CheckVision`。两种方式都需要提前备好训练产物、对应源码和本地依赖。
+
 1. 在隔离目录完成训练、独立回放和实战验证。比较新旧模型的错报、漏认、未核实输出与 CPU 耗时。只使用已审核的权重和来源，候选试验保留在 `.work/`。
 2. 按[模型说明](../models/builtin/README.md)复核适用赛季、完整弈子名单、强化图标组、类别顺序和拒识阈值。同步变更对应的 ONNX、标签文件及摘要。更换 CPU 运行库时还需更新 [vision.rs](../src-tauri/src/vision.rs) 中的固定摘要。
 3. 保留[第三方许可](THIRD_PARTY.md)。把对应训练脚本、可编辑权重与上游源码放进 `models/builtin/source.zip`，按模型说明还原并验证。不可带入私人目录、原始检查点、标注、游戏截图或录像。

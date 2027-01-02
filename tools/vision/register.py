@@ -1,4 +1,4 @@
-"""Register a verified GitHub Release asset in the auto-update catalog."""
+"""Read-only validation of frozen Vision releases and local model inputs."""
 import argparse
 import io
 import json
@@ -68,7 +68,7 @@ def package_guide(version):
     return raw.replace(marker, f"适用于金铲铲搭子 {version} Windows x64".encode())
 
 
-def validate_archive(archive, season, version):
+def validate_archive(archive, season, version, *, historic=False):
     """Audit the exact release tree without extracting or importing archive code."""
     with ZipFile(archive) as z:
         names = z.namelist()
@@ -82,7 +82,14 @@ def validate_archive(archive, season, version):
                     or f.flag_bits & 1 or f.compress_type != ZIP_DEFLATED):
                 raise ValueError("Unexpected ZIP entry metadata")
         tree = {name[len(ROOT):] for name in names}
-        if tree not in (V1 | {"manifest.json"}, V2 | {"manifest.json"}):
+        # The original S19 v2 release shipped its then-current training source list.
+        # Its exact archive hash must already be pinned by the frozen catalog.
+        expected = V2
+        if historic:
+            scripts = SOURCE_V1 | {"train_identity.py", "train_augments.py", "official_catalog.py",
+                                   "register.py", "classifiers.py"}
+            expected = BASE | EXTRAS | {"source/tools/vision/" + name for name in scripts}
+        if tree not in (V1 | {"manifest.json"}, expected | {"manifest.json"}):
             raise ValueError("Invalid Vision file list")
         fmt = 1 if tree == V1 | {"manifest.json"} else 2
         if z.getinfo(ROOT + "manifest.json").file_size > 128 * 1024:
@@ -104,15 +111,16 @@ def validate_archive(archive, season, version):
             if name == "names.json":
                 labels = decode(data)
             if name == "README.md":
-                header = f"# 金铲铲搭子视觉增强包 · S{season}\n\n适用于金铲铲搭子 {version} Windows x64"
+                title = "视觉增强包" if historic or fmt == 1 else "内置识别模型"
+                header = f"# 金铲铲搭子{title} · S{season}\n\n适用于金铲铲搭子 {version} Windows x64"
                 if not data.startswith(header.encode()):
                     raise ValueError("Vision version or season mismatch")
-            if fmt == 2 and name.startswith("source/tools/vision/"):
+            if fmt == 2 and not historic and name.startswith("source/tools/vision/"):
                 expected = source_path(name.rsplit("/", 1)[1]).read_bytes().replace(b"\r\n", b"\n")
                 if data != expected:
                     raise ValueError(f"Source differs from the release checkout: {name}")
         guide_hash = sha(package_guide(version)) if fmt == 2 else hashes["source/tools/vision/PACK.md"]
-        if hashes["README.md"] != guide_hash:
+        if not historic and hashes["README.md"] != guide_hash:
             raise ValueError("Inconsistent package documentation")
         if (set(labels) != {"set", "labels"} or type(labels["set"]) is not int
                 or labels["set"] != season or not isinstance(labels["labels"], list)
@@ -139,42 +147,27 @@ def entry(path, revision):
     checksum = sidecar.read_text(encoding="ascii").split()
     if checksum != [digest, path.name]:
         raise ValueError("Check the downloaded ZIP and its SHA-256")
-    fields = validate_archive(io.BytesIO(data), int(season), tag[1:])
+    historic = any(p["sha256"] == digest and p["size"] == len(data)
+                   for p in decode(INDEX.read_bytes())["packs"])
+    fields = validate_archive(io.BytesIO(data), int(season), tag[1:], historic=historic)
     return dict(**fields, revision=revision, tag=tag, size=len(data), sha256=digest)
 
 
 def register(index, item):
-    packs = index["packs"]
-    for old in packs:
-        if old == item:
-            return
-        if old["tag"] == item["tag"] and old["set"] == item["set"]:
-            raise ValueError("Published asset already registered")
-        if (all(old[k] == item[k] for k in ("set", "roster"))
-                and old["revision"] >= item["revision"]):
-            raise ValueError("Use a higher revision for this roster")
-    if item["format"] != 2 or not re.fullmatch("[0-9a-f]{64}", item.get("augments", "")):
-        raise ValueError("Only previously registered format 1 archives are supported")
-    packs.append(item)
+    """Only allow verification of an existing entry. Never mutate the legacy catalog."""
+    if item not in index["packs"]:
+        raise ValueError("旧版模型索引已冻结，新模型请随应用发布")
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="只读复核旧版视觉附件。新版识别模型随应用发布。")
     parser.add_argument("archive", type=Path)
     parser.add_argument("--revision", type=int, required=True)
-    parser.add_argument("--check-only", action="store_true", help="Validate without changing index.json")
+    parser.add_argument("--check-only", action="store_true", help="兼容旧命令，所有检查均只读")
     args = parser.parse_args(argv)
     item = entry(args.archive, args.revision)
     catalog = decode(INDEX.read_bytes())
-    old_count = len(catalog["packs"])
     register(catalog, item)
-    if not args.check_only and len(catalog["packs"]) != old_count:
-        tmp = INDEX.with_suffix(".json.new")
-        payload = (json.dumps(catalog, indent=2) + "\n").encode()
-        if len(payload) > 128 * 1024:
-            raise ValueError("Vision index exceeds the download limit")
-        tmp.write_bytes(payload)
-        tmp.replace(INDEX)
     print(json.dumps(item, indent=2))
 
 
