@@ -32,6 +32,7 @@ require('./season-rules.cjs');
 require('./rounds.cjs').regressions();
 require('./opening.cjs');
 require('./equipment.cjs');
+require('./directions.cjs');
 require('./outlook.cjs');
 require('./decision.cjs');
 require('./scouting.cjs');

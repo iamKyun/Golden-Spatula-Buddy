@@ -4,11 +4,13 @@ const Match=(()=>{
   function directions(plan){
     const {b,rows}=plan;
     if(b.lock||rows.length<2)return '';
-    return '<div class="matchDirections" aria-label="选择本局阵容">'+rows.slice(0,3).map(({c,matched,required})=>{
+    return '<div class="matchDirections" aria-label="选择本局阵容">'+rows.slice(0,3).map(({c,matched,required,direction,exclusive})=>{
       const units=E.playable(c),carry=units.find(h=>h.isCarry)||units[0];
-      const note=required.length?'需指定强化':'已有 '+matched.length+' / '+units.length;
-      return '<div class="matchOption"><button data-do="playComp" data-id="'+esc(c.compId)+'" aria-label="'+esc('本局使用 · '+c.name)+'">'+
-        image('h',carry.heroId)+'</button><div><b>'+esc(c.name)+'</b><small>'+note+'</small></div></div>';
+      const count='已有 '+matched.length+' / '+units.length;
+      const note=required.length?'需指定强化':exclusive?'已选专属强化':direction||count;
+      const detail=[c.name,note,note!==count&&count].filter(Boolean).join(' · ');
+      return '<div class="matchOption" title="'+esc(detail)+'"><button data-do="playComp" data-id="'+esc(c.compId)+'" aria-label="'+esc('本局使用 · '+detail)+'">'+
+        image('h',carry.heroId)+'</button><div><b>'+esc(c.name)+'</b><small>'+esc(note)+'</small></div></div>';
     }).join('')+'</div>';
   }
   function hexes({b,picks,play}){

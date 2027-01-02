@@ -3,6 +3,7 @@
 #matchPanel .matchHeader small {display:flex;gap:7px;align-items:center}
 #matchPanel .matchHeader small:before {content:"";width:7px;height:7px;background:var(--foil);transform:rotate(45deg);box-shadow:0 0 9px #ffd47477}
 .matchOption button {position:static}
+.matchOption small {display:block;white-space:normal;overflow-wrap:anywhere}
 .matchOption button:after {border-radius:9px}
 .matchOption:first-child {border-color:var(--accent-line);background:var(--lead)}
 .matchNow,.playTitle,.chaseUnit,.needItem,.reviewHead,.reviewRow {display:flex;align-items:center;gap:8px}

@@ -1762,6 +1762,11 @@
     check.targetUnpinned=!boardNow().lock&&q('#guideBar small')?.textContent==='推荐';
     const candidates=all('#matchPanel [data-do=playComp]');
     check.matchEnter=candidates.length===3&&!q('#dialog').open&&
+      candidates.every((button,j)=>{
+        const row=Coach.current().rows[j],card=button.closest('.matchOption');
+        return button.getAttribute('aria-label').includes(row.c.name)&&card.scrollWidth<=card.clientWidth+1&&
+          (!row.direction||row.required.length||row.exclusive||card.textContent.includes(row.direction));
+      })&&
       q('#matchPanel .matchCount progress').max===E.playable(Coach.current().r.c).length&&
       q('#matchPanel .matchShop').getBoundingClientRect().top<q('#matchPanel .matchDirections').getBoundingClientRect().top;
     audit();await snap('matchPick');

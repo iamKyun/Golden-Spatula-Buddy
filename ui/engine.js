@@ -159,6 +159,51 @@
 
   // Do not equate having a trait with owning every champion that provides it.
   // The roster's printed thresholds also distinguish "6 护卫" from splash traits.
+  // Only automatic team selection needs to tell a deployed carry from a
+  // spare one-cost. Keep the library, the actual roster and buy rules intact.
+  function directionEvidence(b){
+    if(!tempo.turn(b.round)||b.lock)return;
+    const stage=Number(b.round.split('-')[0]);
+    const singles=new Set(),field=new Map();
+    for(const p of b.pieces||[]){
+      const star=verifiedStar(p,b);
+      if(!star)continue;
+      const [id,slot]=p;
+      if(slot!=null){
+        if(star===1&&b.pieces.filter(v=>v[0]===id).length===1)singles.add(id);
+      }else if(star>=2&&b.pieces.filter(v=>v[0]===id&&v[1]==null).length===1)field.set(id,star);
+    }
+    return {stage,singles,field};
+  }
+  function directionFit(evidence,units,gears,items){
+    const {stage,singles,field}=evidence,early=stage<=2,late=stage>=4;
+    let loose=0,weight=0,bonus=0,note='';
+    for(const h of units){
+      const id=h.heroId;
+      if(!core(h)){
+        if(singles.has(id)&&[1,2].includes(h.price)&&h.heroStarNum!==3)loose++;
+        continue;
+      }
+      // A pair of components must be available together. A partial recipe
+      // or a carousel wish adds no new evidence for this direction.
+      const fits=gears.filter(g=>g.heroId===id&&g.type!=='part');
+      const gear=fits.find(g=>g.type==='owned')||fits[0],star=field.get(id);
+      const role=h.isCarry?1:.6;
+      if(gear)weight+=role*fits.reduce((n,g)=>n+(g.type==='owned'?1:.65),0);
+      const score=star?role*((late?.105:.065)+(star===3?.04:0)):0;
+      if(score>bonus){
+        bonus=score;
+        note=(h.heroName||'主力')+'已'+(star===3?'三星':'两星');
+      }
+      if(!note&&gear)note=(gear.type==='owned'?'已有':'可合')+items[gear.equipId].name;
+    }
+    // An early core item can be a lead even before the first target arrives.
+    // Once the board is established it cannot erase a zero-overlap penalty.
+    const kit=Math.min(1.5,weight);
+    const lead=late?0:early?(field.size?.65:1):.45;
+    return {loose:loose*(late?.7:.55),bonus:bonus+kit*(early?.12:late?.025:.06),
+      missing:.3*(1-Math.min(1,kit)*lead),note};
+  }
   function rank(db,board,options={}) {
     const funds=tempo.funds(db,board);
     const have = new Set(board.units || []);
@@ -172,6 +217,7 @@
     const count = (f) => Math.max(1,db.comps.filter(f).length);
     const frequency = Object.fromEntries(observed.map(([name])=>[name,count(c=>c.traits.some(t=>t.name===name))]));
     const full=benchFull(board);
+    const evidence=options.auto&&directionEvidence(board);
     const results = pool.map(c=>{
       const units=playable(c);
       const matched=units.filter(h=>have.has(h.heroId));
@@ -196,33 +242,38 @@
         overlap.push({name,n,target,weight:weight*factor*coverage});
       }
       overlap.sort((a,b)=>b.weight-a.weight);
-      const pick=matched.reduce((sum,h)=>sum+(h.isCarry?1.64:core(h)?1.36:1),0);
-      const ownedScore=have.size ? .64*matched.length/have.size+.36*clamp(pick/Math.min(have.size*1.42,units.length)) : 0;
+      // Allocate each component once, in the same order as the handoff plan.
+      const gears=board.items?.length?gear({equips:units.slice().sort((a,b)=>
+        Number(!!b.isCarry)-Number(!!a.isCarry)||Number(!!core(b))-Number(!!core(a)))
+        .flatMap(h=>(c.equips||[]).filter(e=>e.heroId===h.heroId))},board.items,items):[];
+      const good=gears.filter(e=>e.type!=='part').length;
+      const direction=evidence&&!units.some(h=>board.tasks?.[h.heroId]?.blocked)?
+        directionFit(evidence,units,gears,items):null;
+      const loose=direction?.loose||0;
+      const pick=matched.reduce((sum,h)=>sum+(h.isCarry?1.64:core(h)?1.36:1),0)-loose;
+      const ownedScore=have.size ? .64*(matched.length-loose)/have.size+.36*clamp(pick/Math.min(have.size*1.42,units.length)) : 0;
       const matchT=traitTotal ? traitMatch/traitTotal : 0;
       const w=have.size && traitTotal ? Math.min(.76,.42+.085*have.size) : (have.size ? 1 : 0);
       const fit=ownedScore*w+matchT*(1-w);
       // The guide feed publishes rates but no sample counts. Use a neutral
       // confidence prior instead of inferring a sample size from popularity.
       const reliability=Number.isFinite(c.sampleCount)?c.sampleCount/(c.sampleCount+120):0;
-      const stats=clamp(.5+reliability*((c.top4Rate-50)/42+(4.5-c.avgPlacement)*.24));
+      const stats=reliability&&Number.isFinite(c.top4Rate)&&Number.isFinite(c.avgPlacement)?
+        clamp(.5+reliability*((c.top4Rate-50)/42+(4.5-c.avgPlacement)*.24)):.5;
       const shopScore=Math.min(1,buying.reduce((s,h)=>s+(core(h)?.53:.25),0));
       const contested=competition(c,board.rivals,board.round);
       const pressure=contested.reduce((n,r)=>n+r.pressure,0);
-      // Allocate each component once, in the same order as the handoff plan.
-      const gears=board.items?.length?gear({equips:units.slice().sort((a,b)=>
-        Number(!!b.isCarry)-Number(!!a.isCarry)||Number(!!core(b))-Number(!!core(a)))
-        .flatMap(h=>(c.equips||[]).filter(e=>e.heroId===h.heroId))},board.items,items):[];
-      const good=gears.filter(e=>e.type!=='part').length;
       const selected=board.augments||[];
       const required=c.conditions.filter(t=>!selected.includes(String(t.value)));
       const common=selected.filter(id=>c.augments?.includes(db.hex[id]));
       const discount=(Number.isFinite(c.sampleCount)&&c.sampleCount<50?.05:0)+(required.length?.085:0);
       let score=hasBoard ? fit*.76+stats*.16+shopScore*.08-discount : stats-discount;
-      if(hasBoard && !overlap.length && !matched.length)score-=.3;
+      if(hasBoard&&!overlap.length&&!matched.length)score-=direction?.missing??.3;
+      if(direction)score+=direction.bonus;
       score+=Math.min(.21,good*.079+(gears.length>good?.021:0))+
         .072*common.length+.17*(c.conditions.length-required.length)-Math.min(.32,.1*pressure+(pressure>=2?.04:0));
-      if(board.goal==='win')score+=clamp(c.topRate/35)*.105;
-      if(board.goal==='safe')score+=clamp((c.top4Rate-40)/25)*.09+Math.min(.06,pick*.014);
+      if(board.goal==='win'&&Number.isFinite(c.topRate))score+=clamp(c.topRate/35)*.105;
+      if(board.goal==='safe')score+=clamp(((c.top4Rate??0)-40)/25)*.09+Math.min(.06,pick*.014);
       const gate=board.tasks?.[units.find(h=>h.isCarry)?.heroId];
       if(hasBoard&&gate&&!gate.ready){
         if(gate.low)score-=Math.min(.08,(gate.min-gate.level)*.02);
@@ -230,7 +281,7 @@
       }
       if(units.some(h=>board.tasks?.[h.heroId]?.blocked))score-=.35;
       if(board.lock===c.compId)score+=4;
-      return {c,matched,buying,funds,offer:shopOffer(full?upgrades:[...upgrades,...buying],board.economy?.gold,funds),missing,overlap,score,hasBoard,fit,gears,contested,pressure,common,required};
+      return {c,matched,buying,funds,direction:direction?.note,offer:shopOffer(full?upgrades:[...upgrades,...buying],board.economy?.gold,funds),missing,overlap,score,hasBoard,fit,gears,contested,pressure,common,required};
     });
     return results.sort((a,b)=>{
       if(options.sort==='pick')return (b.c.pickRate??-1)-(a.c.pickRate??-1);
