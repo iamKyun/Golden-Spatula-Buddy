@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from classifiers import check_labels
-from eval_identity import checked_spec, recording_groups
+from eval_identity import active_spec, checked_spec, recording_groups
 
 SPLITS = ("train", "valid", "test")
 ZONES = ("f", "b")
@@ -88,12 +88,14 @@ def markdown(report):
         "只统计己方和视角未知的裁片。同场直播、同局和近重复画面关联的录像合并计数。数量不代表识别准确率。"
         "「未知」表示尚未确认的身份，不保证是空格或负样本。",
         "",
-        "| 弈子 | 编号 | 已入模型 | 训练场上 | 训练席 | 录像 | 验证场上 | 验证席 | 录像 | 测试场上 | 测试席 | 录像 | 模拟训练 |",
+        "| 弈子 | 编号 | 已启用 | 训练场上 | 训练席 | 录像 | 验证场上 | 验证席 | 录像 | 测试场上 | 测试席 | 录像 | 模拟训练 |",
         "|---|---|---|" + "---:|" * 10,
     ]
     rows = sorted(report["rows"], key=lambda r: (r["train"]["recordings"], r["id"]))
     for row in rows + [dict(report["unlabeled"], name="未知", id="?", model=None)]:
         included = {None: "—", True: "是", False: "否"}[row["model"]]
+        if row["id"] in report.get("withdrawn_ids", ()):
+            included = "已停用"
         fields = [safe(row["name"]), row["id"], included]
         for split in SPLITS:
             fields.extend(cells(row[split]))
@@ -123,11 +125,13 @@ def main():
     args = parser.parse_args()
     from train_identity import dataset, read, write
     library = read(args.library)
-    ids = checked_spec(args.model, library)["ids"] if args.model else None
+    spec = active_spec(checked_spec(args.model, library))[0] if args.model else None
     # Use the trainer's checks for crop size and source, game and duplicate isolation.
     from identity_links import scan
     rows, images, _ = dataset(args.records, ["?"] + [str(h["id"]) for h in library["heroes"]])
-    report = coverage(library, rows, ids)
+    report = coverage(library, rows, spec["ids"] if spec else None)
+    if spec:
+        report["withdrawn_ids"] = spec["withdrawn_ids"]
     report["links"] = scan(rows, images)
     args.out.mkdir(parents=True, exist_ok=True)
     target = args.out / "coverage.json"

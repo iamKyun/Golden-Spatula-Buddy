@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from classifiers import sha
-from eval_identity import checked_spec, compare, counts, paired_changes, summarize
+from eval_identity import active_spec, checked_spec, compare, counts, paired_changes, summarize
 
 
 def report(field, bench, view="unknown"):
@@ -51,6 +51,28 @@ class IdentityReport(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize(spec, rows, ["1", "3", "?"])
 
+    def test_withdrawn_column_stays_in_score_order_but_not_coverage(self):
+        from identity_coverage import coverage, markdown
+        spec = dict(ids=["1", "2", "3"], roster=[["1", "A"], ["2", "B"], ["3", "C"]],
+                    set=19, sha256="hash", threshold=.95)
+        rules = {"19": {"withdrawnIdentityLabels": {"hash": [{"id": "2", "name": "B"}]}}}
+        active, labels = active_spec(spec, rules)
+        self.assertEqual(spec["ids"], ["1", "2", "3"])
+        self.assertEqual(labels, ["?", "1", "?", "3"])
+        self.assertEqual(active["ids"], ["1", "3"])
+        self.assertEqual(active_spec(dict(spec, sha256="retrained"), rules)[1], ["?", "1", "2", "3"])
+        rows = [dict(source="test", label=k, split="test", zone="f") for k in ["1", "2", "?", "3"]]
+        report = summarize(active, rows, [labels[i] for i in [1, 2, 2, 3]])
+        self.assertEqual(report["withdrawn_ids"], ["2"])
+        self.assertEqual((report["classes"], report["tested_classes"]), (2, 2))
+        self.assertEqual((report["all"]["miss"], report["all"]["uncovered"]), (1, 1))
+        self.assertEqual(report["all"]["false_name"], 0)
+        library = dict(set=19, heroes=[dict(id=i, name=n) for i, n in spec["roster"]])
+        audit = coverage(library, rows, active["ids"])
+        audit["withdrawn_ids"] = active["withdrawn_ids"]
+        self.assertEqual(audit["model_classes"], 2)
+        self.assertIn("| B | 2 | 已停用 |", markdown(audit))
+
     def test_digest_threshold_and_output_order_must_match(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)
@@ -66,6 +88,19 @@ class IdentityReport(unittest.TestCase):
                         checked_spec(path, library)
                 else:
                     self.assertEqual(checked_spec(path, library), manifest)
+
+    def test_candidate_matches_desktop_size_limits(self):
+        from classifiers import IDENTITY_MODEL_BYTES, IDENTITY_SPEC_BYTES, check_identity_size
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            for name, limit in (("identity.json", 64 * 1024), ("identity.onnx", 2 * 1024**2)):
+                path = directory / name
+                for length in [0, limit + 1]:
+                    path.write_bytes(bytes(length))
+                    with self.assertRaisesRegex(ValueError, "desktop limit"):
+                        checked_spec(directory, {})
+                path.write_bytes(bytes(limit))
+                check_identity_size(path, IDENTITY_SPEC_BYTES if name.endswith("json") else IDENTITY_MODEL_BYTES)
 
     def test_visible_improvement_cannot_hide_a_lost_card_in_the_same_zone(self):
         rows = [dict(source="private", label=k, zone=z, split="test")

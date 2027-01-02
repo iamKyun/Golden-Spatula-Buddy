@@ -8,7 +8,7 @@ from collections import Counter
 import json
 from pathlib import Path
 
-from classifiers import check_labels, decode, sha
+from classifiers import IDENTITY_SPEC_BYTES, check_identity_size, check_labels, decode, sha
 
 VIEWS = ("own", "opponent", "unknown")
 ZONES = ("f", "b")
@@ -42,6 +42,8 @@ def recording_groups(rows):
 
 
 def checked_spec(model, library):
+    check_identity_size(model / "identity.json", IDENTITY_SPEC_BYTES)
+    check_identity_size(model / "identity.onnx")
     spec = decode((model / "identity.json").read_bytes())
     roster = sorted([[str(h["id"]), h["name"]] for h in library["heroes"]])
     check_labels(roster)
@@ -56,6 +58,25 @@ def checked_spec(model, library):
             or spec["sha256"] != sha((model / "identity.onnx").read_bytes())):
         raise ValueError("Check identity model digest, season, classes and threshold")
     return spec
+
+
+def withheld_labels(spec, rules=None):
+    """Apply the same graph-specific, season-scoped exclusions as the desktop."""
+    if rules is None:
+        from register import source_path
+        rules = decode(source_path("season-rules.json").read_bytes())
+    exclusions = rules.get(str(spec["set"]), {}).get("withdrawnIdentityLabels", {})
+    labels = dict(spec["roster"])
+    return {record["id"] for record in exclusions.get(spec["sha256"], [])
+            if record["id"] in spec["ids"] and labels.get(record["id"]) == record["name"]}
+
+
+def active_spec(spec, rules=None):
+    """Keep the original logit order for decoding. Coverage uses only enabled labels."""
+    withdrawn = withheld_labels(spec, rules)
+    columns = ["?"] + ["?" if key in withdrawn else key for key in spec["ids"]]
+    return dict(spec, ids=[key for key in spec["ids"] if key not in withdrawn],
+                withdrawn_ids=sorted(withdrawn)), columns
 
 
 def counts(pairs):
@@ -122,6 +143,7 @@ def summarize(spec, rows, predictions):
                       "confused_for": sum(y not in ("?", key) and p == key for _, _, y, p in cases)}
     return {"set": spec["set"], "model_sha256": spec["sha256"], "threshold": spec["threshold"],
             "classes": len(spec["ids"]), "roster": len(roster),
+            "withdrawn_ids": spec.get("withdrawn_ids", []),
             "experiment_only": True,
             "tested_classes": sum(by_id[k]["test"] > 0 for k in spec["ids"]),
             "test_sources": len(set(groups.values())),
@@ -233,7 +255,7 @@ def main():
         raise ValueError("No held-out data")
     x = downsample_filter(x[test])
     model = session(args.model / "identity.onnx")
-    ids = ["?"] + spec["ids"]
+    spec, ids = active_spec(spec)
     predictions = []
     for i in range(0, len(x), 32):
         batch = x[i:i+32]

@@ -369,6 +369,8 @@ def main():
     torch.onnx.export(net, torch.zeros(1, 3, 48, 40), path, input_names=["rgb"],
                       output_names=["scores"], dynamic_axes={"rgb": {0: "n"}, "scores": {0: "n"}},
                       opset_version=17, dynamo=False)
+    from classifiers import check_identity_size
+    check_identity_size(path)
     run = session(path)
 
     def predict(batch):

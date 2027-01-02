@@ -91,6 +91,13 @@ class SupplementTests(unittest.TestCase):
         self.assertEqual([net.ids[i] if p >= .95 else "?" for i, p in zip(y, confidence)],
                          ["4", "?", "?", "?", "3", "1"])
         torch.testing.assert_close(confidence[-2:], torch.softmax(x[-2:, 3:6], 1)[0, 2].expand(2))
+        # Both votes round to 100% in float32. Preserve the weaker branch's
+        # other class scores, regardless of input order.
+        strong = torch.tensor([[0., 34., -2.]])
+        weak = torch.tensor([[3., 28., -4.]])
+        self.assertEqual(torch.softmax(strong, 1)[0, 1], torch.softmax(weak, 1)[0, 1])
+        for left, right in [(strong, weak), (weak, strong)]:
+            torch.testing.assert_close(pair(torch.cat([strong, left, right], 1)), weak)
 
     @unittest.skipUnless(importlib.util.find_spec("safetensors") and importlib.util.find_spec("onnx"),
                          "Optional classifier export dependencies not installed")

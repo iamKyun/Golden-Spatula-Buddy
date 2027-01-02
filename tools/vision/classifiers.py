@@ -9,6 +9,16 @@ import json
 import re
 
 
+# Match the native identity loader before reporting any candidate metrics.
+IDENTITY_MODEL_BYTES = 2 * 1024**2
+IDENTITY_SPEC_BYTES = 64 * 1024
+
+
+def check_identity_size(path, limit=IDENTITY_MODEL_BYTES):
+    if not path.is_file() or not 0 < path.stat().st_size <= limit:
+        raise ValueError(f"{path.name} exceeds the desktop limit or is empty (1..{limit} bytes)")
+
+
 # The private .pt files are inputs only. Never copy a checkpoint or a training
 # directory to a release. Review all four hashes together for each new run.
 REVIEWED = {
@@ -149,7 +159,7 @@ def verified_model(kind, folder):
     def read(ext):
         name = kind + ext
         path = folder / name
-        if not path.is_file() or path.stat().st_size > (65536 if ext == ".json" else 2 * 1024**2):
+        if not path.is_file() or path.stat().st_size > (IDENTITY_SPEC_BYTES if ext == ".json" else IDENTITY_MODEL_BYTES):
             raise ValueError(f"Missing or oversized classifier input: {name}")
         return checked(name, path.read_bytes())
 

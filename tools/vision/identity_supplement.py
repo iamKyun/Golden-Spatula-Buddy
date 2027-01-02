@@ -6,7 +6,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from eval_identity import recording_groups
+from eval_identity import recording_groups, withheld_labels
 from identity_stability import measure, predictions
 
 
@@ -65,14 +65,6 @@ def calibrate(logits, ids, expected, available, eligible, floor, recordings, zon
                 hits += n
                 break
     return gates, hits
-
-
-def withheld_labels(spec, rules):
-    """Apply the same graph-specific, season-scoped exclusions as the desktop."""
-    exclusions = rules.get(str(spec["set"]), {}).get("withdrawnIdentityLabels", {})
-    labels = dict(spec["roster"])
-    return {record["id"] for record in exclusions.get(spec["sha256"], [])
-            if record["id"] in spec["ids"] and labels.get(record["id"]) == record["name"]}
 
 
 class PrimaryProjection(nn.Module):
@@ -160,10 +152,18 @@ class Agreement(nn.Module):
         self.first = first
         self.second = second
 
+    @staticmethod
+    def vote(logits):
+        # Softmax rounds sufficiently confident votes to 1.0. Log odds keep
+        # the ordering of those votes in both PyTorch and the CPU export.
+        top, index = logits.max(1, keepdim=True)
+        rest = logits.scatter(1, index, -10000.)
+        return top - torch.logsumexp(rest, 1, keepdim=True), index
+
     def forward(self, x):
         a, b = self.first(x), self.second(x)
-        pa, ia = torch.softmax(a, 1).max(1, keepdim=True)
-        pb, ib = torch.softmax(b, 1).max(1, keepdim=True)
+        pa, ia = self.vote(a)
+        pb, ib = self.vote(b)
         return torch.where(ia == ib, torch.where(pa < pb, a, b), torch.zeros_like(a))
 
 
@@ -261,9 +261,7 @@ class SupplementPlan:
         self.ids, self.original = ids, ["?"] + spec["ids"]
         self.roster = [key for key, _ in spec["roster"]]
         self.digest, self.threshold = spec["sha256"], spec["threshold"]
-        from register import source_path
-        rules = read(source_path("season-rules.json"))
-        self.withdrawn = withheld_labels(spec, rules)
+        self.withdrawn = withheld_labels(spec)
         if self.withdrawn:
             keep = [key for key in self.original if key not in self.withdrawn]
             self.base = PrimaryProjection(self.base, self.original, keep, self.roster).eval()
