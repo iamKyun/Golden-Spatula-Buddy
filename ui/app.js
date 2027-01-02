@@ -523,7 +523,7 @@ document.addEventListener('click',e=>{
     case 'hero':Guide.hero(id,el.closest('[data-comp]')?.dataset.comp);break;
     case 'stage':case 'plan':Guide.choose(action,Number(id));break;
     case 'copy':Lineup.copy(id);break;
-    case 'strategyDetail':send(action,{id,set:db.set,version:db.version});break;
+    case 'strategyDetail':LibrarySync.loadDiagram(id);break;
     case 'sync':LibrarySync.retry();break;
     case 'syncVision':case 'source':case 'heroSource':send(action,{id});break;
   }

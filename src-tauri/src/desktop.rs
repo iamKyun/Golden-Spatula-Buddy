@@ -78,9 +78,12 @@ fn complete_art(app: &AppHandle, state: &Shared, db: &Arc<Value>) {
     }
 }
 
+// Each owner of the data lock posts a final empty progress event. A request
+// racing the first event must never leave the WebView in a busy state.
 fn sync(app: AppHandle) {
     let state = app.state::<StateRef>().inner().clone();
     if state.busy.swap(true, Ordering::SeqCst) {
+        post(&app, "toast", "正在更新资料，请稍后重试");
         return;
     }
     thread::spawn(move || {
@@ -130,6 +133,7 @@ fn fetch_diagram(app: AppHandle, id: String, version: String, set: u64) {
         post(&app, "toast", "正在同步资料，请稍后再加载站位");
         return;
     }
+    post(&app, "progress", "加载攻略站位…");
     thread::spawn(move || {
         low_priority();
         let active = state.lib.read().unwrap().clone();
@@ -172,8 +176,19 @@ fn fetch_diagram(app: AppHandle, id: String, version: String, set: u64) {
                 "strategyDetail",
                 json!({"comp":comp,"set":set,"version":version}),
             ),
-            Err(e) => post(&app, "toast", format!("加载站位失败 · {e}")),
+            Err(e) => {
+                if let Some(until) = data::retry_at(&state.dir) {
+                    post(
+                        &app,
+                        "syncIssue",
+                        json!({"retryAt":until,"scope":"diagram"}),
+                    );
+                } else {
+                    post(&app, "toast", format!("加载站位失败 · {e}"));
+                }
+            }
         }
+        post(&app, "progress", "");
     });
 }
 
@@ -253,6 +268,9 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                 sync(app.clone());
             } else if !lib.is_null() {
                 let _ = state.model_checks.try_send(());
+                if let Some(until) = data::retry_at(&state.dir) {
+                    post(&app, "syncIssue", json!({"retryAt":until,"silent":true}));
+                }
                 // A previous first run may have closed mid-download. Resume only
                 // missing images without hitting the ranking or guide APIs.
                 #[cfg(not(feature = "smoke"))]

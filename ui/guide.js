@@ -25,7 +25,8 @@ const Guide=(()=>{
 
   function guideBoard(c){
     if(c.heroes.length&&c.heroes.every(h=>h.position))return grid(c.heroes);
-    if(c.kind==='guide')return action('strategyDetail','refresh','从 DataTFT 加载攻略站位',c.compId,'outline',null,'加载攻略站位');
+    if(c.kind==='guide')return action('strategyDetail','refresh','从 DataTFT 加载攻略站位',c.compId,'outline',null,'加载攻略站位')+
+      '<small id="diagramStatus" class="smallnote" role="status"></small>';
     return '<p class="smallnote">这组对局只统计了阵容，未提供站位。</p>';
   }
   function diagramReady(team){
@@ -281,6 +282,7 @@ const Guide=(()=>{
         (unlocks?section('解锁条件','DataTFT')+'<div class="describe">'+unlocks+'</div>':'')+mechanics(c,b)+
         (c.archive?'':c.gameCode?'<details class="guideCode"><summary>阵容码</summary><code>'+esc(c.gameCode)+'</code></details>':'<p class="smallnote">暂无阵容码</p>')+
         '</div></div>';
+      LibrarySync.diagram();
     }
     if(playing)Match.paint(active);
     if($('#compRoute'))$('#compRoute')._route=routeKey;

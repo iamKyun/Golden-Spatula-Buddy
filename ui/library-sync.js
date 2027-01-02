@@ -11,7 +11,15 @@ const LibrarySync=(()=>{
     const time=until.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
     return 'DataTFT 暂时限制访问，'+day+time+' 后可重新同步。';
   }
+  function diagram(){
+    const button=$('#guide button[data-do=strategyDetail]');
+    if(!button)return;
+    const hint=$('#diagramStatus');
+    button.disabled=busy||blocked();
+    if(hint)hint.textContent=blocked()?notice():busy?$('#progress').textContent:'';
+  }
   function refresh(){
+    diagram();
     const message=notice(),waiting=blocked();
     $('#sync').disabled=busy||waiting;
     $('#sync').setAttribute('aria-busy',String(busy));
@@ -45,7 +53,7 @@ const LibrarySync=(()=>{
         wake=setTimeout(refresh,delay+50);
       }
     }
-    if(db)toast('未能更新，继续使用本地阵容 · '+notice());
+    if(db&&!data?.silent)toast((data?.scope==='diagram'?'未能加载站位':'未能更新，继续使用本地阵容')+' · '+notice());
     refresh();
   }
   function progress(text){
@@ -62,6 +70,14 @@ const LibrarySync=(()=>{
       failed({message:'无法启动同步，请重新打开搭子。'});
     });
   }
+  function loadDiagram(id){
+    if(!db||busy||blocked())return;
+    progress('加载攻略站位…');
+    send('strategyDetail',{id,set:db.set,version:db.version},e=>{
+      progress('');
+      toast('加载站位失败 · '+String(e));
+    });
+  }
   function controls(disabled){
     for(const button of $$('.deskTools button,#boardToggle,#search,#sort,#libraryFilter'))button.disabled=disabled;
   }
@@ -76,5 +92,5 @@ const LibrarySync=(()=>{
     if(!started)controls(false);
     refresh();
   }
-  return {init,progress,failed,ready,retry,refresh};
+  return {init,progress,failed,ready,retry,refresh,diagram,loadDiagram};
 })();
