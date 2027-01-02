@@ -1,7 +1,7 @@
 [package]
 name = "golden-spatula-buddy"
 version = "1.4.2"
-license = "MIT"
+license-file = "../LICENSE"
 repository = "https://github.com/iamKyun/Golden-Spatula-Buddy"
 publish = false
 edition = "2021"

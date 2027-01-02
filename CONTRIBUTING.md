@@ -19,4 +19,4 @@ GitHub 上的反馈对所有人可见。请遮挡玩家昵称、UID 和个人路
 3. 在 Windows 执行 `./tools/build-rust.ps1 -CheckOnly`，在 PR 中列明测试范围。画面识别、模拟窗口和真实游戏验证分别说明。
 4. 用 `git diff --cached --check` 和 `git diff --cached --name-only` 核对改动范围。不要提交构建目录、缓存、个人配置或未授权素材。
 
-提交的自有代码按仓库 [MIT 许可](LICENSE) 分发。涉及第三方依赖时请同时说明来源与许可。
+除另有许可声明的组件外，提交到本项目的原创代码和文档按 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) 分发。请确认你有权按相应许可提交改动。引入第三方依赖时请说明来源、许可和所需的版权声明。

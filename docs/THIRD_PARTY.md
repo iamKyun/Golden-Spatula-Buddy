@@ -1,6 +1,8 @@
 # 第三方组件与数据来源
 
-金铲铲搭子自有代码和文档按 [MIT](../LICENSE) 提供。下列组件和外部服务保留各自的版权、许可和使用条件。
+除另有声明的组件外，本项目的自有代码和文档采用 [MIT + NO CLAUDE License (MITNC-1.0)](../LICENSE)。许可文本采用 [The Shop 发布的 1.0 版](https://github.com/the-shop/mitnc/blob/v1.0/LICENSE)，仅替换版权人。该版本允许未被排除的使用者商用，具体授权范围和再分发条件见原文。
+
+[v1.4.2](https://github.com/iamKyun/Golden-Spatula-Buddy/blob/v1.4.2/LICENSE) 及此前已经按 MIT 发布的副本保留当时的授权。内置模型、随模型提供的训练源码和可编辑参数遵循下表及随附的独立许可。第三方组件和外部服务保留各自的版权、许可和使用条件。
 
 ## 随程序分发
 
@@ -18,7 +20,7 @@
 
 ## 内置识别模型与本地训练
 
-安装版和便携版的 [models/builtin](../models/builtin/) 目录包含五个识别模型、CPU 运行库和许可。源码与可编辑权重一并保存在 [source.zip](../models/builtin/source.zip)。训练集、玩家截图和训练时使用的系统字体不随应用分发。详见[模型说明](../models/builtin/README.md)和[训练与验证](VISION.md)。
+安装版和便携版的 [models/builtin](../models/builtin/) 目录包含五个识别模型、CPU 运行库和许可。源码与可编辑权重一并保存在 [source.zip](../models/builtin/source.zip)。应用根目录的许可不替代模型目录中的许可。本仓库按同样的独立许可提供随模型打包的训练脚本，定位模型的对应源码按 AGPL-3.0 提供，独立原创分类器的对应源码按 [MIT](../models/builtin/MIT.txt) 提供。训练集、玩家截图和训练时使用的系统字体不随应用分发。详见[模型说明](../models/builtin/README.md)和[训练与验证](VISION.md)。
 
 | 用途 | 来源 |
 | --- | --- |

@@ -2,14 +2,25 @@
   <img src="src-tauri/icons/icon.png" width="96" alt="金铲铲搭子柯基骑士">
 </p>
 <h1 align="center">金铲铲搭子 · Golden Spatula Buddy</h1>
-<p align="center">金铲铲之战 PC 版局内教练，提醒你这轮买谁、换谁、D 到多少金停手。</p>
+<p align="center">
+  <a href="https://github.com/iamKyun/Golden-Spatula-Buddy/releases/latest"><img src="https://img.shields.io/github/v/release/iamKyun/Golden-Spatula-Buddy?display_name=tag&amp;style=flat-square&amp;label=%E6%AD%A3%E5%BC%8F%E7%89%88&amp;color=2785d7" alt="最新正式版"></a>
+  <a href="https://github.com/iamKyun/Golden-Spatula-Buddy/actions/workflows/windows.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/iamKyun/Golden-Spatula-Buddy/windows.yml?branch=main&amp;style=flat-square&amp;label=Windows%20%E6%9E%84%E5%BB%BA" alt="主分支 Windows 构建"></a>
+  <a href="#快速上手"><img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-168578?style=flat-square" alt="Windows 10 / 11 x64"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-b77819?style=flat-square" alt="MIT + NO CLAUDE License (MITNC-1.0)"></a>
+</p>
+
+<p align="center">
+  金铲铲之战 PC 版局内教练，提醒你这轮买谁、换谁、D 到多少金停手。<br>
+  <sub>本机识别棋盘和商店 · 实时 AI 可选 · 游戏操作由你完成</sub>
+</p>
 <p align="center">
   <a href="https://github.com/iamKyun/Golden-Spatula-Buddy/releases/latest"><strong>下载 Windows x64 版</strong></a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#局内怎么用">局内怎么用</a> ·
   <a href="#设置-ai-教练">设置 AI 教练</a> ·
   <a href="CHANGELOG.md">更新记录</a> ·
-  <a href="docs/DEVELOPMENT.md">开发指南</a>
+  <a href="docs/DEVELOPMENT.md">开发指南</a> ·
+  <a href="https://github.com/iamKyun/Golden-Spatula-Buddy/issues">问题反馈</a>
 </p>
 
 ![柯基骑士提示如何解锁史密奇。先买商店第 3 格的永恩，确认他在备战席第 4 格后换下吉格斯。解锁后核对位置和星级，再换回吉格斯。](docs/assets/coach-guide-corgi.svg)
@@ -68,4 +79,4 @@
 
 实时游戏画面和本局截图预览只在本机处理。一图流默认在本机识别。排版复杂时可以点「AI 识图」，核对模型和选区再确认发送。所选接口可能收费，请先裁掉个人信息。
 
-[MIT 许可](LICENSE) · [第三方组件与数据来源](docs/THIRD_PARTY.md) · [参与贡献](CONTRIBUTING.md)
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) · [第三方组件与数据来源](docs/THIRD_PARTY.md) · [参与贡献](CONTRIBUTING.md)

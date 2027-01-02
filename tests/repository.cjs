@@ -64,6 +64,14 @@ for(const [id,caption] of [['openPoster','一图流导入'],['newRoster','新建
 }
 assert.equal(captures(html,/<img\b[^>]*?src="(mark\.png)"/g).length,2,'Use the same mark for the header and About');
 const readme=read('README.md');
+const license=read('LICENSE');
+assert.match(license,/^MIT \+ NO CLAUDE License \(MITNC-1\.0\)\nSPDX-License-Identifier: LicenseRef-MITNC-1\.0\n/);
+assert.match(read('src-tauri/Cargo.toml'),/^license-file = "\.\.\/LICENSE"$/m);
+assert.match(read('models/builtin/MIT.txt'),/^MIT License\n/);
+assert.match(readme,/href="LICENSE"><img [^>]*MITNC--1\.0/);
+assert.match(readme,/github\/v\/release\/iamKyun\/Golden-Spatula-Buddy\?/);
+assert.ok(readme.includes('/Golden-Spatula-Buddy/windows.yml?branch=main')&&
+  fs.existsSync(path.join(root,'.github/workflows/windows.yml')),'README build badge must track the main Windows workflow');
 const sections=new Set(captures(readme,/^## (.+)$/gm).map(title=>title.trim().toLowerCase().replaceAll(' ','-')));
 for(const id of captures(readme,/<a href="#([^"]+)"/g)){
   assert.ok(sections.has(id),'README navigation points to a missing heading: '+id);

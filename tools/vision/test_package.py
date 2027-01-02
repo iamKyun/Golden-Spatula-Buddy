@@ -144,6 +144,12 @@ class VisionTests(unittest.TestCase):
                 self.assertEqual(index.read_bytes(), initial)
                 self.assertFalse(index.with_suffix(".json.new").exists())
 
+    def test_classifier_license_is_independent_of_application_license(self):
+        source = package.ROOT / "models/builtin/MIT.txt"
+        self.assertTrue(package.reviewed(source).startswith(b"MIT License\n"))
+        with self.assertRaisesRegex(ValueError, "Unreviewed input"):
+            package.reviewed(package.ROOT / "LICENSE", "MIT.txt")
+
     def test_flat_builtin_candidate_and_source_allowlist(self):
         files = package.builtin_files(self.files, self.version)
         self.assertEqual(len(files), 18)

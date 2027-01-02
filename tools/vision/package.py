@@ -27,6 +27,7 @@ REVIEWED = {
     "ch_PP-OCRv4_rec_infer.onnx": PINNED["rec.onnx"],
     "ThirdPartyNotices.txt": PINNED["ORT-ThirdPartyNotices.txt"],
     "LICENSE": PINNED["ORT-LICENSE.txt"],
+    "MIT.txt": PINNED["MIT.txt"],
     "Privacy.md": PINNED["ORT-Privacy.md"],
     "ultralytics/LICENSE": PINNED["Ultralytics-AGPL-3.0.txt"],
     UPSTREAM: PINNED["source/" + UPSTREAM],
@@ -107,7 +108,7 @@ def build(work, identity=None, augments=None, check_only=False):
             pkgs / "ultralytics-8.4.260.dist-info/licenses/LICENSE", "ultralytics/LICENSE"
         ),
         "Apache-2.0.txt": (ROOT / "models/LICENSE-Apache-2.0.txt").read_bytes().replace(b"\r\n", b"\n"),
-        "MIT.txt": (ROOT / "LICENSE").read_bytes().replace(b"\r\n", b"\n"),
+        "MIT.txt": reviewed(ROOT / "models/builtin/MIT.txt"),
         "README.md": package_guide(VERSION),
         **verified_model("identity", identity),
         **verified_model("augments", augments),
