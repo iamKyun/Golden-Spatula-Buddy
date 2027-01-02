@@ -659,8 +659,11 @@ const Settings=(()=>{
     $('.settingsBody').scrollTop=0;
     if(changed)Motion.enter(pane,9,0);
   }
-  function visionCoverage(ids){
+  function visionCoverage(ids,withdrawn){
     const panel=$('#visionCoverage'),names=$('#visionNames');
+    const note=$('#visionWithdrawn');
+    note.hidden=true;
+    note.textContent='';
     panel.hidden=true;
     names.replaceChildren();
     panel.querySelector('summary').textContent='';
@@ -681,12 +684,19 @@ const Settings=(()=>{
       line.textContent=list.join('、');
       names.append(label,line);
     }
-    panel.querySelector('summary').textContent='弈子身份识别 · 模型覆盖 '+matched.length+' / '+db.heroes.length;
+    if(Array.isArray(withdrawn)&&withdrawn.length){
+      const disabled=new Set(withdrawn),omitted=db.heroes.filter(h=>disabled.has(h.id)&&!wanted.has(h.id));
+      if(omitted.length===withdrawn.length){
+        note.textContent='为避免误认，当前模型已暂停补认'+omitted.map(h=>h.name).join('、')+'。其他识别方式仍可用。';
+        note.hidden=false;
+      }
+    }
+    panel.querySelector('summary').textContent='弈子身份识别 · 已启用 '+matched.length+' / '+db.heroes.length;
     $('#visionFallback').hidden=matched.length===db.heroes.length;
     panel.hidden=false;
     return true;
   }
-  function vision({set,phase,detail,percent,format,identity,identityIds,augments}){
+  function vision({set,phase,detail,percent,format,identity,identityIds,withdrawnIds,augments}){
     if(!db||db.set!==set)return;
     const row=$('#visionRow'),bar=$('#visionProgress'),button=$('#syncVision');
     const downloading=phase==='downloading'&&Number.isFinite(percent);
@@ -697,7 +707,7 @@ const Settings=(()=>{
     const features=$('#visionFeatures');
     const verified=phase==='ready'&&(format===1||format===2);
     features.hidden=!verified;
-    const detailed=visionCoverage(verified&&format===2&&identity?identityIds:null);
+    const detailed=visionCoverage(verified&&format===2&&identity?identityIds:null,withdrawnIds);
     features.textContent=verified?['棋子定位','商店卡名','中文补读',format===2&&augments&&'已选强化图标',format===2&&identity&&!detailed&&'部分弈子身份'].filter(Boolean).join(' · '):'';
     button.disabled=['checking','downloading','installing','deferred'].includes(phase);
     Actions.set(button,'refresh',phase==='error'?'重试更新视觉增强包':'检查视觉增强包更新',phase==='error'?'重试更新':'检查更新');

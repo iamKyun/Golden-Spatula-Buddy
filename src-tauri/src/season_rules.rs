@@ -19,6 +19,8 @@ pub(crate) struct Rules {
     forms: Vec<[Form; 2]>,
     #[serde(default, rename = "fieldCopies")]
     field_copies: Vec<Form>,
+    #[serde(default, rename = "withdrawnIdentityLabels")]
+    withdrawn_identity_labels: BTreeMap<String, Vec<Form>>,
     traits: Traits,
     pub economy: Economy,
 }
@@ -73,6 +75,27 @@ pub(crate) fn opposite_form(db: &Value, id: &str) -> Option<&'static str> {
 
 pub(crate) fn get(db: &Value) -> Option<&'static Rules> {
     SEASONS.get(&db["set"].as_u64()?)
+}
+
+// Only the audited graph and matching roster entry are affected. Future
+// graphs can re-enable the label without changing the recognition loop.
+pub(crate) fn withdrawn_identity_label(
+    set: u64,
+    sha256: &str,
+    id: &str,
+    roster: &[(String, String)],
+) -> bool {
+    SEASONS
+        .get(&set)
+        .and_then(|r| r.withdrawn_identity_labels.get(sha256))
+        .is_some_and(|labels| {
+            labels.iter().any(|label| {
+                label.id == id
+                    && roster
+                        .iter()
+                        .any(|(key, name)| key == id && name == &label.name)
+            })
+        })
 }
 
 // A detachable copy shares its owner's name, star and equipment. A single

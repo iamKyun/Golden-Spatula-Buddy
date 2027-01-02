@@ -12,6 +12,9 @@
     "exclusiveForms": [
       [{"id": "5550", "name": "阿卡丽·K/DA"}, {"id": "5551", "name": "阿卡丽·真实伤害"}]
     ],
+    "withdrawnIdentityLabels": {
+      "7ca5198c246767b1d9e19f8d5f5fbfa33c60ea29a7b58b31f964d2fe93ba2841": [{"id": "1550", "name": "伊莉丝"}]
+    },
     "fieldCopies": [{"id": "7560", "name": "洛"}],
     "traits": {
       "stars": ["K/DA"],

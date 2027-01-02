@@ -271,7 +271,7 @@ fn limit(name: &str) -> u64 {
     }
 }
 
-fn validate(dir: &Path, pack: &Release, db: &Value) -> Result<Vec<String>> {
+fn validate(dir: &Path, pack: &Release, db: &Value) -> Result<vision::IdentityCoverage> {
     let manifest = manifest_at(dir, pack)?;
     for name in pack.files().skip(1) {
         let path = dir.join(name);
@@ -282,7 +282,7 @@ fn validate(dir: &Path, pack: &Release, db: &Value) -> Result<Vec<String>> {
     if pack.format == 2 {
         return vision::check_classifiers(dir, &manifest, &labels, db);
     }
-    Ok(Vec::new())
+    Ok(vision::IdentityCoverage::default())
 }
 
 // Only write literal application filenames. Never extract scripts, symlinks, paths or a full tree.
@@ -292,7 +292,7 @@ fn unpack<R: Read + Seek>(
     pack: &Release,
     db: &Value,
     idle: &impl Fn() -> bool,
-) -> Result<Vec<String>> {
+) -> Result<vision::IdentityCoverage> {
     let mut zip = ZipArchive::new(archive)?;
     ensure!(zip.len() <= 96);
     for name in pack.files() {
@@ -466,7 +466,7 @@ const RETRY: Duration = Duration::from_secs(15 * 60);
 const DEFER: Duration = Duration::from_secs(3);
 
 // The ID list comes from the manifest-checked classifier, never the download index.
-type Verified<'a> = (&'a Release, &'a [String]);
+type Verified<'a> = (&'a Release, &'a vision::IdentityCoverage);
 
 fn update(
     state: &StateRef,
@@ -535,7 +535,7 @@ fn update_with_seed(
         show("waiting", "暂无匹配模型 · 使用本地识别", None, None);
         return Ok(NORMAL);
     };
-    let ready = |ids: &[String]| {
+    let ready = |ids: &vision::IdentityCoverage| {
         let label = if online {
             "已安装"
         } else {
@@ -610,8 +610,11 @@ fn progress(
         event["format"] = json!(pack.format);
         event["revision"] = json!(pack.revision);
         event["identity"] = json!(pack.format == 2);
-        if pack.format == 2 && !ids.is_empty() {
-            event["identityIds"] = json!(ids);
+        if pack.format == 2 && !ids.active.is_empty() {
+            event["identityIds"] = json!(ids.active);
+            if !ids.withdrawn.is_empty() {
+                event["withdrawnIds"] = json!(ids.withdrawn);
+            }
         }
         event["augments"] = json!(pack.format == 2);
     }
@@ -942,9 +945,18 @@ mod tests {
         };
         let list = serde_json::to_vec(&json!({"packs":[new,old]}))?;
         assert_eq!(select(&list, &k)?, Some(new.clone()));
-        let ids = vec!["1".to_owned(), "2".to_owned()];
+        let ids = vision::IdentityCoverage {
+            active: vec!["1".to_owned(), "2".to_owned()],
+            withdrawn: vec!["3".to_owned()],
+        };
         let ready = progress(k.set, "ready", "", None, Some((&new, &ids)));
-        assert_eq!(ready["identityIds"], json!(ids));
+        assert_eq!(ready["identityIds"], json!(ids.active));
+        assert_eq!(ready["withdrawnIds"], json!(ids.withdrawn));
+        for phase in ["waiting", "downloading", "error"] {
+            assert!(progress(k.set, phase, "", None, Some((&new, &ids)))
+                .get("withdrawnIds")
+                .is_none());
+        }
         assert!(progress(k.set, "ready", "", None, Some((&old, &ids)))
             .get("identityIds")
             .is_none());
@@ -955,7 +967,7 @@ mod tests {
         assert_eq!(ready["format"], 2);
         assert!(ready["identity"] == true && ready["augments"] == true);
         assert_eq!(
-            progress(k.set, "ready", "", None, Some((&old, &[])))["identity"],
+            progress(k.set, "ready", "", None, Some((&old, &Default::default())))["identity"],
             false
         );
         for phase in ["checking", "downloading", "error", "deferred"] {
@@ -1071,10 +1083,16 @@ mod tests {
         assert_eq!(last.borrow()["identity"], true);
         assert_eq!(last.borrow()["augments"], true);
         let spec: Value = serde_json::from_slice(&fs::read(upgraded[0].join("identity.json"))?)?;
-        assert_eq!(last.borrow()["identityIds"], spec["ids"]);
+        let mut active = spec["ids"].clone();
+        if spec["sha256"] == "7ca5198c246767b1d9e19f8d5f5fbfa33c60ea29a7b58b31f964d2fe93ba2841" {
+            assert_eq!(last.borrow()["withdrawnIds"], json!(["1550"]));
+            active.as_array_mut().unwrap().retain(|v| v != "1550");
+            assert_eq!(active.as_array().unwrap().len(), 21);
+        }
+        assert_eq!(last.borrow()["identityIds"], active);
         vision::check_installed_classifiers(&icons, &db, &work)?;
         assert_eq!(run(&new, false)?, NORMAL);
-        assert_eq!(last.borrow()["identityIds"], spec["ids"]);
+        assert_eq!(last.borrow()["identityIds"], active);
         assert!(rx.try_recv().is_err());
         let mut wrong = (*db).clone();
         wrong["hex"]["30009"] = json!("档位已变化");
@@ -1105,7 +1123,7 @@ mod tests {
             &serde_json::to_vec(&[legacy_active])?,
         )?;
         assert_eq!(run(&new, false)?, NORMAL);
-        assert_eq!(last.borrow()["identityIds"], spec["ids"]);
+        assert_eq!(last.borrow()["identityIds"], active);
         assert!(rx.try_recv().is_err());
         assert_eq!(last.borrow()["format"], 2);
         vision::check_installed_classifiers(&icons, &db, &work)?;

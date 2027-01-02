@@ -546,14 +546,20 @@
     readyPack(2);
     const verified=!features.hidden&&features.textContent.includes('已选强化图标')&&features.textContent.includes('部分弈子身份');
     const coverage=q('#visionCoverage'),roster=db.heroes.slice(0,3);
-    const listed=identityIds=>receive({type:'visionUpdate',data:{set:db.set,phase:'ready',detail:'已安装',format:2,identity:true,augments:true,identityIds}});
+    const listed=(identityIds,withdrawnIds)=>receive({type:'visionUpdate',data:{set:db.set,phase:'ready',detail:'已安装',format:2,identity:true,augments:true,identityIds,withdrawnIds}});
     listed(roster.map(h=>h.id));
     const validCoverage=!coverage.hidden&&coverage.querySelector('summary').textContent.includes('3 / '+db.heroes.length)&&roster.every(h=>q('#visionNames').textContent.includes(h.name)&&q('#visionNames').textContent.includes(h.price+' 费'));
+    const withdrawn=q('#visionWithdrawn');
+    listed([roster[0].id,roster[1].id],[roster[2].id]);
+    const paused=!withdrawn.hidden&&withdrawn.textContent.includes(roster[2].name)&&
+      !q('#visionNames').textContent.includes(roster[2].name)&&coverage.querySelector('summary').textContent.includes('2 / '+db.heroes.length);
+    listed(roster.map(h=>h.id),[roster[0].id]);
+    const disjoint=withdrawn.hidden&&!withdrawn.textContent;
     coverage.open=true;
     listed([roster[0].id,roster[0].id]);
     const noDuplicate=coverage.hidden&&!coverage.open&&!q('#visionNames').textContent;
     listed([roster[0].id,'missing']);
-    check.visionCoverage=validCoverage&&noDuplicate&&coverage.hidden;
+    check.visionCoverage=validCoverage&&paused&&disjoint&&noDuplicate&&coverage.hidden&&withdrawn.hidden&&!withdrawn.textContent;
     listed(roster.map(h=>h.id));
     readyPack(1);
     readyPack(2,db.set+1);

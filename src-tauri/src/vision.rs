@@ -167,16 +167,22 @@ fn roster(pack: &Pack, db: &Value) -> Result<Roster> {
     check_labels(&pack.bytes("names.json")?, db)
 }
 
+#[derive(Default, Debug)]
+pub(crate) struct IdentityCoverage {
+    pub active: Vec<String>,
+    pub withdrawn: Vec<String>,
+}
+
 pub(crate) fn check_classifiers(
     dir: &Path,
     manifest: &Value,
     roster: &Roster,
     db: &Value,
-) -> Result<Vec<String>> {
+) -> Result<IdentityCoverage> {
     let identity =
         identity::Classifier::bundled(dir, manifest, roster).context("弈子模型名单不匹配")?;
     augment_icons::Classifier::bundled(dir, manifest, db).context("强化图标名单不匹配")?;
-    Ok(identity.ids().to_vec())
+    Ok(identity.coverage())
 }
 
 pub(crate) fn check_models(dir: &Path, db: &Value) -> Result<()> {

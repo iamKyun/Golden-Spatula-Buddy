@@ -45,12 +45,21 @@ impl Spec {
                 .iter()
                 .all(|id| r.labels.iter().any(|(n, _)| n == id))
     }
+    fn enabled(&self, id: &str) -> bool {
+        !crate::season_rules::withdrawn_identity_label(self.set, &self.sha256, id, &self.roster)
+    }
+
     fn decode(&self, row: &[f32]) -> Option<Prediction> {
         if row.len() != self.ids.len() + 1 || !row.iter().all(|x| x.is_finite()) {
             return None;
         }
         let (i, top) = row.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))?;
         let id = self.ids.get(i.checked_sub(1)?)?;
+        // Abstain on a withdrawn winner. Never promote the runner-up or
+        // change its original probability by removing an output column.
+        if !self.enabled(id) {
+            return None;
+        }
         let p = 1. / row.iter().map(|v| (v - top).exp()).sum::<f32>();
         (p >= self.threshold).then(|| Prediction {
             id: id.clone(),
@@ -117,8 +126,14 @@ impl Classifier {
         })
     }
 
-    pub(super) fn ids(&self) -> &[String] {
-        &self.spec.ids
+    pub(super) fn coverage(&self) -> super::IdentityCoverage {
+        let (active, withdrawn) = self
+            .spec
+            .ids
+            .iter()
+            .cloned()
+            .partition(|id| self.spec.enabled(id));
+        super::IdentityCoverage { active, withdrawn }
     }
 
     pub(super) fn ready(&self) -> bool {
@@ -379,6 +394,34 @@ mod tests {
         align_field(&mut input);
         assert!((input[PIXELS + 82] - 0.28).abs() < 1e-6);
         assert_eq!(input[PIXELS + 41], -1.);
+    }
+
+    #[test]
+    fn withdrawn_class_never_falls_through_to_another_name() {
+        let mut s = Spec {
+            format: 1,
+            set: 19,
+            roster: vec![
+                ("1550".into(), "伊莉丝".into()),
+                ("1551".into(), "纳尔".into()),
+            ],
+            ids: vec!["1550".into(), "1551".into()],
+            threshold: 0.95,
+            sha256: "7ca5198c246767b1d9e19f8d5f5fbfa33c60ea29a7b58b31f964d2fe93ba2841".into(),
+        };
+        let row = [-8., 21., 10.];
+        assert!(!s.enabled("1550"));
+        assert!(s.decode(&row).is_none());
+        assert_eq!(s.decode(&[-8., 1., 10.]).unwrap().id, "1551");
+        assert!(s.decode(&[-8., 9., 10.]).is_none());
+        s.set += 1;
+        assert_eq!(s.decode(&row).unwrap().id, "1550");
+        s.set -= 1;
+        s.roster[0].1 = "不同弈子".into();
+        assert!(s.enabled("1550"));
+        s.roster[0].1 = "伊莉丝".into();
+        s.sha256 = "0".repeat(64);
+        assert!(s.enabled("1550"));
     }
 
     #[test]
