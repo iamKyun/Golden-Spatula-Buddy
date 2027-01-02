@@ -26,6 +26,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
+      - name: Verify built-in models and editable weights
+        shell: pwsh
+        run: python -X utf8 -B -S tools/vision/test_package.py -v
       - name: Select stable Rust for Windows
         shell: pwsh
         run: |
