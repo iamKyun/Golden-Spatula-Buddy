@@ -1,6 +1,7 @@
 //! Local five-slot reader. Preserve holes and duplicates here, deduplicate only
 //! when converting to the roster ranker's shop list.
 use super::{normalize, readouts, Line, Pixels, Reader, Region};
+#[cfg(any(test, feature = "smoke"))]
 use anyhow::Result;
 use std::{
     collections::VecDeque,
