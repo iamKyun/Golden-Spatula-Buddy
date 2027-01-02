@@ -119,7 +119,7 @@
       target.src=baseImage+key+'?v=0';target.hidden=true;
       untouched.src=baseImage+file(db.heroes[1].id)+'?v=0';
       const rev=artRev, original=untouched.src;
-      const update=(set,version,names)=>receive({type:'art',data:{set,version,names}});
+      const update=(set,version,names)=>receive({type:'art',data:{set,version,catalogAsset:db.catalogAsset,names}});
       update(db.set+1,db.version,[key]);
       update(db.set,'wrong',[key]);
       update(db.set,db.version,['../other.png']);
@@ -576,11 +576,11 @@
     audit();check.lookups=all('#lookupHits .sourceRow').length;await snap('knowledge');
     // Only this local fixture may receive commands. The native smoke build
     // separately rejects all external update operations.
+    const visible=id=>q('#'+id).getClientRects().length>0;
+    const active=id=>visible(id)&&!q('#'+id).disabled;
     const exerciseAppUpdate=async narrow=>{
       const calls=[],row=q('#appUpdateRow'),bar=q('#appUpdateProgress'),notes=q('#appUpdateNotes');
       const status=()=>q('#appUpdateStatus').textContent;
-      const visible=id=>q('#'+id).getClientRects().length>0;
-      const active=id=>visible(id)&&!q('#'+id).disabled;
       const click=id=>q('#'+id).click();
       const sent=type=>{
         const batch=calls.splice(0);
@@ -779,9 +779,17 @@
       }
     };
     await exerciseAppUpdate(false);
-    receive({type:'progress',data:'更新中'});
-    check.syncPending=q('#sync').disabled&&!q('#dataPane').hidden;
+    const artStatus=detail=>receive({type:'art',data:{set:db.set,version:db.version,catalogAsset:db.catalogAsset,names:[],detail}});
+    const stage='正在获取对局统计 · api.datatft.com';
+    receive({type:'progress',data:stage});
+    artStatus('阵容已可用，后台补充图标 24/298');
+    check.syncPending=q('#sync').disabled&&!q('#dataPane').hidden&&q('#sync').getAttribute('aria-busy')==='true'&&
+      visible('syncProgress')&&q('#syncProgress').textContent===stage;
     receive({type:'progress',data:''});
+    check.backgroundArt=active('sync')&&q('#sync').getAttribute('aria-busy')==='false'&&
+      q('#syncProgress').textContent.includes('24/298')&&visible('dataStatus');
+    artStatus('');
+    check.backgroundArt&&=!visible('syncProgress')&&!q('#progress').textContent;
     pane('ai');api.querySelector('summary').click();audit();await snap('settings');
     check.configVisible=!!q('#aiKey').clientWidth&&!q('#aiEnabled').checked;
     check.settingCaptions&&=hasCaption('[data-coach=fetchModels]','获取模型')&&hasCaption('[data-coach=testConfig]','测试连接')&&

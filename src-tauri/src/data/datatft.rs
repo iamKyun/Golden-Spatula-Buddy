@@ -12,7 +12,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::LazyLock,
-    time::Duration,
+    time::{Duration, Instant},
 };
 pub const PROVIDER: &str = "datatft";
 pub const SITE: &str = "https://jcc.datatft.com";
@@ -22,6 +22,8 @@ const API: &str = "https://api.datatft.com";
 const TIER: &str = "grandmaster";
 const DAYS: u64 = 7;
 const SIXTY_MIN: i64 = 3600;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(22);
+const SYNC_TIMEOUT: Duration = Duration::from_secs(45);
 
 pub fn comp_url(id: &str) -> String {
     if strategy_id(id) {
@@ -179,7 +181,7 @@ fn assemble(set: u64, path: &str, cat: &Catalog, rank: &V, data: &V, old: &V) ->
 pub fn client() -> Result<Client> {
     Ok(Client::builder()
         .connect_timeout(Duration::from_secs(8))
-        .timeout(Duration::from_secs(22))
+        .timeout(REQUEST_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("Golden-Spatula-Buddy/", env!("BUDDY_APP_VERSION")))
         .build()?)
@@ -225,9 +227,22 @@ fn guard(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn request(dir: &Path, q: RequestBuilder, max: u64) -> Result<Vec<u8>> {
+fn request(dir: &Path, q: RequestBuilder, max: u64, deadline: Instant) -> Result<Vec<u8>> {
     guard(dir)?;
-    let response = q.send().context("无法连接 DataTFT，请稍后重试")?;
+    // Set a deadline on the request itself. The blocking client's default
+    // timeout can restart on each read of a slowly trickling response.
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let (client, request) = q.timeout(remaining.min(REQUEST_TIMEOUT)).build_split();
+    let request = request.context("无法准备 DataTFT 请求")?;
+    let host = request.url().host_str().unwrap_or("DataTFT").to_owned();
+    ensure!(!remaining.is_zero(), "同步超时，请稍后重试 · {host}");
+    let response = client.execute(request).map_err(|err| {
+        if err.is_timeout() {
+            anyhow::anyhow!("连接超时，请检查网络后重试 · {host}")
+        } else {
+            anyhow::anyhow!("无法连接，请检查网络或代理设置 · {host}")
+        }
+    })?;
     if matches!(response.status().as_u16(), 403 | 429) {
         let wait = response
             .headers()
@@ -240,22 +255,25 @@ fn request(dir: &Path, q: RequestBuilder, max: u64) -> Result<Vec<u8>> {
     }
     ensure!(
         response.status().is_success(),
-        "DataTFT 暂时无法同步 · {}",
-        response.status()
+        "数据请求失败 · HTTP {} · {host}",
+        response.status().as_u16()
     );
     let mut bytes = vec![];
-    response.take(max + 1).read_to_end(&mut bytes)?;
+    response
+        .take(max + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("数据接收超时或中断，请稍后重试 · {host}"))?;
     ensure!(bytes.len() as u64 <= max, "数据过大");
     Ok(bytes)
 }
-fn api(dir: &Path, client: &Client, method: &str, payload: V) -> Result<V> {
+fn api(dir: &Path, client: &Client, method: &str, payload: V, deadline: Instant) -> Result<V> {
     let q = client
         .post(format!("{API}/team/{method}"))
         .header("Origin", SITE)
         .header("Referer", format!("{SITE}/"))
         .header("Accept", "application/json")
         .json(&payload);
-    let bytes = request(dir, q, 6_000_000)?;
+    let bytes = request(dir, q, 6_000_000, deadline)?;
     let mut raw: V = serde_json::from_slice(&bytes).context("DataTFT 没有返回有效数据")?;
     if raw["success"] != true || raw["code"] != 1 {
         let text = String::from_utf8_lossy(&bytes);
@@ -293,7 +311,13 @@ fn catalog_file(dir: &Path, path: &str) -> Result<PathBuf> {
     Ok(dir.join("datatft").join(asset))
 }
 
-fn catalog(dir: &Path, client: &Client, set: u64, path: &str) -> Result<Catalog> {
+fn catalog(
+    dir: &Path,
+    client: &Client,
+    set: u64,
+    path: &str,
+    deadline: Instant,
+) -> Result<Catalog> {
     let target = catalog_file(dir, path)?;
     let parse =
         |bytes: &[u8]| -> Result<Catalog> { Catalog::parse(&serde_json::from_slice(bytes)?, set) };
@@ -304,26 +328,44 @@ fn catalog(dir: &Path, client: &Client, set: u64, path: &str) -> Result<Catalog>
     {
         return Ok(data);
     }
-    let bytes = request(dir, client.get(format!("{SITE}{path}")), 16_000_000)?;
+    let bytes = request(
+        dir,
+        client.get(format!("{SITE}{path}")),
+        16_000_000,
+        deadline,
+    )?;
     let c = parse(&bytes)?;
-    fs::create_dir_all(target.parent().unwrap())?;
-    atomic(&target, &bytes)?;
+    fs::create_dir_all(target.parent().unwrap())
+        .context("无法创建图鉴目录，请检查程序目录写入权限")?;
+    atomic(&target, &bytes).context("无法保存图鉴，请检查磁盘空间和目录写入权限")?;
     Ok(c)
 }
 
 pub fn sync(dir: &Path, old: &V, status: impl Fn(String) + Sync) -> Result<V> {
-    fs::create_dir_all(dir)?;
-    let client = client()?;
-    status("核对 DataTFT 赛季与图鉴…".into());
-    let bytes = request(dir, client.get(format!("{SITE}/")), 2_000_000)?;
+    let deadline = Instant::now() + SYNC_TIMEOUT;
+    status("正在核对赛季 · jcc.datatft.com".into());
+    fs::create_dir_all(dir).context("无法创建数据目录，请检查程序目录写入权限")?;
+    guard(dir)?;
+    let client = client().context("无法启动 DataTFT 网络连接，请检查网络或代理设置")?;
+    let bytes = request(dir, client.get(format!("{SITE}/")), 2_000_000, deadline)?;
     let (set, path) = page_manifest(std::str::from_utf8(&bytes)?)?;
-    let cat = catalog(dir, &client, set, &path)?;
-    status("同步 DataTFT 阵容榜…".into());
-    let rank = api(dir, &client, "rank", json!({"season":set.to_string()}))?;
+    status(format!("正在读取 S{set} 图鉴 · jcc.datatft.com"));
+    let cat = catalog(dir, &client, set, &path, deadline)?;
+    status("正在获取阵容榜 · api.datatft.com".into());
+    let rank = api(
+        dir,
+        &client,
+        "rank",
+        json!({"season":set.to_string()}),
+        deadline,
+    )?;
     let version = patch_for(set, &rank)?;
-    let data = api(dir, &client, "list", list_request(set, version))?;
+    status("正在获取对局统计 · api.datatft.com".into());
+    let data = api(dir, &client, "list", list_request(set, version), deadline)?;
+    status("正在核对并保存阵容…".into());
     let db = assemble(set, &path, &cat, &rank, &data, old)?;
-    atomic(&dir.join("library.json"), &serde_json::to_vec(&db)?)?;
+    atomic(&dir.join("library.json"), &serde_json::to_vec(&db)?)
+        .context("无法保存阵容，请检查磁盘空间和目录写入权限")?;
     Ok(db)
 }
 
@@ -340,10 +382,17 @@ pub fn detail(dir: &Path, db: &V, id: &str) -> Result<V> {
         list(&c["heroes"]).iter().all(|h| h["position"].is_null()),
         "该阵容已有站位"
     );
+    let deadline = Instant::now() + SYNC_TIMEOUT;
     let client = client()?;
     let set = db["set"].as_u64().context("缺少赛季")?;
-    let cat = catalog(dir, &client, set, strval(&db["catalogAsset"]))?;
-    let raw = api(dir, &client, "strategy", json!({"id":id.parse::<u64>()?}))?;
+    let cat = catalog(dir, &client, set, strval(&db["catalogAsset"]), deadline)?;
+    let raw = api(
+        dir,
+        &client,
+        "strategy",
+        json!({"id":id.parse::<u64>()?}),
+        deadline,
+    )?;
     let diagram = diagrams::parse(&raw, c, &cat, set)?;
     let mut item = c.clone();
     ensure!(diagrams::apply(&mut item, &diagram, &cat), "不能核对站位");
@@ -354,6 +403,95 @@ pub fn detail(dir: &Path, db: &V, id: &str) -> Result<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_body_and_expired_budget_do_not_lock_out_a_retry() -> Result<()> {
+        use std::{io::Write, net::TcpListener, thread};
+        let dir = tempfile::tempdir()?;
+        let client = Client::builder().no_proxy().build()?;
+        let server = TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/catalog?private=hidden", server.local_addr()?);
+        let get = |deadline| request(dir.path(), client.get(&url), 100, deadline);
+        // A later stage must not start another request once the shared budget is gone.
+        assert!(get(Instant::now())
+            .unwrap_err()
+            .to_string()
+            .contains("超时"));
+        let worker = thread::spawn(move || -> std::io::Result<()> {
+            let (mut socket, _) = server.accept()?;
+            let mut buf = [0; 1024];
+            socket.read(&mut buf)?;
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n")?;
+            // Each read is quick, but the complete body takes much longer.
+            for _ in 0..40 {
+                if socket.write_all(b"a").is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(35));
+            }
+            drop(socket);
+            let (mut socket, _) = server.accept()?;
+            socket.read(&mut buf)?;
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        });
+        let error = get(Instant::now() + Duration::from_millis(350))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("超时") && error.contains("127.0.0.1"),
+            "{error}"
+        );
+        assert!(!error.contains("hidden") && retry_at(dir.path()).is_none());
+        assert_eq!(get(Instant::now() + Duration::from_secs(4))?, b"ok");
+        worker.join().unwrap()?;
+        Ok(())
+    }
+
+    #[test]
+    fn rate_limit_is_distinct_from_an_http_error_and_preserves_the_library() -> Result<()> {
+        use std::{io::Write, net::TcpListener, thread};
+        let dir = tempfile::tempdir()?;
+        let library = dir.path().join("library.json");
+        fs::write(&library, b"prior")?;
+        let client = Client::builder().no_proxy().build()?;
+        for status in [503, 429] {
+            let server = TcpListener::bind("127.0.0.1:0")?;
+            let addr = server.local_addr()?;
+            let worker = thread::spawn(move || -> std::io::Result<()> {
+                let (mut socket, _) = server.accept()?;
+                socket.read(&mut [0; 1024])?;
+                write!(
+                    socket,
+                    "HTTP/1.1 {status} Error\r\nRetry-After: 180\r\nContent-Length: 0\r\n\r\n"
+                )
+            });
+            let error = request(
+                dir.path(),
+                client.get(format!("http://{addr}/")),
+                100,
+                Instant::now() + Duration::from_secs(4),
+            )
+            .unwrap_err()
+            .to_string();
+            worker.join().unwrap()?;
+            if status == 503 {
+                assert!(error.contains("503") && error.contains("127.0.0.1"));
+                assert!(retry_at(dir.path()).is_none());
+            } else {
+                assert!(error.contains("限制访问"));
+                assert!(
+                    (175..=180).contains(&(retry_at(dir.path()).unwrap() - Utc::now().timestamp()))
+                );
+            }
+        }
+        assert!(sync(dir.path(), &V::Null, |_| {})
+            .unwrap_err()
+            .to_string()
+            .contains("限制访问"));
+        assert_eq!(fs::read(library)?, b"prior");
+        Ok(())
+    }
+
     #[test]
     fn manifest_pins_site_season_and_asset() {
         let html =

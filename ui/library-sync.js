@@ -1,7 +1,7 @@
 // Only the first sync owns the empty coach and library. A background refresh
 // must leave the active board, selected team and conversation untouched.
 const LibrarySync=(()=>{
-  let busy=false,issue='',retryAt=0,wake;
+  let phase='',art='',issue='',retryAt=0,wake;
   const blocked=()=>retryAt>Date.now();
   function notice(){
     if(!retryAt)return issue;
@@ -15,19 +15,25 @@ const LibrarySync=(()=>{
     const button=$('#guide button[data-do=strategyDetail]');
     if(!button)return;
     const hint=$('#diagramStatus');
-    button.disabled=busy||blocked();
-    if(hint)hint.textContent=blocked()?notice():busy?$('#progress').textContent:'';
+    button.disabled=!!phase||blocked();
+    if(hint)hint.textContent=blocked()?notice():phase;
   }
   function refresh(){
     diagram();
-    const message=notice(),waiting=blocked();
+    const message=notice(),waiting=blocked(),busy=!!phase;
+    // Settings hide the footer. Keep the current step visible next to the
+    // button, and let artwork report progress without owning that button.
+    $('#progress').textContent=phase||art;
+    $('#dataStatus').hidden=!db&&!!(phase||message);
+    $('#syncProgress').hidden=!(phase||art);
+    $('#syncProgress').textContent=phase||art;
     $('#sync').disabled=busy||waiting;
     $('#sync').setAttribute('aria-busy',String(busy));
     $('#syncIssue').hidden=!message;
     $('#syncIssue').textContent=message;
     if(db)return;
     const title=message?'赛季资料尚未就绪':busy?'同步赛季资料':'正在加载阵容';
-    const hint=message||$('#progress').textContent||'正在读取本地资料…';
+    const hint=message||phase||'正在读取本地资料…';
     $('#emptyTitle').textContent=title;
     $('#emptyHint').textContent=hint;
     $('#railState').textContent=message?'等待同步':'加载中';
@@ -44,6 +50,7 @@ const LibrarySync=(()=>{
   }
   function failed(data){
     clear();
+    if(!data?.silent)phase='';
     issue=data?.message||'无法同步赛季资料，请检查网络后重试。';
     if(Number.isSafeInteger(data?.retryAt)){
       const delay=data.retryAt*1000-Date.now();
@@ -57,21 +64,26 @@ const LibrarySync=(()=>{
     refresh();
   }
   function progress(text){
-    busy=!!text;
-    $('#progress').textContent=text;
+    phase=text;
     refresh();
   }
+  function artwork(batch){
+    if(!db||batch?.set!==db.set||batch.version!==db.version||
+      (batch.catalogAsset??null)!==(db.catalogAsset??null))return false;
+    art=batch.detail||'';
+    refresh();
+    return true;
+  }
   function retry(){
-    if(busy||blocked())return;
+    if(phase||blocked())return;
     clear();
     progress('准备同步赛季资料…');
     send('sync',{},()=>{
-      progress('');
       failed({message:'无法启动同步，请重新打开搭子。'});
     });
   }
   function loadDiagram(id){
-    if(!db||busy||blocked())return;
+    if(!db||phase||blocked())return;
     progress('加载攻略站位…');
     send('strategyDetail',{id,set:db.set,version:db.version},e=>{
       progress('');
@@ -88,9 +100,10 @@ const LibrarySync=(()=>{
   }
   function ready(){
     clear();
+    art='';
     for(const button of $$('[data-retry]'))button.hidden=true;
     if(!started)controls(false);
     refresh();
   }
-  return {init,progress,failed,ready,retry,refresh,diagram,loadDiagram};
+  return {init,progress,artwork,failed,ready,retry,refresh,diagram,loadDiagram};
 })();

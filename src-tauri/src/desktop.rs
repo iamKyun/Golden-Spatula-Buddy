@@ -50,24 +50,43 @@ fn read(app: &AppHandle, mode: &str) {
         Task::Read { epoch, force: true }
     });
 }
-fn complete_art(app: &AppHandle, state: &Shared, db: &Arc<Value>) {
-    let result = data::icons(&state.dir, db, |done, total, names| {
-        post(app, "progress", format!("补充图标 {done}/{total}"));
-        if !names.is_empty() {
-            post(
-                app,
-                "art",
-                json!({"set":db["set"],"version":db["version"],"names":names}),
-            );
+struct ArtworkQueue(mpsc::SyncSender<()>);
+
+// A diagram edit replaces the library Arc but leaves its image catalogue valid.
+fn same_catalog(a: &Value, b: &Value) -> bool {
+    ["provider", "set", "version", "catalogAsset"]
+        .iter()
+        .all(|key| a[*key] == b[*key])
+}
+
+fn complete_art(app: &AppHandle, state: &Shared) {
+    let db = state.lib.read().unwrap().clone();
+    let current = || same_catalog(&db, &state.lib.read().unwrap());
+    let show = |names: &[&str], detail: &str| {
+        post(
+            app,
+            "art",
+            json!({"set":db["set"],"version":db["version"],"catalogAsset":db["catalogAsset"],
+                "names":names,"detail":detail}),
+        );
+    };
+    let result = data::icons(&state.dir, &db, current, |done, total, names| {
+        if current() {
+            show(names, &format!("阵容已可用，后台补充图标 {done}/{total}"));
         }
     });
+    let active = state.lib.read().unwrap().clone();
+    if !same_catalog(&db, &active) {
+        return;
+    }
+    show(&[], "");
     let Ok(result) = result else {
         post(app, "toast", "图标缓存暂不可用，稍后可在「数据」重新同步");
         return;
     };
-    if result.added > 0 && Arc::ptr_eq(db, &state.lib.read().unwrap()) {
-        let tables = crate::reader::Artwork::load(db, &state.dir.join("img"));
-        let _ = state.tx.send(Task::Artwork(db.clone(), tables));
+    if result.added > 0 {
+        let tables = crate::reader::Artwork::load(&active, &state.dir.join("img"));
+        let _ = state.tx.send(Task::Artwork(active, tables));
     }
     if result.missing > 0 {
         post(
@@ -112,7 +131,7 @@ fn sync(app: AppHandle) {
                     post(&app, "toast", "知识库更新失败，保留本地资料");
                 }
                 post(&app, "toast", note);
-                complete_art(&app, &state, &db);
+                let _ = app.state::<ArtworkQueue>().0.try_send(());
             }
             Err(e) => {
                 let _ = state.model_checks.try_send(());
@@ -274,15 +293,8 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
                 // A previous first run may have closed mid-download. Resume only
                 // missing images without hitting the ranking or guide APIs.
                 #[cfg(not(feature = "smoke"))]
-                if lib["provider"] == data::PROVIDER && !state.busy.swap(true, Ordering::SeqCst) {
-                    let state = state.inner().clone();
-                    let client = app.clone();
-                    thread::spawn(move || {
-                        low_priority();
-                        complete_art(&client, &state, &lib);
-                        state.busy.store(false, Ordering::SeqCst);
-                        post(&client, "progress", "");
-                    });
+                if lib["provider"] == data::PROVIDER {
+                    let _ = app.state::<ArtworkQueue>().0.try_send(());
                 }
             }
             #[cfg(feature = "smoke")]
@@ -636,6 +648,7 @@ pub fn run(base: PathBuf) {
     let db = data::load(&cache).unwrap_or(Value::Null);
     let (tx, rx) = mpsc::channel();
     let (model_checks, requests) = mpsc::sync_channel(1);
+    let (artwork, pending_art) = mpsc::sync_channel(1);
     let state = Arc::new(Shared {
         dir: cache,
         tx,
@@ -660,6 +673,7 @@ pub fn run(base: PathBuf) {
             });
         }))
         .manage(state.clone())
+        .manage(ArtworkQueue(artwork))
         .manage(crate::app_update::Updates::new(&base))
         .invoke_handler(tauri::generate_handler![
             dispatch,
@@ -728,6 +742,15 @@ pub fn run(base: PathBuf) {
             let _ = set_taskbar_icon(&window);
             crate::overlay::load_fonts(&handle);
             state.hud.launch(state.dir.join("img"), handle.clone());
+            // One writer for the icon cache. Repeated syncs queue at most one
+            // pass over the latest catalogue and never wait for the image CDN.
+            let art_app = handle.clone();
+            thread::spawn(move || {
+                low_priority();
+                while pending_art.recv().is_ok() {
+                    complete_art(&art_app, &art_app.state::<StateRef>());
+                }
+            });
             crate::vision_update::launch(handle.clone(), state.clone(), requests);
             worker::launch(handle, state, rx);
             Ok(())

@@ -8,7 +8,7 @@ use std::{
     fs,
     io::{Cursor, Read},
     path::Path,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 // No requests for arbitrary URLs from catalog fields or a local cache.
@@ -130,6 +130,7 @@ fn fill(
     let mut batch = Vec::new();
     let mut processed = 0;
     notify(0, queue.len(), &[]);
+    let mut last = Instant::now();
     for (i, (name, url)) in queue.iter().enumerate() {
         let bytes = match fetch(url) {
             Ok(None) => break,
@@ -147,9 +148,10 @@ fn fill(
                 break;
             }
         }
-        if (i + 1) % 24 == 0 || i + 1 == queue.len() {
+        if (i + 1) % 24 == 0 || i + 1 == queue.len() || last.elapsed() >= Duration::from_secs(2) {
             notify(i + 1, queue.len(), &batch);
             batch.clear();
+            last = Instant::now();
         }
     }
     if !batch.is_empty() {
@@ -163,7 +165,12 @@ fn fill(
 
 /// Artwork follows the committed library, so a bad thumbnail cannot block
 /// the first board read, erase a working icon or roll back an entire season.
-pub fn icons(dir: &Path, db: &V, status: impl FnMut(usize, usize, &[&str])) -> Result<Changes> {
+pub fn icons(
+    dir: &Path,
+    db: &V,
+    current: impl Fn() -> bool,
+    status: impl FnMut(usize, usize, &[&str]),
+) -> Result<Changes> {
     let set = db["set"].as_u64().context("无效赛季")?;
     let folder = dir.join("img");
     fs::create_dir_all(&folder)?;
@@ -182,7 +189,18 @@ pub fn icons(dir: &Path, db: &V, status: impl FnMut(usize, usize, &[&str])) -> R
         });
     }
     let client = client()?;
-    Ok(fill(&folder, &queue, |url| get(&client, url, dir), status))
+    Ok(fill(
+        &folder,
+        &queue,
+        |url| {
+            if !current() {
+                return Ok(None);
+            }
+            let bytes = get(&client, url, dir)?;
+            Ok(bytes.filter(|_| current()))
+        },
+        status,
+    ))
 }
 
 #[cfg(test)]

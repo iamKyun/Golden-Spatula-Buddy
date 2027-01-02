@@ -63,7 +63,7 @@ const baseImage=native?'http://portrait.localhost/':'img/';
 const image=(type,id,cls='')=>'<img class="'+cls+'" draggable="false" src="'+baseImage+db.set+'-'+type+esc(id)+'.png?v='+artRev+'" alt="">';
 document.addEventListener('error',e=>{if(e.target.tagName==='IMG'){e.target.hidden=true;}},true);
 function refreshArt(batch){
-  if(!db||batch?.set!==db.set||batch.version!==db.version||!Array.isArray(batch.names))return;
+  if(!Array.isArray(batch?.names)||!LibrarySync.artwork(batch))return;
   const keys=new Set(batch.names.filter(s=>typeof s==='string'&&s.startsWith(db.set+'-')&&/^\d{1,3}-[hti]\d{1,12}\.png$/.test(s)));
   if(!keys.size)return;
   artRev++;
