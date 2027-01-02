@@ -253,6 +253,10 @@ try {
 }
 ```
 
+要比较整盘耗时，保留候选变量，把测试名换成 `compare_board_latency`。它用 `.work/sync-test` 的赛季资料、三张 PC 备战图和五张回放图，交替运行两个已预热的读盘器。每次清空身份裁片缓存，核对商店、棋子位置和星级一致后，各统计 80 次强制读盘。P50 和 P95 包括画面解析与本机 OCR，不包括抓屏、文件解码和绘制。重复计时的图片只算八张样本。
+
+同一候选也可运行 `pc_probe_latency` 和下文的 `pc_shop_sequence`，两者都检查商店快读没有调用弈子身份识别。对照身份模型时清空 `BUDDY_NAME_TRIAL`，单独测试小字号补读时再打开。
+
 另有[带标注的棋盘对照](../src-tauri/src/identity_replay.rs)。保留上面的候选变量，测试名换成 `paired_board_names`。它使用 `.work/datatft-test` 的赛季库、原有模型和 `.work/ml/identity-replay/` 中的本机去标识化棋盘与 `labels.json`。保留原始分辨率，遮住棋盘外的身份、聊天和直播区域。每个标注依次为血条中央的原图横坐标、上沿纵坐标、场上或备战席、弈子编号。无法核实的名字填 `?`。
 
 ```json

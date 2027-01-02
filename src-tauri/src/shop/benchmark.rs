@@ -93,6 +93,7 @@ impl Samples {
 
 fn probe_series(reader: &mut Reader, queue: &Supplements, band: &Pixels, expected: &Reference) {
     let calls = reader.calls;
+    let identity_calls = reader.local.identity_calls;
     let (mut cold, mut hot, mut settled) =
         (Samples::default(), Samples::default(), Samples::default());
     let mut followup = Samples::default();
@@ -148,6 +149,10 @@ fn probe_series(reader: &mut Reader, queue: &Supplements, band: &Pixels, expecte
         }
     }
     assert_eq!(calls, reader.calls, "快读线程不应同步调用 Windows OCR");
+    assert_eq!(
+        identity_calls, reader.local.identity_calls,
+        "商店快读不应识别棋盘身份"
+    );
     cold.print("cold");
     hot.print("same");
     settled.print("supplement_at_65ms");
@@ -257,6 +262,8 @@ fn pc_probe_latency() -> Result<()> {
             // Keep the same native OCR, labels, icons and full-board paths.
             // Replace the optional vision backend with its real absent state.
             reader.local = Default::default();
+        } else {
+            reader.select_replay_identity()?;
         }
         for reference in &SHOPS {
             measure(&mut reader, reference, cnn, &queue)

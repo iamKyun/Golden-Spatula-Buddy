@@ -20,6 +20,80 @@ fn px(im: &image::RgbaImage) -> Pixels<'_> {
         bgra: false,
     }
 }
+
+// Two readers, identical pixels and alternating execution order. Keep the
+// sessions warm but discard exact identity matches before each forced read.
+// Times cover the whole reader, not file decoding, game capture or rendering.
+#[test]
+#[ignore = "requires an identity trial, local 2K fixtures and Windows Chinese OCR"]
+fn compare_board_latency() -> anyhow::Result<()> {
+    use anyhow::{ensure, Context};
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let root = Path::new("../.work");
+    ensure!(!root.join("profile").try_exists()?);
+    ensure!(std::env::var_os("BUDDY_IDENTITY_TRIAL").is_some());
+    let dir = root.join("sync-test");
+    let db = crate::data::load(&dir).context("missing S19 library")?;
+    let icons = dir.join("img");
+    let mut readers = [Reader::new(&db, &icons)?, Reader::new(&db, &icons)?];
+    readers[0].verify_replay_baseline()?;
+    readers[1].select_replay_identity()?;
+    let fixtures = [
+        "pc-reference-1",
+        "pc-reference-2",
+        "pc-reference-3",
+        "pc_replay/s22-after",
+        "pc_replay/s26",
+        "pc_replay/s27",
+        "pc_replay/s35",
+        "pc_replay/s36",
+    ];
+    let images = fixtures
+        .iter()
+        .map(|name| image::open(root.join(format!("{name}.png"))).map(|im| im.to_rgba8()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut timings = [Vec::new(), Vec::new()];
+    let mut sums = [0; 2];
+    for pass in 0..=10 {
+        for (index, img) in images.iter().enumerate() {
+            let mut pair = Vec::new();
+            for step in 0..2 {
+                let k = (pass + index + step) % 2;
+                let reader = &mut readers[k];
+                reader.clear_replay_previews()?;
+                let start = Instant::now();
+                let frame = reader.scan(px(img), true)?;
+                let micros = start.elapsed().as_micros();
+                ensure!(frame.matched && !frame.scout && !frame.combat);
+                ensure!(frame.replay == fixtures[index].starts_with("pc_replay/"));
+                if pass != 0 {
+                    timings[k].push(micros);
+                    sums[k] += frame.pieces.iter().filter(|p| p.confidence == 86).count();
+                }
+                pair.push(frame);
+            }
+            let (a, b) = (&pair[0], &pair[1]);
+            assert_eq!(a.strip, b.strip);
+            assert_eq!(a.pieces.len(), b.pieces.len());
+            for (p, q) in a.pieces.iter().zip(&b.pieces) {
+                assert_eq!((p.slot, p.x, p.y, p.star), (q.slot, q.x, q.y, q.star));
+            }
+        }
+    }
+    for (k, times) in timings.iter_mut().enumerate() {
+        times.sort_unstable();
+        let n = times.len();
+        println!(
+            "board reader {k} n={n} p50_us={} p95_us={} model_labels={}",
+            times[n / 2 - 1],
+            times[(95 * n).div_ceil(100) - 1],
+            sums[k]
+        );
+        ensure!(sums[k] > 0, "no accepted model predictions");
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires private 2K in-game formation screenshots on D and Windows Chinese OCR"]
 fn archive_target() -> anyhow::Result<()> {

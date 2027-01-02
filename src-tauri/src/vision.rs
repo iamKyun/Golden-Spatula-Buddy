@@ -305,6 +305,8 @@ pub(crate) struct Local {
     name_pack: Option<Pack>,
     roster: Option<Roster>,
     identity: Option<identity::Classifier>,
+    #[cfg(test)]
+    pub(super) identity_calls: usize,
     augments: Option<augment_icons::Classifier>,
     board: OnceLock<Option<Session>>,
     names: OnceLock<Option<Session>>,
@@ -379,6 +381,10 @@ impl Local {
         high_res: bool,
         visible: impl Fn(&pieces::Piece) -> bool,
     ) {
+        #[cfg(test)]
+        {
+            self.identity_calls += 1;
+        }
         if let Some(model) = &mut self.identity {
             model.fill(pieces, high_res, visible);
         }
@@ -711,6 +717,15 @@ impl Local {
 
 #[cfg(test)]
 impl super::Reader {
+    pub(crate) fn clear_replay_previews(&mut self) -> Result<()> {
+        self.local
+            .identity
+            .as_mut()
+            .context("missing identity model")?
+            .clear_previews();
+        Ok(())
+    }
+
     pub(crate) fn verify_replay_baseline(&mut self) -> Result<()> {
         self.local
             .identity

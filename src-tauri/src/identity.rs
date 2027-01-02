@@ -141,6 +141,11 @@ impl Classifier {
     }
 
     #[cfg(test)]
+    pub(super) fn clear_previews(&mut self) {
+        self.cache.clear();
+    }
+
+    #[cfg(test)]
     pub(super) fn verify(&mut self) -> Result<()> {
         self.predict(vec![0.; 2 * 3 * PIXELS], 2)?;
         Ok(())

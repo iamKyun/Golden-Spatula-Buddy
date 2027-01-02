@@ -196,6 +196,7 @@ fn pc_shop_sequence() -> Result<()> {
         .filter_map(|h| h["id"].as_str())
         .collect();
     let mut reader = Reader::new(&db, &dir.join("img"))?;
+    reader.select_replay_identity()?;
     let mut seen = BTreeSet::new();
     let mut score = Score::default();
     let mut cpu = Vec::<Duration>::new();
@@ -253,6 +254,10 @@ fn pc_shop_sequence() -> Result<()> {
         }
         last = Some(result);
     }
+    ensure!(
+        reader.local.identity_calls == 0,
+        "shop probe requested piece identities"
+    );
     cpu.sort_unstable();
     println!(
         "sequence {} frames cpu_p95_us {} {score:?}",
