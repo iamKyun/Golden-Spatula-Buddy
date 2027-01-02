@@ -29,6 +29,8 @@ param(
   [switch]$InstallDependencies,
   [switch]$ReuseSplit,
   [switch]$NamesOnly,
+  [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$')][string]$NameTrial,
+  [ValidateSet('auto','cpu','cuda')][string]$NameDevice = 'auto',
   [switch]$VerifyOnly,
   [switch]$PackageVision,
   [switch]$CheckVision,
@@ -37,6 +39,12 @@ param(
   [switch]$Deploy
 )
 $ErrorActionPreference = 'Stop'
+if ($NameTrial -or $PSBoundParameters.ContainsKey('NameDevice')) {
+  $allowed = @('Python','Work','Library','NameTrial','NameDevice','Verbose','Debug','ErrorAction')
+  if (!$NameTrial -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
+    throw 'Use -NameTrial for offline shop-name training only. Keep deployment and packaging separate.'
+  }
+}
 if ($Step -or $SceneRecords -or $BadgeRecords -or $Experiment) {
   if (!$Step -or ([bool]$SceneRecords -eq [bool]$BadgeRecords) -or
       $Deploy -or $IdentityRecords -or $IdentityModel -or $AugmentModel -or $AugmentsOnly -or
@@ -120,6 +128,10 @@ try {
   }
   if ($InstallDependencies) {
     Invoke-VisionPython -m pip install --target "$workDir\packages" --only-binary=:all: --no-deps -r "$PSScriptRoot/requirements.txt"
+  }
+  if ($NameTrial) {
+    Invoke-VisionPython "$PSScriptRoot/train_shop_names.py" --library $lib --work $workDir --trial $NameTrial --device $NameDevice
+    return
   }
   if ($Step) {
     $outRoot = if ($Experiment) { "$workDir/experiments/$Experiment" } else { $workDir }
