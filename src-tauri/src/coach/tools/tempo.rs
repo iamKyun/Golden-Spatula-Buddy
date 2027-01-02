@@ -295,7 +295,7 @@ impl Snapshot {
                 return None;
             }
             let stop = left - 2*max;
-            let mut facts = json!({"目标":self.name(&t.id),"可合星":self.merge_star(&t.id),"上限":max,
+            let mut facts = json!({"目标":self.name(&t.id),"可合星":self.merge_hint(&t.id),"上限":max,
                 "最低余额":stop,"停止":"看到目标、合星或到线即停"});
             if t.pair_reserve.is_some() {
                 let after = stop.checked_sub(self.price(&t.id)?)?;

@@ -222,7 +222,7 @@ impl Board {
             || strip.ids.iter().flatten().any(|key| {
                 key == id
                     || key == carry
-                    || self.merge_star(key).is_some()
+                    || self.merge(key).is_some()
                     || plan
                         .targets
                         .iter()
@@ -258,28 +258,29 @@ impl Board {
     // Unknown slots still occupy the bench. Only two independently read
     // one-stars can make room immediately when buying with a full bench.
     pub(super) fn can_buy(&self, id: &str) -> bool {
-        self.bench.len() < 9 || self.bench.len() == 9 && self.merge_star(id).is_some()
+        self.bench.len() < 9 || self.bench.len() == 9 && self.merge(id).is_some()
     }
 
-    pub(super) fn merge_star(&self, id: &str) -> Option<u8> {
-        let mut stars = [0; 2];
-        for n in self
+    pub(super) fn merge(&self, id: &str) -> Option<crate::merge::Merge> {
+        if id.is_empty() {
+            return None;
+        }
+        let slots = self
             .field
             .iter()
-            .filter(|v| v.0 == id)
-            .map(|p| p.1)
-            .chain(self.bench.iter().filter(|v| v.0 == id).map(|p| p.2))
-        {
-            match n {
-                1 | 2 => stars[(n - 1) as usize] += 1,
-                _ => return None,
-            }
-        }
-        match stars {
-            [2, 0..=1] => Some(2),
-            [2, 2] => Some(3),
-            _ => None,
-        }
+            .map(|p| (&p.0, p.1))
+            .chain(self.bench.iter().map(|p| (&p.0, p.2)));
+        let hidden = slots
+            .clone()
+            .filter(|(name, star)| name.is_empty() && !matches!(star, 1 | 3))
+            .count();
+        crate::merge::Merge::predict(
+            slots.filter_map(|(name, star)| (name == id).then_some(Some(star))),
+            hidden,
+        )
+    }
+    pub(super) fn merge_star(&self, id: &str) -> Option<u8> {
+        self.merge(id)?.exact()
     }
 
     fn anchor(anchors: &[(String, i32, i32)], id: &str) -> Option<(i32, i32)> {

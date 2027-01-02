@@ -230,7 +230,7 @@
     const saves=prep||late?missing(finish):[];
     const wanted=ready?missing(['7552',...(tenth?[tenth]:[])]):
       E.unique([...pair,...missing(helpers),...missing(bank),...saves]);
-    const recruit=full?wanted.filter(id=>E.mergeStar(b,id)):wanted;
+    const recruit=full?wanted.filter(id=>E.mergeInfo(b,id)):wanted;
     if(full&&!ready&&!path.length&&activeTurn)step='备战席已满，先核对留牌';
     const keep=ready?target:E.unique([...target,...bank,...helpers,...(prep||late?finish:[])]);
     const buy=recruit.find(id=>shop.has(id)&&E.shopCost(gold,cards[id].price,b.funds));

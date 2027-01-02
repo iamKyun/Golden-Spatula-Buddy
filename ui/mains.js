@@ -31,7 +31,7 @@ const Mains=(()=>{
       const experience=memory(c);
       r.score+=Math.max(-.13,Math.min(.13,experience))+(r.exclusive?.48:0)+
         (fragile?.24*completion:0)-(fragile&&cash!=null&&cash<25?Math.min(.16,costly*.035):0)+
-        (r.offer?.budget&&r.offer.targets.some(h=>h.isCarry||h.merge)?.045:0);
+        (r.offer?.budget&&r.offer.targets.some(h=>h.isCarry||engine.hasMerge(h))?.045:0);
     }
     if(manual){
       rows.sort((a,z)=>Number(z.c===manual)-Number(a.c===manual));

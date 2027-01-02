@@ -270,7 +270,7 @@
     const pressure=E.damage(b.round,hp,prev)>=12;
     for(const h of roster){
       const id=h.heroId,card=route.plan?.byId.get(id);
-      if(!E.core(h)&&h.heroStarNum!==3&&!E.mergeStar(b,id)&&
+      if(!E.core(h)&&h.heroStarNum!==3&&!E.mergeInfo(b,id)&&
         ![route.plan?.lead,route.plan?.front,route.plan?.support].includes(h))continue;
       const goal=h.heroStarNum===3&&!(card?.contested??(r.pressure>=1.5&&h.isCarry))?9:3;
       const copiesSeen=b.pieces.filter(p=>p[0]===id&&trusted(p,b)).reduce((sum,p)=>sum+copies(p),0);
@@ -281,9 +281,9 @@
       const calc=odds(db,b,id,have,need,rolls);
       const uncertain=b.pieces.some(p=>p[0]===id&&!trusted(p,b))||have>0&&!copiesSeen;
       const unknown=uncertain||b.pieces.some(p=>!trusted(p,b));
-      const merge=E.mergeStar(b,id);
+      const info=E.mergeInfo(b,id),merge=info?.merge||0;
       tracks.push({id,have,need,unknown,goal,price:h.price,rolls,calc,locked:b.tasks[id]&&!b.tasks[id].ready,
-        merge,uncertain,limit:card?.limit,score:card?.score??(Number(!!h.isCarry)*4+Number(goal===9)*2+
+        merge,...info,uncertain,limit:card?.limit,score:card?.score??(Number(!!h.isCarry)*4+Number(goal===9)*2+
           Number(have>0)+Number(id===route.focus)*6+Number(!!merge)*(hp!=null&&hp<=35?15:3))});
     }
     tracks.sort((a,c)=>Number(!!a.locked)-Number(!!c.locked)||Number(a.uncertain)-Number(c.uncertain)||
@@ -410,7 +410,7 @@ function positioning(db,b,r,review,swap){
     const tier=u=>!building?0:helpers.includes(u.heroId)?3:
       review?.ids.includes(u.heroId)||u.role==='升星'?2:missing.includes(u.heroId)?1:0;
     const find=allowed.filter(u=>!b.shop.includes(u.heroId)&&(!rates||rates[u.price-1]>0))
-      .sort((a,c)=>(c.merge||0)-(a.merge||0)||tier(c)-tier(a)||
+      .sort((a,c)=>E.mergePriority(c)-E.mergePriority(a)||tier(c)-tier(a)||
         (building&&!tier(a)?a.price-c.price:0)||priority(c)-priority(a)).slice(0,3).map(u=>u.heroId);
     const replace=team.filter(u=>E.core(u)&&h[u.heroId]&&!ids.includes(u.heroId)&&!b.tasks[u.heroId]?.blocked)
       .sort((a,c)=>Number(!!c.isCarry)-Number(!!a.isCarry)).map(u=>u.heroId).slice(0,2);
@@ -490,7 +490,7 @@ function positioning(db,b,r,review,swap){
     if(field.length!==e.level||new Set(field.map(p=>p[0])).size!==e.level||
       b.pieces.length-field.length>9||b.pieces.some(p=>!trusted(p,b))||
       b.units.some(id=>!b.pieces.some(p=>p[0]===id))||
-      b.shop.some(id=>id&&(E.mergeStar(b,id)||E.playable(r.c).some(u=>u.heroId===id))))return;
+      b.shop.some(id=>id&&(E.mergeInfo(b,id)||E.playable(r.c).some(u=>u.heroId===id))))return;
     if(!c.options.some(o=>o.key==='level'&&o.now||o.key==='roll'&&o.max>0))return;
     return {chosen:c.chosen,options:c.options,
       ...(route.fillFormation&&!timing.fill_formation?{fill_formation:route.fillFormation}:{})};
@@ -575,7 +575,7 @@ function positioning(db,b,r,review,swap){
     const team=E.playable(r.c),main=team.filter(h=>h.isCarry),{h}=index(db);
     if((r.c.imported?team[0]?.heroId!==carry.heroId:main.length!==1||main[0].heroId!==carry.heroId)||
       ![carry,track].every(c=>Number.isInteger(c.price)&&c.price>0&&c.price<=5&&h[c.heroId||c.id]?.price===c.price)||
-      b.shop.length>5||b.shop.some(id=>id&&(!h[id]||E.mergeStar(b,id)||team.some(u=>u.heroId===id))))return;
+      b.shop.length>5||b.shop.some(id=>id&&(!h[id]||E.mergeInfo(b,id)||team.some(u=>u.heroId===id))))return;
     const field=b.pieces.filter(p=>p[1]==null);
     const pair=b.pieces.filter(p=>p[0]===track.id);
     if(field.length!==level||new Set(field.map(p=>p[0])).size!==level||b.pieces.length>level+9||
@@ -610,9 +610,9 @@ function positioning(db,b,r,review,swap){
     if(offer&&!purchase)return {action:offer.focus,budget:offer.detail,next:'核对余额和新商店后再决定'};
     if(purchase){
       const card=offer.targets[0];
-      const next=card.merge?'买后核对'+card.heroName+'是否已合 '+card.merge+' 星':'买后复核持有与余额，再决定是否刷新';
+      const next=card.mergePending?'买后核对'+card.heroName+'的最终星级和余额':card.merge?'买后核对'+card.heroName+'是否已合 '+card.merge+' 星':'买后复核持有与余额，再决定是否刷新';
       const gap=!low&&up?(up.gap?'升 '+up.level+' 级'+reserve+'还差 '+up.gap+' 金':'升 '+up.level+' 级后还剩 '+up.left+' 金'):'';
-      return {action:card.merge?'先合 '+card.merge+' 星，暂不 D':'先看本店，暂不 D',
+      return {action:card.mergePending?'可合星，暂不 D':card.merge?'先合 '+card.merge+' 星，暂不 D':'先看本店，暂不 D',
         budget:offer.detail+gap,next,upgrade:low?null:up,purchase};
     }
     if(b.shopComplete===false)return {hold:true,unclear:true,action:'商店没看清，先别 D',
@@ -756,7 +756,7 @@ function positioning(db,b,r,review,swap){
       !low&&streak>=2&&upgrade&&!play.tempo.bank&&!play.tempo.guarding&&'win_streak',
       front&&!roll?.max&&'position',
       !purchase&&upgrade&&'level',roll?.max&&'roll',
-      (roll?.star||r.offer?.targets[0]?.merge)&&'merge',r.pressure>=1.5&&'contest',
+      (roll?.star||E.hasMerge(r.offer?.targets[0]))&&'merge',r.pressure>=1.5&&'contest',
       !blocked&&!low&&!roll?.stopped&&routeKey,play.gear.assigned.length&&'gear',play.transition.temporary&&'transition'].filter(Boolean);
     return cards.length?cards.slice(0,3):['save'];
   }
@@ -920,17 +920,17 @@ function positioning(db,b,r,review,swap){
     const buy=r.offer?.budget&&r.offer.targets[0],id=buy?.heroId||a.seek;
     const card=route.plan.byId.get(id),who=h[id]?.name;
     const rival=route.plan.byId.get(lead),parts=[];
-    if(buy)parts.push(buy.heroName+(buy.merge?'可合'+buy.merge+'星':'本店可拿'));
+    if(buy)parts.push(buy.heroName+(buy.mergePending?'可合星':buy.merge?'可合'+buy.merge+'星':'本店可拿'));
     if(a.loss>=12)parts.push('上轮掉 '+a.loss+' 血');
     else if(b.economy.hp!=null&&b.economy.hp<=35&&(route.situation?.known||play.tempo.roll?.max)&&id===a.front)parts.push('剩 '+b.economy.hp+' 血，先补前排');
     if(who&&card){
-      if(!buy&&card.merge)parts.push(who+'差一张合'+card.merge+'星');
+      if(!buy&&E.hasMerge(card))parts.push(who+(card.mergePending?'差一张合星':'差一张合'+card.merge+'星'));
       if(!buy&&h[lead]&&rival?.contested&&id!==lead){
         const pressure=rival.seen>=1?'对手约有 '+Math.round(rival.seen)+' 张'+h[lead].name:h[lead].name+'有同行';
         parts.push(pressure+'，先补'+who);
       }else if(card.contested&&card.h.heroStarNum===3)parts.push(who+'有同行，先保两星');
       if(card.items.length&&i[card.items[0]])parts.push(i[card.items[0]].name+'适合'+who);
-      if(!buy&&!card.merge&&card.copies>=4)parts.push(who+'已持有 '+card.copies+' 张');
+      if(!buy&&!E.hasMerge(card)&&card.copies>=4)parts.push(who+'已持有 '+card.copies+' 张');
       if(!parts.length&&play.tempo.roll?.max){
         const star=card.copies>=3?3:2;
         parts.push((id===a.front?'前排':id===lead?'主力':'优先补强')+who+'还差 '+((star===3?9:3)-card.copies)+' 张合'+star+'星');
@@ -1078,9 +1078,10 @@ function positioning(db,b,r,review,swap){
     const selected=allowed&&b.shop.includes(shopHero)&&h[shopHero];
     const cost=selected&&E.shopCost(gold,selected.price,funds);
     if(selected&&cost&&!hold){
-      const merge=E.mergeStar(b,shopHero),best=quest?.completion===shopHero&&quest.projection?.best;
+      const info=E.mergeInfo(b,shopHero),merge=info?.merge,best=quest?.completion===shopHero&&quest.projection?.best;
       const core=E.playable(r.c).find(t=>t.heroId===shopHero);
-      const why=merge?'已核对持牌和星级，补这一张就能合 '+merge+' 星。':
+      const why=info?.mergePending?'已核对两张一星，还有弈子身份未确认，最终星级要等买后再看。':
+        merge?'已核对持牌和星级，补这一张就能合 '+merge+' 星。':
         best?'本店这张能补任务缺口，买到后还得核对上场条件。':
         core&&E.core(core)?'本店已有主力，先留买牌钱，刷新会错过这张。':'这张能补当前阵容，先确认入手再考虑刷新。';
       const compare='买后剩 '+cost.left+' 金'+(protect?'，仍保留 '+protect+' 金。':
@@ -1088,6 +1089,7 @@ function positioning(db,b,r,review,swap){
           cost.after?'，仍有 '+cost.after+' 金利息。':'，不影响本轮利息。');
       const off=best?.complete&&best.affordable&&!best.adds.length&&best.remove.length===1&&card(best.remove[0]);
       const next=off?'买后核对备战席和星级，再试换下'+off+'，达标后等结算。':
+        info?.mergePending?'先停搜，买后核对'+selected.name+'的最终星级。':
         merge?'买后核对'+selected.name+'是否已合 '+merge+' 星，合星后停搜。':
         best?'买后核对备战席，确认能上场再调整任务阵容。':
         '买后确认'+selected.name+'已到手，再用实际余额重算升级和刷新。';
@@ -1185,8 +1187,8 @@ function positioning(db,b,r,review,swap){
         tempo.next;
       return finish(why,compare,next);
     }
-    const pair=watchIds.find(id=>E.mergeStar(b,id)&&h[id]);
-    const held=pair&&card(pair)+'再来一张可合 '+E.mergeStar(b,pair)+' 星。';
+    const pair=watchIds.find(id=>E.mergeInfo(b,id)&&h[id]);
+    const held=pair&&card(pair)+'再来一张'+E.mergeLabel(E.mergeInfo(b,pair))+'。';
     const next=point||tempo.bank||tempo.hold&&!tempo.reservePair?tempo.next:held||tempo.next||
       (transition.find.length?'等'+words(transition.find)+'来牌后核对预算。':route.later);
     const why=unique([tempo.review,stronger,peers,danger,play.adjustment,tempo.budget,tempo.why],[line,next]);
@@ -1269,7 +1271,7 @@ function positioning(db,b,r,review,swap){
       const full=E.benchFull(b);
       for(const h of turn.recruits||r.offer.targets){
         const id=h.heroId;
-        if(b.shop.includes(id)&&(!full||E.mergeStar(b,id))&&E.shopCost(b.economy.gold,h.price,b.funds)&&
+        if(b.shop.includes(id)&&(!full||E.mergeInfo(b,id))&&E.shopCost(b.economy.gold,h.price,b.funds)&&
           turn.context?.buyable?.includes(id)&&(!quest||quest.ready||quest.recruit.includes(id)))marks.push({kind:'shop',id});
       }
     }

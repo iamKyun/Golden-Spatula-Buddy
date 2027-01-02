@@ -148,14 +148,14 @@ const Coach=(()=>{
     if(b.funds.checking)return {serial,round:b.round,season:db.set,title:r.c.name,heading:'核对已选强化',
       step:'确认投资图标前，先不花钱',targets,hints,brief:describe('',false,{phase:'核对中'})};
     const full=E.benchFull(b);
-    const wanted=new Set(recruits.filter(h=>!full||h.merge).map(h=>h.heroId));
+    const wanted=new Set(recruits.filter(h=>!full||E.hasMerge(h)).map(h=>h.heroId));
     function add(id,priority){
       const h=heroes[id];
       const recruit=wanted.has(id)&&(!quest||quest.ready||quest.recruit.includes(id))&&(!b.tasks[id]||b.tasks[id].ready);
       if(h&&!targets.some(t=>t.id===id))targets.push({id,name:label(id),price:h.price,priority,recruit});
     }
     for(const id of watch)add(id,true);
-    for(const h of recruits)add(h.heroId,h.heroId===last.review?.carry||!!E.core(h)||!!h.merge||h.role==='解锁'||h.role==='已解锁');
+    for(const h of recruits)add(h.heroId,h.heroId===last.review?.carry||!!E.core(h)||E.hasMerge(h)||h.role==='解锁'||h.role==='已解锁');
     const look=E.unique([...(last.synergy?.best?.missing||[]),...(quest?.projection?.singles||[])]);
     if(last.synergy?.goal&&!quest?.met)for(const id of look)add(id,true);
     if($('#fieldMarks').checked&&!b.combat&&!b.rolling){
@@ -381,7 +381,7 @@ const Coach=(()=>{
       if(quest.dynamic){
         route.target=level;
         if(!quest.met&&!quest.transfer)for(const h of recruits){
-          if((E.core(h)||h.merge)&&(!quest.full||h.merge)&&(!b.tasks[h.heroId]||b.tasks[h.heroId].ready)&&
+          if((E.core(h)||E.hasMerge(h))&&(!quest.full||E.hasMerge(h))&&(!b.tasks[h.heroId]||b.tasks[h.heroId].ready)&&
             !quest.recruit.includes(h.heroId))quest.recruit.push(h.heroId);
         }
       }else if(quest.remix){
@@ -402,7 +402,7 @@ const Coach=(()=>{
       if(quest.remix||quest.dynamic){
         for(let i=recruits.length-1;i>=0;i--){
           const h=recruits[i];
-          if(!quest.ready&&!quest.recruit.includes(h.heroId)||quest.full&&!h.merge)recruits.splice(i,1);
+          if(!quest.ready&&!quest.recruit.includes(h.heroId)||quest.full&&!E.hasMerge(h))recruits.splice(i,1);
         }
       }
       for(const id of quest.recruit){
@@ -410,25 +410,25 @@ const Coach=(()=>{
         if(existing&&(quest.remix||quest.dynamic))continue;
         if(existing){existing.role='解锁';continue;}
         if(!b.units.includes(id)||quest.remix&&E.mergeStar(b,id)===2)recruits.push({heroId:id,heroName:heroes[id].name,price:heroes[id].price,
-          merge:E.mergeStar(b,id),role:id==='7552'?'已解锁':id===quest.tenth?'补位':id==='1563'||quest.early&&quest.display.includes(id)?'过渡':'解锁'});
+          merge:0,...E.mergeInfo(b,id),role:id==='7552'?'已解锁':id===quest.tenth?'补位':id==='1563'||quest.early&&quest.display.includes(id)?'过渡':'解锁'});
       }
-      const priority=h=>quest.remix||quest.dynamic?Number(h.heroId==='7552')*50+Number(!!h.merge)*30+
+      const priority=h=>quest.remix||quest.dynamic?Number(h.heroId==='7552')*50+Number(E.hasMerge(h))*30+
         Number(h.heroId===quest.completion)*26+Number(!!E.core(h))*22+Number(quest.display.includes(h.heroId))*8+Number(h.heroId==='2551')*4:
         Number(quest.recruit.includes(h.heroId))*3+Number(h.isCarry===true);
       recruits.sort((a,b)=>priority(b)-priority(a));
     }
     if(!quest&&gate?.helpers?.length){
       for(const card of recruits)if(gate.helpers.includes(card.heroId))card.role='解锁';
-      recruits.sort((a,b)=>(b.merge||0)-(a.merge||0)||Number(b.role==='解锁')-Number(a.role==='解锁'));
+      recruits.sort((a,b)=>E.mergePriority(b)-E.mergePriority(a)||Number(b.role==='解锁')-Number(a.role==='解锁'));
     }
     const full=E.benchFull(b);
-    const availableCards=recruits.filter(h=>!b.funds.checking&&b.shop.includes(h.heroId)&&(!full||h.merge)&&
+    const availableCards=recruits.filter(h=>!b.funds.checking&&b.shop.includes(h.heroId)&&(!full||E.hasMerge(h))&&
       (!b.funds.protect||E.shopCost(gold,h.price,b.funds))&&
       (!quest||quest.ready||quest.recruit.includes(h.heroId)));
     r.offer=E.shopOffer(availableCards,gold,b.funds);
     if((quest?.remix||quest?.dynamic)&&!quest.transfer&&r.offer?.budget&&!b.combat&&!b.rolling){
       const h=r.offer.targets[0];
-      quest.step=(h.merge?'合两星':'先留')+h.heroName;
+      quest.step=E.hasMerge(h)?h.heroName+E.mergeLabel(h):'先留'+h.heroName;
       quest.focus={shopHero:h.heroId};
     }
     const contested=r.contested.length,alts=lock?[]:rows.slice(1).filter(k=>!k.contested.length).sort((a,b)=>b.gears.length-a.gears.length||b.score-a.score);
@@ -521,6 +521,7 @@ const Coach=(()=>{
       swap:swap&&!swap.id.startsWith('mine-')?swap.id:'',buyable:availableCards.map(h=>h.heroId),
       local:join([primary,lead?.why,tempo.budget,operate,tempo.next,item,swap&&!swap.id.startsWith('mine-')&&('可考虑 '+swap.name+'，'+swap.reason)]),
       field_count:b.pieces.filter(p=>p[1]==null).length,bench_count:b.pieces.filter(p=>p[1]!=null).length,
+      unnamed_stars:E.unnamedStars(b),
       pieces:b.pieces.filter(p=>p[0]&&held.includes(p[0])&&p[5]>=82).map(p=>[p[0],p[1]!=null,E.verifiedStar(p,b)])
     };
     // Ignore the clock and movement. Invalidate a spend recommendation if the available budget changes.

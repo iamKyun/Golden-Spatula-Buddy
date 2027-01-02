@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Score {
     labelled: usize,
     correct: usize,
+    pending: usize,
     conflict: usize,
     unverified: usize,
     recovered: usize,
@@ -43,6 +44,7 @@ fn expected(frame: &Frame) -> Predictions {
 #[derive(Default)]
 struct Checks {
     correct: BTreeSet<String>,
+    pending: BTreeSet<String>,
     conflict: BTreeSet<String>,
     unverified: BTreeSet<String>,
 }
@@ -70,7 +72,9 @@ fn check(expected: &Predictions, pieces: &[Piece], labels: &[Label<'_>]) -> Chec
             checks.conflict.insert(id);
         } else if missing || !expected.contains_key(&id) {
             checks.unverified.insert(id);
-        } else if expected[&id] != target {
+        } else if target == crate::merge::Merge::Pending {
+            checks.pending.insert(id);
+        } else if target.exact() != Some(expected[&id]) {
             checks.conflict.insert(id);
         } else {
             checks.correct.insert(id);
@@ -83,6 +87,7 @@ impl Score {
     fn record(&mut self, count: usize, before: &Checks, after: &Checks) {
         self.labelled += count;
         self.correct += after.correct.len();
+        self.pending += after.pending.len();
         self.conflict += after.conflict.len();
         self.unverified += after.unverified.len();
         self.recovered += after.correct.difference(&before.correct).count();
@@ -207,6 +212,21 @@ fn merge_replay_requires_two_verified_positions_and_counts_lost_advice() {
     a.star = 2;
     let mut b = a.clone();
     b.slot = Some(4);
+    // A visible badge is not a name. Do not count a tier prediction as
+    // correct just because the third single will start a merge.
+    let mut partial = [one.clone(), bench.clone(), a.clone(), b.clone()];
+    partial[2].name = None;
+    partial[3].confidence = 70;
+    let all = [labels[0], labels[1], Some(("1554", 2)), Some(("1554", 2))];
+    let unresolved = check(&three, &partial, &all);
+    assert!(unresolved.correct.is_empty() && unresolved.conflict.is_empty());
+    assert!(unresolved.pending.contains("1554"));
+    let mut stats = Score::default();
+    stats.record(1, &after, &unresolved);
+    assert_eq!((stats.correct, stats.pending, stats.lost), (0, 1, 1));
+    assert!(!stats.clean());
+    partial[3].star = 1;
+    assert!(check(&three, &partial, &all).conflict.contains("1554"));
     assert!(check(
         &three,
         &[one, bench, a, b],

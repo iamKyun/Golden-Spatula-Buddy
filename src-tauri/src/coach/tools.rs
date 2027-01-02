@@ -115,6 +115,7 @@ struct Board {
     xp: Option<[u16; 2]>,
     units: Vec<String>,
     pieces: Vec<(String, bool, Option<u8>)>,
+    unnamed_stars: Vec<u8>,
     field_count: Option<usize>,
     bench_count: Option<usize>,
     protected_ids: Vec<String>,
@@ -932,7 +933,7 @@ impl Snapshot {
             let gold = b.gold?;
             let left = gold.checked_sub(self.price(id)?)?;
             Some(json!({"弈子":self.name(id),"买后":left,"少息":self.funds().interest(gold)-self.funds().interest(left),
-                "可合星":self.merge_star(id),"保留预算升级还差":self.level_cost().and_then(|cost|self.level_threshold(gold,cost)).map(|at|at.saturating_sub(left))}))
+                "可合星":self.merge_hint(id),"保留预算升级还差":self.level_cost().and_then(|cost|self.level_threshold(gold,cost)).map(|at|at.saturating_sub(left))}))
         }).collect();
         let chosen: Vec<_> = b
             .augments
@@ -1015,22 +1016,38 @@ impl Snapshot {
             })
             .take(5)
     }
-    fn merge_star(&self, id: &str) -> Option<u8> {
-        if !self.b.units.iter().any(|v| v == id) {
+    fn merge(&self, id: &str) -> Option<crate::merge::Merge> {
+        let b = &self.b;
+        if id.is_empty() || !b.units.iter().any(|v| v == id) {
             return None;
         }
-        let (mut singles, mut pairs) = (0, 0);
-        for (_, _, star) in self.b.pieces.iter().filter(|p| p.0 == id) {
-            match star {
-                Some(1) => singles += 1,
-                Some(2) => pairs += 1,
-                _ => return None,
+        // Anonymous badges narrow the possible outcome, never supply a
+        // matching copy. A missing count or incomplete list cannot remove
+        // a possible two-star from the forecast.
+        let mut hidden = b.pieces.iter().filter(|p| p.2.is_none()).count();
+        for (bench, count) in [(false, b.field_count), (true, b.bench_count)] {
+            if let Some(n) = count {
+                hidden = hidden.saturating_add(
+                    n.saturating_sub(b.pieces.iter().filter(|p| p.1 == bench).count()),
+                );
             }
         }
-        match (singles, pairs) {
-            (2, 2) => Some(3),
-            (2, 0..=1) => Some(2),
-            _ => None,
+        if b.unnamed_stars.len() == hidden {
+            hidden = b
+                .unnamed_stars
+                .iter()
+                .filter(|&&star| !matches!(star, 1 | 3))
+                .count();
+        }
+        crate::merge::Merge::predict(b.pieces.iter().filter(|p| p.0 == id).map(|p| p.2), hidden)
+    }
+    fn merge_star(&self, id: &str) -> Option<u8> {
+        self.merge(id)?.exact()
+    }
+    fn merge_hint(&self, id: &str) -> Value {
+        match self.merge(id) {
+            Some(crate::merge::Merge::Pending) => json!("可合星，买后核对最终星级"),
+            known => json!(known.and_then(crate::merge::Merge::exact)),
         }
     }
     fn priority_price(&self) -> Option<u16> {
@@ -1039,7 +1056,7 @@ impl Snapshot {
             .filter(|id| {
                 Some(*id) == carry
                     || self.b.formation.as_ref().and_then(|f| f.carry.as_deref()) == Some(*id)
-                    || self.merge_star(id).is_some()
+                    || self.merge(id).is_some()
             })
             .filter_map(|id| self.price(id))
             .max()
@@ -1265,7 +1282,7 @@ impl Snapshot {
         let full = self.bench_full();
         if !b.buyable.iter().any(|v| v == id)
             || self.exclusive(id)
-            || full && self.merge_star(id).is_none()
+            || full && self.merge(id).is_none()
         {
             return false;
         }
@@ -1513,7 +1530,7 @@ impl Snapshot {
         let burst=b.timing.as_ref().and_then(|t|{
             let max=rolls.filter(|n| *n>0)?;
             Some(json!({"找":self.name(&t.id),"最多次数":max,"停手金币":b.gold?-max*2,
-                "来牌可合星":self.merge_star(&t.id),"提前停手":"本店出现目标即停，先核实购买和星级"}))
+                "来牌可合星":self.merge_hint(&t.id),"提前停手":"本店出现目标即停，先核实购买和星级"}))
         });
         let quest = self.solving() || self.smeech_active() && !self.available("7552");
         let priority = self.priority_price().is_some();

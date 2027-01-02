@@ -1579,6 +1579,24 @@ fn shop_comparisons_protect_a_real_upgrade_without_counting_shelf_copies() -> Re
                 .finish(r#"{"action":"buy","target":"斯维因","reason":"合两星，先不刷"}"#)
                 .await
                 .is_ok());
+            let mut partial = b.clone();
+            partial["field_count"] = json!(2);
+            partial["bench_count"] = json!(2);
+            for badges in [json!([2, 2]), json!([0, 2]), json!([1]), json!([])] {
+                partial["unnamed_stars"] = badges;
+                let t = make(&partial)?;
+                let read = t.read.run(json!({})).await?;
+                let offer = &read.as_json().unwrap()["棋盘"]["各单买一张试算"][0];
+                assert_eq!(offer["可合星"], "可合星，买后核对最终星级");
+                assert!(t.finish(roll).await.is_err());
+                assert!(t.finish(level).await.is_err());
+            }
+            partial["unnamed_stars"] = json!([1, 2]);
+            let read = make(&partial)?.read.run(json!({})).await?;
+            assert_eq!(
+                read.as_json().unwrap()["棋盘"]["各单买一张试算"][0]["可合星"],
+                2
+            );
             b["pieces"] = json!([
                 ["s", true, 1],
                 ["s", false, 1],

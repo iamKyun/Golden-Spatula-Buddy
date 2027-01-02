@@ -10,6 +10,7 @@ mod data;
 mod desktop;
 mod diagnostics;
 mod knowledge;
+mod merge;
 mod overlay;
 mod reader;
 mod roster_file;

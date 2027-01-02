@@ -29,7 +29,7 @@
   // One observed position counts once. Keep uncertain identities out of
   // both the instant-upgrade badge and the agent's copy count.
   function readPieces(db,pieces){
-    return (pieces||[]).map(p=>fieldCopy(db,p)?['',null,null,p.x,p.y,0]:
+    return (pieces||[]).map(p=>fieldCopy(db,p)?['',null,p.star,p.x,p.y,0]:
       [p.name||'',p.slot,p.star,p.x,p.y,p.confidence]);
   }
   function verifiedPosition(p,b){
@@ -41,11 +41,25 @@
   function verifiedStar(p,b){
     return [1,2,3].includes(p[2])&&verifiedPosition(p,b)?p[2]:null;
   }
-  function mergeStar(b,id){
-    const stars=(b.pieces||[]).filter(p=>p[0]===id).map(p=>verifiedStar(p,b));
-    if(stars.includes(null)||stars.includes(3)||stars.filter(s=>s===1).length!==2)return 0;
-    return stars.length===4?3:stars.length<4?2:0;
+  // Two singles prove that the next copy merges. Unnamed two-stars can
+  // change the final tier but never provide either of those singles.
+  function unnamedStars(b){
+    return (b.pieces||[]).filter(p=>!verifiedStar(p,b)).map(p=>[1,2,3].includes(p[2])?p[2]:0).sort();
   }
+  function mergeInfo(b,id){
+    if(!id)return null;
+    const stars=(b.pieces||[]).filter(p=>p[0]===id).map(p=>verifiedStar(p,b));
+    if(stars.includes(null)||stars.includes(3)||stars.filter(s=>s===1).length!==2||stars.length>4)return null;
+    if(stars.length===4)return {merge:3};
+    const hidden=unnamedStars(b).filter(star=>star===0||star===2).length;
+    return hidden+stars.length>=4?{merge:0,mergePending:true}:{merge:2};
+  }
+  function mergeStar(b,id){
+    return mergeInfo(b,id)?.merge||0;
+  }
+  const hasMerge=h=>!!(h?.merge||h?.mergePending);
+  const mergeLabel=h=>h?.merge?'可合 '+h.merge+' 星':h?.mergePending?'可合星，买后核对':'';
+  const mergePriority=h=>h?.merge||Number(!!h?.mergePending);
   function benchFull(b){
     return (b.pieces||[]).filter(p=>p[1]!=null).length>=9;
   }
@@ -78,7 +92,7 @@
       return {targets:[first],title:'金币不足',focus:first.heroName+'还差 '+gap+' 金',detail:'还差 '+gap+' 金，先存钱。'};
     }
     const first=options[0],budget=shopCost(gold,first.price,funds),{left,loss}=budget;
-    const focus=first.merge?first.heroName+'可合 '+first.merge+' 星'+(loss?'，少 '+loss+' 金利息':''):
+    const focus=hasMerge(first)?first.heroName+mergeLabel(first)+(loss?'，少 '+loss+' 金利息':''):
       loss?'买'+first.heroName+'会少 '+loss+' 金利息':'先拿 '+first.heroName;
     const detail='买'+first.heroName+'后剩 '+left+' 金，'+(loss?'少 '+loss+' 金利息。':'利息不变。');
     return {targets:options.slice(0,3),title:options.length>1?'商店可选':'商店可拿',focus,detail,budget};
@@ -128,7 +142,7 @@
     const funds=tempo.funds(db,board);
     const have = new Set(board.units || []);
     const shop = new Set(board.shop || []);
-    const merges=new Map([...shop].filter(id=>have.has(id)).map(id=>[id,mergeStar(board,id)]));
+    const merges=new Map([...shop].filter(id=>have.has(id)).map(id=>[id,mergeInfo(board,id)]));
     const observed = Object.entries(board.traits || {});
     const hasBoard = !!(have.size || observed.length);
     const pool = options.pool??db.comps.filter(c => !options.codesOnly || c.gameCode || c.compId===board.lock);
@@ -143,7 +157,7 @@
       const buying=units.filter(h=>!have.has(h.heroId)&&shop.has(h.heroId)&&!board.tasks?.[h.heroId]?.blocked);
       const upgrades=matched.filter(h=>merges.get(h.heroId)&&!board.tasks?.[h.heroId]?.blocked&&
         (h.heroStarNum===3||!board.pieces.some(p=>p[0]===h.heroId&&p[2]>=2)))
-        .map(h=>({...h,merge:merges.get(h.heroId)})).sort((a,b)=>b.merge-a.merge);
+        .map(h=>({...h,...merges.get(h.heroId)})).sort((a,b)=>mergePriority(b)-mergePriority(a));
       const missing=units.filter(h=>!have.has(h.heroId)).sort((a,b)=>
         Number(core(b))-Number(core(a)) || Number(shop.has(b.heroId))-Number(shop.has(a.heroId)) ||
         Number(b.isCarry)-Number(a.isCarry) || a.price-b.price);
@@ -282,7 +296,7 @@
       const stars=(b.pieces||[]).filter(p=>p[0]===id).map(p=>verifiedStar(p,b));
       const card=route?.plan?.byId.get(id);
       if(held&&(!stars.length||stars.includes(null)||Math.max(...stars)>=(h.heroStarNum===3&&!card?.contested?3:2)))continue;
-      targets.push({...h,merge:held?mergeStar(b,id):0,role:held?'升星':h.isCarry?'主力':core(h)?'核心':'补阵'});
+      targets.push({...h,merge:0,...held&&mergeInfo(b,id),role:held?'升星':h.isCarry?'主力':core(h)?'核心':'补阵'});
     }
     for(const id of review?.personal?review.ids:review?.need||[]){
       if(team.some(h=>h.heroId===id)||b.tasks?.[id]?.blocked)continue;
@@ -300,7 +314,7 @@
         Number(review?.ids.includes(h.heroId)||false)*2+Number(!!h.isCarry)+Math.min(ready,2)*3+
         (card&&card.h===route.plan.front&&route.plan.urgent?4:0)+(card?.sample||0);
     };
-    return targets.sort((a,c)=>(c.merge||0)-(a.merge||0)||priority(c)-priority(a)||a.price-c.price);
+    return targets.sort((a,c)=>mergePriority(c)-mergePriority(a)||priority(c)-priority(a)||a.price-c.price);
   }
   // Only an actual finished item counts. Two available components or a
   // recommendation for some other unit are not a transferable item.
@@ -475,7 +489,7 @@
     const all=rank(db,{}, {sort:sort==='fit'?'pick':sort});
     return {min,rows:all.filter(r=>onChart(r.c,min))};
   }
-  const api={levelCost:tempo.levelCost,leaderboard,onChart,profile:c=>strategy.profile(api,c),openingPlan,splitShares,resolveCode,customTeam,recruits,reconsider,possible,route,age,damage,rivalAge,scoutedCopies,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer,shopCost,priceFilters,shopRates,readPieces,verifiedPosition,verifiedStar,mergeStar,benchFull};
+  const api={levelCost:tempo.levelCost,leaderboard,onChart,profile:c=>strategy.profile(api,c),openingPlan,splitShares,resolveCode,customTeam,recruits,reconsider,possible,route,age,damage,rivalAge,scoutedCopies,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer,shopCost,priceFilters,shopRates,readPieces,verifiedPosition,verifiedStar,unnamedStars,mergeInfo,mergeStar,mergePriority,mergeLabel,hasMerge,benchFull};
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   else root.Engine=api;
 })(globalThis);

@@ -40,10 +40,11 @@ const Match=(()=>{
     const cards=offer?offer.targets:play.transition.find.map(id=>recruits.find(h=>h.heroId===id));
     const row=cards.map(h=>{
       const cost=offer&&E.shopCost(b.economy.gold,h.price,b.funds);
-      const badge=h.merge&&(!offer||cost)?h.merge+icon('star'):esc(h.role);
+      const merge=(!offer||cost)&&E.mergeLabel(h);
+      const badge=merge?(h.merge||'合')+icon('star'):esc(h.role);
       const desc=cost?' · 买后 '+cost.left+' 金'+(cost.loss?'，少 '+cost.loss+' 金利息':''):'';
       return '<div class="matchUnit" data-unit="'+esc(h.heroId)+'">'+
-        heroButton(h.heroId,image('h',h.heroId),'heroHit',h.heroName+' · '+(h.merge&&(!offer||cost)?'可合 '+h.merge+' 星':h.role)+desc)+
+        heroButton(h.heroId,image('h',h.heroId),'heroHit',h.heroName+' · '+(merge||h.role)+desc)+
         '<div><b>'+esc(short(h.heroName))+'</b><small>'+badge+icon('coins')+esc(h.price??'–')+
         (cost?' → '+cost.left+(cost.loss?'<em>'+icon('chart')+'−'+cost.loss+'</em>':''):'')+'</small></div></div>';
     }).join('');

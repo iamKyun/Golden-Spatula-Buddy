@@ -43,7 +43,7 @@
       const certain=stars.every(Boolean)&&(!b.units?.includes(id)||stars.length>0);
       const copies=certain?stars.reduce((n,v)=>n+3**(v-1),0):0;
       const field=owned.some((p,i)=>p[1]==null&&stars[i]>=2);
-      const merge=E.mergeStar(b,id);
+      const info=E.mergeInfo(b,id),merge=info?.merge||0;
       const items=(r.gears||[]).filter(g=>g.heroId===id&&g.type!=='part').map(g=>g.equipId);
       const seen=rivals.reduce((sum,t)=>{
         const count=E.scoutedCopies(t,id);
@@ -58,7 +58,7 @@
       const importance=h===lead?4:E.core(h)?2:h===front||h===support?1:0;
       const fit=importance+Math.min(2,items.length)*3+(field?0:sample)+
         (h===front&&!field&&urgent?3:0)-Math.min(4,seen*.85);
-      return {id,h,certain,copies,merge,field,items,seen,contested,allowed,needed,fit,sample};
+      return {id,h,certain,copies,merge,...info,field,items,seen,contested,allowed,needed,fit,sample};
     });
     const candidates=evidence.filter(x=>x.h.heroStarNum===3&&x.h.price>=1&&x.h.price<=3);
     const main=candidates.filter(x=>E.core(x.h));

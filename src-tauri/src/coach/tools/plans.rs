@@ -74,7 +74,7 @@ impl Snapshot {
             || b.shop.iter().any(|id| {
                 self.price(id).is_none()
                     || self.name(id).is_empty()
-                    || self.affordable(id) && (id == carry || self.merge_star(id).is_some())
+                    || self.affordable(id) && (id == carry || self.merge(id).is_some())
             })
             || self.shop_targets().next().is_some()
             || self.name(carry).is_empty()

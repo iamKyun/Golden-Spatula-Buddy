@@ -112,10 +112,10 @@ const Timeline=(()=>{
       const chip=node('div','shopTarget');
       if(budget&&!row.childElementCount)chip.classList.add('projected');
       chip.dataset.do='hero';chip.dataset.id=chip.dataset.unit=h.heroId;
-      const why=budget&&h.merge?'可合 '+h.merge+' 星':h.role;
+      const why=budget&&E.mergeLabel(h)||h.role;
       const info=budget?'买后剩 '+budget.left+' 金，'+(budget.loss?'少 '+budget.loss+' 金利息':'利息不变'):offer.detail;
       const photo=face(h.heroId,[why,h.price+' 金',info].join(' · '));
-      if(budget&&h.merge)mark(photo,'star','merge',h.merge);
+      if(budget&&E.hasMerge(h))mark(photo,'star','merge',h.merge||'');
       const price=node('b','offerPrice');
       price.innerHTML=icon('coins');price.append(document.createTextNode(h.price??'–'));
       chip.append(photo,price);
@@ -507,8 +507,8 @@ const Timeline=(()=>{
       seek.append(stat('calibrate','优先','优先找牌，从左到右'));
       for(const id of t.find){
         const card=plan.recruits.find(h=>h.heroId===id);
-        const photo=face(id,card?.merge?'再拿一张可合 '+card.merge+' 星':card?.role);
-        if(card?.merge)mark(photo,'star','merge',card.merge);
+        const photo=face(id,E.hasMerge(card)?'再拿一张'+E.mergeLabel(card):card?.role);
+        if(E.hasMerge(card))mark(photo,'star','merge',card.merge||'');
         seek.append(photo);
       }
       targets.append(seek);

@@ -8,7 +8,9 @@ use crate::{
 use serde_json::json;
 
 // No inferred inventory or shop is needed to test a hypothetical merge.
-pub(crate) fn replay_merges(pieces: &[Piece]) -> std::collections::BTreeMap<String, u8> {
+pub(crate) fn replay_merges(
+    pieces: &[Piece],
+) -> std::collections::BTreeMap<String, crate::merge::Merge> {
     let frame = Frame {
         units: pieces.iter().filter_map(|p| p.name.clone()).collect(),
         pieces: pieces.to_vec(),
@@ -18,7 +20,7 @@ pub(crate) fn replay_merges(pieces: &[Piece]) -> std::collections::BTreeMap<Stri
     frame
         .units
         .into_iter()
-        .filter_map(|id| board.merge_star(&id).map(|star| (id, star)))
+        .filter_map(|id| board.merge(&id).map(|star| (id, star)))
         .collect()
 }
 

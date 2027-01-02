@@ -515,7 +515,10 @@ mod tests {
         assert_eq!(f.pieces[2..], untouched.pieces[2..]);
         assert_eq!(f.events, untouched.events[1..]);
         let replay = crate::overlay::replay_merges;
-        assert_eq!(replay(&untouched.pieces[..2]).get("7560"), Some(&2));
+        assert_eq!(
+            replay(&untouched.pieces[..2]).get("7560"),
+            Some(&crate::merge::Merge::Two)
+        );
         assert!(!replay(&f.pieces[..2]).contains_key("7560"));
         assert!(!replay(&f.pieces[1..]).contains_key("7560"));
     }
