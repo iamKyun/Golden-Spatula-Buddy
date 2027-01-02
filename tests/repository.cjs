@@ -111,7 +111,16 @@ assert.deepEqual(images(list('src-tauri/assets/overlay')).sort(),[...new Set(use
 const sounds=captures(read('src-tauri/src/sound.rs'),/include_bytes!\(\s*"\.\.\/sounds\/([^"]+\.wav)"/g);
 assert.deepEqual(list('src-tauri/sounds').filter(f=>/\.wav$/i.test(f)).sort(),sounds.sort(),
   'Missing, repeated or unused sound effect');
-const {verify:verifyVision,checkSpecs}=require('../tools/verify-vision.cjs');
+const {verify:verifyVision,checkSpecs,checkSize}=require('../tools/verify-vision.cjs');
+for(const [file,max] of [
+  ['identity.json',64*1024],['identity.onnx',2*1024**2],
+  ['augments.json',256*1024],['augments.onnx',4*1024**2],
+  ['board.onnx',32*1024**2-1],['source.zip',32*1024**2]
+]){
+  checkSize(file,1);
+  checkSize(file,max);
+  for(const size of [0,max+1])assert.throws(()=>checkSize(file,size),/Invalid built-in file size/);
+}
 const manifest=binary('models/builtin/manifest.json');
 const vision=verifyVision(Buffer.concat([Buffer.from('executable'),manifest]));
 assert.equal(vision.files,18);

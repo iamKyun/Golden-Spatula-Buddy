@@ -5,6 +5,24 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const {createHash}=require('node:crypto');
 const source=path.resolve(__dirname,'../models/builtin');
 const read=name=>fs.readFileSync(path.join(source,name));
+const runtime=fs.readFileSync(path.join(__dirname,'../src-tauri/src/vision.rs'),'utf8');
+// Pack::classifier accepts both endpoints. Read the Rust constants as
+// products of integers so a larger model cannot silently fail at launch.
+const limits=new Map();
+for(const [prefix,stem] of [['IDENTITY','identity'],['AUGMENT','augments']]){
+  for(const [kind,ext] of [['SPEC','json'],['MODEL','onnx']]){
+    const key=prefix+'_'+kind+'_BYTES';
+    const value=runtime.match(new RegExp('\\bconst '+key+': u64 = (\\d+(?: *\\* *\\d+)*);'))?.[1];
+    assert.ok(value,'Missing Rust file limit: '+key);
+    limits.set(stem+'.'+ext,value.split('*').reduce((n,k)=>n*Number(k),1));
+  }
+}
+function checkSize(name,size){
+  const loaded=name.endsWith('.onnx')||name==='names.json'||name==='onnxruntime.dll';
+  // Pack::bytes uses a strict upper bound. Keep the inclusive limit for documentation and source.
+  const max=limits.get(name)??(32*1024**2-(loaded?1:0));
+  assert.ok(Number.isSafeInteger(size)&&size>0&&size<=max,'Invalid built-in file size: '+name+' (1–'+max+' bytes)');
+}
 const sorted=keys=>keys.every((id,i)=>!i||keys[i-1]<id);
 function labels(rows){
   assert.ok(Array.isArray(rows)&&rows.length>0,'Missing vision labels');
@@ -57,11 +75,11 @@ function verify(binary){
   assert.equal(models.length,5,'Missing vision model');
   for(const name of allowed){
     const stat=fs.lstatSync(path.join(source,name));
-    assert.ok(stat.isFile()&&stat.size>0&&stat.size<=32*1024**2,'Invalid built-in file: '+name);
+    assert.ok(stat.isFile(),'Invalid built-in file: '+name);
+    checkSize(name,stat.size);
     if(name==='manifest.json')continue;
     assert.equal(createHash('sha256').update(read(name)).digest('hex'),manifest[name],'Vision digest mismatch: '+name);
   }
-  const runtime=fs.readFileSync(path.join(__dirname,'../src-tauri/src/vision.rs'),'utf8');
   assert.equal(manifest['onnxruntime.dll'],runtime.match(/const RUNTIME: &str = "([0-9a-f]{64})"/)?.[1],
     'ONNX Runtime differs from the reader');
   const names=JSON.parse(read('names.json'));
@@ -72,4 +90,4 @@ if(require.main===module){
   const {set,models,files}=verify(fs.readFileSync(process.argv[2]));
   console.log('PASS • Embedded S'+set+' vision manifest matches '+models+' models and all '+files+' built-in files');
 }
-module.exports={verify,checkSpecs};
+module.exports={verify,checkSpecs,checkSize};
