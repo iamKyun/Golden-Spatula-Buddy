@@ -420,7 +420,7 @@ mod tests {
         let worker = thread::spawn(move || -> std::io::Result<()> {
             let (mut socket, _) = server.accept()?;
             let mut buf = [0; 1024];
-            socket.read(&mut buf)?;
+            assert!(socket.read(&mut buf)? > 0);
             socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n")?;
             // Each read is quick, but the complete body takes much longer.
             for _ in 0..40 {
@@ -431,7 +431,7 @@ mod tests {
             }
             drop(socket);
             let (mut socket, _) = server.accept()?;
-            socket.read(&mut buf)?;
+            assert!(socket.read(&mut buf)? > 0);
             socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
         });
         let error = get(Instant::now() + Duration::from_millis(350))
@@ -459,7 +459,7 @@ mod tests {
             let addr = server.local_addr()?;
             let worker = thread::spawn(move || -> std::io::Result<()> {
                 let (mut socket, _) = server.accept()?;
-                socket.read(&mut [0; 1024])?;
+                assert!(socket.read(&mut [0; 1024])? > 0);
                 write!(
                     socket,
                     "HTTP/1.1 {status} Error\r\nRetry-After: 180\r\nContent-Length: 0\r\n\r\n"
