@@ -106,6 +106,31 @@ fn player_bar(b: &Pixels, x: usize, y: usize) -> bool {
     navy(8, 2) && navy(22, 2) && navy(8, 5) && (x + 1..x + u(58)).all(|i| green(rgb(b, i, y)))
 }
 
+// A break between two health segments rules out a flat player bar.
+// Compare sums over a few rows so one compressed scanline cannot decide.
+fn even_bar(
+    b: &Pixels,
+    cols: std::ops::Range<usize>,
+    y: usize,
+    rows: usize,
+    floor: usize,
+    tolerance: usize,
+) -> Option<(usize, usize)> {
+    let mut min = usize::MAX;
+    let mut max = 0;
+    for col in cols {
+        let sum = (y..y + rows)
+            .map(|row| usize::from(rgb(b, col, row)[1]))
+            .sum::<usize>();
+        min = min.min(sum);
+        max = max.max(sum);
+        if min < floor * rows || max - min > tolerance * rows {
+            return None;
+        }
+    }
+    Some((min, max))
+}
+
 // On scaled PC frames the edges of the player's level plate blend into the
 // arena. A bright digit in a dark square must still sit next to an even bar.
 // The narrow gaps between a unit's HP segments rule out that interpretation.
@@ -121,18 +146,9 @@ fn scaled_player_plate(b: &Pixels, x: usize, y: usize) -> bool {
         left -= 1;
     }
     let rows = v(6);
-    let mut min = usize::MAX;
-    let mut max = 0;
-    for col in left + 2..left + u(60) {
-        let sum = (y..y + rows)
-            .map(|row| usize::from(rgb(b, col, row)[1]))
-            .sum::<usize>();
-        min = min.min(sum);
-        max = max.max(sum);
-        if min < 175 * rows || max - min > 24 * rows {
-            return false;
-        }
-    }
+    let Some((min, max)) = even_bar(b, left + 2..left + u(60), y, rows, 175, 24) else {
+        return false;
+    };
     let mut dark = 0;
     let mut digit = 0;
     let mut total = 0;
@@ -148,6 +164,25 @@ fn scaled_player_plate(b: &Pixels, x: usize, y: usize) -> bool {
     // Accept the lighter corners only on a uniformly bright player bar.
     let flat = min >= 190 * rows && max - min <= 12 * rows;
     total > 0 && (3 * dark >= 2 * total || (flat && 5 * dark >= 3 * total)) && 12 * digit >= total
+}
+
+// A level-up flash can wash out the start of the player's bar. Check
+// the digit and both navy sides before trying the longer, clear right end.
+// A normal unit's bar ends before the far sample, even at full health.
+fn flashing_plate(b: &Pixels, x: usize, y: usize) -> bool {
+    let u = |n| b.width * n / 2560;
+    let v = |n| b.height * n / 1440;
+    let navy = |dx, dy| {
+        let [r, g, blue] = rgb(b, x - u(dx), y + v(dy));
+        r < 80 && g < 95 && blue < 130 && blue.saturating_sub(r) >= 20
+    };
+    if !green(rgb(b, x + u(101), y))
+        || ![2, 5].into_iter().all(|dy| navy(22, dy) && navy(9, dy))
+        || !(v(1)..=v(6)).any(|dy| b.gray(x - u(14), y + dy) >= 146)
+    {
+        return false;
+    }
+    even_bar(b, x + u(45)..x + u(102), y, v(4), 172, 18).is_some()
 }
 
 // A green movement marker can resemble a full bar at one scan line. It has
@@ -177,7 +212,7 @@ fn decoration(b: &Pixels, x: usize, y: usize) -> bool {
     if b.width < 1280 || b.height < 720 {
         return false;
     }
-    if scaled_player_plate(b, x, y) || continuous_glow(b, x, y) {
+    if scaled_player_plate(b, x, y) || flashing_plate(b, x, y) || continuous_glow(b, x, y) {
         return true;
     }
     // The same HP bar will be visited again one scan line lower. Align a
@@ -186,7 +221,8 @@ fn decoration(b: &Pixels, x: usize, y: usize) -> bool {
     while y - top < b.height * 8 / 1440 && green(rgb(b, x, top - 1)) {
         top -= 1;
     }
-    top < y && (player_bar(b, x, top) || scaled_player_plate(b, x, top))
+    top < y
+        && (player_bar(b, x, top) || scaled_player_plate(b, x, top) || flashing_plate(b, x, top))
 }
 
 fn badge(b: &Pixels, x: usize, y: usize) -> Option<u8> {
@@ -641,6 +677,34 @@ fn pc_scaled_level_plate_and_movement_marker_are_not_units() {
         let (player, pieces) = probe(&bytes, 0);
         assert!(!player);
         assert_eq!(pieces.len(), 1);
+
+        // The level-up flash disrupts the left part of a long bar.
+        bytes.fill(0);
+        bar(&mut bytes);
+        paint(&mut bytes, x - u(25)..x, y..y + v(8), [44, 64, 92]);
+        paint(
+            &mut bytes,
+            x - u(16)..x - u(12),
+            y..y + v(7),
+            [180, 193, 214],
+        );
+        paint(
+            &mut bytes,
+            x + u(7)..x + u(14),
+            y..y + v(7),
+            [193, 255, 171],
+        );
+        // A normal length bar and a gap in the right half both veto the match.
+        assert!(!probe(&bytes, 0).0);
+        paint(
+            &mut bytes,
+            x + u(82)..x + u(110),
+            y..y + v(7),
+            [127, 227, 109],
+        );
+        assert!(probe(&bytes, 0).0);
+        paint(&mut bytes, x + u(68)..x + u(70), y..y + v(7), [7, 45, 59]);
+        assert!(!probe(&bytes, 0).0);
 
         bytes.fill(0);
         bar(&mut bytes);
