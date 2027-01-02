@@ -279,10 +279,10 @@ fn paired_board_names() -> Result<()> {
             // Private fixture offsets let a reviewer find uncertain crops
             // without exporting screenshots, file names, or player details.
             if let Some((before, after)) = position {
-                if let Some(read) = &after.name {
-                    if before.name != after.name && read != id {
+                let review = |kind: &str, name: &Option<String>| {
+                    if let Some(read) = name.as_deref().filter(|read| *read != id) {
                         eprintln!(
-                            "review frame {} label {} zone {} expected {} got {}",
+                            "{kind} frame {} label {} zone {} expected {} got {}",
                             seen.len(),
                             index + 1,
                             if is_bench { "b" } else { "f" },
@@ -290,6 +290,23 @@ fn paired_board_names() -> Result<()> {
                             read
                         );
                     }
+                };
+                review("baseline", &before.name);
+                if before.name != after.name {
+                    review("review", &after.name);
+                }
+                if let Some(star) = frame
+                    .stars
+                    .get(index)
+                    .filter(|s| before.star != 0 && before.star != **s)
+                {
+                    eprintln!(
+                        "badge frame {} label {} expected {} got {}",
+                        seen.len(),
+                        index + 1,
+                        star,
+                        before.star
+                    );
                 }
             }
             let per_id = by_id.entry(id.as_str()).or_default();
