@@ -154,10 +154,33 @@ fn even_bar(
     Some((min, max))
 }
 
+// A low-health player can leave just enough green for a recovery probe.
+// Require the empty tail to start inside the usual unit bar and continue
+// beyond it. Dark scenery past an otherwise full unit bar is not evidence.
+fn short_player_bar(b: &Pixels, left: usize, y: usize) -> bool {
+    let u = |n| b.width * n / 2560;
+    let rows = b.height * 4 / 1440;
+    let tail = left + u(62)..left + u(115);
+    if tail.end > b.width
+        || y + rows > b.height
+        || even_bar(b, left + 2..left + u(36), y, rows, 175, 18).is_none()
+    {
+        return false;
+    }
+    let mut dark = 0;
+    for row in y..y + rows {
+        for col in tail.clone() {
+            let [r, g, blue] = rgb(b, col, row);
+            dark += usize::from(r < 65 && g < 82 && blue < 120);
+        }
+    }
+    10 * dark >= 9 * rows * tail.len()
+}
+
 // On scaled PC frames the edges of the player's level plate blend into the
 // arena. A bright digit in a dark square must still sit next to an even bar.
 // The narrow gaps between a unit's HP segments rule out that interpretation.
-fn scaled_player_plate(b: &Pixels, x: usize, y: usize) -> bool {
+fn scaled_player_plate(b: &Pixels, x: usize, y: usize, recovery: bool) -> bool {
     let u = |n| b.width * n / 2560;
     let v = |n| b.height * n / 1440;
     let mut left = x;
@@ -169,8 +192,11 @@ fn scaled_player_plate(b: &Pixels, x: usize, y: usize) -> bool {
         left -= 1;
     }
     let rows = v(6);
-    let Some((min, max)) = even_bar(b, left + 2..left + u(60), y, rows, 175, 24) else {
-        return false;
+    // Only the longer, uniformly bright bar permits lighter plate corners.
+    let flat = match even_bar(b, left + 2..left + u(60), y, rows, 175, 24) {
+        Some((min, max)) => min >= 190 * rows && max - min <= 12 * rows,
+        None if recovery && short_player_bar(b, left, y) => false,
+        None => return false,
     };
     let mut dark = 0;
     let mut digit = 0;
@@ -183,9 +209,6 @@ fn scaled_player_plate(b: &Pixels, x: usize, y: usize) -> bool {
             total += 1;
         }
     }
-    // A highly compressed plate can bleed into the edges of the digit.
-    // Accept the lighter corners only on a uniformly bright player bar.
-    let flat = min >= 190 * rows && max - min <= 12 * rows;
     total > 0 && (3 * dark >= 2 * total || (flat && 5 * dark >= 3 * total)) && 12 * digit >= total
 }
 
@@ -228,14 +251,15 @@ fn continuous_glow(b: &Pixels, x: usize, y: usize) -> bool {
     rows != 0 && right > left
 }
 
-fn decoration(b: &Pixels, x: usize, y: usize) -> bool {
+fn decoration(b: &Pixels, x: usize, y: usize, recovery: bool) -> bool {
     if player_bar(b, x, y) {
         return true;
     }
     if b.width < 1280 || b.height < 720 {
         return false;
     }
-    if scaled_player_plate(b, x, y) || flashing_plate(b, x, y) || continuous_glow(b, x, y) {
+    if scaled_player_plate(b, x, y, recovery) || flashing_plate(b, x, y) || continuous_glow(b, x, y)
+    {
         return true;
     }
     // The same HP bar will be visited again one scan line lower. Align a
@@ -245,7 +269,9 @@ fn decoration(b: &Pixels, x: usize, y: usize) -> bool {
         top -= 1;
     }
     top < y
-        && (player_bar(b, x, top) || scaled_player_plate(b, x, top) || flashing_plate(b, x, top))
+        && (player_bar(b, x, top)
+            || scaled_player_plate(b, x, top, recovery)
+            || flashing_plate(b, x, top))
 }
 
 fn badge(b: &Pixels, x: usize, y: usize) -> Option<u8> {
@@ -326,7 +352,7 @@ pub(super) fn detect(b: &Pixels, style: BarStyle) -> Vec<Piece> {
             }
             let mut votes = [0; 3];
             let mark = if desktop && w >= 1280 && h >= 720 {
-                if decoration(b, start, y) {
+                if decoration(b, start, y, false) {
                     continue;
                 }
                 votes = strip_votes(b, start, y);
@@ -576,9 +602,9 @@ pub(super) fn recover(b: &Pixels, pieces: &mut Vec<Piece>, boxes: &[super::visio
             }
             if hits > rank
                 && hits * step >= w / 62
-                && !decoration(b, first, y)
                 && last - first < w / 23
                 && hits * step * 2 > last - first
+                && !decoration(b, first, y, true)
             {
                 best = Some(((first + last) / 2, y));
                 rank = hits;
@@ -668,6 +694,79 @@ fn pc_overlapping_bench_bars_keep_one_unreadable_slot_until_the_drag_clears() {
 }
 
 #[test]
+fn pc_recovery_rejects_short_player_bars_but_keeps_clipped_units() {
+    for (width, height) in [(1280, 720), (1920, 1080), (2560, 1440)] {
+        let u = |n| width * n / 2560;
+        let v = |n| height * n / 1440;
+        for ny in [444, 624] {
+            let (x, y) = (width / 2 - u(26), height * ny / 1000);
+            let mut data = vec![0u8; width * height * 4];
+            let paint = |data: &mut [u8],
+                         cols: std::ops::Range<usize>,
+                         rows: std::ops::Range<usize>,
+                         color: [u8; 3]| {
+                for row in rows {
+                    for col in cols.clone() {
+                        let i = (width * row + col) * 4;
+                        data[i..i + 3].copy_from_slice(&color);
+                    }
+                }
+            };
+            let probe = |data: &[u8]| {
+                let b = Pixels {
+                    data,
+                    width,
+                    height,
+                    stride: width * 4,
+                    bgra: false,
+                };
+                let mut pieces = Vec::new();
+                let d = super::vision::Detection {
+                    cx: 0.5,
+                    cy: ny as f32 / 1000. + 0.065,
+                    w: 0.055,
+                    h: 0.13,
+                    score: 0.8,
+                };
+                recover(&b, &mut pieces, &[d]);
+                pieces
+            };
+            let bar = y..y + v(8);
+            let green = [121, 231, 99];
+            let dark = [34, 48, 67];
+            paint(&mut data, x..x + u(52), bar.clone(), green);
+            paint(&mut data, x - u(26)..x, y - v(6)..y + v(14), dark);
+            // Without the level digit, neither an empty tail nor a dark
+            // patch beside a partly visible unit is enough to veto it.
+            let restored = probe(&data);
+            assert_eq!(restored.len(), 1);
+            assert_eq!(restored[0].slot.is_some(), ny >= 605);
+            assert!(restored[0].recovered && restored[0].star == 0 && restored[0].name.is_none());
+            paint(
+                &mut data,
+                x - u(17)..x - u(11),
+                y - v(1)..y + v(9),
+                [136, 155, 163],
+            );
+            // Lower rows of the same plate must not win the next probe.
+            assert!(probe(&data).is_empty(), "{width} at {ny}");
+            // A segmented unit bar on the same dark background survives.
+            paint(&mut data, x + u(20)..x + u(23), bar.clone(), dark);
+            assert_eq!(probe(&data).len(), 1);
+            paint(&mut data, x + u(20)..x + u(23), bar.clone(), green);
+            // A full unit bar with a thin late gap and a dark arena past
+            // its end must not be confused with a long empty tail.
+            paint(&mut data, x + u(55)..x + u(82), bar.clone(), green);
+            assert_eq!(probe(&data).len(), 1);
+            // A shorter dark strip followed by a bright arena is not enough.
+            paint(&mut data, x + u(55)..x + u(82), bar.clone(), dark);
+            paint(&mut data, x + u(90)..x + u(115), bar, [124, 134, 90]);
+            assert_eq!(probe(&data).len(), 1);
+        }
+    }
+}
+
+#[test]
 fn pc_star_strip_and_player_plate() {
     let (width, height) = (2560, 1440);
     // Only the scan lines used by these local detectors need backing pixels.
@@ -739,7 +838,7 @@ fn pc_scaled_level_plate_and_movement_marker_are_not_units() {
                 bgra: false,
             };
             (
-                decoration(&src, x + offset, y),
+                decoration(&src, x + offset, y, false),
                 detect(&src, BarStyle::Desktop),
             )
         };
