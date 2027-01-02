@@ -672,7 +672,7 @@ const Settings=(()=>{
     $('.settingsBody').scrollTop=0;
     if(changed)Motion.enter(pane,9,0);
   }
-  function visionCoverage(ids,withdrawn){
+  function visionCoverage(ids,withdrawn,shopNames){
     const panel=$('#visionCoverage'),names=$('#visionNames');
     const note=$('#visionWithdrawn');
     note.hidden=true;
@@ -705,18 +705,25 @@ const Settings=(()=>{
       }
     }
     panel.querySelector('summary').textContent='弈子身份识别 · 已启用 '+matched.length+' / '+db.heroes.length;
-    $('#visionFallback').hidden=matched.length===db.heroes.length;
+    const fallback=$('#visionFallback');
+    fallback.hidden=matched.length===db.heroes.length;
+    fallback.textContent='其他弈子仍可通过外观、文字、购买记录和前后画面核对。'+(shopNames?'商店卡名由独立模型识别。':'');
     panel.hidden=false;
     return true;
   }
-  function vision({set,phase,detail,identityIds,withdrawnIds}){
-    if(!db||db.set!==set||!['checking','ready','incompatible','error'].includes(phase))return;
+  const visionLabels={board:'棋子定位',names:'商店卡名',ocr:'中文补读',augments:'已选强化图标',identity:'部分弈子身份'};
+  function vision({set,phase,detail,features,identityIds,withdrawnIds}){
+    if(!db||db.set!==set||!['checking','ready','partial','incompatible','error'].includes(phase))return;
     $('#visionRow').dataset.phase=phase;
     $('#visionStatus').textContent='S'+set+' · '+detail;
-    const ready=phase==='ready',features=$('#visionFeatures');
-    const listed=visionCoverage(ready?identityIds:null,withdrawnIds);
-    features.hidden=!ready;
-    features.textContent=ready?'棋子定位 · 商店卡名 · 中文补读 · 已选强化图标'+(listed?'':' · 部分弈子身份'):'';
+    // Only legacy ready reports implied all five features.
+    if(phase==='ready'&&features===undefined)features=Object.keys(visionLabels);
+    const enabled=new Set((phase==='ready'||phase==='partial')&&Array.isArray(features)?features:[]);
+    const listed=visionCoverage(enabled.has('identity')?identityIds:null,withdrawnIds,enabled.has('names'));
+    const labels=Object.keys(visionLabels).filter(key=>enabled.has(key)&&!(listed&&key==='identity'));
+    const line=$('#visionFeatures');
+    line.hidden=!labels.length;
+    line.textContent=labels.map(key=>visionLabels[key]).join(' · ');
   }
   function refreshData(){
     if(!visible())return;

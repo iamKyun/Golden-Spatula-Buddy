@@ -100,7 +100,7 @@ label.prefRow {cursor:pointer}
 #appUpdateProgress::-webkit-progress-value {background:var(--primary)}
 #dataStatus span {display:block;margin-top:3px}
 #visionRow[data-phase=ready] #visionStatus {color:var(--buy)}
-#visionRow:is([data-phase=error],[data-phase=incompatible]) #visionStatus {color:var(--warning)}
+#visionRow:is([data-phase=error],[data-phase=incompatible],[data-phase=partial]) #visionStatus {color:var(--warning)}
 #visionCoverage p {margin:9px 0 0;color:var(--muted);line-height:1.75}
 #visionNames {margin-top:10px;display:grid;grid-template-columns:max-content 1fr;gap:6px 12px;line-height:1.7;user-select:text}
 #visionNames b {color:var(--buy);font-weight:500}

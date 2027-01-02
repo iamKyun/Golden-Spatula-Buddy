@@ -32,7 +32,7 @@ pub(crate) const AUGMENT_SPEC_BYTES: u64 = 256 * 1024;
 pub(crate) const AUGMENT_MODEL_BYTES: u64 = 4 * 1024 * 1024;
 pub(crate) const IDENTITY_SPEC_BYTES: u64 = 64 * 1024;
 pub(crate) const IDENTITY_MODEL_BYTES: u64 = 2 * 1024 * 1024;
-static RUNTIME_OK: OnceLock<bool> = OnceLock::new();
+static RUNTIME_OK: OnceLock<(PathBuf, bool)> = OnceLock::new();
 
 pub(crate) fn augment_digest(db: &Value) -> Option<String> {
     let hex = db["hex"].as_object()?;
@@ -65,8 +65,13 @@ fn runtime(root: &Path) -> bool {
     if !path.is_file() {
         return false;
     }
-    if let Some(ok) = RUNTIME_OK.get() {
-        return *ok;
+    let Ok(path) = path.canonicalize() else {
+        return false;
+    };
+    if let Some((loaded, ok)) = RUNTIME_OK.get() {
+        if !ok || *loaded == path {
+            return *ok;
+        }
     }
     // A damaged DLL must not prevent trying a verified manual installation.
     if !fs::metadata(&path).is_ok_and(|m| m.len() < 32 * 1024 * 1024)
@@ -74,15 +79,18 @@ fn runtime(root: &Path) -> bool {
     {
         return false;
     }
-    let Ok(path) = path.canonicalize() else {
-        return false;
-    };
-    *RUNTIME_OK.get_or_init(|| {
-        std::panic::catch_unwind(|| ort::init_from(path.to_string_lossy()).commit().is_ok())
-            .unwrap_or(false)
-    })
+    RUNTIME_OK
+        .get_or_init(|| {
+            let ok = std::panic::catch_unwind(|| {
+                ort::init_from(path.to_string_lossy()).commit().is_ok()
+            })
+            .unwrap_or(false);
+            (path, ok)
+        })
+        .1
 }
 
+#[derive(Clone)]
 struct Pack {
     dir: PathBuf,
     manifest: Value,
@@ -121,6 +129,9 @@ impl Pack {
             dir: dir.to_owned(),
             manifest: serde_json::json!({(model):checksum}),
         };
+        // Validate the pair before selecting it. A damaged primary must
+        // not mask a working manual fallback, even if its length is unchanged.
+        pack.bytes(model)?;
         Ok((pack, metadata))
     }
 
@@ -175,16 +186,11 @@ pub(crate) struct IdentityCoverage {
     pub withdrawn: Vec<String>,
 }
 
-pub(crate) fn check_classifiers(
-    dir: &Path,
-    manifest: &Value,
-    roster: &Roster,
-    db: &Value,
-) -> Result<IdentityCoverage> {
-    let identity =
-        identity::Classifier::bundled(dir, manifest, roster).context("弈子模型名单不匹配")?;
-    augment_icons::Classifier::bundled(dir, manifest, db).context("强化图标名单不匹配")?;
-    Ok(identity.coverage())
+fn current_roster(db: &Value) -> Option<Roster> {
+    Some(Roster {
+        set: db["set"].as_u64()?,
+        labels: labels(db).ok()?,
+    })
 }
 
 #[cfg(test)]
@@ -295,6 +301,8 @@ struct Rect {
 pub(crate) struct Local {
     palette: shop::panel::Palette,
     pack: Option<Pack>,
+    backup: Option<Pack>,
+    name_pack: Option<Pack>,
     roster: Option<Roster>,
     identity: Option<identity::Classifier>,
     augments: Option<augment_icons::Classifier>,
@@ -315,26 +323,37 @@ impl Local {
             .and_then(Path::parent)
             .unwrap_or(icons)
             .join("models");
-        let manual = || {
-            let pack = Pack::open(models.join("vision"))?;
-            let labels = roster(&pack, db).ok();
-            Some((pack, labels))
+        let manual = || Pack::open(models.join("vision"));
+        let (primary, backup) = match builtin::candidate(&models, db) {
+            Some(pack) => (Some(pack), manual()),
+            None => (manual().filter(|p| runtime(&p.dir)), None),
         };
-        if let Some((pack, roster)) = builtin::candidate(&models, db)
-            .filter(|(pack, _)| runtime(&pack.dir))
-            .or_else(|| manual().filter(|(pack, _)| runtime(&pack.dir)))
-        {
-            let augments = augment_icons::Classifier::bundled(&pack.dir, &pack.manifest, db)
+        if let Some(pack) = primary {
+            // Keep each network paired with its own manifest. Optional manual
+            // files can only fill gaps in this reader, never replace a valid model.
+            let sources = || std::iter::once(&pack).chain(backup.iter());
+            let (name_pack, roster) = sources()
+                .find_map(|p| {
+                    let labels = roster(p, db).ok()?;
+                    p.bytes("names.onnx").ok()?;
+                    Some((p.clone(), labels))
+                })
+                .unzip();
+            let augments = sources()
+                .find_map(|p| augment_icons::Classifier::bundled(&p.dir, &p.manifest, db))
                 .or_else(|| augment_icons::Classifier::open(&models, db));
-            let identity = roster.as_ref().and_then(|r| {
-                identity::Classifier::bundled(&pack.dir, &pack.manifest, r)
-                    .or_else(|| identity::Classifier::open(&models, r))
+            let identity = current_roster(db).and_then(|r| {
+                sources()
+                    .find_map(|p| identity::Classifier::bundled(&p.dir, &p.manifest, &r))
+                    .or_else(|| identity::Classifier::open(&models, &r))
             });
             return Self {
                 palette: shop::panel::Palette::from_db(db),
                 augments,
                 identity,
                 pack: Some(pack),
+                backup,
+                name_pack,
                 roster,
                 ..Self::default()
             };
@@ -395,13 +414,13 @@ impl Local {
         keys: &[(String, String)],
         band: bool,
     ) {
-        let Some(pack) = &self.pack else { return };
-        if b.width < 1280 || b.width > 4096 {
+        if self.pack.is_none() || b.width < 1280 || b.width > 4096 {
             return;
         }
         // A fast probe may use the warm tiny classifier, but never loads a model or runs PP-OCR.
         if !band && self.roster.is_some() {
-            self.names.get_or_init(|| pack.load("names.onnx").ok());
+            self.names
+                .get_or_init(|| self.name_pack.as_ref()?.load("names.onnx").ok());
         }
         let mut budget = 2;
         for i in 0..strip.ids.len() {
@@ -423,7 +442,11 @@ impl Local {
             if budget == 0 {
                 continue;
             }
-            self.ocr.get_or_init(|| Ocr::new(self.pack.as_ref()?).ok());
+            self.ocr.get_or_init(|| {
+                Ocr::new(self.pack.as_ref()?)
+                    .ok()
+                    .or_else(|| Ocr::new(self.backup.as_ref()?).ok())
+            });
             let Some(Some(ocr)) = self.ocr.get_mut() else {
                 break;
             };
@@ -468,7 +491,11 @@ impl Local {
         {
             return;
         }
-        self.board.get_or_init(|| pack.load("board.onnx").ok());
+        self.board.get_or_init(|| {
+            pack.load("board.onnx")
+                .ok()
+                .or_else(|| self.backup.as_ref()?.load("board.onnx").ok())
+        });
         let Some(Some(net)) = self.board.get_mut() else {
             return;
         };

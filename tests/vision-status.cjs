@@ -53,12 +53,46 @@ for(const identityIds of [undefined,[],['1','1'],['1','missing']]){
   assert.equal(coverage.open,false);
   assert.equal(names.children.length,0);
 }
+const partial={
+  set:19,phase:'partial',detail:'已选强化图标因名单变化暂停',
+  features:['ocr','identity','board','names'],identityIds:['1','2'],withdrawnIds:['3']
+};
+vision(partial);
+assert.equal($('#visionRow').dataset.phase,'partial');
+assert.equal(status.textContent,'S19 · '+partial.detail);
+assert.equal(features.textContent,'棋子定位 · 商店卡名 · 中文补读');
+assert.ok(!features.hidden&&!coverage.hidden&&!withdrawn.hidden);
+assert.match($('#visionFallback').textContent,/商店卡名/);
+coverage.open=true;
+vision({...partial,set:20,features:['augments'],detail:'旧消息'});
+assert.equal(status.textContent,'S19 · '+partial.detail);
+assert.equal(coverage.open,true);
+vision({...partial,features:['identity']});
+assert.ok(features.hidden&&!coverage.hidden&&coverage.open);
+assert.doesNotMatch($('#visionFallback').textContent,/商店卡名/);
+vision({...partial,features:['augments','board','board','other',null]});
+assert.equal(features.textContent,'棋子定位 · 已选强化图标');
+assert.ok(coverage.hidden&&!coverage.open&&withdrawn.hidden);
+assert.equal(names.children.length,0);
+assert.equal(withdrawn.textContent,'');
+for(const invalid of [undefined,null,[],{},'identity',['unknown',42,false]]){
+  ready(['1','2'],['3']);
+  vision({...partial,features:invalid});
+  assert.ok(features.hidden&&coverage.hidden&&withdrawn.hidden);
+  assert.equal(features.textContent+withdrawn.textContent,'');
+}
+vision({...partial,phase:'ready',features:['names','ocr']});
+assert.equal(features.textContent,'商店卡名 · 中文补读');
+assert.ok(coverage.hidden&&withdrawn.hidden);
+vision({...partial,phase:'ready',features:['board','names','ocr','augments','identity']});
+assert.equal(features.textContent,'棋子定位 · 商店卡名 · 中文补读 · 已选强化图标');
+assert.ok(!coverage.hidden&&!withdrawn.hidden);
 for(const phase of ['checking','incompatible','error']){
   ready(['1','2'],['3']);
-  vision({set:19,phase,detail:'提示',identityIds:['1','2']});
+  vision({...partial,phase,detail:'提示'});
   assert.equal(status.textContent,'S19 · 提示');
   assert.ok(coverage.hidden&&features.hidden&&withdrawn.hidden);
   assert.equal(features.textContent+withdrawn.textContent,'');
   assert.equal(names.children.length,0);
 }
-console.log('PASS • 内置识别模型、按费用展示、停用名单、赛季切换和文件损坏提示');
+console.log('PASS • 内置模型逐项展示、部分停用、按费用展示、赛季切换和文件损坏提示');

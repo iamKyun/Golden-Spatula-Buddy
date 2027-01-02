@@ -343,7 +343,14 @@ mod tests {
         fs::write(dir.join("augments.json"), spec.to_string())?;
         assert!(Classifier::open(root.path(), &db).is_none());
         fs::write(dir.join(MODEL), b"broken checksum")?;
+        assert!(Classifier::open(root.path(), &db).is_none());
+        // Selection and lazy creation both verify the bytes. A later
+        // replacement must not slip through an earlier successful check.
+        let mut matching = spec;
+        matching["sha256"] = json!(super::super::digest(b"broken checksum"));
+        fs::write(dir.join("augments.json"), matching.to_string())?;
         let mut net = Classifier::open(root.path(), &db).unwrap();
+        fs::write(dir.join(MODEL), b"other file")?;
         assert!(net.predict(&[0; TILE_BYTES], 1).is_err());
         assert!(!net.ready());
         Ok(())
