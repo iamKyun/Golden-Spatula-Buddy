@@ -205,6 +205,7 @@ fn paired_board_names() -> Result<()> {
     let mut bench = Zone::default();
     let mut seen = BTreeSet::new();
     let mut unmatched = 0;
+    let review_bars = std::env::var_os("BUDDY_REVIEW_UNLABELLED").is_some_and(|s| s == "1");
     let mut pairs: [merges::Score; 3] = Default::default();
     let mut by_id = BTreeMap::<&str, [Zone; 2]>::new();
     for frame in &data.frames {
@@ -330,11 +331,24 @@ fn paired_board_names() -> Result<()> {
             &b,
             proposed.as_deref(),
         );
-        unmatched += b
-            .iter()
-            .enumerate()
-            .filter(|(i, p)| !used.contains(i) && p.name.is_some() && p.name != a[*i].name)
-            .count();
+        // Only show bar coordinates in an opt-in offline review. Missing
+        // annotations must be checked against the original board, never
+        // silently counted as correct or copied from the trial model.
+        for (i, p) in b.iter().enumerate() {
+            if !used.contains(&i) && p.name.is_some() && p.name != a[i].name {
+                unmatched += 1;
+                if !review_bars {
+                    continue;
+                }
+                eprintln!(
+                    "unlabelled frame {} zone {} bar {} {}",
+                    seen.len(),
+                    if p.slot.is_some() { "b" } else { "f" },
+                    p.x,
+                    p.y
+                );
+            }
+        }
         if let (Some(model), Some(after)) = (badges.as_mut(), proposed.as_ref()) {
             model.unlabelled += after
                 .iter()
@@ -348,7 +362,7 @@ fn paired_board_names() -> Result<()> {
         data.frames.len()
     );
     println!("field {field:?}\nbench {bench:?}");
-    // Emit counts only. Never export filenames, positions or screenshots.
+    // The machine-readable report contains counts only.
     println!("identity_by_label {}", serde_json::to_string(&by_id)?);
     if simulated.is_some() {
         println!(
