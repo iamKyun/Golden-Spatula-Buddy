@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use std::{
     io::{Read, Write},
     path::Path,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const LATEST: &str = "https://api.github.com/repos/iamKyun/Golden-Spatula-Buddy/releases/latest";
@@ -228,6 +228,7 @@ fn bounded(response: Response, limit: u64) -> Result<Vec<u8>> {
 pub(super) fn check(current: &str, installed: bool) -> Result<Release> {
     let request = client()?
         .get(LATEST)
+        .timeout(SHORT_TIMEOUT)
         .header(ACCEPT, "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2026-03-10");
     let response = send(request)?;
@@ -269,19 +270,27 @@ fn signed_url(raw: &str) -> Result<Url> {
     Ok(target)
 }
 
-fn fetch(client: &Client, url: String, size: u64, timeout: Duration) -> Result<Response> {
+fn fetch(client: &Client, url: String, size: u64, package: bool) -> Result<Response> {
     // The first URL is reconstructed from the checked tag and distribution. GitHub
     // normally returns one 302 to its CDN. Neither hop may follow further redirects.
-    // Both a direct 200 and a signed 302 are supported. The same per-request
-    // timeout must cover a full binary transfer in the direct case.
-    let mut response = send(client.get(url).timeout(timeout))?;
+    // A RequestBuilder deadline also covers the entire response body. For a
+    // package use the blocking client's per-read timeout, plus an overall
+    // size-based deadline in save(). Retain the short deadline for checksums.
+    let request = |builder: RequestBuilder| {
+        send(if package {
+            builder
+        } else {
+            builder.timeout(SHORT_TIMEOUT)
+        })
+    };
+    let mut response = request(client.get(url))?;
     if response.status() == StatusCode::FOUND {
         let location = response
             .headers()
             .get(LOCATION)
             .and_then(|v| v.to_str().ok())
             .context("缺少 GitHub 附件跳转地址")?;
-        response = send(client.get(signed_url(location)?).timeout(timeout))?;
+        response = request(client.get(signed_url(location)?))?;
     }
     let response = ok(response)?;
     ensure!(
@@ -318,13 +327,34 @@ fn checksum(bytes: &[u8], asset: &Asset) -> Result<String> {
     Ok(digest)
 }
 
+fn transfer_limit(size: u64) -> Duration {
+    // Budget one minute of overhead plus a 100 KiB/s transfer. Small
+    // releases keep their previous allowance. Even a trickle has a limit.
+    Duration::from_secs((60 + size.div_ceil(100 * 1024)).clamp(240, 1200))
+}
+
 fn save(
+    input: impl Read,
+    destination: &Path,
+    size: u64,
+    expected: &str,
+    progress: impl FnMut(Progress),
+) -> Result<()> {
+    let started = Instant::now();
+    save_timed(input, destination, size, expected, progress, || {
+        started.elapsed()
+    })
+}
+
+fn save_timed(
     mut input: impl Read,
     destination: &Path,
     size: u64,
     expected: &str,
     mut progress: impl FnMut(Progress),
+    mut elapsed: impl FnMut() -> Duration,
 ) -> Result<()> {
+    let limit = transfer_limit(size);
     // Only expose the requested filename after verification. Never replace a
     // destination that appeared while the download was in flight.
     let mut file = tempfile::NamedTempFile::new_in(destination.parent().context("更新目录无效")?)
@@ -337,6 +367,7 @@ fn save(
         let n = input
             .read(&mut buffer)
             .map_err(|_| anyhow!("下载中断，请重试"))?;
+        ensure!(elapsed() <= limit, "下载超时，请检查网络后重试");
         if n == 0 {
             break;
         }
@@ -386,10 +417,10 @@ pub(super) fn download(
         &client,
         format!("{package}.sha256"),
         asset.checksum_size,
-        SHORT_TIMEOUT,
+        false,
     )?;
     let digest = checksum(&bounded(sidecar, asset.checksum_size)?, asset)?;
-    let response = fetch(&client, package, asset.size, Duration::from_secs(240))?;
+    let response = fetch(&client, package, asset.size, true)?;
     save(response, destination, asset.size, &digest, progress)?;
     Ok(digest)
 }
@@ -694,6 +725,60 @@ mod tests {
     }
 
     #[test]
+    fn steady_package_reads_can_outlast_the_idle_timeout() -> Result<()> {
+        use std::{net::TcpListener, thread};
+        let socket = TcpListener::bind(("127.0.0.1", 0))?;
+        let url = format!("http://{}/", socket.local_addr()?);
+        let server = thread::spawn(move || -> std::io::Result<()> {
+            let (mut conn, _) = socket.accept()?;
+            conn.set_read_timeout(Some(Duration::from_secs(2)))?;
+            let mut request = [0u8; 2048];
+            assert!(conn.read(&mut request)? > 0);
+            conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n")?;
+            for byte in b"abcde" {
+                thread::sleep(Duration::from_millis(200));
+                conn.write_all(&[*byte])?;
+            }
+            Ok(())
+        });
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(800))
+            .build()?;
+        let body = fetch(&client, url, 5, true)?;
+        assert_eq!(bounded(body, 5)?, b"abcde");
+        server.join().unwrap()?;
+        Ok(())
+    }
+
+    #[test]
+    fn bundled_download_allows_steady_progress_but_limits_slow_trickles() -> Result<()> {
+        let size = 80 * 1024 * 1024;
+        let limit = transfer_limit(size);
+        assert!(limit > Duration::from_secs(size / (128 * 1024)));
+        assert_eq!(transfer_limit(1), Duration::from_secs(240));
+        assert_eq!(transfer_limit(MAX_PACKAGE), Duration::from_secs(1200));
+        let dir = tempfile::tempdir()?;
+        let target = dir.path().join("large.zip");
+        let mut times = [Duration::from_secs(300), limit + Duration::from_secs(1)].into_iter();
+        let mut seen = Vec::new();
+        let input = PAYLOAD.chain(PAYLOAD);
+        let err = save_timed(
+            input,
+            &target,
+            size,
+            "",
+            |p| seen.push(p.received),
+            || times.next().unwrap(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("下载超时"));
+        assert_eq!(seen, [PAYLOAD.len() as u64]);
+        assert_eq!(std::fs::read_dir(dir.path())?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
     fn interrupted_transfer_leaves_no_partial_or_success_progress() -> Result<()> {
         struct Interrupted;
         impl Read for Interrupted {
@@ -757,7 +842,7 @@ mod tests {
                 &client()?,
                 format!("{}.sha256", url(&release.version, &asset.name)),
                 asset.checksum_size,
-                SHORT_TIMEOUT,
+                false,
             )?;
             checksum(&bounded(sidecar, asset.checksum_size)?, &asset)?;
             println!(
