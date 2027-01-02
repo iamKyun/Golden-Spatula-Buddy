@@ -383,7 +383,36 @@ cargo test --manifest-path src-tauri/Cargo.toml --release pc_shop_sequence -- --
 
 只在本机测试进程加载。首帧预热小模型后清空快读结果，整段禁用异步补读。每次同格新出现的卡牌记一次，持续出现的相同牌不重复累计，换槽或重新露出会重新计数。报告区分首帧命中、130 毫秒内命中、完整五格、缺读、误读、未核对槽位有结果和整排遮挡后的残留。时间按素材时间戳计算，`cpu_p95_us` 只统计本机快读调用。游戏中从来牌到标记显示的时间要另外核对绘制回执。设置 `BUDDY_SHOP_TRACE=1` 可在本机逐项核对读数变化。素材和日志不提交。
 
-在同一段素材上做对照时，先跑一次原模型，再设置 `$env:BUDDY_NAME_TRIAL = 'small01'` 重跑，结束后用 `Remove-Item Env:BUDDY_NAME_TRIAL` 清除。测试进程验证候选的摘要、名单与输出维度，只补读原模型没认出的卡名。离线回放还会把连续两次读数放到同一份模拟棋盘和备战席上，核对空槽和实际扣款能否匹配。持牌不变时不允许确认购买。此项检查没有观测真实购买或合星。
+连续回放还会把连续两次读数放到同一份模拟棋盘和备战席上，核对空槽和实际扣款能否匹配。持牌不变时不允许确认购买。此项检查没有观测真实购买或合星。
+
+## 商店独立截图与模型对照
+
+离散截图使用同一份 `labels.json` 格式和下沿裁片，首张允许被遮挡。每张都重新定位商店，清空快读缓存。定位失败时仍按实际快读逻辑走固定格回退。原图时间戳只作记录，不计算首次来牌、130 毫秒内命中或购买。不要把同一局的截图、连续片段或重复裁片分别放进调参与留出集。
+
+以下命令使用同一批截图对比原模型、候选补位和候选单独替换。将 `shop01` 和 `small01` 换成本机试验名。验证连续换店时，将测试名改为 `pc_shop_sequence`，并改用按时间连续采样的素材。
+
+```powershell
+$env:BUDDY_SHOP_REPLAY = 'shop01'
+$test = 'pc_shop_snapshots'
+Remove-Item Env:BUDDY_NAME_TRIAL,Env:BUDDY_NAME_MODE -ErrorAction SilentlyContinue
+try {
+  cargo test --manifest-path src-tauri/Cargo.toml --release $test -- --ignored --nocapture
+  $env:BUDDY_NAME_TRIAL = 'small01'
+  cargo test --manifest-path src-tauri/Cargo.toml --release $test -- --ignored --nocapture
+  $env:BUDDY_NAME_MODE = 'replace'
+  cargo test --manifest-path src-tauri/Cargo.toml --release $test -- --ignored --nocapture
+} finally {
+  Remove-Item Env:BUDDY_SHOP_REPLAY,Env:BUDDY_NAME_TRIAL,Env:BUDDY_NAME_MODE -ErrorAction SilentlyContinue
+}
+```
+
+仅本机测试进程支持这些选项。候选先核对摘要、有序赛季名单和输出维度。未指定候选时输出 `baseline`。指定候选后默认 `fill`，只补读原模型未接收且顶部笔画未截断的卡名。`replace` 在测试进程内仅用候选，保留相同的卡槽、费用、字宽和单字复核规则。两种模式都不会修改安装文件。
+
+独立截图每行 `snapshot` 后输出 JSON，按片段 `group`、从 1 开始的 `frame` 和 `file` 对照五格标注 `expected` 与结果 `got`。空字符串表示已核实空槽，`?` 表示未知，整排遮挡时 `expected` 为 `null`。汇总行 `snapshots` 分开统计以下项目。
+
+- 有牌格的正确、误读与漏读分别为 `correct`、`wrong`、`missing`。误认空槽的 `false_empty` 已计入 `wrong`。空槽单列在 `vacant` 及其子项。
+- `complete` 只统计五格都能核对的截图，`exact` 要求五格和空槽全部一致。`unknown` 和 `unverified` 分别统计未知格及其中有读数的格数。`covered` 和 `covered_read` 按整排遮挡帧及其中仍有读数的帧计。
+- `no_rail` 统计全部未定位帧，`no_rail_visible` 排除整排遮挡，`no_rail_correct` 统计未定位时仍正确认出的有牌格。离散对照即使有误读也输出完整报告，测试正常退出不代表通过发布验收。
 
 ## 本机 2K 回放对照
 

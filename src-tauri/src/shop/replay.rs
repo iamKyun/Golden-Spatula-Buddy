@@ -1,4 +1,4 @@
-//! Offline, chronological PC shop probes. No Windows OCR supplements, screen
+//! Offline PC shop sequences and independent snapshots. No Windows OCR supplements, screen
 //! capture or paint. Timestamps are from the input, not a live latency claim.
 use super::{rail, Pixels, Reader, Strip, Supplements};
 use crate::reader::{vision, Observation};
@@ -141,14 +141,20 @@ fn pixels(image: &image::RgbaImage) -> Pixels<'_> {
     }
 }
 
-fn warm(reader: &mut Reader, first: &Pixels, height: usize) -> Result<()> {
-    let mut full = image::RgbaImage::new(first.width as u32, height as u32);
-    full.as_mut()[first.stride * (height - first.height)..].copy_from_slice(first.data);
-    let src = pixels(&full);
-    let rail = rail::locate(&src).context("first frame needs a visible PC shop")?;
+fn locate(reader: &mut Reader, src: &Pixels) {
     reader.cache.data.width = src.width;
     reader.cache.data.height = src.height;
-    reader.cache.data.strip.rail = Some(rail);
+    reader.cache.data.strip.rail = rail::locate(src);
+    reader.reset_fast_cache();
+}
+
+fn warm(reader: &mut Reader, src: &Pixels) -> Result<()> {
+    let rail = reader
+        .cache
+        .data
+        .strip
+        .rail
+        .context("first frame needs a visible PC shop")?;
     // Warm up the same way as a full scan, then throw away every read. No
     // labels, inferred names or wallet from warm-up go into the rapid cache.
     let mut tmp = Strip {
@@ -158,7 +164,7 @@ fn warm(reader: &mut Reader, first: &Pixels, height: usize) -> Result<()> {
     };
     reader
         .local
-        .fill_shop(&src, &mut tmp, &reader.hero_keys, false);
+        .fill_shop(src, &mut tmp, &reader.hero_keys, false);
     let mut status = String::new();
     reader.local.status(&mut status);
     ensure!(status.contains("卡名 CNN"), "missing season name model");
@@ -166,16 +172,95 @@ fn warm(reader: &mut Reader, first: &Pixels, height: usize) -> Result<()> {
     Ok(())
 }
 
+// Independent snapshots have no preceding cards, purchase events or timings.
+// Report all five positions, including unverified and covered observations,
+// so comparisons cannot silently drop detection failures.
+#[derive(Default, serde::Serialize)]
+struct SnapshotScore {
+    frames: usize,
+    no_rail: usize,
+    no_rail_visible: usize,
+    no_rail_correct: usize,
+    cards: usize,
+    correct: usize,
+    wrong: usize,
+    missing: usize,
+    false_empty: usize,
+    vacant: usize,
+    vacant_correct: usize,
+    vacant_wrong: usize,
+    vacant_missing: usize,
+    unknown: usize,
+    unverified: usize,
+    covered: usize,
+    covered_read: usize,
+    complete: usize,
+    exact: usize,
+}
+
+impl SnapshotScore {
+    fn record(&mut self, expected: Option<&Slots>, got: &Slots, located: bool) {
+        self.frames += 1;
+        self.no_rail += usize::from(!located);
+        let Some(slots) = expected else {
+            self.covered += 1;
+            self.covered_read += usize::from(got.iter().any(|id| id != "?"));
+            return;
+        };
+        self.no_rail_visible += usize::from(!located);
+        if !slots.iter().any(|id| id == "?") {
+            self.complete += 1;
+            self.exact += usize::from(slots == got);
+        }
+        for (want, read) in slots.iter().zip(got) {
+            match want.as_str() {
+                "?" => {
+                    self.unknown += 1;
+                    self.unverified += usize::from(read != "?");
+                }
+                "" => {
+                    self.vacant += 1;
+                    match read.as_str() {
+                        "" => self.vacant_correct += 1,
+                        "?" => self.vacant_missing += 1,
+                        _ => self.vacant_wrong += 1,
+                    }
+                }
+                _ => {
+                    self.cards += 1;
+                    if read == want {
+                        self.correct += 1;
+                        self.no_rail_correct += usize::from(!located);
+                    } else if read == "?" {
+                        self.missing += 1;
+                    } else {
+                        self.wrong += 1;
+                        self.false_empty += usize::from(read.is_empty());
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "independent local PC shop snapshots, season library and vision pack"]
+fn pc_shop_snapshots() -> Result<()> {
+    replay(true)
+}
+
 #[test]
 #[ignore = "local masked PC shop sequence, season library and vision pack"]
 fn pc_shop_sequence() -> Result<()> {
+    replay(false)
+}
+
+fn replay(snapshots: bool) -> Result<()> {
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
     let work = Path::new("../.work");
     ensure!(!work.join("profile").try_exists()?);
-    let root = vision::named_experiment(
-        &work.join("ml/shop-replay"),
-        &std::env::var("BUDDY_SHOP_REPLAY")?,
-    )?;
+    let group = std::env::var("BUDDY_SHOP_REPLAY")?;
+    let root = vision::named_experiment(&work.join("ml/shop-replay"), &group)?;
     let read = |file: &str| -> Result<_> {
         let path = root.join(file).canonicalize()?;
         ensure!(path.parent() == Some(&root) && path.is_file());
@@ -185,7 +270,7 @@ fn pc_shop_sequence() -> Result<()> {
     ensure!(
         !batch.frames.is_empty()
             && (1280..=4096).contains(&batch.width)
-            && batch.frames[0].slots.is_some()
+            && (snapshots || batch.frames[0].slots.is_some())
             && crate::viewport::wide(batch.width, batch.height)
     );
     let dir = work.join("datatft-test");
@@ -199,6 +284,9 @@ fn pc_shop_sequence() -> Result<()> {
     reader.select_replay_identity()?;
     let mut seen = BTreeSet::new();
     let mut score = Score::default();
+    let mut independent = SnapshotScore::default();
+    let mut full = image::RgbaImage::new(batch.width as u32, batch.height as u32);
+    let mut model = String::new();
     let mut cpu = Vec::<Duration>::new();
     let mut last: Option<Strip> = None;
     let queue = Supplements::disabled();
@@ -212,7 +300,7 @@ fn pc_shop_sequence() -> Result<()> {
                     .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
                 && seen.insert(&row.file)
         );
-        ensure!(i == 0 || batch.frames[i - 1].ms < row.ms);
+        ensure!(snapshots || i == 0 || batch.frames[i - 1].ms < row.ms);
         ensure!(row
             .slots
             .iter()
@@ -223,9 +311,41 @@ fn pc_shop_sequence() -> Result<()> {
         ensure!(
             band.width == batch.width && band.height == batch.height - batch.height * 730 / 1000
         );
+        if snapshots || i == 0 {
+            full.as_mut()[band.stride * (batch.height - band.height)..].copy_from_slice(band.data);
+            let src = pixels(&full);
+            locate(&mut reader, &src);
+            if !snapshots {
+                warm(&mut reader, &src)?;
+            }
+        }
         if i == 0 {
-            warm(&mut reader, &band, batch.height)?;
-            reader.local.select_replay_names(work)?;
+            model = reader.local.select_replay_names(work)?;
+            println!("shop replay {group} model {model}");
+        }
+        if snapshots {
+            let strip = reader.quick_probe(&band, true, &queue).strip;
+            ensure!(!strip
+                .ids
+                .iter()
+                .zip(strip.empty)
+                .any(|(id, empty)| empty && id.is_some()));
+            let got: Slots = std::array::from_fn(|j| {
+                strip.ids[j]
+                    .as_deref()
+                    .unwrap_or(if strip.empty[j] { "" } else { "?" })
+                    .to_owned()
+            });
+            let located = strip.rail.is_some();
+            independent.record(row.slots.as_ref(), &got, located);
+            println!(
+                "snapshot {}",
+                serde_json::json!({
+                    "group":group, "model":model, "frame":i+1, "file":row.file,
+                    "rail":located, "expected":row.slots, "got":got
+                })
+            );
+            continue;
         }
         let now = Instant::now();
         let result = reader.quick_probe(&band, true, &queue).strip;
@@ -258,6 +378,25 @@ fn pc_shop_sequence() -> Result<()> {
         reader.local.identity_calls == 0,
         "shop probe requested piece identities"
     );
+    if snapshots {
+        ensure!(independent.frames == batch.frames.len());
+        ensure!(independent.cards == independent.correct + independent.wrong + independent.missing);
+        ensure!(
+            independent.vacant
+                == independent.vacant_correct
+                    + independent.vacant_wrong
+                    + independent.vacant_missing
+        );
+        ensure!(
+            independent.cards + independent.vacant + independent.unknown
+                == 5 * (independent.frames - independent.covered)
+        );
+        println!(
+            "snapshots {}",
+            serde_json::json!({"group":group, "model":model, "score":independent})
+        );
+        return Ok(());
+    }
     cpu.sort_unstable();
     println!(
         "sequence {} frames cpu_p95_us {} {score:?}",
@@ -270,6 +409,46 @@ fn pc_shop_sequence() -> Result<()> {
         "review shop disagreements"
     );
     Ok(())
+}
+
+#[test]
+fn snapshots_distinguish_missed_cards_from_vacancies_and_hidden_shops() {
+    let labels = ["a", "a", "", "", "b"].map(str::to_owned);
+    let partial = ["?", "a", "", "a", "b"].map(str::to_owned);
+    let observed = ["a", "", "b", "?", "?"].map(str::to_owned);
+    let silent = ["?"; 5].map(str::to_owned);
+    let mut score = SnapshotScore::default();
+    score.record(Some(&labels), &labels, true);
+    score.record(Some(&labels), &observed, false);
+    score.record(Some(&partial), &labels, true);
+    score.record(None, &observed, true);
+    score.record(None, &silent, false);
+    assert_eq!((score.frames, score.covered, score.covered_read), (5, 2, 1));
+    assert_eq!((score.complete, score.exact), (2, 1));
+    assert_eq!(
+        (score.no_rail, score.no_rail_visible, score.no_rail_correct),
+        (2, 1, 1)
+    );
+    assert_eq!((score.unknown, score.unverified), (1, 1));
+    assert_eq!(
+        (
+            score.cards,
+            score.correct,
+            score.wrong,
+            score.missing,
+            score.false_empty
+        ),
+        (9, 6, 2, 1, 2)
+    );
+    assert_eq!(
+        (
+            score.vacant,
+            score.vacant_correct,
+            score.vacant_wrong,
+            score.vacant_missing
+        ),
+        (5, 3, 1, 1)
+    );
 }
 
 #[test]

@@ -664,24 +664,38 @@ impl Local {
 
 #[cfg(test)]
 impl Local {
-    // Only the offline, masked PC sequence test opts into this candidate.
-    // Reuse the warmed pack's runtime. Neither install a DLL nor trust an
+    // Only the offline, masked PC shop tests opt into this candidate.
+    // Reuse the checked pack's runtime. Neither install a DLL nor trust an
     // unverified pack or a trial with a different label ordering.
-    pub(super) fn select_replay_names(&mut self, work: &Path) -> Result<()> {
+    pub(super) fn select_replay_names(&mut self, work: &Path) -> Result<String> {
         #[derive(Deserialize)]
         struct Trial {
             #[serde(flatten)]
             roster: Roster,
             sha256: String,
         }
+        // Independent snapshots need a warm CNN even when the first row is
+        // hidden. Do not warm OCR or seed the reader with another shop.
+        let primary = self.name_pack.as_ref().context("missing shop model")?;
+        self.names.get_or_init(|| primary.load("names.onnx").ok());
+        let model = self
+            .names
+            .get_mut()
+            .and_then(Option::as_mut)
+            .context("missing warm shop model")?;
+        let mode = std::env::var_os("BUDDY_NAME_MODE");
         let Some(name) = std::env::var_os("BUDDY_NAME_TRIAL") else {
-            return Ok(());
+            ensure!(mode.is_none(), "BUDDY_NAME_MODE requires BUDDY_NAME_TRIAL");
+            return Ok("baseline".into());
         };
-        let dir = trial_directory(
-            &work.join("ml/name-trials"),
-            name.to_str().context("invalid shop name trial")?,
-            "names",
-        )?;
+        let mode = mode.unwrap_or_else(|| "fill".into());
+        let mode = mode.to_str().context("invalid shop name trial mode")?;
+        ensure!(
+            matches!(mode, "fill" | "replace"),
+            "BUDDY_NAME_MODE must be fill or replace"
+        );
+        let name = name.to_str().context("invalid shop name trial")?;
+        let dir = trial_directory(&work.join("ml/name-trials"), name, "names")?;
         let (pack, spec) = Pack::classifier::<Trial>(
             &dir,
             None,
@@ -705,13 +719,13 @@ impl Local {
                     && scores.iter().all(|s| s.is_finite())
             );
         }
-        ensure!(
-            self.names.get().is_some_and(Option::is_some),
-            "missing warm shop model"
-        );
-        self.name_trial = Some(candidate);
-        println!("verified shop name trial {}", name.to_string_lossy());
-        Ok(())
+        if mode == "replace" {
+            *model = candidate;
+            self.name_trial = None;
+        } else {
+            self.name_trial = Some(candidate);
+        }
+        Ok(format!("{mode}:{name}"))
     }
 }
 
