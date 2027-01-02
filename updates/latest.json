@@ -1,0 +1,37 @@
+{
+  "draft": false,
+  "prerelease": false,
+  "tag_name": "v1.4.2",
+  "html_url": "https://github.com/iamKyun/Golden-Spatula-Buddy/releases/tag/v1.4.2",
+  "body": "## 识别模型随应用安装\n\n- 安装版和便携版都带齐棋子定位、商店卡名、中文补读、已选强化图标和弈子身份五个模型。以后更新应用即可，不再单独下载视觉增强包。第一次启动仍需联网同步赛季资料。\n- 在「设置 → 数据」展开「弈子身份识别」，可按费用查看已启用的弈子。单个模型损坏或名单变化时会说明原因，其他通过核验的模型可以继续使用。\n- 停用旧身份模型中容易把希瓦娜认成伊莉丝的标签。两名弈子仍可通过外观、文字和购买记录核对。\n\n## 阵容同步和应用更新\n\n- 修复阵容数据同步一直转圈的问题（[#1](https://github.com/iamKyun/Golden-Spatula-Buddy/issues/1)）。「设置 → 数据」会显示同步步骤。阵容请求最多等待 45 秒，失败时提示出错站点，后台补图标不再占用同步和攻略站位按钮。\n- 下载更新包时显示速度和已收大小，慢速连接可按包体大小获得更长的下载时间。GitHub 限制访问时，「关于」会显示何时可以重试。已校验的更新包仍可使用。\n- 安装版支持修复缺失的内置模型，改善较长的中文路径下的安装与升级。\n\n## 商店和棋盘识别\n\n- 单字卡名需连续两次读数一致，且卡槽底色符合本季费用。720p 和 1080p 下分隔线褪色时，也能按五张卡片的边框定位。\n- 拖动卖牌或金币特效闪过时，核对数字间距和位置，减少余额多一位或少一位的误判。\n- 一星色带模糊时补看箭头轮廓，减少伤害数字遮挡引起的星级误报。持牌不全时只提示可合星，买入后再核对星级。",
+  "assets": [
+    {
+      "name": "GoldenSpatulaBuddy-v1.4.2-Windows-x64-Setup.exe",
+      "size": 81425001,
+      "state": "uploaded",
+      "browser_download_url": "https://github.com/iamKyun/Golden-Spatula-Buddy/releases/download/v1.4.2/GoldenSpatulaBuddy-v1.4.2-Windows-x64-Setup.exe",
+      "digest": "sha256:2277e00be9dd56ce65eae17cb7e10c9906dab0474f7c4c327b196145b30464af"
+    },
+    {
+      "name": "GoldenSpatulaBuddy-v1.4.2-Windows-x64-Setup.exe.sha256",
+      "size": 115,
+      "state": "uploaded",
+      "browser_download_url": "https://github.com/iamKyun/Golden-Spatula-Buddy/releases/download/v1.4.2/GoldenSpatulaBuddy-v1.4.2-Windows-x64-Setup.exe.sha256",
+      "digest": "sha256:5be8d810e8099ef65c684a931f5ed597e706c9ae853e74c6777b55b60e6e31a0"
+    },
+    {
+      "name": "GoldenSpatulaBuddy-v1.4.2-Windows-x64.zip",
+      "size": 81760815,
+      "state": "uploaded",
+      "browser_download_url": "https://github.com/iamKyun/Golden-Spatula-Buddy/releases/download/v1.4.2/GoldenSpatulaBuddy-v1.4.2-Windows-x64.zip",
+      "digest": "sha256:058066c2ad17a2e15bcd5bb62053e332e10c280e46e8d6a823794adc69355168"
+    },
+    {
+      "name": "GoldenSpatulaBuddy-v1.4.2-Windows-x64.zip.sha256",
+      "size": 109,
+      "state": "uploaded",
+      "browser_download_url": "https://github.com/iamKyun/Golden-Spatula-Buddy/releases/download/v1.4.2/GoldenSpatulaBuddy-v1.4.2-Windows-x64.zip.sha256",
+      "digest": "sha256:f512b40c88c4e6de0df6fafffc11c4af2df041fda3e0001be99f98c7f6231523"
+    }
+  ]
+}

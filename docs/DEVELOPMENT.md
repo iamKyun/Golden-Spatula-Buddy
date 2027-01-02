@@ -218,7 +218,8 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml reader::reado
 2. 先在干净工作树执行 `./tools/build-rust.ps1 -Test -Installer`。在干净 Windows 测试账户运行 `./tests/installer.ps1` 对比 beta 安装器和便携包中的文件。
 3. 解压 beta 便携包到空目录，确认首次联网能加载阵容与英雄、离线能使用缓存。再运行 `./tools/build-rust.ps1 -Test -Installer -Channel release`。脚本校验版本、原生图标、内嵌音效与语音、模型摘要和 ZIP 每项内容。替换录音后可用 `node tools/verify-sounds.cjs <主程序路径>` 单独核对。核对两份 `.sha256`、Git 状态与更新记录。正式包只用于发布，不在维护者日常使用的安装目录试装。
 4. 对已验证的 main 提交创建 `vX.Y.Z` 标签。创建 GitHub Release 草稿，标题只写「金铲铲搭子 X.Y.Z」，功能摘要写在正文。上传 `dist/` 中的 `GoldenSpatulaBuddy-vX.Y.Z-Windows-x64-Setup.exe`、`GoldenSpatulaBuddy-vX.Y.Z-Windows-x64.zip` 和两个同名的 `.sha256` 校验文件。四件齐全后再发布正式版。下载后用 `Get-FileHash -Algorithm SHA256` 复核。核对 `releases/latest` 和 README 下载链接。
-5. 下载和校验通过后，按实际发布标签复查 Issue 并处理已修复项。
+5. 下载和校验通过后，从本项目 GitHub Release 的公开 API 取得刚发布版本的 JSON，保存到本机 `.work/release.json`。在主分支执行 `node tools/release-index.cjs --write .work/release.json dist`，核对并提交 [备用版本清单](../updates/latest.json)。这里只记录正式版、更新说明、四个附件的永久地址、长度和 SHA-256。不要改动已经发布的标签。推送后核对[公开清单](https://raw.githubusercontent.com/iamKyun/Golden-Spatula-Buddy/main/updates/latest.json)与正式版一致。
+6. 按实际发布标签复查 Issue 并处理已修复项。
 
 模型随应用一起发布。如需更新权重，先完成[内置模型验证](VISION.md#更新内置模型)，保留历史附件、校验文件和标签。
 
