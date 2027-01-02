@@ -86,7 +86,7 @@ for(const field of ['unified','prefRestored','draft','discarded','syncPending','
 }
 for(const field of ['appUpdateLocal','appUpdateCheck','appUpdateLatest','appUpdateMissing','appUpdateAvailable',
   'appUpdateEscaped','appUpdateDownload','appUpdatePortable','appUpdateKeepsData','appUpdateInstall','appUpdateBlocked','appUpdateRetry','restartUpdate',
-  'appUpdateIdle','appUpdateFits','appUpdateScroll','updatePrefRestored','autoCheck','markdown','notifyUpdate','skipUpdate']){
+  'appUpdateIdle','appUpdateFits','appUpdateScroll','updatePrefRestored','autoCheck','updateLimit','markdown','notifyUpdate','skipUpdate']){
   assert.equal(smoke[field],true,field);
 }
 assert.ok(smoke.buttonChecks>=12);

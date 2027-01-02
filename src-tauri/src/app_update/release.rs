@@ -229,11 +229,18 @@ pub(super) fn check(current: &str, installed: bool) -> Result<Release> {
         .get(LATEST)
         .header(ACCEPT, "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2026-03-10");
-    select(
-        &bounded(ok(send(request)?)?, MAX_METADATA)?,
-        current,
-        installed,
-    )
+    let response = send(request)?;
+    if matches!(
+        response.status(),
+        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+    ) {
+        if let Some(wait) =
+            super::backoff::Limited::parse(response.headers(), std::time::SystemTime::now())
+        {
+            return Err(wait.into());
+        }
+    }
+    select(&bounded(ok(response)?, MAX_METADATA)?, current, installed)
 }
 
 fn signed_url(raw: &str) -> Result<Url> {

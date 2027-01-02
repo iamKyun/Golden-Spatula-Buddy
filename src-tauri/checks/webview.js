@@ -642,6 +642,14 @@
         check.autoCheck=autoRequest(false)&&!auto.checked;
         auto.click();
         check.autoCheck&&=autoRequest(true)&&localStorage.getItem('autoAppUpdate')==='yes';
+        const until=Date.now()+30*60*1000;
+        update('error',{retryAt:until});
+        click('checkAppUpdate');
+        check.updateLimit=!active('checkAppUpdate')&&active('openAppRelease')&&status().includes('后可重试')&&!calls.length;
+        update('available',{...release,retryAt:until});
+        check.updateLimit&&=active('downloadAppUpdate')&&!active('checkAppUpdate')&&status().includes('后可重试');
+        update('error',{retryAt:Date.now()-10});
+        check.updateLimit&&=active('checkAppUpdate')&&status().includes('现在可以')&&!calls.length;
         update('idle',{automaticChecking:true});
         check.autoCheck&&=active('checkAppUpdate')&&status().includes('后台')&&!calls.length;
         auto.click();

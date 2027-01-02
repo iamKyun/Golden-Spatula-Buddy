@@ -1,6 +1,7 @@
 //! Background checks, manual downloads and installation. The WebView supplies a verb, never a URL,
 //! package name, destination, version, checksum or command line.
 mod auto;
+mod backoff;
 mod release;
 use crate::{post, StateRef};
 use anyhow::{ensure, Context, Result};
@@ -250,7 +251,13 @@ impl State {
     fn snapshot(&self, playing: bool) -> Value {
         let r = self.remote.as_ref();
         let asset = r.and_then(|r| r.asset.as_ref());
-        json!({"phase":self.phase,"current":CURRENT,"installed":self.installed,
+        let retry_at = self
+            .automatic
+            .blocked()
+            .and_then(|left| SystemTime::now().checked_add(left))
+            .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+            .map(|t| t.as_millis() as u64);
+        json!({"retryAt":retry_at,"phase":self.phase,"current":CURRENT,"installed":self.installed,
             "version":r.map_or("",|r|r.version.as_str()),"notes":r.map_or("",|r|r.notes.as_str()),
             "name":asset.map_or("",|a|a.name.as_str()),"size":asset.map_or(0,|a|a.size),
             "checkedAt":self.checked_at,"automaticChecking":self.automatic.checking(),
@@ -262,6 +269,7 @@ impl State {
             .unwrap_or_default()
             .as_millis() as u64;
         self.automatic.success();
+        self.ready = None;
         self.message.clear();
         self.received = 0;
         self.phase = if release.newer {
@@ -274,25 +282,38 @@ impl State {
         }
         self.remote = Some(release);
     }
-    fn failed(&mut self, message: String) {
+    fn failed(&mut self, error: anyhow::Error) {
         if self.phase == Phase::Checking {
-            self.automatic.retry();
+            self.automatic.retry(&error);
+            // A temporary limit says nothing about a package we already
+            // verified. Installation still rechecks the file and game state.
+            if self.automatic.blocked().is_some() && self.ready.is_some() && self.remote.is_some() {
+                self.phase = Phase::Ready;
+                return;
+            }
+            self.remote = None;
         }
         self.phase = Phase::Error;
-        self.message = message;
+        self.message = error.to_string();
         self.ready = None;
     }
     fn start(&mut self, kind: &str, playing: bool) -> Result<Job> {
         ensure!(!self.busy(), "更新任务正在进行");
         let job = match kind {
             "checkAppUpdate" => {
+                ensure!(
+                    self.automatic.blocked().is_none(),
+                    "GitHub 暂时限制检查更新，请稍后重试"
+                );
                 self.phase = Phase::Checking;
-                self.remote = None;
-                self.received = 0;
+                if self.ready.is_none() {
+                    self.remote = None;
+                    self.received = 0;
+                }
                 if self.automatic.adopt() {
                     Job::Adopt
                 } else {
-                    Job::Check(self.installed, self.ready.take())
+                    Job::Check(self.installed, self.ready.clone())
                 }
             }
             "downloadAppUpdate" => {
@@ -483,18 +504,18 @@ pub fn dispatch(app: &AppHandle, kind: &str) -> Result<()> {
         return Ok(());
     }
     let client = app.clone();
-    let failed = |app: &AppHandle, message: String| change(app, |s| s.failed(message));
+    let failed = |app: &AppHandle, error| change(app, |s| s.failed(error));
     if thread::Builder::new()
         .name("app-update".into())
         .spawn(move || {
             crate::low_priority();
             if let Err(e) = run(&client, job) {
-                failed(&client, e.to_string());
+                failed(&client, e);
             }
         })
         .is_err()
     {
-        failed(app, "无法启动应用更新任务".into());
+        failed(app, anyhow::anyhow!("无法启动应用更新任务"));
     }
     Ok(())
 }

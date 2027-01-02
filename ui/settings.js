@@ -362,7 +362,7 @@ const AIProfiles=(()=>{
 // The native updater owns release selection, verification and file paths.
 // Reading its state never starts a network request or needs a season library.
 const AppUpdates=(()=>{
-  let dispatch,state={phase:'idle'},skipped='',renderedNotes='';
+  let dispatch,state={phase:'idle'},skipped='',renderedNotes='',limitTimer;
   const bytes=n=>n>=1048576?(n/1048576).toFixed(1)+'\u00a0MB':n>=1024?Math.round(n/1024)+'\u00a0KB':n+'\u00a0B';
   function confirm(show){
     $('#appUpdateConfirm').hidden=!show;
@@ -400,7 +400,15 @@ const AppUpdates=(()=>{
     const check=$('#checkAppUpdate'),install=$('#installAppUpdate'),download=$('#downloadAppUpdate');
     $('#appUpdateRow').dataset.phase=phase;
     version();
-    check.disabled=busy;
+    clearTimeout(limitTimer);
+    const remaining=Number.isSafeInteger(data.retryAt)?data.retryAt-Date.now():0;
+    const limited=remaining>0&&remaining<=86402000;
+    if(limited){
+      // Unlock the control locally. Only the native scheduler or a click
+      // can request release metadata.
+      limitTimer=setTimeout(()=>{if(state===data)receive(data);},remaining+50);
+    }
+    check.disabled=busy||limited;
     check.setAttribute('aria-busy',String(phase==='checking'||!!data.automaticChecking));
     Actions.set(check,'refresh',phase==='error'?'重试检查应用更新':'检查应用更新',phase==='error'?'重试检查':'检查更新');
     download.hidden=download.disabled=phase!=='available'||!file;
@@ -438,6 +446,14 @@ const AppUpdates=(()=>{
     if(phase==='error')status=(message||'应用更新失败')+' · 可重试';
     if(data.automaticChecking&&phase==='idle')status='正在后台检查 GitHub 新版本…';
     if(phase==='available'&&skipped===data.version)status+=' · 已跳过此版提醒';
+    if(limited){
+      const until=new Date(data.retryAt);
+      const day=until.toDateString()===new Date().toDateString()?'':'明天 ';
+      const time=until.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+      const hint='GitHub 暂时限制检查更新，'+day+time+' 后可重试。';
+      if(['idle','latest','error'].includes(phase))status=hint;
+      else if(!busy)status+=' '+hint;
+    }else if(phase==='error'&&data.retryAt)status='现在可以重新检查更新。';
     $('#appUpdateStatus').textContent=status;
     const details=$('#appUpdateNotes'),body=$('.releaseNotesBody');
     details.hidden=!notes;

@@ -25,6 +25,7 @@ pub(super) struct Schedule {
     enabled: bool,
     running: bool,
     due: Option<Instant>,
+    limited: Option<Instant>,
     owner: Owner,
 }
 
@@ -58,11 +59,25 @@ impl Schedule {
     }
 
     pub(super) fn success(&mut self) {
+        self.limited = None;
         self.due = Some(Instant::now() + INTERVAL);
     }
 
-    pub(super) fn retry(&mut self) {
-        self.due = Some(Instant::now() + RETRY);
+    pub(super) fn retry(&mut self, err: &anyhow::Error) {
+        let now = Instant::now();
+        self.limited = err
+            .downcast_ref::<super::backoff::Limited>()
+            .map(|e| now + e.0);
+        self.due = Some(
+            self.limited
+                .map_or(now + RETRY, |limit| limit.max(now + RETRY)),
+        );
+    }
+
+    pub(super) fn blocked(&self) -> Option<Duration> {
+        self.limited?
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
     }
 }
 
@@ -91,13 +106,13 @@ impl State {
                 if self.can_check(playing) {
                     match result {
                         Ok(release) => self.checked(release),
-                        Err(_) => self.automatic.retry(),
+                        Err(e) => self.automatic.retry(&e),
                     }
                 }
             }
             Owner::Manual if self.phase == Phase::Checking => match result {
                 Ok(release) => self.checked(release),
-                Err(e) => self.failed(e.to_string()),
+                Err(e) => self.failed(e),
             },
             _ => return false,
         }
@@ -242,6 +257,71 @@ mod tests {
         assert_eq!(fresh.phase, Phase::Idle);
         assert_eq!(fresh.checked_at, 0);
         assert!(fresh.message.is_empty());
+    }
+
+    #[test]
+    fn check_limits_apply_to_manual_and_automatic_checks_without_hiding_available_updates(
+    ) -> Result<()> {
+        use crate::app_update::backoff::Limited;
+        let mut s = applying();
+        s.checked(release::fixture()?);
+        let before = s.snapshot(false);
+        let now = Instant::now();
+        let wait = Duration::from_secs(2700);
+        assert!(s.finish(Err(Limited(wait).into()), false));
+        let data = s.snapshot(false);
+        assert_eq!(data["version"], before["version"]);
+        assert_eq!(data["checkedAt"], before["checkedAt"]);
+        assert_eq!(data["phase"], "available");
+        assert!(data["retryAt"].as_u64().unwrap() > s.checked_at);
+        assert!(s.wait(false, now).unwrap() >= wait);
+        assert!(s.start("checkAppUpdate", false).is_err());
+        assert!(matches!(
+            s.start("downloadAppUpdate", false)?,
+            Job::Download(_)
+        ));
+
+        let mut manual = applying();
+        assert!(matches!(manual.start("checkAppUpdate", false)?, Job::Adopt));
+        assert!(manual.finish(Err(Limited(Duration::from_secs(5)).into()), false));
+        assert_eq!(manual.phase, Phase::Error);
+        assert!(manual.wait(false, now).unwrap() >= RETRY);
+        assert!(manual.start("checkAppUpdate", false).is_err());
+        manual.automatic.limited = Some(now);
+        assert!(manual.snapshot(false)["retryAt"].is_null());
+        assert!(matches!(
+            manual.start("checkAppUpdate", false)?,
+            Job::Check(_, None)
+        ));
+        manual.checked(release("8.0.0"));
+        assert!(manual.automatic.limited.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn check_limit_keeps_an_existing_package_and_never_authorizes_install_during_play() -> Result<()>
+    {
+        let mut s = State {
+            phase: Phase::Ready,
+            installed: true,
+            remote: Some(release::fixture()?),
+            ready: Some(Ready {
+                file: "stored.exe".into(),
+                size: 3,
+                hash: "test".into(),
+            }),
+            ..State::default()
+        };
+        assert!(matches!(
+            s.start("checkAppUpdate", false)?,
+            Job::Check(true, Some(_))
+        ));
+        s.failed(super::super::backoff::Limited(Duration::from_secs(60)).into());
+        assert_eq!(s.phase, Phase::Ready);
+        assert!(s.ready.is_some() && s.remote.is_some());
+        assert!(s.start("installAppUpdate", true).is_err());
+        assert!(s.start("checkAppUpdate", false).is_err());
+        Ok(())
     }
 
     #[test]
