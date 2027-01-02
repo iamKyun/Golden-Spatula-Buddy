@@ -73,7 +73,7 @@ const Timeline=(()=>{
     }
     for(const g of play.gear.assigned){
       const row=node('div','gearStep');
-      row.append(stat('gear',g.mode,g.tip));
+      row.append(stat('gear',g.type==='craft'?'先合成':g.mode,g.tip));
       if(g.recipe)row.append(itemIcon(g.recipe[0],'合成散件'),connector('plus'),itemIcon(g.recipe[1],'合成散件'),connector());
       const finished=itemIcon(g.equipId,g.mode);
       finished.classList.add('completed');
@@ -628,7 +628,7 @@ const Timeline=(()=>{
       primary===plan.play.equip?'分配装备':primary===plan.play.tempo.focus?'本轮搜牌':primary;
     const title=b.draft?'选秀 · '+plan.play.draft.join(' / '):picks.length?primary:r.offer?r.offer.title:relevant?headline:
       b.shop.length?'已识别 '+b.shop.length+' 张商店牌':'已读取棋盘';
-    const detail=b.draft?'按阵容缺件排序，先看可立即合成的装备。':picks.length?picks[0].why:!relevant?'等待更多弈子或羁绊信息。':
+    const detail=b.draft?plan.play.gear.advice?.why||'暂时没有明确的散件缺口。':picks.length?picks[0].why:!relevant?'等待更多弈子或羁绊信息。':
       r.offer?r.offer.detail:moving?'':plan.quest?plan.quest.detail:!visual&&item&&item!==primary?item:'';
     current.dataset.summary=r.offer?.focus||(relevant?primary:title);
     if(note==='目标变化'||previous?.round===b.round&&previous.lock!==b.lock)

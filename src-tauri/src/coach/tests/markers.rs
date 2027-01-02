@@ -28,6 +28,45 @@ pub(super) fn waiting() -> Value {
 }
 
 #[test]
+fn equip_options_spend_one_observed_copy_per_recipient_in_order() -> Result<()> {
+    let mut db = library();
+    Arc::make_mut(&mut db)["items"] = json!([
+        {"id":"2010","name":"青龙刀","synthesis1":"1001","synthesis2":"1002"},
+        {"id":"1001","name":"大剑"},{"id":"1002","name":"眼泪"}
+    ]);
+    let mut b = board();
+    b["units"] = json!(["k", "s"]);
+    b["pieces"] = json!([["k", false, 1], ["s", false, 1]]);
+    b["marks"] = json!([
+        {"kind":"equip","id":"s","item":"2010"},
+        {"kind":"equip","id":"k","item":"2010"}
+    ]);
+    tokio::runtime::Builder::new_current_thread()
+        .build()?
+        .block_on(async {
+            for copies in 0..=2 {
+                let mut items = vec!["1001", "1002"];
+                items.extend(vec!["2010"; copies]);
+                b["items"] = json!(items);
+                let trace = tools::Trace::default();
+                let t = tools::Tools::new(PathBuf::new(), db.clone(), b.clone(), &trace)?;
+                let facts = t.read.run(json!({})).await?;
+                let options = data::list(&facts.as_json().unwrap()["棋盘"]["棋盘标记"]["可选"]);
+                assert_eq!(options.len(), copies);
+                if copies > 0 {
+                    assert_eq!(options[0]["hero"], "斯维因");
+                }
+                let args = json!({"kind":"equip","hero":"凯尔","item":"青龙刀"});
+                let call = t.mark.run(args).await?;
+                assert_eq!(call.as_json().unwrap()["valid"], copies == 2);
+                t.finish(HOLD).await?;
+                assert_eq!(trace.take_mark().is_some(), copies == 2);
+            }
+            Ok(())
+        })
+}
+
+#[test]
 fn augment_tool_preserves_holes_and_links_only_the_validated_choice() -> Result<()> {
     let trace = tools::Trace::default();
     let b = offered();

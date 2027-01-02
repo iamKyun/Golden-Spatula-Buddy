@@ -201,6 +201,9 @@ impl Snapshot {
                     .as_ref()
                     .is_some_and(|(_, off)| off.as_deref() == Some(id))
         };
+        // Preserve assignment priority across all candidates, even when the
+        // model requests only the last recipient. Parts are not finished items.
+        let mut inventory: Vec<_> = b.items.iter().collect();
         b.marks
             .iter()
             .filter(|m| {
@@ -223,9 +226,14 @@ impl Snapshot {
                             }))
                     }
                     BoardMark::Equip { id, item } => {
-                        deployed(id)
-                            && b.items.contains(item)
-                            && !text(&self.by_id("items", item)["name"]).is_empty()
+                        if !deployed(id) || text(&self.by_id("items", item)["name"]).is_empty() {
+                            return false;
+                        }
+                        let Some(i) = inventory.iter().position(|held| *held == item) else {
+                            return false;
+                        };
+                        inventory.swap_remove(i);
+                        true
                     }
                     BoardMark::Deploy { id, off } => {
                         b.deployment.as_ref().is_some_and(|(add, remove)| {

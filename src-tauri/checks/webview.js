@@ -2822,11 +2822,13 @@
     check.liveRoute=roles.front==='4569'&&roles.support==='5557'&&roles.seek==='4558'&&roles.gear.includes('2010')&&
       q('.isCurrent .turnAdjustment')?.textContent.includes('鬼索')&&q('#compRoute')?.textContent.includes('54 金停');
     check.nativePlan=nativePlan?.change?.add==='4569'&&nativePlan.change.off==='1554'&&nativePlan.change.slot===2&&
-      nativePlan.gear.map(g=>g.item+'-'+g.to+'-'+g.mode).join()==='2010-4558-give,2028-4569-after'&&
+      nativePlan.gear.map(g=>g.item+'-'+g.to+'-'+g.mode).join()==='2028-4569-after'&&
+      !Playbook.boardMarks(db,tactical).some(m=>m.kind==='equip'&&m.item==='2010')&&
       nativePlan.pace?.id==='4558'&&nativePlan.pace.max===4&&nativePlan.pace.keep===54;
     check.strategyMatch=tactical.context.strategies.includes('roll')&&tactical.context.strategies.includes('deploy')&&
       q('.isCurrent .turnRules')?.textContent.includes('停手线');
-    check.tacticItems=all('.isCurrent .gearStep .itemIcon').map(el=>el.dataset.id).join()==='1002,1003,2010,2028';
+    check.tacticItems=q('.isCurrent .gearStep .railStat')?.textContent==='先合成'&&
+      all('.isCurrent .gearStep .itemIcon').map(el=>el.dataset.id).join()==='1002,1003,2010,2028';
     const partIcon=q('.isCurrent .itemIcon');
     // Let auto-follow finish before the pointer enters the visible item.
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -2840,6 +2842,11 @@
     check.tacticFonts=usesYahei('#matchPanel')&&usesYahei('#generalTitle');
     check.tacticFits=all('.tactics,.rollStep,.gearStep,.changeStep').every(el=>el.scrollWidth<=el.clientWidth+1);
     audit();await snap('tactics');
+    sendMock({...tactics,items:['2010','2028']});
+    const finishedKit=Playbook.hudPlan(db,Coach.current());
+    check.nativePlan=check.nativePlan&&finishedKit?.gear.map(g=>g.item+'-'+g.to+'-'+g.mode).join()==='2010-4558-give,2028-4569-after';
+    check.tacticItems=check.tacticItems&&q('.isCurrent .gearStep .railStat')?.textContent==='直接给'&&
+      all('.isCurrent .gearStep .itemIcon').map(el=>el.dataset.id).join()==='2010,2028';
     sendMock({...tactics,pieces:tactics.pieces.map(p=>p.name==='1554'?{...p,confidence:55}:p)});
     check.suppressSwap=!q('.isCurrent .outgoing')&&!q('#matchPanel .outgoing')&&!Coach.current().context.deployment;
     sendMock(localGame);
@@ -2855,8 +2862,11 @@
     sendMock({...localGame,round:'4-3',economy:{...real.economy,hp:55}});
     check.scoutOrder=check.scoutOrder&&!Coach.current().context.scouts.length&&
       Coach.current().competition.includes('4-2 看到')&&Coach.current().competition.includes('还不能确认是哪一家');
+    sendMock({...localGame,round:'4-3',items:['1002']});
     sendMock({width:2560,height:1440,match:false,draft:true,round:'4-4'});
-    check.draftMode=!!q('.draftView')&&!q('.matchShop')&&boardNow().units.join()===deployed.join();
+    check.draftMode=!!q('.draftView')&&!q('.matchShop')&&boardNow().units.join()===deployed.join()&&
+      q('.draftView .needItem')?.textContent.includes('可合 鬼索')&&Coach.overlayPlan()?.brief?.why.includes('鬼索')&&
+      !Playbook.boardMarks(db,Coach.current()).length;
     await snap('carousel');
     sendMock({...localGame,round:'4-5'});
     q('nav [data-id=library]').click();

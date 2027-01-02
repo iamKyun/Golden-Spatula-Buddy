@@ -146,7 +146,7 @@
           rows.push({heroId,equipId,opener:true});
       }
     }
-    const assigned=E.gear({equips:rows},b.items,i).filter(g=>g.type!=='part');
+    const {ready:assigned,pending,parts}=E.allocateGear(rows,b.items,i);
     const temporary=deployed.filter(p=>!members.some(u=>u.heroId===p[0])).sort((p,q)=>q[2]-p[2]);
     const slots=new Map();
     for(const g of assigned){
@@ -163,29 +163,29 @@
       g.receiver=ready||incoming?g.heroId:g.temp;
       if(g.receiver&&(slots.get(g.receiver)||0)>=3){g.receiver=null;g.temp=null;}
       if(g.receiver)slots.set(g.receiver,(slots.get(g.receiver)||0)+1);
-      g.mode=g.opener?'过渡':ready?'直接给':incoming?'上场后':g.temp?'代拿':'先留';
+      g.mode=!g.receiver?'先留':g.opener?'过渡':ready?'直接给':incoming?'上场后':'代拿';
       const recipe=g.recipe?g.recipe.map(id=>i[id]?.name||id).join(' + ')+' → ':'';
       g.tip=recipe+i[g.equipId].name+' · '+(g.temp?h[g.temp].name+'代拿，能卸下时转给'+owner:
-        ready?'给'+owner:incoming?owner+'上场后再给':'先留给'+owner+'，上场再给');
+        !g.receiver?'先留给'+owner+'，核对上场和装备栏后再给':ready?'给'+owner:owner+'上场后再给');
     }
     assigned.sort((a,b)=>Number(!!b.receiver)-Number(!!a.receiver));
-    const used=new Set(assigned.map(g=>g.heroId+'/'+g.equipId));
-    const pool=b.items.slice();
-    for(const g of assigned)for(const id of g.recipe||[g.equipId]){
-      const ix=pool.indexOf(id);if(ix>=0)pool.splice(ix,1);
-    }
     const wants=new Map();
-    for(const {heroId,equipId} of rows){
-      const item=i[equipId];
-      if(!item||used.has(heroId+'/'+equipId))continue;
-      for(const [id,pair] of [[item.synthesis1,item.synthesis2],[item.synthesis2,item.synthesis1]]){
-        if(!i[id]||!i[pair]||!h[heroId])continue;
-        const now=pool.includes(pair);
-        const score=Number(now)*10+Number(ordered[0]?.heroId===heroId)*4+Number(b.units.includes(heroId));
-        if(!wants.has(id)||wants.get(id).score<score)wants.set(id,{id,heroId,equipId,now,score});
+    for(const {heroId,equipId,recipe,need,partner} of pending){
+      if(!recipe.every(id=>i[id])||!h[heroId])continue;
+      const now=!!need;
+      const score=Number(now)*10+Number(ordered[0]?.heroId===heroId)*4+Number(b.units.includes(heroId));
+      for(const id of now?[need]:recipe){
+        if(!wants.has(id)||wants.get(id).score<score)wants.set(id,{id,heroId,equipId,now,partner,score});
       }
     }
-    return {assigned:assigned.slice(0,3),draft:[...wants.values()].sort((a,b)=>b.score-a.score).slice(0,3)};
+    const draft=[...wants.values()].sort((a,b)=>b.score-a.score).slice(0,3);
+    const [first,alt]=draft;
+    const advice=b.draft&&first?{
+      why:first.now?'已有'+i[first.partner].name+'，拿'+i[first.id].name+'就能合'+i[first.equipId].name+'给'+h[first.heroId].name+'。':
+        '为'+h[first.heroId].name+'做'+i[first.equipId].name+'，先拿'+i[first.id].name+'，还要补另一件散件。',
+      compare:alt?'没拿到就选'+i[alt.id].name+(alt.now?'，能合':'，为')+i[alt.equipId].name+(alt.now?'。':'留材料。'):''
+    }:null;
+    return {assigned:assigned.slice(0,3),matches:assigned.concat(parts),draft,advice};
   }
   // Sample five slots without replacement within a shop. Only bought copies
   // remain withdrawn on the next roll. Same inputs give a stable estimate.
@@ -801,7 +801,7 @@ function positioning(db,b,r,review,swap){
     const draft=gear.draft.map(g=>i[g.id].name);
     const change=transfer?.step||'';
     const sell=sale?'备战席满，可卖 '+name(sale.id)+' · 先核对装备':'';
-    const equip=g?.receiver?i[g.equipId].name+(g.temp?' 给 '+name(g.temp)+' 代拿':g.mode==='上场后'?' 等 '+name(g.heroId)+' 上场再给':' 给 '+name(g.heroId)):'';
+    const equip=g?.receiver?(g.type==='craft'?'先合 ':'')+i[g.equipId].name+(g.temp?' 给 '+name(g.temp)+' 代拿':g.mode==='上场后'?' 等 '+name(g.heroId)+' 上场再给':' 给 '+name(g.heroId)):'';
 
     const hex=pick?.score?'第 '+(pick.i+1)+' 项 · '+pick.name:'暂无明显偏好';
     const urgentTask=urgent.find(t=>t.fromPanel&&!t.reading?.stale||t.deadline)||
@@ -1030,7 +1030,7 @@ function positioning(db,b,r,review,swap){
       return {phase:fit(phase,14),scene:T.scene(b),why:fit(checked,130),compare:fit(extra,70),
         next:fit(unique([next],[line,checked,extra]),96)};
     };
-    if(b.draft)return finish(play.draft.length?'优先补当前阵容缺的装备。':'选秀装备还没读清。','',
+    if(b.draft)return finish(play.gear.advice?.why||'暂时没有明确的散件缺口。',play.gear.advice?.compare,
       '选秀结束后，按实际拿到的装备和弈子安排分配。');
     if(view.choosing){
       const pick=picks.find(p=>title==='选第 '+(p.i+1)+' 项 · '+p.name)||picks[0];
@@ -1129,8 +1129,9 @@ function positioning(db,b,r,review,swap){
     }
     if(turn.swap||title?.startsWith('考虑转向'))return finish(turn.swap?.reason,turn.swap?.detail||peers,
       '可在「本局助手」确认转阵。未确认前继续原阵。');
-    const gear=play.gear.assigned.find(g=>g.receiver&&hud?.gear?.some(x=>x.item===g.equipId&&x.to===g.receiver));
-    if(gear&&line===play.equip){
+    const gear=play.gear.assigned[0];
+    if(gear?.receiver&&line&&line===play.equip&&(gear.type==='craft'||
+      hud?.gear?.some(x=>x.item===gear.equipId&&x.to===gear.receiver))){
       const owner=card(gear.heroId),holder=card(gear.receiver);
       const recipe=gear.recipe?.map(id=>i[id]?.name).filter(Boolean);
       const components=recipe?.length===2?'现有'+recipe.join('和')+'可合成这件装备。':'';
@@ -1206,11 +1207,15 @@ function positioning(db,b,r,review,swap){
     const change=(!title||title===transfer?.step)&&add&&add[1]===transfer.slot&&(!transfer.remove||known(transfer.remove,false))?
       {add:transfer.add,off:transfer.remove||'',slot:add[1]+1}:null;
     if(!tempo.bank&&quest&&!quest.ready&&!change&&(!quest.remix||quest.met||!quest.early))return;
-    const gear=[];
+    const gear=[],stock=(b.items||[]).slice();
     for(const g of play.gear.assigned){
+      // A recipe is useful advice, but only an observed item can be marked.
+      const copy=stock.indexOf(g.equipId);
+      if(g.type!=='owned'||copy<0)continue;
       if(!i[g.equipId]||!h[g.heroId]||g.receiver&&g.receiver===change?.off)continue;
       const to=g.receiver||g.heroId;
       if(g.receiver&&!known(to,false)&&to!==change?.add)continue;
+      stock.splice(copy,1);
       gear.push({item:g.equipId,to,mode:!g.receiver?'save':g.temp?'loan':to===change?.add?'after':'give'});
     }
     const {upgrade:up,roll,fill}=tempo,{gold,level}=b.economy;
@@ -1277,7 +1282,8 @@ function positioning(db,b,r,review,swap){
     }
     if(quest&&(!quest.ready||quest.recovery))return marks;
     for(const g of hud?.gear||[]){
-      if(['give','loan'].includes(g.mode)&&unique(g.to,false)&&b.items.includes(g.item))
+      if(['give','loan'].includes(g.mode)&&unique(g.to,false)&&
+        !marks.some(m=>m.kind==='equip'&&m.id===g.to&&m.item===g.item))
         marks.push({kind:'equip',id:g.to,item:g.item});
     }
     if(!move&&!play.transfer&&!r.offer?.budget&&!quest){

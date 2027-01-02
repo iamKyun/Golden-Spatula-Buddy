@@ -278,6 +278,45 @@ fn approved_hold_can_describe_its_savings_and_bind_a_real_marker() {
 }
 
 #[test]
+fn equip_marks_and_cues_require_the_recipients_own_copy() {
+    for copies in 0..=2 {
+        let mut f = pieces();
+        f.pieces[1].slot = None;
+        f.pieces[1].y = 450;
+        f.items = vec!["1001".into(), "1002".into()];
+        f.items.extend(vec!["2046".to_owned(); copies]);
+        let (h, s) = scene(&f);
+        h.configure(&json!({"enabled":true,"cueSounds":true}));
+        let (mut p, data) = decision(s, "equip");
+        p["hud"]["gear"] = json!([
+            {"to":"4568","mode":"loan","item":"2046"},
+            {"to":"4558","mode":"give","item":"2046"}
+        ]);
+        h.accept_review(s, 42, &data);
+        h.receive_targets(&p, &database());
+        let v = current(&h);
+        assert_eq!(v.plan.tactics.gear.len(), copies);
+        if copies > 0 {
+            assert_eq!(v.plan.tactics.gear[0].to, "4568");
+        }
+        let cue = h
+            .state
+            .lock()
+            .unwrap()
+            .take_cue(s, &v, true, Instant::now());
+        if copies == 2 {
+            assert_eq!(v.plan.mark_line, "巨人捕手给凯尔");
+            assert_eq!(markers::receipt(&v, s).unwrap()["mark"], p["mark"]);
+            assert_eq!(cue, Some(crate::sound::Cue::Equip));
+        } else {
+            assert!(v.plan.mark_line.is_empty() && v.plan.hints.is_empty());
+            assert!(v.plan.board_mark.is_none() && markers::receipt(&v, s).is_none());
+            assert_eq!(cue, None);
+        }
+    }
+}
+
+#[test]
 fn verified_empty_hex_and_swap_have_two_distinct_endpoints() {
     let mut f = pieces();
     let (h, s) = scene(&f);

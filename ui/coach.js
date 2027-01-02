@@ -431,7 +431,9 @@ const Coach=(()=>{
       quest.step=E.hasMerge(h)?h.heroName+E.mergeLabel(h):'先留'+h.heroName;
       quest.focus={shopHero:h.heroId};
     }
-    const contested=r.contested.length,alts=lock?[]:rows.slice(1).filter(k=>!k.contested.length).sort((a,b)=>b.gears.length-a.gears.length||b.score-a.score);
+    const readyGear=row=>row.gears.filter(g=>g.type!=='part').length;
+    const contested=r.contested.length,alts=lock?[]:rows.slice(1).filter(k=>!k.contested.length)
+      .sort((a,b)=>readyGear(b)-readyGear(a)||b.score-a.score);
     const picks=E.choose(db,b,r,b.choices);
     const lead=picks[0];
     const current=live&&source==='live'&&!state?.held&&!b.combat&&!b.rolling&&!b.draft&&!b.choices.some(Boolean);
@@ -477,7 +479,7 @@ const Coach=(()=>{
       mission&&(!mission.ready||mission.reading?.fresh&&mission.next)?mission:null;
     const {tempo,transition}=play;
     const primary=lead?.score?'优先选第 '+(lead.i+1)+' 项 · '+lead.name:play.immediate;
-    const spare=alts.find(a=>a.matched.length||a.gears.some(e=>e.type!=='part'));
+    const spare=alts.find(a=>a.matched.length||readyGear(a));
     const economy=[tempo.action,tempo.budget].join('。');
     const operate=[transition.find.length?'优先留意 '+unitList(transition.find):'',
       (quest||level&&level+1>=route.target)&&transition.swap].filter(Boolean).join('。');
@@ -485,8 +487,8 @@ const Coach=(()=>{
     const competition=contested?'可能有 '+contested+' 家同行。'+(spare?'备选 '+spare.c.name+'，可以复用'+(spare.matched.length?names(spare.matched.slice(0,2)):'现有装备')+'。':'观察主力来牌，必要时先保两星。'):
       rivals.some(t=>t&&E.rivalAge(b.round,t)<7)?'已记录的对手里未发现明显同行。':
       rivals.some(Boolean)?'暂无有效侦察，重新查看对手后再判断。':recentSightings()||'还没有记录对手。';
-    const part=r.gears.find(g=>g.type==='part');
-    const item=play.gear.assigned[0]?.tip||(part?'选秀留意 '+pickName(part.need)+'，可合 '+pickName(part.equipId):'');
+    const part=play.gear.draft.find(g=>g.now);
+    const item=play.gear.assigned[0]?.tip||(part?'选秀留意 '+pickName(part.id)+'，可合 '+pickName(part.equipId):'');
     const guide=book.entries.filter(k=>k.source==='运营参考'&&(!k.id||k.id===r.c.compId))
       .map(k=>({k,rank:play.strategies.findIndex(key=>k.signals?.includes(key))})).filter(x=>x.rank>=0)
       .sort((x,y)=>Number(!!y.k.id)-Number(!!x.k.id)||x.rank-y.rank)[0]?.k;
@@ -811,11 +813,11 @@ const Coach=(()=>{
     const owned=b.items.map((k,i)=>itemAction('dropGear',i,k,'移除 '+pickName(k),'chip picked')).join('');
     const craftable=db.items.filter(i=>i.synthesis1&&i.synthesis1!=='0'&&b.items.includes(i.synthesis1)&&
       b.items.filter(k=>k===i.synthesis2).length>Number(i.synthesis1===i.synthesis2));
-    const matches=E.unique(r.gears.map(g=>g.equipId)).slice(0,6).map(i=>r.gears.find(g=>g.equipId===i));
+    const matches=last.play.gear.matches.slice(0,6);
     return '<div class="cRow sectionTitle"><b>我的装备</b><small>'+(inventory?'手动':'画面识别')+' · '+b.items.length+' 件</small>'+act('autoGear','恢复自动','','text')+act('clearGear','清空装备','','text')+'</div>'+
       '<div class="chipwrap">'+(owned||tip('可重复添加散件。'))+'</div>'+
       '<div class="cRow sectionTitle"><b>'+(active()?esc(r.c.name)+' · ':'')+'出装建议</b></div>'+
-      (matches.length?'<div class="gearResult">'+matches.map(g=>'<div>'+image('i',g.equipId)+'<div><b>'+esc(pickName(g.equipId))+'</b> → '+esc(label(g.heroId))+'<small>'+esc(g.type==='craft'?'可合 · '+g.recipe.map(pickName).join(' + '):g.type==='owned'?'已有成装':'还差 '+pickName(g.need))+'</small></div></div>').join('')+'</div>':tip('暂无匹配装备。'))+
+      (matches.length?'<div class="gearResult">'+matches.map(g=>'<div>'+image('i',g.equipId)+'<div><b>'+esc(pickName(g.equipId))+'</b> → '+(g.temp?esc(label(g.temp))+'代拿 → ':'')+esc(label(g.heroId))+'<small>'+esc(g.type==='craft'?'可合 · '+g.recipe.map(pickName).join(' + '):g.type==='owned'?'已有成装':'还差 '+pickName(g.need))+'</small></div></div>').join('')+'</div>':tip('暂无匹配装备。'))+
       (craftable.length?'<div class="cRow sectionTitle"><b>当前能合</b></div><div class="chipwrap">'+craftable.map(i=>itemAction('combine',i.id,i.id,'合成 '+i.name+' · '+pickName(i.synthesis1)+' + '+pickName(i.synthesis2),'chip')).join('')+'</div>':'')+
       '<div class="quick categories">'+groups.map(g=>act('category',g,g,'filter '+(g===category?'active':''),categories[g]||'layers',null,groupNames[g]||g)).join('')+'</div>'+
       '<div class="itemGrid">'+db.items.filter(i=>(i.type||'装备')===category).map(i=>{

@@ -784,15 +784,29 @@ impl Tactics {
                 return None;
             }
         }
+        // Every handoff, including a reservation, needs its own observed
+        // copy. Keep the original assignment order for drawing and marks.
+        let mut inventory: Vec<_> = board.items.iter().collect();
         data.gear.retain(|g| {
-            valid_id(&g.item)
-                && valid_id(&g.to)
-                && data.change.as_ref().is_none_or(|m| m.off != g.to)
-                && match g.mode {
-                    Mode::Give | Mode::Loan => board.deployed(&g.to),
-                    Mode::After => data.change.as_ref().is_some_and(|m| m.add == g.to),
-                    Mode::Save => !board.deployed(&g.to),
-                }
+            if !valid_id(&g.item)
+                || !valid_id(&g.to)
+                || data.change.as_ref().is_some_and(|m| m.off == g.to)
+            {
+                return false;
+            }
+            let receiver = match g.mode {
+                Mode::Give | Mode::Loan => board.deployed(&g.to),
+                Mode::After => data.change.as_ref().is_some_and(|m| m.add == g.to),
+                Mode::Save => !board.deployed(&g.to),
+            };
+            if !receiver {
+                return false;
+            }
+            let Some(i) = inventory.iter().position(|held| *held == &g.item) else {
+                return false;
+            };
+            inventory.swap_remove(i);
+            true
         });
         data.pace = data.pace.filter(|p| {
             if raw["pace"].get("pairReserve").is_some() && plan.pair_reserve.is_none() {
@@ -1312,6 +1326,7 @@ mod tests {
     fn recheck_both_positions_and_each_receivers_state() {
         let mut b = Board {
             level: Some(8),
+            items: vec!["2010".into(), "2028".into(), "2028".into()],
             field: vec![("1554".into(), 1), ("4558".into(), 1)],
             bench: vec![("4569".into(), 2, 1)],
             ..Board::default()
@@ -1325,6 +1340,9 @@ mod tests {
         let t = checked(&b).unwrap();
         assert_eq!(t.gear.len(), 2);
         assert_eq!(t.change.unwrap().slot, 2);
+        b.items.clear();
+        let t = checked(&b).unwrap();
+        assert!(t.gear.is_empty() && t.change.is_some());
         b.bench[0].1 = 3;
         assert!(checked(&b).is_none());
         b.bench[0].1 = 2;

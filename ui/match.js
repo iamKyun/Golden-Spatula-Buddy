@@ -68,10 +68,13 @@ const Match=(()=>{
   }
   function loadout(play,draft){
     const {draft:wants}=play.gear;
-    const parts=wants.map((g,n)=>'<div class="needItem" title="'+esc(items[g.equipId]?.name)+'">'+item(g.id)+
-      '<div><b>'+esc(items[g.id]?.name)+'</b><small>'+(g.now?'可合 ':'给 ')+(g.now?esc(items[g.equipId]?.name):name(g.heroId))+'</small></div></div>').join('');
+    const parts=wants.map(g=>{
+      const note=(g.now?'可合 ':'目标 ')+esc(items[g.equipId]?.name),owner=name(g.heroId);
+      return '<div class="needItem" title="'+note+' · '+owner+'">'+item(g.id)+
+        '<div><b>'+esc(items[g.id]?.name)+'</b><small>'+note+'</small>'+(draft?'<small>'+owner+'</small>':'')+'</div></div>';
+    }).join('');
     if(draft)return '<section class="draftView">'+rowTitle('gear','选秀优先级','按阵容缺件推算')+
-      '<div class="draftParts">'+(parts||'等待装备资料')+'</div></section>';
+      '<div class="draftParts">'+(parts||'暂无明确缺件')+'</div></section>';
     return parts?'<section class="playBlock">'+rowTitle('gear','选秀留意','优先级从左到右')+
       '<div class="draftParts">'+parts+'</div></section>':'';
   }

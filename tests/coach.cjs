@@ -31,6 +31,7 @@ require('./tempo.cjs');
 require('./season-rules.cjs');
 require('./rounds.cjs').regressions();
 require('./opening.cjs');
+require('./equipment.cjs');
 require('./outlook.cjs');
 require('./decision.cjs');
 require('./scouting.cjs');
@@ -204,7 +205,7 @@ require('./position-study.cjs');
   const b={round:'4-2',choices:[],economy:{},shop:[],units:[id,other],items:['2017'],
     pieces:[[id,null,2,340,500,96],[other,null,1,400,500,94]]};
   const play={layout:{positions:[{id,row:4,col:1},{id:other,row:4,col:2}]},tempo:{},
-    gear:{assigned:[{heroId:id,receiver:id,equipId:'2017'}]}};
+    gear:{assigned:[{heroId:id,receiver:id,equipId:'2017',type:'owned'}]}};
   const turn={b,play,r:{c:team}};
   const goal={kind:'position',id,row:4,col:6};
   const item={kind:'equip',id,item:'2017'};
@@ -838,7 +839,9 @@ console.log('PASS • visible missions, actionable counts, shop evidence, correc
   strict.deepEqual([urgent.timing.id,urgent.timing.max,urgent.timing.keep,urgent.tempo.roll.stop],['a',3,62,'合 2 星停']);
   strict.match(urgent.immediate,/D 3 次内找棋子a，62 金停/);
   strict.equal(P.overlayFocus({play:urgent,b:pair,r:row,recruits:[]},urgent.immediate).portrait,'a');
-  const flow=hud(board,checked);
+  strict.deepEqual(hud(board,checked).gear,[]);
+  strict.deepEqual(hud({...board,items:['armor']},checked).gear,[{item:'armor',to:'a',mode:'give'}]);
+  const flow=hud({...board,items:['armor','armor']},checked);
   strict.deepEqual(flow.change,{add:'b',off:'c',slot:1});
   strict.deepEqual(flow.gear.map(g=>[g.item,g.to,g.mode]),[['armor','a','give'],['armor','b','after']]);
   strict.equal(hud({...board,combat:true},checked),undefined);

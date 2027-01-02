@@ -17,7 +17,8 @@
 .chaseUnit>div,.needItem>div {display:grid;min-width:0;gap:2px}
 .chaseUnit>div {flex:1}
 .chaseUnit b,.needItem b {color:var(--light);font-size:13px}
-.chaseUnit b,.needItem b,.chaseUnit small,.needItem small {text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.chaseUnit b,.chaseUnit small {text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.needItem b,.needItem small {overflow-wrap:anywhere;line-height:1.4}
 .playBlock small,.draftParts small {font-size:11px;color:var(--muted)}
 .playBlock .heroHit,.needItem>img {width:35px;height:35px;display:block;flex:none;border-radius:7px;object-fit:cover;padding:0}
 .playBlock .heroHit img {width:100%;height:100%;display:block;border-radius:inherit}

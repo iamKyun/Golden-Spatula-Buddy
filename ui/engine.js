@@ -97,20 +97,41 @@
     const detail='买'+first.heroName+'后剩 '+left+' 金，'+(loss?'少 '+loss+' 金利息。':'利息不变。');
     return {targets:options.slice(0,3),title:options.length>1?'商店可选':'商店可拿',focus,detail,budget};
   }
-  function gear(c,inventory,items) {
-    const pool=inventory.slice(),pairs=[];
-    for(const e of c.equips||[]){
+  // Every copy has one destination. Reserve finished gear before making new
+  // items, then look for single missing components only in the remainder.
+  function allocateGear(rows,inventory,items){
+    const stock=new Map(),targets=[],ready=[],pending=[],parts=[];
+    for(const id of inventory)stock.set(id,(stock.get(id)||0)+1);
+    const take=id=>{
+      if(!stock.get(id))return false;
+      stock.set(id,stock.get(id)-1);
+      return true;
+    };
+    for(const e of rows){
       const item=items[e.equipId];if(!item)continue;
-      const i=pool.indexOf(item.id);
-      if(i>=0){pool.splice(i,1);pairs.push({...e,type:'owned'});continue;}
-      const recipe=[item.synthesis1,item.synthesis2];
-      if(recipe.some(v=>!v||v==='0'))continue;
-      const temp=pool.slice();
-      const need=recipe.filter(k=>{const i=temp.indexOf(k);if(i<0)return true;temp.splice(i,1);return false;});
-      if(!need.length){pool.splice(0,pool.length,...temp);pairs.push({...e,type:'craft',recipe});}
-      else if(need.length===1)pairs.push({...e,type:'part',recipe,need:need[0]});
+      if(take(item.id))targets.push({...e,type:'owned'});
+      else if(!e.opener&&item.synthesis1&&item.synthesis2&&item.synthesis1!=='0'&&item.synthesis2!=='0')
+        targets.push({...e,recipe:[item.synthesis1,item.synthesis2]});
     }
-    return pairs;
+    for(const g of targets){
+      if(g.type==='owned'){ready.push(g);continue;}
+      const [a,b]=g.recipe;
+      if(stock.get(a)&&stock.get(b)>Number(a===b)){
+        take(a);take(b);
+        ready.push({...g,type:'craft'});
+      }else pending.push(g);
+    }
+    for(const g of pending){
+      const [a,b]=g.recipe;
+      if(take(a)){g.partner=a;g.need=b;}
+      else if(take(b)){g.partner=b;g.need=a;}
+      if(g.need)parts.push({...g,type:'part'});
+    }
+    return {ready,pending,parts};
+  }
+  function gear(c,inventory,items){
+    const {ready,parts}=allocateGear(c.equips||[],inventory,items);
+    return ready.concat(parts);
   }
   const {age,damage}=tempo;
   function rivalAge(round,rival){
@@ -489,7 +510,7 @@
     const all=rank(db,{}, {sort:sort==='fit'?'pick':sort});
     return {min,rows:all.filter(r=>onChart(r.c,min))};
   }
-  const api={levelCost:tempo.levelCost,leaderboard,onChart,profile:c=>strategy.profile(api,c),openingPlan,splitShares,resolveCode,customTeam,recruits,reconsider,possible,route,age,damage,rivalAge,scoutedCopies,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer,shopCost,priceFilters,shopRates,readPieces,verifiedPosition,verifiedStar,unnamedStars,mergeInfo,mergeStar,mergePriority,mergeLabel,hasMerge,benchFull};
+  const api={levelCost:tempo.levelCost,leaderboard,onChart,profile:c=>strategy.profile(api,c),openingPlan,splitShares,resolveCode,customTeam,recruits,reconsider,possible,route,age,damage,rivalAge,scoutedCopies,rank,stabilize,playable,core,unique,gear,allocateGear,choose,transition,competition,shopOffer,shopCost,priceFilters,shopRates,readPieces,verifiedPosition,verifiedStar,unnamedStars,mergeInfo,mergeStar,mergePriority,mergeLabel,hasMerge,benchFull};
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   else root.Engine=api;
 })(globalThis);
