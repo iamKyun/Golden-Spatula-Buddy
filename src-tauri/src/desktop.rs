@@ -97,6 +97,26 @@ fn complete_art(app: &AppHandle, state: &Shared) {
     }
 }
 
+fn publish_library(app: &AppHandle, state: &StateRef, db: &Arc<Value>) {
+    post(app, "library", db.as_ref());
+    let (app, state, db) = (app.clone(), state.clone(), db.clone());
+    thread::spawn(move || {
+        low_priority();
+        let models = state.dir.parent().unwrap_or(&state.dir).join("models");
+        let status = crate::reader::vision::builtin::status(&models, &db);
+        let current = state.lib.read().unwrap();
+        // A diagram update can replace the Arc without changing either roster.
+        if Arc::ptr_eq(&current, &db)
+            || (current["set"] == db["set"]
+                && current["version"] == db["version"]
+                && current["heroes"] == db["heroes"]
+                && current["hex"] == db["hex"])
+        {
+            post(&app, "visionStatus", status);
+        }
+    });
+}
+
 // Each owner of the data lock posts a final empty progress event. A request
 // racing the first event must never leave the WebView in a busy state.
 fn sync(app: AppHandle) {
@@ -118,8 +138,7 @@ fn sync(app: AppHandle) {
                     *lib = db.clone();
                 }
                 let _ = state.tx.send(Task::Library);
-                post(&app, "library", db.as_ref());
-                let _ = state.model_checks.try_send(());
+                publish_library(&app, &state, &db);
                 #[cfg(not(feature = "smoke"))]
                 worker::startup_preview(&app, &state);
                 post(&app, "progress", "更新攻略与对局知识库…");
@@ -134,7 +153,6 @@ fn sync(app: AppHandle) {
                 let _ = app.state::<ArtworkQueue>().0.try_send(());
             }
             Err(e) => {
-                let _ = state.model_checks.try_send(());
                 post(
                     &app,
                     "syncIssue",
@@ -270,7 +288,7 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
             }
             let lib = state.lib.read().unwrap().clone();
             if !lib.is_null() {
-                post(&app, "library", lib.as_ref());
+                publish_library(&app, &state, &lib);
                 #[cfg(not(feature = "smoke"))]
                 worker::startup_preview(&app, &state);
                 let client = app.clone();
@@ -286,7 +304,6 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
             if !cfg!(feature = "smoke") && data::stale(&lib) {
                 sync(app.clone());
             } else if !lib.is_null() {
-                let _ = state.model_checks.try_send(());
                 if let Some(until) = data::retry_at(&state.dir) {
                     post(&app, "syncIssue", json!({"retryAt":until,"silent":true}));
                 }
@@ -301,9 +318,6 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
             crate::smoke::ready(&app);
         }
         "sync" => sync(app.clone()),
-        "syncVision" => {
-            let _ = state.model_checks.try_send(());
-        }
         "readPoster" | "readPosterAI" | "cancelPoster" => {
             crate::coach::dispatch_poster(&app, &state.dir, msg)?
         }
@@ -647,7 +661,6 @@ pub fn run(base: PathBuf) {
     let dir = cache.clone();
     let db = data::load(&cache).unwrap_or(Value::Null);
     let (tx, rx) = mpsc::channel();
-    let (model_checks, requests) = mpsc::sync_channel(1);
     let (artwork, pending_art) = mpsc::sync_channel(1);
     let state = Arc::new(Shared {
         dir: cache,
@@ -659,7 +672,6 @@ pub fn run(base: PathBuf) {
         live: AtomicBool::new(false),
         busy: AtomicBool::new(false),
         playing: AtomicBool::new(false),
-        model_checks,
     });
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -751,7 +763,6 @@ pub fn run(base: PathBuf) {
                     complete_art(&art_app, &art_app.state::<StateRef>());
                 }
             });
-            crate::vision_update::launch(handle.clone(), state.clone(), requests);
             worker::launch(handle, state, rx);
             Ok(())
         })

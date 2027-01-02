@@ -23,7 +23,6 @@ mod sound;
 mod symbols;
 mod synergy;
 mod viewport;
-mod vision_update;
 mod voice;
 mod worker;
 
@@ -40,7 +39,6 @@ struct Shared {
     live: AtomicBool,
     busy: AtomicBool,
     playing: AtomicBool,
-    model_checks: mpsc::SyncSender<()>,
     hud: overlay::Hub,
     log: diagnostics::Log,
 }

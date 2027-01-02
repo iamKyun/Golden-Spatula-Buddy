@@ -95,17 +95,17 @@ label.prefRow {cursor:pointer}
 .releaseNotesBody th {color:var(--light);background:var(--mist)}
 .releaseNotesBody>:first-child {margin-top:0}
 .releaseNotesBody>:last-child {margin-bottom:0}
-:is(#dataPane,#aboutPane) progress {display:block;margin-top:7px;height:4px;width:min(100%,240px);border:0;border-radius:4px;overflow:hidden;accent-color:var(--swatch)}
-:is(#dataPane,#aboutPane) progress::-webkit-progress-bar {background:var(--line)}
-:is(#dataPane,#aboutPane) progress::-webkit-progress-value {background:var(--primary)}
+#appUpdateProgress {display:block;margin-top:7px;height:4px;width:min(100%,240px);border:0;border-radius:4px;overflow:hidden;accent-color:var(--swatch)}
+#appUpdateProgress::-webkit-progress-bar {background:var(--line)}
+#appUpdateProgress::-webkit-progress-value {background:var(--primary)}
 #dataStatus span {display:block;margin-top:3px}
-#visionRow[data-phase=ready] #visionStatus {color:var(--gold)}
+#visionRow[data-phase=ready] #visionStatus {color:var(--buy)}
+#visionRow:is([data-phase=error],[data-phase=incompatible]) #visionStatus {color:var(--warning)}
 #visionCoverage p {margin:9px 0 0;color:var(--muted);line-height:1.75}
 #visionNames {margin-top:10px;display:grid;grid-template-columns:max-content 1fr;gap:6px 12px;line-height:1.7;user-select:text}
 #visionNames b {color:var(--buy);font-weight:500}
 #visionNames span {min-width:0;overflow-wrap:anywhere}
 @media(prefers-reduced-motion:no-preference){
-  #visionRow:is([data-phase=checking],[data-phase=downloading],[data-phase=installing]) svg,
   #checkAppUpdate[aria-busy=true] svg {animation:refresh 1.5s linear infinite}
 }
 .prefSwitch {appearance:none;position:relative;width:37px;height:21px;border:none;border-radius:20px;background:var(--edge);margin:0;flex-shrink:0;cursor:pointer}

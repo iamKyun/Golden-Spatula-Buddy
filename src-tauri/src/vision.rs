@@ -4,6 +4,8 @@ mod augment_icons;
 #[cfg(test)]
 #[path = "identity_replay.rs"]
 mod board_comparison;
+#[path = "vision/builtin.rs"]
+pub(crate) mod builtin;
 #[path = "identity.rs"]
 mod identity;
 #[path = "vision/shop_names.rs"]
@@ -66,7 +68,7 @@ fn runtime(root: &Path) -> bool {
     if let Some(ok) = RUNTIME_OK.get() {
         return *ok;
     }
-    // Do not cache a damaged file as a process-wide failure: a new pack can repair it.
+    // A damaged DLL must not prevent trying a verified manual installation.
     if !fs::metadata(&path).is_ok_and(|m| m.len() < 32 * 1024 * 1024)
         || !fs::read(&path).is_ok_and(|bytes| digest(&bytes) == RUNTIME)
     {
@@ -185,6 +187,7 @@ pub(crate) fn check_classifiers(
     Ok(identity.coverage())
 }
 
+#[cfg(test)]
 pub(crate) fn check_models(dir: &Path, db: &Value) -> Result<()> {
     let manifest = serde_json::from_slice(&fs::read(dir.join("manifest.json"))?)?;
     ensure!(runtime(dir), "运行库不可用");
@@ -312,27 +315,19 @@ impl Local {
             .and_then(Path::parent)
             .unwrap_or(icons)
             .join("models");
-        let manual = models.join("vision");
-        for dir in crate::vision_update::model_dirs(&models, db) {
-            let Some(pack) = Pack::open(dir) else {
-                continue;
-            };
-            let roster = roster(&pack, db).ok();
-            if (roster.is_none() && !pack.dir.ends_with("vision")) || !runtime(&pack.dir) {
-                continue;
-            }
-            // A legacy active pack may coexist with new files extracted by
-            // hand. Use its checked runtime and keep each manual pair together.
-            let bundled = if pack.dir != manual && pack.manifest.get("identity.json").is_none() {
-                Pack::open(manual.clone())
-            } else {
-                None
-            };
-            let source = bundled.as_ref().unwrap_or(&pack);
-            let augments = augment_icons::Classifier::bundled(&source.dir, &source.manifest, db)
+        let manual = || {
+            let pack = Pack::open(models.join("vision"))?;
+            let labels = roster(&pack, db).ok();
+            Some((pack, labels))
+        };
+        if let Some((pack, roster)) = builtin::candidate(&models, db)
+            .filter(|(pack, _)| runtime(&pack.dir))
+            .or_else(|| manual().filter(|(pack, _)| runtime(&pack.dir)))
+        {
+            let augments = augment_icons::Classifier::bundled(&pack.dir, &pack.manifest, db)
                 .or_else(|| augment_icons::Classifier::open(&models, db));
             let identity = roster.as_ref().and_then(|r| {
-                identity::Classifier::bundled(&source.dir, &source.manifest, r)
+                identity::Classifier::bundled(&pack.dir, &pack.manifest, r)
                     .or_else(|| identity::Classifier::open(&models, r))
             });
             return Self {

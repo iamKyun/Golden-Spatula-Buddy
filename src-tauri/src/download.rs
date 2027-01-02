@@ -1,4 +1,4 @@
-//! Shared progress for the app and model downloads. No timers or extra threads.
+//! Progress for application downloads. No timers or extra threads.
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -23,6 +23,7 @@ impl Progress {
         }
     }
 
+    #[cfg(test)]
     pub fn percent(self) -> u8 {
         (self.received.saturating_mul(100) / self.size.max(1)).min(100) as u8
     }

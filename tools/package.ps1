@@ -15,6 +15,8 @@ node "$PSScriptRoot/verify-icon.cjs" $Binary
 if ($LASTEXITCODE -ne 0) {throw 'The application icon differs from the current artwork'}
 node "$PSScriptRoot/verify-sounds.cjs" $Binary
 if ($LASTEXITCODE -ne 0) {throw 'The application differs from the current sound assets'}
+node "$PSScriptRoot/verify-vision.cjs" $Binary
+if ($LASTEXITCODE -ne 0) {throw 'The application differs from the built-in vision models'}
 $release=Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $release | Out-Null
 $notices=Join-Path $release 'THIRD-PARTY-NOTICES.txt'

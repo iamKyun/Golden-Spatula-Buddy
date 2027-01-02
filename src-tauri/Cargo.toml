@@ -23,7 +23,6 @@ custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
 sha2 = "0.11"
-zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
 tempfile = "3.27"
 winreg = "0.56"
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
@@ -59,3 +58,6 @@ windows = { version = "0.61.3", features = [
 [profile.release]
 opt-level = 2
 strip = "debuginfo"
+
+[dev-dependencies]
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }

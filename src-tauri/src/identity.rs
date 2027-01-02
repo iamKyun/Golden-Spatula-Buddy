@@ -140,6 +140,7 @@ impl Classifier {
         self.net.get().is_some_and(Option::is_some)
     }
 
+    #[cfg(test)]
     pub(super) fn verify(&mut self) -> Result<()> {
         self.predict(vec![0.; 2 * 3 * PIXELS], 2)?;
         Ok(())

@@ -50,7 +50,6 @@ pub enum Task {
     Stop,
     Library,
     Artwork(Arc<serde_json::Value>, crate::reader::Artwork),
-    Vision,
     Interval(u64),
     RefreshOverlay,
 }
@@ -162,7 +161,6 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
     let mut current = 0;
     let mut pace = Schedule::default();
     let mut last_match = None;
-    let mut model_pending = false;
     let mut archive_enabled = false;
     let mut target: Option<(u64, Instant)> = None;
     loop {
@@ -215,13 +213,6 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 if next.is_some() && state.live.load(Ordering::SeqCst) {
                     pace.full = None;
                     next = Some(Instant::now());
-                }
-                continue;
-            }
-            Task::Vision => {
-                model_pending = state.playing.load(Ordering::Relaxed);
-                if !model_pending {
-                    reader = None;
                 }
                 continue;
             }
@@ -751,10 +742,6 @@ fn run(app: &AppHandle, state: &Shared, rx: Receiver<Task>) {
                 _ => {}
             }
             set_playing(app, state, last_match.is_some());
-            if model_pending && last_match.is_none() {
-                reader = None;
-                model_pending = false;
-            }
         }
         if !live || result.is_err() {
             capture = None;

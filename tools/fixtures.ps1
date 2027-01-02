@@ -27,8 +27,8 @@ function Copy-BuddyBaseModels {
 function Get-BuddyBuiltinNames {
   'manifest.json','names.json','names.onnx','board.onnx','rec.onnx',
   'identity.json','identity.onnx','augments.json','augments.onnx','onnxruntime.dll',
-  'Apache-2.0.txt','MIT.txt','Ultralytics-AGPL-3.0.txt','ORT-LICENSE.txt',
-  'ORT-Privacy.md','ORT-ThirdPartyNotices.txt','README.md','source.zip'
+  'Apache-2.0.txt','MIT.txt','AGPL-3.0.txt','ORT-LICENSE.txt',
+  'ORT-Privacy.md','ORT-Notices.txt','README.md','source.zip'
 }
 
 function Get-BuddyBuiltinFiles([string]$Source) {

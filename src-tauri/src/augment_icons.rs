@@ -207,6 +207,7 @@ impl Classifier {
     pub(super) fn ready(&self) -> bool {
         self.net.get().is_some_and(Option::is_some)
     }
+    #[cfg(test)]
     pub(super) fn verify(&mut self) -> Result<()> {
         self.predict(&[0; 3 * TILE_BYTES], 3)?;
         Ok(())

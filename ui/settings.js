@@ -448,7 +448,7 @@ const AppUpdates=(()=>{
     if(phase==='available'||phase==='ready'){
       if(!file)status=message||'没有可校验的更新包，请查看 GitHub 发布页';
       else if(!ready)status='发现新版本，可下载'+(installed?'安装包':'便携包')+(size?' · '+DownloadStatus.bytes(size):'');
-      else if(!installed)status='便携包已校验。退出后解压合并到原目录，保留 profile、webview、data 和 models 中的个人资料及增强模型。';
+      else if(!installed)status='便携包已校验。退出后将全部文件解压到原目录，覆盖程序和内置模型，保留 profile、webview、data 和 models 中的个人文件。';
       else status=playing?'更新包已校验，对局结束后可重启搭子更新。':message||'更新包已校验。重启搭子即可更新，无需操作安装向导。';
     }
     if(phase==='downloading'){
@@ -709,22 +709,14 @@ const Settings=(()=>{
     panel.hidden=false;
     return true;
   }
-  function vision(data){
-    const {set,phase,detail,percent,format,identity,identityIds,withdrawnIds,augments}=data;
-    if(!db||db.set!==set)return;
-    const row=$('#visionRow'),bar=$('#visionProgress'),button=$('#syncVision');
-    const downloading=phase==='downloading'&&Number.isFinite(percent);
-    row.dataset.phase=phase;
-    bar.hidden=!downloading;
-    if(downloading)bar.value=percent;
-    $('#visionStatus').textContent='S'+set+' · '+detail+(downloading?' '+DownloadStatus.describe(data,bar.value):'');
-    const features=$('#visionFeatures');
-    const verified=phase==='ready'&&(format===1||format===2);
-    features.hidden=!verified;
-    const detailed=visionCoverage(verified&&format===2&&identity?identityIds:null,withdrawnIds);
-    features.textContent=verified?['棋子定位','商店卡名','中文补读',format===2&&augments&&'已选强化图标',format===2&&identity&&!detailed&&'部分弈子身份'].filter(Boolean).join(' · '):'';
-    button.disabled=['checking','downloading','installing','deferred'].includes(phase);
-    Actions.set(button,'refresh',phase==='error'?'重试更新视觉增强包':'检查视觉增强包更新',phase==='error'?'重试更新':'检查更新');
+  function vision({set,phase,detail,identityIds,withdrawnIds}){
+    if(!db||db.set!==set||!['checking','ready','incompatible','error'].includes(phase))return;
+    $('#visionRow').dataset.phase=phase;
+    $('#visionStatus').textContent='S'+set+' · '+detail;
+    const ready=phase==='ready',features=$('#visionFeatures');
+    const listed=visionCoverage(ready?identityIds:null,withdrawnIds);
+    features.hidden=!ready;
+    features.textContent=ready?'棋子定位 · 商店卡名 · 中文补读 · 已选强化图标'+(listed?'':' · 部分弈子身份'):'';
   }
   function refreshData(){
     if(!visible())return;

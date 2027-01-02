@@ -6,6 +6,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 require('./appearance.cjs');
 require('./library-sync.cjs');
+require('./vision-status.cjs');
 require('./sounds.cjs');
 const root=path.resolve(__dirname,'..');
 const read=file=>fs.readFileSync(path.join(root,file),'utf8').replace(/\r\n/g,'\n');
@@ -101,6 +102,18 @@ assert.deepEqual(images(list('src-tauri/assets/overlay')).sort(),[...new Set(use
 const sounds=captures(read('src-tauri/src/sound.rs'),/include_bytes!\(\s*"\.\.\/sounds\/([^"]+\.wav)"/g);
 assert.deepEqual(list('src-tauri/sounds').filter(f=>/\.wav$/i.test(f)).sort(),sounds.sort(),
   'Missing, repeated or unused sound effect');
+const {verify:verifyVision,checkSpecs}=require('../tools/verify-vision.cjs');
+const manifest=binary('models/builtin/manifest.json');
+const vision=verifyVision(Buffer.concat([Buffer.from('executable'),manifest]));
+assert.equal(vision.files,18);
+assert.throws(()=>verifyVision(manifest.subarray(0,-1)),/outdated embedded vision manifest/);
+const [names,identity,augments]=['names','identity','augments'].map(name=>JSON.parse(read('models/builtin/'+name+'.json')));
+const specs=(piece,icons=augments)=>checkSpecs(JSON.parse(manifest),names,piece,icons);
+assert.throws(()=>specs({...identity,privatePath:'extra'}),/Unexpected identity fields/);
+assert.throws(()=>specs({...identity,set:names.set+1}),/Invalid identity specification/);
+assert.throws(()=>specs({...identity,sha256:augments.sha256}),/Mismatched identity model/);
+assert.throws(()=>specs({...identity,ids:identity.ids.toReversed()}),/identity classes/);
+assert.throws(()=>specs(identity,{...augments,groups:augments.groups.toReversed()}),/Unordered augment groups/);
 const verifySounds=require('../tools/verify-sounds.cjs');
 const recordingDir='src-tauri/sounds/voice';
 const recordings=fs.existsSync(path.join(root,recordingDir))?list(recordingDir).filter(f=>/\.wav$/i.test(f)):[];

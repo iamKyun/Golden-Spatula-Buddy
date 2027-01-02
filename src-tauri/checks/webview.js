@@ -531,28 +531,12 @@
       !q('#lookupHits .strategyList .sourceRow small')&&q('#lookupHits .strategyList').textContent.includes('低血稳场');
     q('#lookup').value='凯尔';q('#lookup').dispatchEvent(new Event('input',{bubbles:true}));await pause(370);
     check.seasonReadOnly=!!q('#lookupHits [data-section="弈子"] .sourceRow')&&!q('#lookupHits [data-section="弈子"] [data-memory]');
-    const model=(phase,detail,percent,set=db.set)=>receive({type:'visionUpdate',data:{set,phase,detail,percent}});
-    model('downloading','下载增强包',42);
-    model('ready','过期赛季',null,db.set+1);
-    check.visionDownload=q('#syncVision').disabled&&!q('#visionProgress').hidden&&q('#visionProgress').value===42&&q('#visionStatus').textContent.includes('42%');
-    const statusVision=()=>q('#visionStatus').textContent;
-    const downloadVision=(received,bytesPerSecond)=>receive({type:'visionUpdate',data:{set:db.set,phase:'downloading',detail:'下载增强包',size:33554432,percent:0,received,bytesPerSecond}});
-    downloadVision(512,null);
-    check.visionDownload&&=statusVision().includes('512\u00a0B')&&!statusVision().includes('/s');
-    downloadVision(8192,4096);
-    check.visionDownload&&=statusVision().includes('0% · 8\u00a0KB / 32.0\u00a0MB · 4\u00a0KB/s')&&q('#visionProgress').value===0;
-    model('deferred','对局结束后自动更新');
-    check.visionDeferred=!statusVision().includes('/s')&&q('#visionProgress').hidden&&q('#syncVision').disabled;
-    model('error','更新未完成 · 保留本地识别，稍后重试');
-    check.visionRetry=!q('#syncVision').disabled&&name(q('#syncVision')).includes('重试');
-    model('ready','第 1 版 · 已安装');
-    check.visionReady=q('#visionProgress').hidden&&!q('#syncVision').disabled&&q('#visionStatus').textContent.includes('已安装')&&q('#lookup').value==='凯尔';
-    const features=q('#visionFeatures');
-    const readyPack=(format,set=db.set)=>receive({type:'visionUpdate',data:{set,phase:'ready',detail:'已安装',format,identity:format===2,augments:format===2}});
-    readyPack(2);
+    const model=(phase,detail,extra={})=>receive({type:'visionStatus',data:{set:db.set,phase,detail,...extra}});
+    const features=q('#visionFeatures'),coverage=q('#visionCoverage'),roster=db.heroes.slice(0,3);
+    const listed=(identityIds,withdrawnIds)=>model('ready','已内置 · 随应用更新',{identityIds,withdrawnIds});
+    listed();
     const verified=!features.hidden&&features.textContent.includes('已选强化图标')&&features.textContent.includes('部分弈子身份');
-    const coverage=q('#visionCoverage'),roster=db.heroes.slice(0,3);
-    const listed=(identityIds,withdrawnIds)=>receive({type:'visionUpdate',data:{set:db.set,phase:'ready',detail:'已安装',format:2,identity:true,augments:true,identityIds,withdrawnIds}});
+    check.visionReady=!q('#visionRow button,#visionRow progress')&&q('#visionStatus').textContent.includes('随应用更新')&&q('#lookup').value==='凯尔';
     listed(roster.map(h=>h.id));
     const validCoverage=!coverage.hidden&&coverage.querySelector('summary').textContent.includes('3 / '+db.heroes.length)&&roster.every(h=>q('#visionNames').textContent.includes(h.name)&&q('#visionNames').textContent.includes(h.price+' 费'));
     const withdrawn=q('#visionWithdrawn');
@@ -567,12 +551,14 @@
     listed([roster[0].id,'missing']);
     check.visionCoverage=validCoverage&&paused&&disjoint&&noDuplicate&&coverage.hidden&&withdrawn.hidden&&!withdrawn.textContent;
     listed(roster.map(h=>h.id));
-    readyPack(1);
-    readyPack(2,db.set+1);
-    const older=!features.hidden&&features.textContent.includes('商店卡名')&&!features.textContent.includes('弈子身份')&&!features.textContent.includes('强化图标');
-    model('checking','正在检查');
-    check.visionClassifiers=verified&&older&&features.hidden&&coverage.hidden;
-    readyPack(2);
+    model('error','内置文件缺失或损坏',{set:db.set+1});
+    const current=!coverage.hidden&&!features.hidden&&q('#visionStatus').textContent.includes('随应用更新');
+    model('incompatible','内置模型与当前赛季资料不匹配，使用基础识别');
+    const mismatch=features.hidden&&coverage.hidden&&q('#visionStatus').textContent.includes('基础识别');
+    listed(roster.map(h=>h.id));
+    model('error','内置文件缺失或损坏，请用完整安装包或便携包修复');
+    check.visionClassifiers=verified&&current&&mismatch&&features.hidden&&coverage.hidden&&q('#visionStatus').textContent.includes('修复');
+    listed(roster.map(h=>h.id));
     audit();check.lookups=all('#lookupHits .sourceRow').length;await snap('knowledge');
     // Only this local fixture may receive commands. The native smoke build
     // separately rejects all external update operations.
@@ -601,8 +587,8 @@
       AppUpdates.init((type,data,onError)=>{calls.push({type,...data});rejectRequest=onError;});
       try{
         pane('data');
-        if(calls.length||!visible('sync')||!visible('syncVision')||visible('appUpdateRow'))throw Error('数据和应用更新应独立');
-        check.settingCaptions&&=hasCaption('#sync','同步数据')&&hasCaption('#syncVision','检查更新');
+        if(calls.length||!visible('sync')||!visible('visionRow')||visible('appUpdateRow'))throw Error('数据和应用更新应独立');
+        check.settingCaptions&&=hasCaption('#sync','同步数据')&&!q('#visionRow button,#visionRow progress');
         if(!narrow){
           await snap('dataSettings');
           const prior=q('#source').textContent,team=q('#matchTarget').innerHTML;
@@ -617,7 +603,7 @@
           q('#toast').hidden=true;
         }
         click('aboutShortcut');
-        if(!sent('appUpdateState')||!visible('appUpdateRow')||visible('syncVision'))throw Error('版本号未直达关于');
+        if(!sent('appUpdateState')||!visible('appUpdateRow')||visible('visionRow'))throw Error('版本号未直达关于');
         check.settingCaptions&&=hasCaption('#checkAppUpdate','检查更新')&&hasCaption('#openAppRelease','GitHub 发布页');
         const rendered=q('.releaseNotesBody'),auto=q('#autoAppUpdate');
         const reminded=()=>!q('#updateBadge').hidden&&q('#settingsButton').classList.contains('hasUpdate')&&

@@ -525,7 +525,7 @@ document.addEventListener('click',e=>{
     case 'copy':Lineup.copy(id);break;
     case 'strategyDetail':LibrarySync.loadDiagram(id);break;
     case 'sync':LibrarySync.retry();break;
-    case 'syncVision':case 'source':case 'heroSource':send(action,{id});break;
+    case 'source':case 'heroSource':send(action,{id});break;
   }
 });
 document.addEventListener('change',e=>{
@@ -663,7 +663,7 @@ function receive(msg){
       Lineup.refresh(data);
       db=data;
       LibrarySync.ready();
-      Settings.vision({set:db.set,phase:'idle',detail:'自动匹配赛季模型'});
+      Settings.vision({set:db.set,phase:'checking',detail:'正在核对内置模型…'});
       Journal.library(db);
       heroes=Object.fromEntries(db.heroes.map(h=>[h.id,h]));
       traitMap=Object.fromEntries(db.traits.map(h=>[h.name,h]));
@@ -702,7 +702,7 @@ function receive(msg){
       break;
     case 'matchLogStatus':
       $('#matchLogHint').textContent=data;break;
-    case 'visionUpdate':Settings.vision(data);break;
+    case 'visionStatus':Settings.vision(data);break;
     case 'progress':LibrarySync.progress(data);break;
     case 'syncIssue':LibrarySync.failed(data);break;
     case 'error':
