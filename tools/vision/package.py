@@ -8,7 +8,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from classifiers import sha, verified_model
-from register import MAX_ZIP, PINNED, ROOT as ZIP_ROOT, SOURCE_V2, UPSTREAM, V2, package_guide, validate_archive
+from register import MAX_ZIP, PINNED, ROOT as ZIP_ROOT, SOURCE_V2, UPSTREAM, V2, package_guide, source_path, validate_archive
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -79,7 +79,8 @@ def training_source(work, offline):
         temporary.replace(upstream)
     files = {"source/board.safetensors": editable, "source/" + UPSTREAM: reviewed(upstream)}
     for name in SOURCE_V2:
-        files["source/tools/vision/" + name] = (HERE / name).read_bytes().replace(b"\r\n", b"\n")
+        source = source_path(name)
+        files["source/tools/vision/" + name] = source.read_bytes().replace(b"\r\n", b"\n")
     return files
 
 

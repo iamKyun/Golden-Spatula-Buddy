@@ -67,6 +67,52 @@ def calibrate(logits, ids, expected, available, eligible, floor, recordings, zon
     return gates, hits
 
 
+def withheld_labels(spec, rules):
+    """Apply the same graph-specific, season-scoped exclusions as the desktop."""
+    exclusions = rules.get(str(spec["set"]), {}).get("withdrawnIdentityLabels", {})
+    labels = dict(spec["roster"])
+    return {record["id"] for record in exclusions.get(spec["sha256"], [])
+            if record["id"] in spec["ids"] and labels.get(record["id"]) == record["name"]}
+
+
+class PrimaryProjection(nn.Module):
+    """Pool withdrawn primary logits into unknown, preserving all other probabilities."""
+    def __init__(self, classifier, original, retained, roster):
+        super().__init__()
+        if (not retained or original[0] != "?" or retained[0] != "?"
+                or retained != [k for k in original if k in retained]
+                or len(retained) >= len(original)):
+            raise ValueError("Invalid primary projection")
+        self.cnn = classifier
+        self.register_buffer("original_ix", torch.tensor([roster.index(k) for k in original[1:]]))
+        self.register_buffer("keep", torch.tensor([original.index(k) for k in retained[1:]], dtype=torch.long))
+        discarded = [i for i, k in enumerate(original) if i == 0 or k not in retained]
+        self.register_buffer("pool", torch.tensor(discarded))
+
+    def project(self, logits):
+        unknown = torch.logsumexp(logits.index_select(1, self.pool), 1, keepdim=True)
+        return torch.cat([unknown, logits.index_select(1, self.keep)], 1)
+
+    def forward(self, x):
+        return self.project(self.cnn(x))
+
+
+def restore_primary(state, roster, base_ids, build):
+    order = state.get("base.original_ix")
+    if order is None:
+        return build(len(base_ids))
+    if (order.dtype != torch.long or order.ndim != 1 or not len(order)
+            or order.tolist() != sorted(set(order.tolist())) or order.min() < 0 or order.max() >= len(roster)):
+        raise ValueError("Invalid primary labels")
+    original = ["?"] + [roster[i] for i in order.tolist()]
+    base = PrimaryProjection(build(len(original)), original, base_ids, roster)
+    for key, expected in base.named_buffers(recurse=False):
+        received = state.get("base." + key)
+        if received is None or received.dtype != expected.dtype or not torch.equal(received, expected):
+            raise ValueError("Primary projection changed")
+    return base
+
+
 class SupplementalClassifier(nn.Module):
     """One graph, one CPU session. The output contains only approved classes."""
     def __init__(self, base, extra, base_ids, extra_ids, threshold, gates, roster=None):
@@ -127,7 +173,8 @@ def restore_supplement(state, spec):
     if len(base_ids) < 3 or any(not .99 <= level < 1 for level in gates.values()):
         raise ValueError("Invalid supplemental identity thresholds")
     wide = state["extra.0.weight"].size(0) == 24
-    net = SupplementalClassifier(build(len(base_ids)), build(len(extra_ids), wide),
+    base = restore_primary(state, roster, base_ids, build)
+    net = SupplementalClassifier(base, build(len(extra_ids), wide),
                                  base_ids, extra_ids, spec["threshold"], gates, roster)
     if net.ids[1:] != ids or any(name not in state or state[name].dtype != value.dtype
                                  or not torch.equal(state[name], value)
@@ -158,7 +205,14 @@ class SupplementPlan:
         self.ids, self.original = ids, ["?"] + spec["ids"]
         self.roster = [key for key, _ in spec["roster"]]
         self.digest, self.threshold = spec["sha256"], spec["threshold"]
-        self.eligible = eligible_ids(rows, set(spec["ids"]))
+        from register import source_path
+        rules = read(source_path("season-rules.json"))
+        self.withdrawn = withheld_labels(spec, rules)
+        if self.withdrawn:
+            keep = [key for key in self.original if key not in self.withdrawn]
+            self.base = PrimaryProjection(self.base, self.original, keep, self.roster).eval()
+            self.original = keep
+        self.eligible = eligible_ids(rows, set(self.original))
         checked_rows = [r for r in rows if r["split"] == "valid"]
         groups = recording_groups(checked_rows)
         self.expected = np.array([r["label"] for r in checked_rows])
@@ -169,6 +223,8 @@ class SupplementPlan:
         run = session(path / "identity.onnx")
         logits = np.concatenate([run.run(None, {"rgb": validation[i:i+32]})[0]
                                  for i in range(0, len(validation), 32)])
+        if self.withdrawn:
+            logits = self.base.project(torch.from_numpy(logits)).numpy()
         index, score = predictions(logits)
         self.available = (index == 0) | (score < self.threshold - 1e-5)
         self.old = np.where(score >= self.threshold, np.array(self.original)[index], "?")
@@ -216,6 +272,7 @@ class SupplementPlan:
         if any(min(group.values()) < 2 for group in by_zone.values()):
             raise ValueError("Insufficient independent field or bench validation recordings")
         return {"primary_sha256": self.digest, "class_thresholds": self.gates,
+                "withdrawn_primary_labels": sorted(self.withdrawn),
                 "validation_recordings_by_id": counts,
                 "validation_recordings_by_zone": by_zone,
                 "validation_added": self.hits, "primary_names": int((self.old != "?").sum())}

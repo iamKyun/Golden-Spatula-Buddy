@@ -44,7 +44,7 @@ class VisionTests(unittest.TestCase):
         self.names = dict(set=19, labels=labels)
         self.files = {name: name.encode() for name in register.V2}
         for script in register.SOURCE_V2:
-            path = Path(__file__).with_name(script)
+            path = register.source_path(script)
             self.files["source/tools/vision/" + script] = path.read_bytes().replace(b"\r\n", b"\n")
         self.version = package.VERSION
         self.files["README.md"] = register.package_guide(self.version)
@@ -78,7 +78,8 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(row["manifest"], fields["manifest"])
         self.assertEqual(row["augments"], register.sha('[["10","甲"],["2","乙"],["3","丙"]]'.encode()))
         self.assertEqual(row["roster"], classifiers.fingerprint(self.names["labels"]))
-        self.assertEqual(len(register.V2), 40)
+        self.assertEqual(len(register.V2), 41)
+        self.assertIn("source/tools/vision/season-rules.json", register.V2)
         for script in ("identity_views.py", "identity_coverage.py", "eval_identity.py", "identity_supplement.py"):
             self.assertIn("source/tools/vision/" + script, register.V2)
         self.assertTrue({"identity.json", "augments.onnx", "source/identity.safetensors",

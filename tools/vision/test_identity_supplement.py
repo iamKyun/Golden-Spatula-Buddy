@@ -185,10 +185,59 @@ class SupplementTests(unittest.TestCase):
                 with self.subTest(key=key, index=i), self.assertRaises(ValueError):
                     restore("identity", save(bad), spec)
 
+    def test_withdrawn_winner_is_pooled_never_promoted_and_can_be_relearned(self):
+        import torch
+        from identity_supplement import PrimaryProjection, withheld_labels, SupplementalClassifier
+        original = ["?", "1", "2", "3"]
+        roster = ["1", "2", "3"]
+        rules = {"11": {"withdrawnIdentityLabels": {"digest": [{"id": "2", "name": "乙"}]}}}
+        spec = dict(set=11, ids=roster, roster=[["1", "甲"], ["2", "乙"], ["3", "丙"]], sha256="digest")
+        self.assertEqual(withheld_labels(spec, rules), {"2"})
+        for changed in (dict(set=9), dict(sha256="updated"), dict(roster=[["2", "另一个名字"]])):
+            self.assertFalse(withheld_labels(dict(spec, **changed), rules))
+        active = ["?", "1", "3"]
+        net = PrimaryProjection(torch.nn.Identity(), original, active, roster)
+        x = torch.tensor([[0., 7., 14., -9.], [0., 0., 2., 10.], [0., 1., -3., 2.]])
+        y = torch.softmax(net(x), 1)
+        p = torch.softmax(x, 1)
+        torch.testing.assert_close(y[:, 0], p[:, 0] + p[:, 2])
+        torch.testing.assert_close(y[:, 1:], p[:, [1, 3]])
+        self.assertEqual(y.argmax(1).tolist(), [0, 2, 2])
+        extra = SupplementalClassifier(net, torch.nn.Identity(), active, original, .95, {"2": .995}, roster)
+        self.assertEqual(extra.ids, original)
+        # A new classifier must independently reach its own calibrated gate.
+        self.assertEqual(extra(x).argmax(1).tolist(), [2, 3, 3])
+        with self.assertRaisesRegex(ValueError, "Invalid primary"):
+            PrimaryProjection(torch.nn.Identity(), original, ["?", "3", "1"], roster)
+
+    @unittest.skipUnless(importlib.util.find_spec("safetensors") and importlib.util.find_spec("onnx"),
+                         "Optional classifier export dependencies not installed")
+    def test_withdrawn_projection_is_checked_during_editable_restore(self):
+        from classifiers import editable_model, export, restore
+        from identity_supplement import PrimaryProjection, SupplementalClassifier
+        from safetensors.torch import load, save
+        from train_identity import build
+        import torch
+        torch.set_num_threads(1)
+        roster = ["1", "2", "3", "4", "5"]
+        active = ["?", "1", "4"]
+        base = PrimaryProjection(build(4), ["?", "1", "2", "4"], active, roster)
+        net = SupplementalClassifier(base, build(6), active, ["?"]+roster, .95, {"2": .995}, roster).eval()
+        spec = {"roster": [[k, "hero " + k] for k in roster], "threshold": .95, "ids": net.ids[1:]}
+        graph = export("identity", net)
+        editable, _ = editable_model("identity", net.state_dict(), spec, graph)
+        self.assertEqual(export("identity", restore("identity", editable, spec)), graph)
+        for key in ("base.keep", "base.pool", "base.original_ix"):
+            changed = load(editable)
+            changed[key][0] = 99
+            with self.assertRaises(ValueError):
+                restore("identity", save(changed), spec)
+
     def test_export_is_checked_against_every_previous_decision(self):
         from identity_supplement import SupplementPlan
         import numpy as np
         plan = SupplementPlan.__new__(SupplementPlan)
+        plan.withdrawn = set()
         plan.threshold, plan.digest = .95, "frozen"
         plan.old = np.array(["1", "?", "?", "?", "?", "?", "?"])
         plan.expected = np.array(["1", "2", "?", "2", "2", "2", "2"])

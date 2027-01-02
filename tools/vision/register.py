@@ -18,7 +18,7 @@ SOURCE_V1 = frozenset(("train_board.py", "train_names.py", "eval_board.py", "ins
 SOURCE_V2 = SOURCE_V1 | {"train_identity.py", "train_augments.py", "official_catalog.py",
                          "register.py", "classifiers.py", "eval_identity.py", "identity_coverage.py",
                          "identity_views.py", "identity_supplement.py", "identity_stability.py",
-                         "identity_links.py"}
+                         "identity_links.py", "season-rules.json"}
 BASE = {
     "board.onnx", "names.onnx", "names.json", "rec.onnx", "onnxruntime.dll",
     "ORT-LICENSE.txt", "ORT-ThirdPartyNotices.txt", "ORT-Privacy.md",
@@ -45,6 +45,16 @@ PINNED = {
 }
 PRIVATE = re.compile(rb"(?i)[a-z]:[\\/](users|workspace|documents and settings)[\\/]|"
                      rb"[\\/]\.work[\\/]ml[\\/]|sk-[a-zA-Z0-9]{24,}|github_pat_[a-zA-Z0-9_]{20,}")
+
+
+def source_path(name):
+    if name not in SOURCE_V2:
+        raise ValueError("Unknown vision source")
+    if name == "season-rules.json":
+        canonical = HERE.parents[1] / "src-tauri" / name
+        if canonical.is_file():
+            return canonical
+    return HERE / name
 
 
 def package_guide(version):
@@ -98,7 +108,7 @@ def validate_archive(archive, season, version):
                 if not data.startswith(header.encode()):
                     raise ValueError("Vision version or season mismatch")
             if fmt == 2 and name.startswith("source/tools/vision/"):
-                expected = (HERE / name.rsplit("/", 1)[1]).read_bytes().replace(b"\r\n", b"\n")
+                expected = source_path(name.rsplit("/", 1)[1]).read_bytes().replace(b"\r\n", b"\n")
                 if data != expected:
                     raise ValueError(f"Source differs from the release checkout: {name}")
         guide_hash = sha(package_guide(version)) if fmt == 2 else hashes["source/tools/vision/PACK.md"]
