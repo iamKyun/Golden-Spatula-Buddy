@@ -95,7 +95,20 @@ impl Score {
     }
 }
 
+fn regressions(before: &Checks, after: &Checks) -> Vec<(&'static str, String)> {
+    let changed = |a: &BTreeSet<String>, b: &BTreeSet<String>, why| {
+        a.difference(b)
+            .map(|id| (why, id.clone()))
+            .collect::<Vec<_>>()
+    };
+    let mut rows = changed(&before.correct, &after.correct, "lost");
+    rows.extend(changed(&after.conflict, &before.conflict, "conflict"));
+    rows.extend(changed(&after.unverified, &before.unverified, "unverified"));
+    rows
+}
+
 pub(super) fn compare(
+    frame_index: usize,
     scores: &mut [Score; 3],
     frame: &Frame,
     labels: &[Label<'_>],
@@ -109,13 +122,28 @@ pub(super) fn compare(
     let reference = expected(frame);
     let before = check(&reference, base, labels);
     scores[0].record(reference.len(), &before, &before);
-    scores[1].record(reference.len(), &before, &check(&reference, trial, labels));
+    let mut compare_one = |index: usize, kind: &str, pieces: &[Piece]| {
+        let after = check(&reference, pieces, labels);
+        for (why, id) in regressions(&before, &after) {
+            let stars = frame
+                .labels
+                .iter()
+                .zip(&frame.stars)
+                .filter_map(|(label, star)| (label.3 == id).then_some(*star))
+                .collect::<Vec<_>>();
+            let read = pieces
+                .iter()
+                .filter_map(|p| (p.name.as_ref() == Some(&id)).then_some(p.star))
+                .collect::<Vec<_>>();
+            eprintln!(
+                "merge frame {frame_index} {kind} {why} id {id} expected {stars:?} got {read:?}"
+            );
+        }
+        scores[index].record(reference.len(), &before, &after);
+    };
+    compare_one(1usize, "identity", trial);
     if let Some(proposed) = badges {
-        scores[2].record(
-            reference.len(),
-            &before,
-            &check(&reference, proposed, labels),
-        );
+        compare_one(2usize, "badge", proposed);
     }
 }
 
@@ -151,6 +179,16 @@ fn merge_replay_requires_two_verified_positions_and_counts_lost_advice() {
     score.record(1, &after, &wrong);
     assert_eq!((score.lost, score.new_conflict), (1, 1));
     assert!(!score.clean());
+    assert_eq!(
+        regressions(&after, &wrong),
+        [("lost", "1554".into()), ("conflict", "1554".into())]
+    );
+    assert!(regressions(&wrong, &after).is_empty());
+    let uncertain = check(&expected_pair, &pieces, &[labels[0], None]);
+    assert_eq!(
+        regressions(&before, &uncertain),
+        [("unverified", "1554".into())]
+    );
     let mut low = bench.clone();
     low.confidence = 81;
     assert!(check(&expected_pair, &[one.clone(), low], &labels)

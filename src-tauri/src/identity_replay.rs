@@ -317,7 +317,15 @@ fn paired_board_names() -> Result<()> {
                 zone.check_star(id, *star, before, model, width >= 2400);
             }
         }
-        merges::compare(&mut pairs, frame, &annotations, &a, &b, proposed.as_deref());
+        merges::compare(
+            seen.len(),
+            &mut pairs,
+            frame,
+            &annotations,
+            &a,
+            &b,
+            proposed.as_deref(),
+        );
         unmatched += b
             .iter()
             .enumerate()
