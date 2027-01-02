@@ -4,3 +4,5 @@ https://huggingface.co/timm/mobilenetv3_small_100.lamb_in1k
 文件名 mnv3s_feat_fp16.onnx
 SHA256 6808afe3c911792569f84cd40e958ab2d2e4f2c87cbd0bbefd0315a410c2ea8e
 模型输出通用图像特征，英雄名称由同赛季已核对的样本匹配。未训练完成的外形需人工确认。
+
+棋子定位、商店卡名、中文补读、已选强化图标和弈子身份识别使用的五个模型及 CPU 运行库在 builtin 目录，随应用更新。许可与复现方法见 builtin/README.md，对应源码和可编辑权重见 builtin/source.zip。

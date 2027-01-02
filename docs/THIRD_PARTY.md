@@ -16,24 +16,24 @@
 
 升级依赖后请检查未附许可文件的 crate、WebView2 Loader 的 SDK 版本与实际文件，以及生成的第三方声明。Windows 系统运行时由用户系统提供。
 
-## 本地训练与可选增强包
+## 内置识别模型与本地训练
 
-安装版与便携版均支持自动更新视觉模型，匹配当前赛季的 Vision 增强包从 GitHub Releases 独立下载。客户端安装经核验的模型、CPU 运行库与许可。对应源码和可编辑参数可在同一发布附件中获取。训练集、玩家截图和训练时使用的系统字体不随增强包分发。详见[包内说明](../tools/vision/PACK.md)和[本地视觉模型](VISION.md)。
+安装版和便携版的 [models/builtin](../models/builtin/) 目录包含五个识别模型、CPU 运行库和许可。源码与可编辑权重一并保存在 [source.zip](../models/builtin/source.zip)。训练集、玩家截图和训练时使用的系统字体不随应用分发。详见[模型说明](../models/builtin/README.md)和[训练与验证](VISION.md)。
 
 | 用途 | 来源 |
 | --- | --- |
 | 棋子定位 | [Carey8175 的金铲铲 S13 标注集](https://huggingface.co/datasets/Carey8175/spatula_s13_yolo_detection) 的数据卡标注 Apache-2.0。游戏画面及素材仍归各权利方所有 |
 | 模型微调 | [Ultralytics YOLO11](https://docs.ultralytics.com/models/yolo11/) 和 [基础权重](https://github.com/ultralytics/assets/releases/tag/v8.4.0)。微调后的定位权重按 [AGPL-3.0](https://www.ultralytics.com/license) 提供，附可编辑参数、训练脚本和对应版本框架源码 |
-| 卡名分类 | 已发布 S19 包训练时使用的历史 DataJ 名单和本机 Windows 中文字体。本机合成训练字图，原创卡名模型按 MIT 提供 |
-| 已选强化与弈子身份 | 本项目从零训练的分类器和对应的可编辑参数按 MIT 提供。已发布 S19 包训练时的强化图标来自 DataJ 与[腾讯官方图鉴](https://jcc.qq.com/ingame/#/view-buff-mode19s20-l3)，弈子身份训练使用公开 PC 录像的局部弱标注。图标、视频、画面、标注和原始检查点不随包分发，原始资料归各权利方所有。详见[包内说明](../tools/vision/PACK.md) |
+| 卡名分类 | 内置 S19 模型训练时使用的历史 DataJ 名单和本机 Windows 中文字体。本机合成训练字图，原创卡名模型按 MIT 提供 |
+| 已选强化与弈子身份 | 本项目从零训练的分类器和对应的可编辑参数按 MIT 提供。内置 S19 模型训练时的强化图标来自 DataJ 与[腾讯官方图鉴](https://jcc.qq.com/ingame/#/view-buff-mode19s20-l3)，弈子身份训练使用公开 PC 录像的局部弱标注。图标、视频、画面、标注和原始检查点不随包分发，原始资料归各权利方所有。详见[模型说明](../models/builtin/README.md) |
 | 文本识别 | [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 的 PP-OCRv4 中文识别权重，取自 [RapidOCR 的 ONNX 包](https://pypi.org/project/rapidocr-onnxruntime/1.4.4/)，按 [Apache-2.0](https://github.com/RapidAI/RapidOCR/blob/main/python/MODEL_LICENSES.md) 提供 |
 | 推理 | [ONNX Runtime](https://github.com/microsoft/onnxruntime/tree/v1.22.1) 的 Windows x64 CPU DLL，附上游许可。Rust 端使用 [ort](https://github.com/pykeio/ort) 动态加载 |
 | 跟踪思路 | [ByteTrack](https://github.com/FoundationVision/ByteTrack) 的高低分两步关联。Rust 实现使用位置预测和双向唯一外观匹配，不依赖上游跟踪器 |
 
 ## 运行时访问
 
-- 在设置中主动检查主程序更新时，搭子从 [GitHub Releases](https://github.com/iamKyun/Golden-Spatula-Buddy/releases/latest) 查询最新正式版。选择下载后，程序按当前安装方式获取安装包或便携包并在本机校验。
-- [腾讯官方图鉴](https://jcc.qq.com/ingame/#/view-buff-mode19s20-l3)用于本机核对强化、弈子解锁条件、装备和羁绊。图标、原始表和训练输出保留在维护者本机，不随基础安装包或便携包分发。处理方法见[图鉴维护](OFFICIAL_CATALOG.md)。
+- 自动检查或在「设置 → 关于」手动检查应用更新时，搭子从 [GitHub Releases](https://github.com/iamKyun/Golden-Spatula-Buddy/releases/latest) 查询最新正式版。选择下载后，程序按当前安装方式获取安装包或便携包并在本机校验。
+- [腾讯官方图鉴](https://jcc.qq.com/ingame/#/view-buff-mode19s20-l3)用于本机核对强化、弈子解锁条件、装备和羁绊。用于训练的图标、原始表和未经审核的训练产物保留在维护者本机。处理方法见[图鉴维护](OFFICIAL_CATALOG.md)。
 - [DataTFT 阵容榜](https://jcc.datatft.com/comps)提供版本、阵容码、阵容榜和对局统计。[赛季资料库](https://jcc.datatft.com/database)提供弈子、技能、羁绊、解锁、强化、装备和商店概率。图标按需缓存到本机，来源包括 DataTFT 和[游戏官方图鉴](https://jcc.qq.com/ingame/#/view-buff-mode19s20-l3)。
 - 搭子根据成型名单、解锁要求和当前持牌在本机推算运营建议。攻略中的站位和过渡只供参考。
 - S19 的解锁与棱彩任务规则依据[赛季公告](https://weibo.com/ttarticle/p/show?id=2309405371782596264153)。[开季运营参考](https://post.smzdm.com/p/az8zx6p5/)按版本与阵容筛选。[薇恩的解锁说明](https://shouyou.3dmgame.com/gl/645250.html)仅用于补充该补丁缺失的星级数。程序不抓取这些网站的全文。

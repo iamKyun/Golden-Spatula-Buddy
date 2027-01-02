@@ -60,9 +60,9 @@ rustc --version
 
 ## 本地视觉训练
 
-参阅[模型训练、部署与验证](VISION.md)。训练工具在 `tools/vision/`，使用已有 CUDA 环境和数据盘上的隔离目录。常规编译不需要这些工具。装有 `.work/models/vision` 时，本地读盘和桌面测试会使用增强包。若同时存在 `.work/ml/board/split.json` 和固定测试素材，`-Test` 还会跑 `local_models_2k`。无增强包时测试回退路径。
+常规构建直接从 [models/builtin](../models/builtin/) 复制内置模型，无需 Python 或 CUDA。训练工具在 `tools/vision/`，使用数据盘上的隔离目录，详见[模型训练与验证](VISION.md)。若存在 `.work/models/vision/manifest.json`、`.work/ml/board/split.json` 和固定测试素材，`-Test` 还会运行 `local_models_2k`。
 
-[腾讯官方图鉴核对](OFFICIAL_CATALOG.md)和[强化识别训练](VISION.md)均为可选步骤。桌面测试按 [fixtures.ps1](../tools/fixtures.ps1) 的文件清单准备 `.work/models/` 下的 `vision`、`identity`、`augments` 和 `.work/ml/qq19/official.json`。不完整的模型组不会沿用上次的文件。常规编译只复制基础模型和许可，保留玩家已有的增强模型。
+[腾讯官方图鉴核对](OFFICIAL_CATALOG.md)和[强化识别训练](VISION.md)均为可选步骤。桌面测试按 [fixtures.ps1](../tools/fixtures.ps1) 的固定清单复制基础模型和内置模型，再按需准备 `.work/models/` 下的 `vision`、`identity`、`augments` 和 `.work/ml/qq19/official.json`。手动模型仅在对应内置模型不可用时参与回退，不完整的模型组不会沿用上次的文件。
 
 ### 应用更新测试
 
@@ -74,21 +74,23 @@ rustc --version
 
 `cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml app_update::` 使用合成版本和本地文件，覆盖版本顺序、下载中断、错误摘要、注册标记、重复点击与实战拦截。自动检查另核对默认开启、启动检查、6 小时间隔、失败 15 分钟后重试和对局中推迟。确认失败不会改写最近成功时间，关闭自动检查或跳过当前版本提醒后仍能手动检查。
 
-运行 `node tests/release-notes.cjs`，用合成 Markdown 检查[更新说明](../ui/release-notes.js)的排版与外部内容限制。桌面回归仅注入更新状态，禁止联网查询、打开链接或启动安装器。检查设置齿轮红点、「关于」侧栏提示和左下角版本入口。确认「关于」显示安装方式、版本和应用更新，「数据」仅显示阵容和视觉增强包。另在窄窗核对主界面、编辑器和设置的中文按钮、确认操作和键盘焦点。
+运行 `node tests/release-notes.cjs`，用合成 Markdown 检查[更新说明](../ui/release-notes.js)的排版与外部内容限制。桌面回归仅注入更新状态，禁止联网查询、打开链接或启动安装器。检查设置齿轮红点、「关于」侧栏提示和左下角版本入口。确认「关于」显示安装方式、版本和应用更新，「数据」允许同步阵容资料，并只读展示内置模型状态及已启用的身份名单。另在窄窗核对主界面、编辑器和设置的中文按钮、确认操作和键盘焦点。
 
 单独执行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml app_update::release::tests::github_latest -- --ignored --nocapture` 可读取本项目实际的 GitHub 最新正式版和校验文件，不启动安装。历史发布早于安装器时只核验便携包。
 
 需要验证下载全程时，单独运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml app_update::release::tests::github_portable_download -- --ignored --exact --nocapture`。此测试通过应用更新代码下载完整的正式版 ZIP 到临时目录，检查进度、大小、SHA-256、下载后的复验和 ZIP 文件头。测试结束后删除临时文件，不安装或运行下载内容。
 
-### 视觉增强包更新测试
+### 内置模型测试
 
-普通 `-CheckOnly` 覆盖名单变化、修订号比较、损坏下载、解压失败和对局暂缓。以下三项单独运行，使用 `.work/sync-test/library.json` 与临时安装目录。第一项还需将第一版 S19 ZIP 放入 `.work/download-v110/`。第二项还需第二版 ZIP、匹配清单及 PC 商店和回放样本，验证两个新增模型实际推理、从旧版升级、故障恢复、手动包共存、复用与名单变化。可设置 `BUDDY_VISION_TEST_DIR` 指向包含第二版 ZIP 与 `index.json` 的目录，默认使用 `dist/` 与内嵌清单。`BUDDY_VISION_TEST_LIBRARY` 指向赛季库目录。第三项访问 GitHub，验证当前名单对应的正式附件及二次检查。桌面冒烟测试用模拟更新消息核对设置页能力列表。
+运行 `./tests/fixtures.ps1` 检查复制清单与损坏模型拒绝路径。`node tests/vision-status.cjs` 检查设置页状态、名单和停用项。构建后可用 `node tools/verify-vision.cjs <主程序路径>` 比对 EXE 内的清单、五个模型、运行库和随附文件，打包时会自动执行。用以下命令单独检查内置模型，常规测试无需访问 GitHub。
 
 ```powershell
-cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update::tests::install_real_archive -- --ignored --nocapture
-cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update::tests::install_v2_archive -- --ignored --exact --nocapture
-cargo test --release --locked --manifest-path src-tauri/Cargo.toml vision_update::tests::online_install -- --ignored --nocapture
+cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml reader::vision::builtin
 ```
+
+另备好 `.work/datatft-test/library.json`、`.work/pc-reference-1.png` 和 `.work/pc_replay/s27.png`，运行 `cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml installed_models_recognize_local_pc_frames -- --ignored --nocapture`。默认检查仓库内置模型，设置 `BUDDY_VISION_TEST_HOME` 可改为已安装或解压的应用根目录。`BUDDY_VISION_TEST_WORK` 和 `BUDDY_VISION_TEST_LIBRARY` 分别指定样本目录和含有 `library.json` 的资料目录。
+
+在空目录安装或解压 beta，核对两种版本的 `models/builtin/` 文件与摘要一致。用已同步的赛季资料离线启动，展开「设置 → 数据 → 弈子身份识别」，核对名单和停用项。在实际备战画面中查看外观校准页，确认模型按需加载。另运行 `./tests/installer-update.ps1` 检查从无内置模型的目录升级、运行库占用、暂存模型损坏、旧缓存和手动模型保留。
 
 ## 测试范围
 
@@ -216,6 +218,7 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml reader::reado
 2. 先在干净工作树执行 `./tools/build-rust.ps1 -Test -Installer`。在干净 Windows 测试账户运行 `./tests/installer.ps1` 对比 beta 安装器和便携包中的文件。
 3. 解压 beta 便携包到空目录，确认首次联网能加载阵容与英雄、离线能使用缓存。再运行 `./tools/build-rust.ps1 -Test -Installer -Channel release`。脚本校验版本、原生图标、内嵌音效与语音、模型摘要和 ZIP 每项内容。替换录音后可用 `node tools/verify-sounds.cjs <主程序路径>` 单独核对。核对两份 `.sha256`、Git 状态与更新记录。正式包只用于发布，不在维护者日常使用的安装目录试装。
 4. 对已验证的 main 提交创建 `vX.Y.Z` 标签。创建 GitHub Release 草稿，标题只写「金铲铲搭子 X.Y.Z」，功能摘要写在正文。上传 `dist/` 中的 `GoldenSpatulaBuddy-vX.Y.Z-Windows-x64-Setup.exe`、`GoldenSpatulaBuddy-vX.Y.Z-Windows-x64.zip` 和两个同名的 `.sha256` 校验文件。四件齐全后再发布正式版。下载后用 `Get-FileHash -Algorithm SHA256` 复核。核对 `releases/latest` 和 README 下载链接。
-5. 可选模型按[增强包发布流程](VISION.md#发布增强包)单独打包，追加到匹配的 Release。保留已发布的程序包、校验文件和标签。
+
+模型随应用一起发布。如需更新权重，先完成[内置模型验证](VISION.md#更新内置模型)，保留历史附件、校验文件和标签。
 
 [返回首页](../README.md) · [维护指南](MAINTENANCE.md)
