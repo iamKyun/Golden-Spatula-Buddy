@@ -86,6 +86,25 @@ assert.equal(R.opposite({set:19,heroes:[forms.heroes[0],{id:'5551',name:'其他'
 assert.equal(R.formConflict(forms,['5550','5550']),'');
 assert.match(R.formConflict(forms,['5550','5551']),/不能同时上场/);
 
+// A complete render or one surviving bar can include a copy. Preserve
+// occupancy, recognition evidence for other cards, and real bench slots.
+const player={...forms,heroes:[{id:'7560',name:'洛',price:7},{id:'4561',name:'梅尔',price:4}]};
+const actor=(name,x,slot=null)=>({name,x,y:550,slot,star:1,confidence:99});
+const crop=[actor('7560',400),actor('7560',475),actor('4561',550),actor('4561',625)];
+const owned={units:['7560','4561'],pieces:E.readPieces(player,crop)};
+assert.equal(owned.pieces.length,4);
+assert.deepEqual(owned.pieces[0],['',null,null,400,550,0]);
+assert.equal(E.mergeStar(owned,'7560'),0);
+assert.equal(E.mergeStar(owned,'4561'),2);
+assert.equal(crop[0].name,'7560');
+assert.equal(R.fieldCopy(player,crop[0]),true);
+assert.equal(R.fieldCopy({...player,set:20},crop[0]),false);
+assert.equal(R.fieldCopy({...player,heroes:[{id:'7560',name:'其他'}]},crop[0]),false);
+const bench=[actor('7560',350,0),actor('7560',425,1)];
+assert.equal(E.mergeStar({...owned,pieces:E.readPieces(player,bench)},'7560'),2);
+assert.equal(E.mergeStar({...owned,pieces:E.readPieces(player,[crop[0],bench[1]])},'7560'),0);
+assert.equal(E.mergeStar({...owned,pieces:E.readPieces({...player,set:20},crop)},'7560'),2);
+
 // Exercise the WebView branch with an independent, invented rule set.
 const custom=structuredClone(source['19']);
 custom.economy.reserve.forEach(r=>{r.value=70;});

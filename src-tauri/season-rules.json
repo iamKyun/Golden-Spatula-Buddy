@@ -12,6 +12,7 @@
     "exclusiveForms": [
       [{"id": "5550", "name": "阿卡丽·K/DA"}, {"id": "5551", "name": "阿卡丽·真实伤害"}]
     ],
+    "fieldCopies": [{"id": "7560", "name": "洛"}],
     "traits": {
       "stars": ["K/DA"],
       "extraEvidence": ["合奏"]

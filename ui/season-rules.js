@@ -19,6 +19,11 @@
     if(!pair||!pair.every(h=>db.heroes?.some(card=>card.id===h.id&&card.name===h.name)))return '';
     return pair.find(h=>h.id!==id)?.id||'';
   }
+  // Detachable copies have the same looks and items as the original.
+  function fieldCopy(db,p){
+    return p.slot==null&&!!p.name&&!!rules(db)?.fieldCopies?.some(rule=>
+      rule.id===p.name&&db.heroes?.some(h=>h.id===rule.id&&h.name===rule.name));
+  }
   function formConflict(db,ids){
     for(const id of ids){
       const other=opposite(db,id);
@@ -54,6 +59,6 @@
     const e=economy(db);
     return !!e&&!!ids?.some(id=>e.reserve.some(r=>r.id===id)||e.cap.some(r=>r.value===0&&r.id===id));
   }
-  const api={supportsPlans,economy,opposite,formConflict,tiers,traitUnit,traitWeight,shop,shopRates,pairRisk};
+  const api={supportsPlans,economy,opposite,fieldCopy,formConflict,tiers,traitUnit,traitWeight,shop,shopRates,pairRisk};
   if(node)module.exports=api;else root.SeasonRules=api;
 })(globalThis);

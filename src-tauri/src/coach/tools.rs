@@ -1958,6 +1958,14 @@ impl Tools {
             !b.version.is_empty() && db["version"] == b.version,
             "阵容版本已变，请等下一帧"
         );
+        let copies = crate::season_rules::field_copies(&db);
+        ensure!(
+            b.pieces
+                .iter()
+                .all(|(id, bench, _)| *bench || !copies.contains(&id.as_str()))
+                && b.events.iter().all(|e| !copies.contains(&e.id.as_str())),
+            "复制体位置无法确认本体，请等下一帧"
+        );
         let imported = b.imported(&db)?;
         let snapshot = Snapshot {
             official: super::official::Catalog::load(&dir, &db),

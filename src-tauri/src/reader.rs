@@ -502,6 +502,7 @@ pub struct Reader {
     hero_keys: Vec<(String, String)>,
     form_ids: BTreeSet<String>,
     form_bases: BTreeSet<String>,
+    field_copies: Vec<&'static str>,
     count: Regex,
     round: Regex,
     menu: Regex,
@@ -587,6 +588,7 @@ impl Reader {
             hero_keys,
             form_ids,
             form_bases,
+            field_copies: crate::season_rules::field_copies(db),
             cache: Cache::default(),
             symbols: Bank::load(db, icons),
             items: readouts::Items::load(db, icons),
@@ -1657,6 +1659,8 @@ impl Reader {
             (matches!(mode, ScanMode::Game { .. }) && !replay && !scout && !self.cache.data.combat)
                 .then(|| own_board && self.cache.data.strip.fully_read());
         self.cache.data.matched = true;
-        Ok(self.cache.data.clone())
+        let mut frame = self.cache.data.clone();
+        tracking::guard_field_copies(&mut frame, &self.field_copies);
+        Ok(frame)
     }
 }

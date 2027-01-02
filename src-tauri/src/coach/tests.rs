@@ -35,6 +35,27 @@ fn library() -> Arc<Value> {
 }
 
 #[test]
+fn field_copies_cannot_be_sent_as_verified_stars_or_events() {
+    let mut db = library();
+    let data = Arc::make_mut(&mut db);
+    data["set"] = json!(19);
+    data["heroes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"7560","name":"洛"}));
+    let make = |b| tools::Tools::new(PathBuf::new(), db.clone(), b, &tools::Trace::default());
+    let mut b = board();
+    b["units"] = json!(["7560"]);
+    b["pieces"] = json!([["7560", true, 1]]);
+    assert!(make(b.clone()).is_ok());
+    b["pieces"] = json!([["7560", false, 1]]);
+    assert!(make(b.clone()).is_err());
+    b["pieces"] = json!([]);
+    b["events"] = json!([{"kind":"upgrade","id":"7560","star":2}]);
+    assert!(make(b).is_err());
+}
+
+#[test]
 fn early_saving_is_a_current_interest_step_not_a_future_spend() -> Result<()> {
     let mut b = board();
     b["round"] = json!("2-3");

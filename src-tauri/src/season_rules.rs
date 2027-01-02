@@ -17,6 +17,8 @@ pub(crate) struct Rules {
     pub pc_shop_colors: BTreeMap<u8, [u8; 3]>,
     #[serde(default, rename = "exclusiveForms")]
     forms: Vec<[Form; 2]>,
+    #[serde(default, rename = "fieldCopies")]
+    field_copies: Vec<Form>,
     traits: Traits,
     pub economy: Economy,
 }
@@ -73,6 +75,17 @@ pub(crate) fn get(db: &Value) -> Option<&'static Rules> {
     SEASONS.get(&db["set"].as_u64()?)
 }
 
+// A detachable copy shares its owner's name, star and equipment. A single
+// visible bar is ambiguous too, since the other bodies can be obscured.
+pub(crate) fn field_copies(db: &Value) -> Vec<&'static str> {
+    get(db)
+        .into_iter()
+        .flat_map(|r| &r.field_copies)
+        .filter(|u| crate::synergy::name(db, &u.id) == Some(u.name.as_str()))
+        .map(|u| u.id.as_str())
+        .collect()
+}
+
 pub(crate) fn supports_plans(db: &Value) -> bool {
     get(db).is_some_and(|rules| rules.plans)
 }
@@ -112,6 +125,17 @@ mod tests {
         db["set"] = json!(19);
         db["heroes"][1]["name"] = json!("阿卡丽");
         assert_eq!(opposite_form(&db, "5550"), None);
+    }
+
+    #[test]
+    fn field_copies_require_the_season_and_identity() {
+        let mut db = json!({"set":19,"heroes":[{"id":"7560","name":"洛"}]});
+        assert_eq!(field_copies(&db), ["7560"]);
+        db["set"] = json!(20);
+        assert!(field_copies(&db).is_empty());
+        db["set"] = json!(19);
+        db["heroes"][0]["name"] = json!("其他");
+        assert!(field_copies(&db).is_empty());
     }
 
     #[test]

@@ -17,6 +17,20 @@ pub(super) enum Payment<'a> {
     PossibleMerge(&'a str),
 }
 
+// Keep the name for calibration and the occupied cell for placement. The
+// output frame must never certify a specific body for a purchase or a mark.
+pub(super) fn guard_field_copies(frame: &mut Frame, ids: &[&str]) {
+    if ids.is_empty() {
+        return;
+    }
+    for p in &mut frame.pieces {
+        if p.slot.is_none() && p.name.as_deref().is_some_and(|id| ids.contains(&id)) {
+            p.confidence = 0;
+        }
+    }
+    frame.events.retain(|e| !ids.contains(&e.id.as_str()));
+}
+
 // Keep only direct readings from before temporal propagation. A tracked label
 // or one added later by the optional identity model is not purchase evidence.
 #[derive(PartialEq)]
@@ -462,6 +476,48 @@ mod tests {
             contour_only: false,
             name: Some(id.into()),
         }
+    }
+    #[test]
+    fn field_copies_keep_occupied_cells_but_cannot_prove_a_merge_or_a_move() {
+        let mut bench = piece("7560", 101, 460);
+        bench.slot = Some(2);
+        let mut f = Frame {
+            pieces: vec![
+                piece("7560", 99, 300),
+                piece("7560", 98, 380),
+                bench,
+                piece("1563", 88, 540),
+            ],
+            units: vec!["7560".into(), "1563".into()],
+            events: vec![
+                Event {
+                    kind: "upgrade",
+                    id: "7560".into(),
+                    star: 2,
+                },
+                Event {
+                    kind: "move",
+                    id: "1563".into(),
+                    star: 1,
+                },
+            ],
+            ..Frame::default()
+        };
+        let untouched = f.clone();
+        guard_field_copies(&mut f, &[]);
+        assert_eq!(f, untouched);
+        guard_field_copies(&mut f, &["7560"]);
+        assert_eq!(f.units, untouched.units);
+        assert_eq!(f.pieces.len(), 4);
+        assert_eq!(f.pieces[0].name.as_deref(), Some("7560"));
+        assert_eq!(f.pieces[0].confidence, 0);
+        assert_eq!(f.pieces[1].confidence, 0);
+        assert_eq!(f.pieces[2..], untouched.pieces[2..]);
+        assert_eq!(f.events, untouched.events[1..]);
+        let replay = crate::overlay::replay_merges;
+        assert_eq!(replay(&untouched.pieces[..2]).get("7560"), Some(&2));
+        assert!(!replay(&f.pieces[..2]).contains_key("7560"));
+        assert!(!replay(&f.pieces[1..]).contains_key("7560"));
     }
     fn pair() -> (Frame, Frame) {
         // Same 4-2 purchase as the frontend replay. Adjacent cards can include

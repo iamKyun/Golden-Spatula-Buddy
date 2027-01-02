@@ -24,10 +24,14 @@
     return {ids:[...ids],retained:[...ids].filter(id=>final.has(id))};
   }
   const core = h => h.isCarry || h.isCore || h.isSubCarry;
-  const {shopRates}=typeof module==='object'?require('./season-rules'):root.SeasonRules;
+  const {shopRates,fieldCopy}=typeof module==='object'?require('./season-rules'):root.SeasonRules;
   const clamp = x => Math.min(1, Math.max(0,x));
   // One observed position counts once. Keep uncertain identities out of
   // both the instant-upgrade badge and the agent's copy count.
+  function readPieces(db,pieces){
+    return (pieces||[]).map(p=>fieldCopy(db,p)?['',null,null,p.x,p.y,0]:
+      [p.name||'',p.slot,p.star,p.x,p.y,p.confidence]);
+  }
   function verifiedPosition(p,b){
     const [id,slot,,x,y,confidence]=p;
     if(!id||!b.units.includes(id)||!(confidence>=82))return false;
@@ -471,7 +475,7 @@
     const all=rank(db,{}, {sort:sort==='fit'?'pick':sort});
     return {min,rows:all.filter(r=>onChart(r.c,min))};
   }
-  const api={levelCost:tempo.levelCost,leaderboard,onChart,profile:c=>strategy.profile(api,c),openingPlan,splitShares,resolveCode,customTeam,recruits,reconsider,possible,route,age,damage,rivalAge,scoutedCopies,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer,shopCost,priceFilters,shopRates,verifiedPosition,verifiedStar,mergeStar,benchFull};
+  const api={levelCost:tempo.levelCost,leaderboard,onChart,profile:c=>strategy.profile(api,c),openingPlan,splitShares,resolveCode,customTeam,recruits,reconsider,possible,route,age,damage,rivalAge,scoutedCopies,rank,stabilize,playable,core,unique,gear,choose,transition,competition,shopOffer,shopCost,priceFilters,shopRates,readPieces,verifiedPosition,verifiedStar,mergeStar,benchFull};
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   else root.Engine=api;
 })(globalThis);

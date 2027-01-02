@@ -336,7 +336,7 @@ function positioning(db,b,r,review,swap){
     const r=E.rank(db,{...f,units,shop:[],items:[],traits:f.traits||{}})[0];
     if(!r||!(r.matched.length>=2||r.matched.length&&r.overlap.length||r.overlap.length>=2))return null;
     const carry=E.playable(r.c).find(u=>u.isCarry)?.heroId;
-    const own={units,pieces:(f.pieces||[]).map(p=>[p.name,p.slot,p.star,p.x,p.y,p.confidence])};
+    const own={units,pieces:E.readPieces(db,f.pieces)};
     const seen={},verified=own.pieces.filter(p=>E.verifiedStar(p,own));
     for(const [id,,star] of verified)seen[id]=(seen[id]||0)+3**(star-1);
     const field=own.pieces.filter(p=>p[1]==null),known=verified.filter(p=>p[1]==null);

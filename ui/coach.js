@@ -302,7 +302,7 @@ const Coach=(()=>{
       delete economy.levelHeld;
       if(custom.level!==auto.economy?.level)delete economy.xp;
     }
-    const pieces=(auto.pieces||[]).map(p=>[p.name||'',p.slot,p.star,p.x,p.y,p.confidence]);
+    const pieces=E.readPieces(db,auto.pieces);
     const choice=choices??auto.choices??[];
     if(choice.some(Boolean)||auto.choices?.length||auto.draft)b.shop=[];
     b.draft=!!auto.draft;
@@ -768,8 +768,9 @@ const Coach=(()=>{
   function board(){
     const b=last.b,e=b.economy;
     sample=(auto.pieces||[]).slice();
+    const copies=E.unique(sample.filter(p=>SeasonRules.fieldCopy(db,p)).map(p=>label(p.name)));
     const pc=sample.map((p,i)=>{
-      const where=(p.slot==null?'场上':'备战 '+(p.slot+1))+(p.star?' · '+p.star+'★':'');
+      const where=SeasonRules.fieldCopy(db,p)?'本体待核':(p.slot==null?'场上':'备战 '+(p.slot+1))+(p.star?' · '+p.star+'★':'');
       const name=p.name?label(p.name):'待核对';
       return '<div class="unitCrop '+(i===chosenHero?'selected':'')+'"><button data-coach="body" data-id="'+i+'" aria-label="核对 '+esc(where+' · '+name)+'"><canvas width="40" height="48" data-crop="'+i+'"></canvas></button><span>'+esc(where)+'</span><b>'+esc(name)+'</b></div>';
     }).join('');
@@ -779,6 +780,7 @@ const Coach=(()=>{
       '<label title="连胜填正数，连败填负数，留空自动读取。只影响本回合">连胜 / 连败<input type="number" min="-30" max="30" id="number-streak" placeholder="'+esc(Tempo.streakLabel(b.streak)||'胜正败负')+'" value="'+(b.streakManual?b.streak:'')+'"></label>'+act('applyNumbers','应用','','primary')+'</div>'+
       tip('留空跟随识别。')+
       '<div class="cRow sectionTitle"><b>场上 '+sample.filter(p=>p.slot==null).length+'　备战席 '+sample.filter(p=>p.slot!=null).length+'</b><small>'+unknown+' 个待核对</small>'+act('manual','编辑持有','','text')+'</div>'+
+      (copies.length?tip(copies.join('、')+'有可移动的复制体。场上只记录持有，无法区分本体时不提示合星或换位。'):'')+
       (pc?'<div class="unitCrops">'+pc+'</div>':tip('尚未识别到备战血条。'))+
       (sample[chosenHero]?'<div class="cRow calibration"><strong>对应弈子</strong><input id="bodyName" list="heroNames" placeholder="输入英雄名" autocomplete="off"><datalist id="heroNames">'+db.heroes.map(h=>'<option value="'+esc(h.name)+'">'+esc(h.price+' 费 · '+h.traits.join(' / '))+'</option>').join('')+'</datalist>'+act('learn','确认并记住','','primary')+'</div>':'')+
       '<div class="cRow sectionTitle"><b>外观校准</b><small>'+esc(auto.vision||'MobileNetV3')+' · 本季已存 '+(totalLearned??auto.learned??0)+' 份</small></div>'+
