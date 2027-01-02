@@ -72,7 +72,7 @@ pub(super) fn anchors(frame: &Frame) -> Vec<(String, i32, i32)> {
             let id = p
                 .name
                 .as_deref()
-                .filter(|_| p.confidence >= 82)
+                .filter(|_| !p.overlap && p.confidence >= 82)
                 .unwrap_or_default();
             let x = i32::from(p.x);
             let y = i32::from(p.y) + 109;
@@ -97,7 +97,7 @@ impl Board {
                 && f.shop_complete == Some(true)
                 && f.pieces
                     .iter()
-                    .all(|p| !p.recovered && p.slot.is_none_or(|slot| slot < 9)),
+                    .all(|p| p.direct_bar() && p.slot.is_none_or(|slot| slot < 9)),
             xp: f.economy.xp,
             low: f.economy.hp.is_some_and(|hp| hp <= 35),
             hp: f.economy.hp,
@@ -130,6 +130,7 @@ impl Board {
                 .as_ref()
                 .filter(|id| {
                     unique
+                        && !p.overlap
                         && p.confidence >= 82
                         && (1..=3).contains(&p.star)
                         && f.units.contains(id)

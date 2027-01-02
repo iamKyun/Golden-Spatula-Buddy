@@ -2689,6 +2689,7 @@ mod tests {
                 confidence: 97,
                 recovered: false,
                 contour_only: false,
+                overlap: false,
             }],
             ..Default::default()
         };
@@ -3062,6 +3063,7 @@ mod tests {
             feature: vec![],
             recovered: false,
             contour_only: false,
+            overlap: false,
         };
         let mut f = crate::reader::Frame {
             matched: true,
@@ -3166,6 +3168,7 @@ mod tests {
             feature: vec![],
             recovered: false,
             contour_only: false,
+            overlap: false,
         };
         let mut f = crate::reader::Frame {
             matched: true,

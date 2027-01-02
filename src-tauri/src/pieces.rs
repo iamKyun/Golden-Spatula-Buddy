@@ -22,6 +22,25 @@ pub struct Piece {
     // reduced-size crest. Used only to tighten the local naming threshold.
     #[serde(skip)]
     pub contour_only: bool,
+    // Two independently verified bars occupy this bench slot. Neither
+    // portrait is safe to read, propagate, or offer for calibration.
+    #[serde(skip)]
+    pub overlap: bool,
+}
+impl Piece {
+    pub fn direct_bar(&self) -> bool {
+        !self.recovered && !self.overlap
+    }
+
+    fn mark_overlap(&mut self) {
+        self.overlap = true;
+        self.star = 0;
+        self.contour_only = false;
+        self.name = None;
+        self.confidence = 0;
+        self.preview.clear();
+        self.feature.clear();
+    }
 }
 fn green([r, g, b]: [u8; 3]) -> bool {
     g > 175 && g.saturating_sub(r) > 40 && g.saturating_sub(b) > 50
@@ -350,16 +369,25 @@ pub(super) fn detect(b: &Pixels, style: BarStyle) -> Vec<Piece> {
             }
         }
     }
-    let mut pieces = Vec::new();
-    let mut used = [false; 9];
+    let mut pieces: Vec<Piece> = Vec::new();
+    let mut used = [None::<usize>; 9];
     for (x, y, star, contour_only) in bars {
         let slot = if y >= h * 605 / 1000 {
             let j = ((x as f32 / w as f32 - 0.261) / 0.0588).round();
-            if !(0.0..=8.0).contains(&j) || used[j as usize] {
+            if !(0.0..=8.0).contains(&j) {
                 continue;
             }
-            used[j as usize] = true;
-            Some(j as usize)
+            let slot = j as usize;
+            if let Some(index) = used[slot] {
+                // Scan order favours the higher (often dragged) unit. A
+                // second bar is evidence even if its crest is obscured.
+                if desktop {
+                    pieces[index].mark_overlap();
+                }
+                continue;
+            }
+            used[slot] = Some(pieces.len());
+            Some(slot)
         } else {
             None
         };
@@ -375,6 +403,7 @@ pub(super) fn detect(b: &Pixels, style: BarStyle) -> Vec<Piece> {
             confidence: 0,
             recovered: false,
             contour_only,
+            overlap: false,
         });
     }
     pieces.sort_by_key(|p| (p.slot.map(|i| i + 1).unwrap_or(0), p.x));
@@ -586,9 +615,56 @@ pub(super) fn recover(b: &Pixels, pieces: &mut Vec<Piece>, boxes: &[super::visio
             confidence: 0,
             recovered: true,
             contour_only: false,
+            overlap: false,
         });
     }
     pieces.sort_by_key(|p| (p.slot.map(|i| i + 1).unwrap_or(0), p.x));
+}
+
+#[test]
+fn pc_overlapping_bench_bars_keep_one_unreadable_slot_until_the_drag_clears() {
+    for (width, height) in [(1280, 720), (1920, 1080), (2560, 1440)] {
+        let mut data = vec![0u8; width * height * 4];
+        let paint = |data: &mut [u8], x: usize, y: usize, colour: [u8; 3]| {
+            for row in height * y / 1000..height * (y + 4) / 1000 {
+                for col in width * (x - 16) / 1000..width * (x + 16) / 1000 {
+                    let i = (width * row + col) * 4;
+                    data[i..i + 3].copy_from_slice(&colour);
+                }
+            }
+        };
+        let scan = |data: &[u8]| {
+            detect(
+                &Pixels {
+                    data,
+                    width,
+                    height,
+                    stride: width * 4,
+                    bgra: false,
+                },
+                BarStyle::Desktop,
+            )
+        };
+        let green = [127, 227, 109];
+        paint(&mut data, 614, 638, green);
+        paint(&mut data, 686, 638, green);
+        let idle = scan(&data);
+        assert_eq!(idle.len(), 2);
+        assert!(idle.iter().all(|p| p.direct_bar() && !p.preview.is_empty()));
+        // The higher bar is closer to the cell centre. Neither scan order
+        // nor distance can settle which unit is stationary.
+        paint(&mut data, 661, 617, green);
+        let dragged = scan(&data);
+        assert_eq!(dragged.len(), 2);
+        assert_eq!(dragged[0], idle[0]);
+        let p = &dragged[1];
+        assert_eq!(p.slot, Some(7));
+        assert!(p.overlap && !p.direct_bar() && !p.recovered);
+        assert!(p.name.is_none() && p.confidence == 0 && p.star == 0);
+        assert!(p.preview.is_empty() && p.feature.is_empty());
+        paint(&mut data, 661, 617, [0; 3]);
+        assert_eq!(scan(&data), idle);
+    }
 }
 
 #[test]

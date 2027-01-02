@@ -185,6 +185,46 @@ fn weak_match_needs_texture_and_margin() {
     assert!(reliable_match(0.92, 0.74, false));
 }
 
+#[test]
+fn overlap_neither_learns_a_label_nor_hits_a_cached_appearance() {
+    let mut index = Index {
+        initial: 1,
+        entries: vec![Ref {
+            id: "one".into(),
+            patch: vec![72; 192],
+            vector: vec![],
+        }],
+        model: None,
+        available: false,
+        labels: vec![],
+        path: PathBuf::new(),
+        loaded: false,
+        known: vec![(vec![72; 192], Some("one".into()), 99)],
+    };
+    let mut body = Piece {
+        x: 660,
+        y: 635,
+        slot: Some(7),
+        name: None,
+        star: 0,
+        confidence: 0,
+        preview: String::new(),
+        feature: vec![],
+        recovered: false,
+        contour_only: false,
+        overlap: true,
+    };
+    index.classify(std::slice::from_mut(&mut body));
+    index.remember(&mut body, "one");
+    assert!(body.name.is_none() && body.confidence == 0);
+    body.name = Some("one".into());
+    body.confidence = 98;
+    index.observe_labels(std::slice::from_mut(&mut body));
+    assert!(index.labels.is_empty());
+    assert_eq!(index.entries.len(), 1);
+    assert_eq!(index.known.len(), 1);
+}
+
 impl Index {
     pub fn open(db: &Value, icons: &Path) -> Self {
         let dir = icons.parent().unwrap_or(icons);
@@ -208,6 +248,9 @@ impl Index {
     // Inferred identities are scoped to this capture session. Only explicit
     // confirmations from the UI may be written to the season's profile.
     pub fn remember(&mut self, p: &mut Piece, id: &str) {
+        if p.overlap {
+            return;
+        }
         if self
             .entries
             .iter()
@@ -251,7 +294,10 @@ impl Index {
     pub fn observe_labels(&mut self, pieces: &mut [Piece]) {
         let mut next = Vec::new();
         let mut trained = false;
-        for p in pieces.iter_mut().filter(|p| p.confidence == 98) {
+        for p in pieces
+            .iter_mut()
+            .filter(|p| !p.overlap && p.confidence == 98)
+        {
             let Some(id) = p.name.clone() else { continue };
             if !trained
                 && self
@@ -285,7 +331,7 @@ impl Index {
         }
         let mut fuel = 3;
         for p in pieces {
-            if p.name.is_some() {
+            if p.overlap || p.name.is_some() {
                 continue;
             }
             if let Some((_, id, conf)) = self

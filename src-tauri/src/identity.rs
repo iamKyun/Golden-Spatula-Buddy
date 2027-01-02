@@ -174,7 +174,7 @@ impl Classifier {
         let mut input = Vec::new();
         for p in pieces
             .iter_mut()
-            .filter(|p| p.name.is_none() && !p.recovered && p.star > 0 && visible(p))
+            .filter(|p| p.name.is_none() && p.direct_bar() && p.star > 0 && visible(p))
             .take(20)
         {
             let aligned = high_res && p.slot.is_none();
@@ -339,9 +339,10 @@ mod tests {
         assert_eq!(hidden, pieces);
         let mut skip = pieces;
         for (i, p) in skip.iter_mut().enumerate() {
-            match i % 3 {
+            match i % 4 {
                 0 => p.recovered = true,
                 1 => p.star = 0,
+                2 => p.overlap = true,
                 _ => {
                     p.name = Some("manual".into());
                     p.confidence = 99;

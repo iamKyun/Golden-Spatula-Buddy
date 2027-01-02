@@ -183,13 +183,21 @@ impl Cache {
         if !force {
             if let Some((last, old)) = &self.stamps[index] {
                 if old.len() == key.len() && last.elapsed() < Duration::from_secs(12) {
-                    let changed = key
+                    // Recover on the first clear board after a drag, while
+                    // still sharing results for byte-identical frames.
+                    let overlap = index == 3 && self.data.pieces.iter().any(|p| p.overlap);
+                    if overlap {
+                        if *old == key {
+                            return false;
+                        }
+                    } else if key
                         .iter()
                         .zip(old)
                         .filter(|(a, b)| a.abs_diff(**b) > 22)
                         .take(7)
-                        .count();
-                    if changed < 7 {
+                        .count()
+                        < 7
+                    {
                         return false;
                     }
                 }
@@ -243,6 +251,14 @@ struct Observation {
 }
 impl Observation {
     fn from_frame(f: &Frame) -> Self {
+        // Keep the occupied slot for the board, never as a transaction
+        // baseline. In particular a pending merge cannot cross a drag.
+        if f.pieces.iter().any(|p| p.overlap) {
+            return Self {
+                round: f.round.clone(),
+                ..Self::default()
+            };
+        }
         let slots = f.pieces.iter().filter_map(|p| p.slot).collect::<Vec<_>>();
         Self {
             at: Some(Instant::now()),
@@ -1564,7 +1580,7 @@ impl Reader {
                                 && (-36.0..=145.).contains(&(y - p.y as f32))
                         });
                         if let Some(one) = candidates.next() {
-                            if candidates.next().is_none() {
+                            if !one.overlap && candidates.next().is_none() {
                                 one.name = Some(id.clone());
                                 one.confidence = 98;
                             }

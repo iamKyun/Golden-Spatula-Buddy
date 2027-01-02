@@ -1103,12 +1103,17 @@
     await submit({type:'smokeResize',width:check.initial[0]});await pause(360);
     q('[data-do=clear]').click();
     const unidentified=check.board.frame.pieces.map(p=>({...p,name:null}));
+    // A dragged unit obscures the last cell. Keep the position but never
+    // offer a mixed portrait through either calibration entry point.
+    unidentified.push({name:null,slot:8,x:730,y:640,star:0,confidence:0,preview:'',feature:[]});
     receive({type:'frame',data:{source:'clipboard',frame:{...check.board.frame,units:[],pieces:unidentified}}});
     const thumbs=all('.clipPositions .cropCheck');
     check.clipThumbs=!q('#boardDrawer').hidden&&thumbs.length===3&&thumbs.every(t=>t.firstChild.getContext('2d').getImageData(0,0,1,1).data[3]===255)
         &&!boardNow().units.length&&!q('.roundGroup .ai');
     thumbs[1]?.click();
-    check.clipEdit=dialog.open&&!!q('#bodyName')&&q('.unitCrop.selected button')?.dataset.id==='1';
+    const blockedCrop=all('.unitCrop').at(-1);
+    check.clipEdit=dialog.open&&!!q('#bodyName')&&q('.unitCrop.selected button')?.dataset.id==='1'&&
+      blockedCrop?.textContent.includes('备战 9')&&!blockedCrop.querySelector('button,canvas');
     if(dialog.open)q('[data-do=close]').click();
     receive({type:'frame',data:{source:'clipboard',frame:{...check.board.frame,shop:['4558'],units:[],
       economy:{...check.board.frame.economy,gold:0}}}});

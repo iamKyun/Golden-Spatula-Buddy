@@ -664,6 +664,7 @@ mod tests {
                 confidence: 97,
                 recovered: false,
                 contour_only: false,
+                overlap: false,
             })
             .collect();
         f

@@ -73,6 +73,7 @@ pub(super) fn board_fixture(source: &Value, r: &Value) -> (Frame, Value) {
             feature: Vec::new(),
             recovered: false,
             contour_only: false,
+            overlap: false,
         });
     }
     (f, db)

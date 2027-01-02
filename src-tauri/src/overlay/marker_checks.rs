@@ -15,6 +15,7 @@ fn pieces() -> Frame {
         feature: vec![],
         recovered: false,
         contour_only: false,
+        overlap: false,
     };
     let mut frame = Frame {
         matched: true,
@@ -187,6 +188,32 @@ fn markers_bind_the_rig_request_to_its_live_board() {
     h.accept_review(next, 42, &data);
     p["serial"] = json!(next);
     reject(&p);
+}
+
+#[test]
+fn overlapping_bench_bars_revoke_markers_and_restore_on_the_next_clean_board() {
+    for kind in ["bench", "deploy", "swap"] {
+        let mut f = pieces();
+        if kind == "swap" {
+            f.economy.level = Some(1);
+        }
+        let (h, s) = scene(&f);
+        checked(&h, s, kind);
+        // Even a stale identity and star cannot authorize a mark here.
+        f.pieces[1].overlap = true;
+        let blocked = h.prime(s, &f, None);
+        assert_ne!(blocked, s);
+        assert_eq!(tactics::Board::read(&f).bench[0].0, "");
+        assert!(current(&h).plan.board_mark.is_none());
+        let (plan, review) = decision(blocked, kind);
+        h.accept_review(blocked, 42, &review);
+        h.receive_targets(&plan, &database());
+        assert!(markers::receipt(&current(&h), blocked).is_none());
+        f.pieces[1].overlap = false;
+        let clean = h.prime(blocked, &f, None);
+        assert_ne!(clean, blocked);
+        checked(&h, clean, kind);
+    }
 }
 
 #[test]

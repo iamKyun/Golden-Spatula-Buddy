@@ -137,7 +137,7 @@ impl Trial {
 }
 
 fn eligible(p: &Piece) -> bool {
-    p.star == 0 && !p.recovered && p.name.is_none()
+    p.star == 0 && p.direct_bar() && p.name.is_none()
 }
 
 fn supported_size(src: &Pixels) -> bool {

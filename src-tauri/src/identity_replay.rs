@@ -62,6 +62,9 @@ impl Zone {
         trial: &mut Local,
         high_res: bool,
     ) {
+        if before.overlap {
+            return;
+        }
         if star == 0 {
             self.unverified_star += usize::from(before.star != 0);
             return;
@@ -131,6 +134,7 @@ fn empty_piece() -> Piece {
         confidence: 0,
         recovered: false,
         contour_only: false,
+        overlap: false,
     }
 }
 

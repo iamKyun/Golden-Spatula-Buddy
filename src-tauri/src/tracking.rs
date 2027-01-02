@@ -49,7 +49,7 @@ impl Anchor {
     }
 
     fn from_direct(p: &Piece) -> Option<Self> {
-        if p.recovered
+        if !p.direct_bar()
             || p.confidence < 82
             || !(1..=3).contains(&p.star)
             || p.slot.is_some_and(|s| s >= 9)
@@ -260,7 +260,7 @@ impl Tracks {
         let mut added = None;
         let mut matched = vec![false; old.len()];
         for (i, p) in f.pieces.iter().enumerate() {
-            if p.recovered {
+            if !p.direct_bar() {
                 return None;
             }
             if p.slot == Some(slot) {
@@ -360,6 +360,15 @@ impl Tracks {
             .map(|p| [Axis::at(p.x), Axis::at(p.y)])
             .collect();
         let mut used = vec![false; self.prev.len()];
+        // Isolate both ends of a drag. A previous resident must not lend
+        // its name elsewhere, or inherit another track when the slot clears.
+        let mut blocked = [false; 9];
+        for p in self.prev.iter().chain(&f.pieces).filter(|p| p.overlap) {
+            if let Some(slot) = p.slot.filter(|&s| s < 9) {
+                blocked[slot] = true;
+            }
+        }
+        let obscured = |p: &Piece| p.slot.is_some_and(|slot| blocked.get(slot) == Some(&true));
         // ByteTrack-style second association. A recovered detection must never
         // steal an unambiguous match from a normal bar or chain weak tracks.
         for weak in [false, true] {
@@ -373,6 +382,8 @@ impl Tracks {
                         .iter()
                         .map(|b| {
                             if used[i]
+                                || obscured(a)
+                                || obscured(b)
                                 || b.recovered != weak
                                 || (weak
                                     && (a.recovered
@@ -421,7 +432,7 @@ impl Tracks {
             }
         }
         if current
-            && !self.prev.iter().chain(&f.pieces).any(|p| p.recovered)
+            && self.prev.iter().chain(&f.pieces).all(Piece::direct_bar)
             && self.prev.len() == f.pieces.len() + 1
             && used.iter().filter(|x| !**x).count() == 1
             && self.shop == f.strip.ids
@@ -474,6 +485,7 @@ mod tests {
             confidence: 97,
             recovered: false,
             contour_only: false,
+            overlap: false,
             name: Some(id.into()),
         }
     }
@@ -612,6 +624,9 @@ mod tests {
             swapped.pieces[i].recovered = true;
             assert_eq!(tracks.purchase_slot(&swapped, slot, id), None);
         }
+        let mut obscured = after.clone();
+        obscured.pieces.last_mut().unwrap().overlap = true;
+        assert_eq!(tracks.purchase_slot(&obscured, slot, id), None);
         let mut duplicate = after.clone();
         duplicate.pieces[0] = before.pieces[1].clone();
         assert_eq!(tracks.purchase_slot(&duplicate, slot, id), None);
@@ -622,6 +637,76 @@ mod tests {
         assert_eq!(tracks.purchase_slot(&after, slot, id), Some(0));
         after.round = None;
         assert_eq!(tracks.purchase_slot(&after, slot, id), None);
+    }
+
+    #[test]
+    fn a_drag_rechecks_small_changes_without_rescanning_an_identical_board() {
+        use super::super::{Cache, Pixels, Region};
+        let mut cache = Cache::default();
+        let region = Region(0, 0, 1000, 1000);
+        let scan = |cache: &mut Cache, data: &[u8]| {
+            cache.changed(
+                3,
+                region,
+                &Pixels {
+                    data,
+                    width: 16,
+                    height: 16,
+                    stride: 16 * 4,
+                    bgra: false,
+                },
+                false,
+            )
+        };
+        let mut data = vec![0u8; 16 * 16 * 4];
+        assert!(scan(&mut cache, &data));
+        data[..3].fill(255);
+        assert!(!scan(&mut cache, &data));
+        let mut blocked = piece("one", 12, 661);
+        blocked.slot = Some(7);
+        blocked.overlap = true;
+        cache.data.pieces.push(blocked);
+        assert!(scan(&mut cache, &data));
+        assert!(!scan(&mut cache, &data));
+    }
+
+    #[test]
+    fn a_drag_breaks_only_the_occluded_track_and_resets_payment_evidence() {
+        let (mut before, mut after) = pair();
+        let costs = BTreeMap::from([("4558".into(), 4)]);
+        let mut tracks = Tracks::default();
+        tracks.update(&mut before, None, &costs);
+        let mut dragged = before.clone();
+        let slot = dragged.pieces.last().unwrap().slot.unwrap();
+        let hidden = dragged.pieces.last_mut().unwrap();
+        // Simulate even a perfect feature match. Do not transfer a previous
+        // label to the overlap, or let the label escape to another cell.
+        hidden.overlap = true;
+        hidden.name = None;
+        hidden.confidence = 0;
+        let mut displaced = hidden.clone();
+        displaced.overlap = false;
+        displaced.slot = Some((slot + 1) % 9);
+        dragged.pieces.push(displaced);
+        dragged.pieces[0].name = None;
+        dragged.pieces[0].confidence = 0;
+        let old = Observation::from_frame(&before);
+        let mut now = Observation::from_frame(&dragged);
+        assert!(old.purchase(&now, &costs).is_none());
+        assert!(old.merge_payment(&mut now, &costs).is_none());
+        assert!(now.at.is_none());
+        tracks.update(&mut dragged, None, &costs);
+        assert!(tracks.observed.is_none() && dragged.events.is_empty());
+        assert_eq!(dragged.pieces[0].name, before.pieces[0].name);
+        assert!(dragged
+            .pieces
+            .iter()
+            .filter(|p| p.slot.is_some())
+            .all(|p| p.name.is_none()));
+        // A real promotion spanning the obscured frame has no payment proof.
+        advance(&mut tracks, &dragged, &mut after);
+        assert!(after.events.is_empty());
+        assert!(tracks.observed.is_some());
     }
 
     #[test]

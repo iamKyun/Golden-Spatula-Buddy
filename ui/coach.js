@@ -769,9 +769,11 @@ const Coach=(()=>{
   function board(){
     const b=last.b,e=b.economy;
     sample=(auto.pieces||[]).slice();
+    if(!sample[chosenHero]?.preview)chosenHero=-1;
     const copies=E.unique(sample.filter(p=>SeasonRules.fieldCopy(db,p)).map(p=>label(p.name)));
     const pc=sample.map((p,i)=>{
       const where=SeasonRules.fieldCopy(db,p)?'本体待核':(p.slot==null?'场上':'备战 '+(p.slot+1))+(p.star?' · '+p.star+'★':'');
+      if(!p.preview)return '<div class="unitCrop" title="弈子重叠，分开后再核对">'+icon('scan')+'<span>'+esc(where)+'</span><b>待核对</b></div>';
       const name=p.name?label(p.name):'待核对';
       return '<div class="unitCrop '+(i===chosenHero?'selected':'')+'"><button data-coach="body" data-id="'+i+'" aria-label="核对 '+esc(where+' · '+name)+'"><canvas width="40" height="48" data-crop="'+i+'"></canvas></button><span>'+esc(where)+'</span><b>'+esc(name)+'</b></div>';
     }).join('');
@@ -1133,12 +1135,13 @@ const Coach=(()=>{
           custom=next;redraw();break;
         }
         case 'inspectCrop':{
-          if(!auto.pieces?.[+id])return;
+          if(!auto.pieces?.[+id]?.preview)return;
           chosenHero=+id;open('board');$('#bodyName')?.focus();break;
         }
         case 'body':{
           // Keep the crop that was clicked even if a new live frame arrives.
           const selected=sample[+id],all=sample;
+          if(!selected?.preview)return;
           chosenHero=+id;
           const current=auto.pieces;
           auto.pieces=all;open('board');auto.pieces=current;
@@ -1146,9 +1149,11 @@ const Coach=(()=>{
           $('#bodyName')?.focus();break;
         }
         case 'learn':{
-          const p=sample[chosenHero],name=$('#bodyName').value.trim();
+          const p=sample[chosenHero];
+          if(!p?.preview)return;
+          const name=$('#bodyName').value.trim();
           const hero=db.heroes.find(h=>h.name===name||short(h.name)===name||h.aliases?.includes(name));
-          if(!p||!hero){toast('请从列表里选择英雄');return;}
+          if(!hero){toast('请从列表里选择英雄');return;}
           if(p.name&&p.name!==hero.id)excluded.units=E.unique([...excluded.units,p.name]);
           if(!manual.units.includes(hero.id))manual.units.push(hero.id);
           excluded.units=excluded.units.filter(v=>v!==hero.id);
