@@ -1,5 +1,6 @@
-//! A short title is not a form. Recheck the trait text inside the same
-//! card, and keep that evidence out of all title-only caches.
+//! Some names need extra proof from the same card. Preserve the trait
+//! region for ambiguous forms and the nameplate for single characters.
+//! Keep either kind of proof out of all title-only caches.
 use super::{lower_band, normalize, title_slot, Line, Pixels, Rail, Reader, Region, Row, Strip};
 use std::collections::BTreeSet;
 
@@ -7,6 +8,7 @@ use std::collections::BTreeSet;
 pub(crate) struct Evidence {
     rail: Rail,
     slots: u8,
+    panels: u8,
     ink: u64,
 }
 
@@ -26,9 +28,25 @@ fn traits(rail: Rail, slot: usize) -> Region {
 
 impl Evidence {
     fn capture(band: &Pixels, rail: Rail, slots: u8) -> Self {
+        Self::with_panels(band, rail, slots, 0)
+    }
+
+    fn with_panels(band: &Pixels, rail: Rail, slots: u8, panels: u8) -> Self {
         use std::hash::{DefaultHasher, Hasher};
         let mut ink = DefaultHasher::new();
         for slot in 0..5 {
+            if panels & (1 << slot) != 0 {
+                let area = super::name_region(true, Some(rail), slot, true);
+                let (x, y, w, h) = area.bounds(band);
+                // Include ink and background. A palette-only change may be
+                // invisible in the downsampled fast shop brightness key.
+                for v in y..y + h {
+                    for u in x..x + w {
+                        let rgb = super::readouts::rgb(band, u, v);
+                        ink.write(&rgb.map(|c| c / 16));
+                    }
+                }
+            }
             if slots & (1 << slot) == 0 {
                 continue;
             }
@@ -42,19 +60,40 @@ impl Evidence {
         Self {
             rail,
             slots,
+            panels,
             ink: ink.finish(),
         }
     }
 
     pub(super) fn changed(self, band: &Pixels) -> bool {
-        self != Self::capture(band, self.rail, self.slots)
+        self != Self::with_panels(band, self.rail, self.slots, self.panels)
     }
 }
 
 impl Strip {
+    pub(in crate::reader) fn guard_nameplate(&mut self, src: &Pixels, band: bool, slot: usize) {
+        let Some(rail) = self.rail else {
+            return;
+        };
+        let (slots, panels) = self.forms.map_or((0, 0), |e| (e.slots, e.panels));
+        let crop;
+        let band_data = if band {
+            src
+        } else {
+            crop = lower_band(src);
+            &crop
+        };
+        self.forms = Some(Evidence::with_panels(
+            band_data,
+            rail,
+            slots,
+            panels | (1 << slot),
+        ));
+    }
+
     pub(in crate::reader) fn guarded(&self, slot: usize) -> bool {
         self.forms
-            .is_some_and(|proof| proof.slots & (1 << slot) != 0)
+            .is_some_and(|proof| (proof.slots | proof.panels) & (1 << slot) != 0)
     }
 
     pub(in crate::reader) fn changed_form(&self, image: &Pixels) -> bool {
@@ -226,6 +265,53 @@ mod tests {
         strip.forms = None;
         shop.prime(vec![99; 20], strip, Some("3-1".to_owned()));
         assert!(shop.strip.ids[1].is_none());
+    }
+
+    #[test]
+    fn single_names_and_forms_keep_both_proofs_out_of_the_title_cache() {
+        let rail = Rail {
+            top: 614,
+            edge: 853,
+            centers: [350, 457, 564, 671, 778],
+        };
+        let mut bytes = vec![0u8; 1280 * 720 * 4];
+        fn pixels(data: &[u8]) -> Pixels<'_> {
+            Pixels {
+                data,
+                width: 1280,
+                height: 720,
+                stride: 1280 * 4,
+                bgra: true,
+            }
+        }
+        let b = pixels(&bytes);
+        let band = lower_band(&b);
+        let mut strip = Strip {
+            pc: true,
+            rail: Some(rail),
+            ids: ["a", "b", "c", "d", "e"].map(|s| Some(s.to_owned())),
+            forms: Some(Evidence::capture(&band, rail, 2)),
+            ..Default::default()
+        };
+        strip.guard_nameplate(&b, false, 2);
+        strip.guard_nameplate(&band, true, 4);
+        assert!(strip.guarded(1) && strip.guarded(2) && strip.guarded(4));
+        assert!(!strip.guarded(0) && !strip.guarded(3));
+        let stamp = Stamp::capture(&b, &strip);
+        assert!(stamp.matches(&band));
+        let mut shop = Shop::default();
+        shop.prime(vec![99; 20], strip.clone(), Some("3-1".to_owned()));
+        shop.remember(&[vec![1], vec![2], vec![3], vec![4], vec![5]], &strip);
+        shop.remember_complete();
+        assert!(shop.known.is_empty());
+        assert_eq!(shop.glyphs.len(), 2);
+        let area = super::super::name_region(true, Some(rail), 2, true);
+        let (x, y, _, _) = area.bounds(&band);
+        let pos = ((720 * 730 / 1000 + y) * 1280 + x) * 4;
+        // A colour-only change is too dark for the ordinary key.
+        bytes[pos..pos + 3].copy_from_slice(&[80, 0, 95]);
+        assert!(!stamp.matches(&lower_band(&pixels(&bytes))));
+        assert!(strip.changed_form(&pixels(&bytes)));
     }
 
     #[test]

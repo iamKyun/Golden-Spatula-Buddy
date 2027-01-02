@@ -13,6 +13,8 @@ use std::{
 mod benchmark;
 #[path = "shop/forms.rs"]
 mod forms;
+#[path = "shop/panel.rs"]
+pub(super) mod panel;
 #[path = "shop/rail.rs"]
 pub(crate) mod rail;
 use rail::Rail;

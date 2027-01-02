@@ -6,12 +6,17 @@ mod augment_icons;
 mod board_comparison;
 #[path = "identity.rs"]
 mod identity;
+#[path = "vision/shop_names.rs"]
+mod shop_names;
 use super::{normalize, pieces, readouts::rgb, shop, Pixels};
 use anyhow::{ensure, Context, Result};
 use ort::{session::Session, value::Tensor};
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+#[cfg(test)]
+use shop_names::name;
+use shop_names::{square_pc_title, title, title_key};
 use std::{
     collections::VecDeque,
     fs,
@@ -277,220 +282,17 @@ struct Rect {
     pc_width: Option<usize>,
 }
 
-fn title_key(b: &Pixels, r: Rect) -> Vec<u8> {
-    let mut key = Vec::with_capacity(4 + r.w * r.h);
-    key.extend_from_slice(&(r.w as u16).to_le_bytes());
-    key.extend_from_slice(&(r.h as u16).to_le_bytes());
-    for y in r.y..r.y + r.h {
-        for x in r.x..r.x + r.w {
-            key.push(b.gray(x, y).saturating_sub(100) / 8);
-        }
-    }
-    key
-}
-
-fn title(
-    b: &Pixels,
-    pc: bool,
-    rail: Option<shop::rail::Rail>,
-    i: usize,
-    band: bool,
-) -> Option<Rect> {
-    let area = shop::name_region(pc, rail, i, band);
-    let (x, y, w, h) = area.bounds(b);
-    let (mut l, mut t, mut r, mut d, mut n) = (w, h, 0, 0, 0);
-    for v in 0..h {
-        for u in 0..w {
-            if shop::name_light(b, x + u, y + v) >= 175 {
-                l = l.min(u);
-                t = t.min(v);
-                r = r.max(u);
-                d = d.max(v);
-                n += 1;
-            }
-        }
-    }
-    if n < 40
-        || d - t < b.width / 210
-        || d - t > b.width / 53
-        || r - l < 10
-        || r - l > (d - t) * 9
-        || l > w / 4
-    {
-        return None;
-    }
-    Some(Rect {
-        x: x + l,
-        y: y + t,
-        w: r - l + 1,
-        h: d - t + 1,
-        pc_width: rail.map(|_| b.width),
-    })
-}
-fn name(net: &mut Session, b: &Pixels, rect: Rect, r: &Roster, gold_retry: bool) -> Result<String> {
-    let mut a = vec![0.0f32; 32 * 128];
-    let w = ((rect.w * 24 + rect.h / 2) / rect.h).clamp(1, 120);
-    for j in 0..24 {
-        for i in 0..w {
-            let (x, y) = (rect.x + i * rect.w / w, rect.y + j * rect.h / 24);
-            let lit = if gold_retry {
-                rgb(b, x, y)[2] >= 105
-            } else {
-                shop::name_light(b, x, y) >= 175
-            };
-            if lit {
-                a[(j + 4) * 128 + i + 4] = 1.;
-            }
-        }
-    }
-    classify_name(net, rect, r, a)
-}
-
-// Small PC names may be only nine pixels tall. Thresholding before the
-// resize erases the thin antialiased strokes. Recover their shape from the
-// green channel, where white ink still separates from blue and gold panels.
-fn resampled_name(
-    net: &mut Session,
-    b: &Pixels,
-    rect: Rect,
-    r: &Roster,
-    bg: u8,
-    gold: bool,
-    padded: bool,
-) -> Result<String> {
-    // A very small gold card can lose a faint top row and both outer
-    // strokes when title() bounds the bright pixels. Sample one extra
-    // pixel on those edges, but validate the original, unpadded aspect.
-    let pad = usize::from(padded);
-    ensure!(!padded || (rect.x > 0 && rect.y > 0 && rect.x + rect.w < b.width));
-    let ink =
-        image::GrayImage::from_fn((rect.w + 2 * pad) as u32, (rect.h + pad) as u32, |x, y| {
-            image::Luma([rgb(b, rect.x - pad + x as usize, rect.y - pad + y as usize)[1]])
-        });
-    // Match the training augmentation's 23–26 px sampling range.
-    let height = if !padded && gold && rect.h < 10 {
-        23
-    } else {
-        24
-    };
-    let advance = if padded || (gold && rect.h == 10) {
-        25
-    } else {
-        height
-    };
-    let h = rect.h + pad;
-    let w = (((rect.w + 2 * pad) * advance + h / 2) / h).clamp(1, 120) as u32;
-    let ink = image::imageops::resize(
-        &ink,
-        w,
-        height as u32,
-        image::imageops::FilterType::CatmullRom,
-    );
-    // Keep the upper third of the contrast range over the local panel.
-    let cut = if padded {
-        195
-    } else if height == 23 {
-        210
-    } else {
-        (164 + bg / 3).min(200)
-    };
-    let mut a = vec![0.0f32; 32 * 128];
-    for (x, y, pixel) in ink.enumerate_pixels() {
-        if pixel[0] >= cut {
-            a[(y as usize + 4) * 128 + x as usize + 4] = 1.;
-        }
-    }
-    classify_name(net, rect, r, a)
-}
-
-// A shimmer can erase the top row of a tiny gold title. Its aspect ratio
-// alone can then turn a three-character name into a four-character one.
-// Check the client-relative advance only on measured small PC cards with
-// full-width names. Mixed scripts and other layouts retain the aspect test.
-fn fits_title(rect: Rect, label: &str) -> bool {
-    let count = label.chars().count();
-    if count < 2 || (rect.w as f32 / rect.h as f32 - count as f32).abs() >= 0.8 {
-        return false;
-    }
-    let Some(width @ 1280..=1920) = rect.pc_width else {
-        return true;
-    };
-    if !label.chars().all(|c| ('一'..='鿿').contains(&c)) {
-        return true;
-    }
-    (width * count * 69..=width * count * 94).contains(&(rect.w * 10000))
-}
-
-#[cfg(test)]
-#[test]
-fn short_pc_names_need_their_actual_width_when_strokes_are_clipped() {
-    let tiny = Rect {
-        x: 0,
-        y: 0,
-        w: 30,
-        h: 9,
-        pc_width: Some(1280),
-    };
-    assert!(fits_title(tiny, "甲乙丙"));
-    assert!(!fits_title(tiny, "甲乙丙丁"));
-    assert!(fits_title(
-        Rect {
-            pc_width: None,
-            ..tiny
-        },
-        "甲乙丙丁"
-    ));
-    assert!(fits_title(
-        Rect {
-            w: 41,
-            h: 10,
-            ..tiny
-        },
-        "甲乙丙丁"
-    ));
-    assert!(fits_title(
-        Rect {
-            w: 115,
-            h: 16,
-            pc_width: Some(1920),
-            ..tiny
-        },
-        "甲乙丙丁戊己庚"
-    ));
-    assert!(fits_title(tiny, "甲X甲Y"));
-    assert!(!fits_title(
-        Rect {
-            w: 10,
-            h: 10,
-            ..tiny
-        },
-        "甲"
-    ));
-}
-
-fn classify_name(net: &mut Session, rect: Rect, r: &Roster, a: Vec<f32>) -> Result<String> {
-    let out = net.run(ort::inputs![Tensor::from_array(([1, 1, 32, 128], a))?])?;
-    let (_, logits) = out[0].try_extract_tensor::<f32>()?;
-    ensure!(logits.len() == r.labels.len() + 1);
-    let (index, top) = logits
-        .iter()
-        .enumerate()
-        .max_by(|a, b| a.1.total_cmp(b.1))
-        .context("分类")?;
-    let (id, label) = r.labels.get(index).context("未知")?;
-    let p = 1. / logits.iter().map(|x| (x - top).exp()).sum::<f32>();
-    ensure!(p >= 0.995 && fits_title(rect, &normalize(label)));
-    Ok(id.clone())
-}
-
 #[derive(Default)]
 pub(crate) struct Local {
+    palette: shop::panel::Palette,
     pack: Option<Pack>,
     roster: Option<Roster>,
     identity: Option<identity::Classifier>,
     augments: Option<augment_icons::Classifier>,
     board: OnceLock<Option<Session>>,
     names: OnceLock<Option<Session>>,
+    #[cfg(test)]
+    name_trial: Option<Session>,
     ocr: OnceLock<Option<Ocr>>,
     // Bounded per reader/season. Remember failed reads too, never persist input.
     titles: VecDeque<(Vec<u8>, Option<String>)>,
@@ -528,6 +330,7 @@ impl Local {
                     .or_else(|| identity::Classifier::open(&models, r))
             });
             return Self {
+                palette: shop::panel::Palette::from_db(db),
                 augments,
                 identity,
                 pack: Some(pack),
@@ -604,43 +407,13 @@ impl Local {
             if strip.ids[i].is_some() || strip.guarded(i) {
                 continue;
             }
-            let slot = &mut strip.ids[i];
             let Some(rect) = title(b, strip.pc, strip.rail, i, band) else {
                 continue;
             };
-            if let (Some(r), Some(Some(net))) = (&self.roster, self.names.get_mut()) {
-                // Gold panels have almost no blue in the background. Only
-                // retry ambiguous names there, with the same confidence gate.
-                let guess = name(net, b, rect, r, false).or_else(|e| {
-                    let [red, green, blue] = rgb(
-                        b,
-                        (rect.x + rect.w + b.width / 160).min(b.width - 1),
-                        rect.y + rect.h / 2,
-                    );
-                    let gold = red > 128 && green > 75 && red.saturating_sub(blue) > 95;
-                    if strip.rail.is_some() && !(18..=24).contains(&rect.h) {
-                        if let Ok(id) = resampled_name(net, b, rect, r, green, gold, false) {
-                            return Ok(id);
-                        }
-                    }
-                    if strip.rail.is_some() && gold {
-                        let blue = name(net, b, rect, r, true);
-                        if blue.is_err() && rect.h < 14 {
-                            return resampled_name(net, b, rect, r, green, gold, true);
-                        }
-                        blue
-                    } else {
-                        Err(e)
-                    }
-                });
-                if let Ok(id) = guess {
-                    *slot = Some(id);
-                    continue;
-                }
-            }
-            if band {
+            if self.shop_title(b, rect, strip, i, band, keys) || band || square_pc_title(rect) {
                 continue;
             }
+            let slot = &mut strip.ids[i];
             let key = title_key(b, rect);
             if let Some((_, remembered)) = self.titles.iter().find(|(k, _)| *k == key) {
                 slot.clone_from(remembered);
@@ -649,7 +422,7 @@ impl Local {
             if budget == 0 {
                 continue;
             }
-            self.ocr.get_or_init(|| Ocr::new(pack).ok());
+            self.ocr.get_or_init(|| Ocr::new(self.pack.as_ref()?).ok());
             let Some(Some(ocr)) = self.ocr.get_mut() else {
                 break;
             };
@@ -898,7 +671,11 @@ impl Local {
                     && scores.iter().all(|s| s.is_finite())
             );
         }
-        *self.names.get_mut().context("missing warm shop model")? = Some(candidate);
+        ensure!(
+            self.names.get().is_some_and(Option::is_some),
+            "missing warm shop model"
+        );
+        self.name_trial = Some(candidate);
         println!("verified shop name trial {}", name.to_string_lossy());
         Ok(())
     }

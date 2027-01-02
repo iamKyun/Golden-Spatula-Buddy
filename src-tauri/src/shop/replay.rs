@@ -1,7 +1,7 @@
 //! Offline, chronological PC shop probes. No Windows OCR supplements, screen
 //! capture or paint. Timestamps are from the input, not a live latency claim.
 use super::{rail, Pixels, Reader, Strip, Supplements};
-use crate::reader::vision;
+use crate::reader::{vision, Observation};
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use std::{
@@ -50,6 +50,8 @@ struct Score {
     gold_labels: usize,
     gold_missing: usize,
     gold_wrong: usize,
+    vacant_transitions: usize,
+    possible_debits: usize,
     runs: usize,
     // Source time to first exact set of five, one sample per distinct visible
     // run. Runs with no exact observation are counted but not timed.
@@ -197,7 +199,7 @@ fn pc_shop_sequence() -> Result<()> {
     let mut seen = BTreeSet::new();
     let mut score = Score::default();
     let mut cpu = Vec::<Duration>::new();
-    let mut last = None;
+    let mut last: Option<Strip> = None;
     let queue = Supplements::disabled();
     let trace = std::env::var("BUDDY_SHOP_TRACE").as_deref() == Ok("1");
     for (i, row) in batch.frames.iter().enumerate() {
@@ -231,6 +233,18 @@ fn pc_shop_sequence() -> Result<()> {
             .checked_sub(1)
             .and_then(|n| batch.frames[n].slots.as_ref());
         score.record(row, previous, &result);
+        if let Some(old) = &last {
+            if old
+                .ids
+                .iter()
+                .zip(result.empty)
+                .any(|(id, empty)| id.is_some() && empty)
+            {
+                score.vacant_transitions += 1;
+                score.possible_debits +=
+                    usize::from(shop_only_transition(old, &result, &reader.costs)?);
+            }
+        }
         if trace && (last.as_ref() != Some(&result) || previous != row.slots.as_ref()) {
             println!(
                 "probe {i} {} {:?} {:?} {:?}",
@@ -322,4 +336,62 @@ fn timeline_keeps_missed_cards_holes_and_covered_shops_separate() {
         ),
         (4, 1, 0, 1)
     );
+}
+
+// Negative control only. Keep the same synthetic field, bench, round and
+// level while feeding real, consecutive shop probes to the transaction path.
+// Without an independent change to holdings this must never confirm a buy.
+fn shop_only_transition(
+    before: &Strip,
+    after: &Strip,
+    costs: &std::collections::BTreeMap<String, u16>,
+) -> Result<bool> {
+    let observation = |shop: &Strip| Observation {
+        at: Some(Instant::now()),
+        round: Some("3-2".into()),
+        level: Some(6),
+        gold: shop.gold,
+        strip: Some(shop.clone()),
+        field: vec![(300, 400, 1)],
+        slots: vec![0],
+        ..Observation::default()
+    };
+    let a = observation(before);
+    let b = observation(after);
+    ensure!(
+        a.purchase(&b, costs).is_none(),
+        "shop alone confirmed a purchase"
+    );
+    let paid = a.paid_card(&b, costs);
+    if before.gold == after.gold {
+        ensure!(paid.is_none(), "vacancy alone counted as payment");
+    }
+    Ok(paid.is_some())
+}
+
+#[test]
+fn returning_a_dragged_card_cannot_confirm_a_purchase() -> Result<()> {
+    let mut before = Strip {
+        pc: true,
+        ids: ["11", "11", "12", "13", "14"].map(|s| Some(s.to_owned())),
+        rail: Some(rail::Rail {
+            top: 612,
+            edge: 850,
+            centers: [351, 458, 565, 672, 779],
+        }),
+        gold: Some(20),
+        ..Default::default()
+    };
+    let costs = std::collections::BTreeMap::from([("11".to_owned(), 2)]);
+    let mut dragging = before.clone();
+    dragging.ids[1] = None;
+    dragging.empty[1] = true;
+    assert!(!shop_only_transition(&before, &dragging, &costs)?);
+    assert!(!shop_only_transition(&dragging, &before, &costs)?);
+    // Verified debit may match a card, but still cannot identify a purchase.
+    dragging.gold = Some(18);
+    assert!(shop_only_transition(&before, &dragging, &costs)?);
+    before.gold = None;
+    assert!(!shop_only_transition(&before, &dragging, &costs)?);
+    Ok(())
 }

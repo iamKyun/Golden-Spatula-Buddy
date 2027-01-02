@@ -16,6 +16,10 @@ for(const [season,r] of Object.entries(source)){
     assert.equal(rows.length,new Set(rows.map(a=>a.id)).size);
     assert.ok(rows.every(a=>/^\d+$/.test(a.id)&&a.name&&Number.isInteger(a.value)&&a.value>=0));
   }
+  for(const [cost,rgb] of Object.entries(r.pcShopColors||{})){
+    assert.match(cost,/^[1-9]\d*$/);
+    assert.ok(Array.isArray(rgb)&&rgb.length===3&&rgb.every(c=>Number.isInteger(c)&&c>=0&&c<=255));
+  }
   if(!r.shop)continue;
   const {copies,types,rates,patch,source:label}=r.shop;
   assert.ok(patch.startsWith(season+'.')&&label.includes(patch));

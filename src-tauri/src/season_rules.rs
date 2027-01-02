@@ -13,6 +13,8 @@ static SEASONS: LazyLock<BTreeMap<u64, Rules>> =
 pub(crate) struct Rules {
     #[serde(default)]
     plans: bool,
+    #[serde(default, rename = "pcShopColors")]
+    pub pc_shop_colors: BTreeMap<u8, [u8; 3]>,
     #[serde(default, rename = "exclusiveForms")]
     forms: Vec<[Form; 2]>,
     traits: Traits,
