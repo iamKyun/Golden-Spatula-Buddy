@@ -3,6 +3,7 @@
 Run with python -B tools/vision/test_package.py -v. No ML environment, model
 downloads, user directory, training corpus or changes to index.json needed.
 """
+import ast
 import io
 import json
 from contextlib import redirect_stdout
@@ -77,12 +78,27 @@ class VisionTests(unittest.TestCase):
         self.assertEqual(row["manifest"], fields["manifest"])
         self.assertEqual(row["augments"], register.sha('[["10","甲"],["2","乙"],["3","丙"]]'.encode()))
         self.assertEqual(row["roster"], classifiers.fingerprint(self.names["labels"]))
-        self.assertEqual(len(register.V2), 38)
+        self.assertEqual(len(register.V2), 40)
         for script in ("identity_views.py", "identity_coverage.py", "eval_identity.py", "identity_supplement.py"):
             self.assertIn("source/tools/vision/" + script, register.V2)
         self.assertTrue({"identity.json", "augments.onnx", "source/identity.safetensors",
                          "source/augments.safetensors", "source/tools/vision/train_augments.py"} <= register.V2)
         self.assertFalse(any(name.endswith((".pt", ".png", ".jpg", ".npz")) for name in register.V2))
+
+    def test_packaged_python_tools_include_local_imports(self):
+        # Check lazy imports as well. Loading a model alone never exercises
+        # dependencies used only by coverage reports or training options.
+        here = Path(__file__).parent
+        local = {p.stem for p in here.glob("*.py")}
+        for source in sorted(register.SOURCE_V2):
+            if not source.endswith(".py"):
+                continue
+            tree = ast.parse((here / source).read_text(encoding="utf-8"))
+            modules = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+            modules.update(a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names)
+            for name in sorted(local & modules):
+                with self.subTest(script=source, dependency=name):
+                    self.assertIn(name + ".py", register.SOURCE_V2)
 
     def test_guide_version_follows_build_and_content_is_still_checked(self):
         for version in ("1.4.1", "2.0.0"):

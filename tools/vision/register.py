@@ -17,7 +17,8 @@ SOURCE_V1 = frozenset(("train_board.py", "train_names.py", "eval_board.py", "ins
                        "package.py", "restore_board.py", "train.ps1", "requirements.txt", "PACK.md"))
 SOURCE_V2 = SOURCE_V1 | {"train_identity.py", "train_augments.py", "official_catalog.py",
                          "register.py", "classifiers.py", "eval_identity.py", "identity_coverage.py",
-                         "identity_views.py", "identity_supplement.py"}
+                         "identity_views.py", "identity_supplement.py", "identity_stability.py",
+                         "identity_links.py"}
 BASE = {
     "board.onnx", "names.onnx", "names.json", "rec.onnx", "onnxruntime.dll",
     "ORT-LICENSE.txt", "ORT-ThirdPartyNotices.txt", "ORT-Privacy.md",

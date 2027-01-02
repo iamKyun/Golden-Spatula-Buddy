@@ -14,6 +14,7 @@ param(
   [switch]$IdentityCoverage,
   [string]$IdentityViews,
   [string]$IdentityBase,
+  [switch]$IdentityStability,
   [string]$IdentityOutput,
   [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$')][string]$IdentityTrial,
   [ValidateRange(1,50)][int]$IdentitySyntheticPercent = 30,
@@ -61,6 +62,9 @@ if ($CheckVision -and ($PackageVision -or $Deploy -or $InstallDependencies -or $
 if (($IdentityRecipe -ne 'classic' -or $PSBoundParameters.ContainsKey('IdentitySeed') -or
      $PSBoundParameters.ContainsKey('IdentitySyntheticPercent')) -and !$IdentityTrial) {
   throw 'Use -IdentityRecipe, -IdentitySeed or -IdentitySyntheticPercent only for a named validation trial.'
+}
+if ($IdentityStability -and !$IdentityBase) {
+  throw 'Use -IdentityStability only with -IdentityBase in a named identity trial.'
 }
 if ($IdentityBase -and !$IdentityTrial) {
   throw 'Use -IdentityBase only with a named identity trial.'
@@ -222,6 +226,7 @@ try {
           throw 'Keep reviewed classifier inputs inside the ignored .work folder.'
         }
         $options+=@('--base',$primary)
+        if ($IdentityStability) { $options+='--stability' }
       }
       $fraction=($IdentitySyntheticPercent / 100).ToString([Globalization.CultureInfo]::InvariantCulture)
       $options+=@('--validation-only','--seed',$IdentitySeed,'--recipe',$IdentityRecipe.ToLowerInvariant(),'--synthetic-fraction',$fraction)

@@ -252,7 +252,10 @@ def main():
     ap.add_argument("--balance-zones", action="store_true")
     ap.add_argument("--validation-only", action="store_true", help="Export a candidate without predicting on test crops")
     ap.add_argument("--device", choices=["cpu", "cuda", "auto"], default="cpu")
+    ap.add_argument("--stability", action="store_true", help="Audit small variations of supplemental validation crops")
     args = ap.parse_args()
+    if args.stability and not args.base:
+        ap.error("Stability checks require a supplemental identity trial")
     if args.base and (not args.validation_only or args.out.exists()):
         ap.error("A supplemental run needs a new, validation-only output directory")
     if args.recipe != "classic" and not args.validation_only:
@@ -340,7 +343,7 @@ def main():
         # Recompute gates on CPU, then audit the actual combined ONNX output.
         with torch.inference_mode():
             scores = torch.cat([net(batch.cpu()) for batch in xv.split(64)]).numpy()
-        net = supplement.freeze(net, scores)
+        net = supplement.freeze(net, scores, x[valid] if args.stability else None)
         ids = net.ids
         mapping = {key: i for i, key in enumerate(ids)}
         y = np.array([mapping.get(row["label"], len(ids)) for row in rows], dtype=np.int64)
@@ -367,6 +370,10 @@ def main():
               "model_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
     if supplement:
         report["supplement"] = supplement.audit(logits, ids)
+        if args.stability:
+            from identity_stability import check_export
+            probes = check_export(x[valid], ids, supplement.expected, predict, supplement.gates, threshold)
+            report["supplement"]["stability"] = dict(supplement.stability, probes=probes)
     report["recipe"] = args.recipe
     report["synthetic_fraction"] = args.synthetic_fraction if synthetic.any() else 0
     report["recorded_by_id"] = dict(Counter(rows[i]["label"] for i in tr if not rows[i].get("synthetic")))

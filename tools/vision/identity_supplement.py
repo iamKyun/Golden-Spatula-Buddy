@@ -7,6 +7,7 @@ import torch
 from torch import nn
 
 from eval_identity import recording_groups
+from identity_stability import measure, predictions
 
 
 def eligible_ids(rows, existing):
@@ -27,32 +28,34 @@ def eligible_ids(rows, existing):
             if len(samples) >= 8 and len({source for source, _ in samples}) >= 2}
 
 
-def predictions(logits):
-    if logits.ndim != 2 or not np.isfinite(logits).all():
-        raise ValueError("Invalid identity scores")
-    probabilities = torch.softmax(torch.as_tensor(logits), 1).numpy()
-    return probabilities.argmax(1), probabilities.max(1)
-
-
 def zone_evidence(selected, recordings, zones):
     """The same classifier runs on both zones; neither can certify the other."""
     return {name: len(set(recordings[selected & (zones == zone)]))
             for zone, name in (("f", "field"), ("b", "bench"))}
 
 
-def calibrate(logits, ids, expected, available, eligible, floor, recordings, zones):
+def calibrate(logits, ids, expected, available, eligible, floor, recordings, zones, stress=None):
     """Only score rejected validation positions. Do not trade a wrong name for more hits."""
     if (logits.shape != (len(expected), len(ids)) or available.shape != expected.shape
             or recordings.shape != expected.shape or zones.shape != expected.shape
             or not np.isin(zones, ["f", "b"]).all()):
         raise ValueError("Mismatched validation rows")
+    if stress is not None and (stress.shape != (2, len(ids)) or not np.isfinite(stress).all()
+                               or (stress < 0).any() or (stress > 1).any()):
+        raise ValueError("Invalid supplemental stability scores")
     top, scores = predictions(logits)
     gates, hits = {}, 0
     for i, key in enumerate(ids):
         if key not in eligible:
             continue
+        # A confident conflict with a known hero vetoes the entire new class.
+        # Unknown positions can only raise a gate, never certify a name.
+        if stress is not None and stress[0, i] >= .99:
+            continue
         selected = available & (top == i)
         for level in (.99, .995, .998, .999, .9995, .9999):
+            if stress is not None and stress[1, i] >= max(level, floor):
+                continue
             accepted = selected & (scores >= max(level, floor))
             n = int(accepted.sum())
             if n < 4 or min(zone_evidence(accepted, recordings, zones).values()) < 2:
@@ -170,16 +173,28 @@ class SupplementPlan:
         self.available = (index == 0) | (score < self.threshold - 1e-5)
         self.old = np.where(score >= self.threshold, np.array(self.original)[index], "?")
 
-    def fit(self, scores):
+    def fit(self, scores, stress=None):
         return calibrate(scores, self.ids, self.expected, self.available, self.eligible,
-                         self.threshold, self.recordings, self.zones)
+                         self.threshold, self.recordings, self.zones, stress)
 
     def rank(self, scores):
         gates, hits = self.fit(scores)
         return (hits, len(gates)) if hits else None
 
-    def freeze(self, net, scores):
+    def freeze(self, net, scores, validation=None):
         self.gates, self.hits = self.fit(scores)
+        if validation is not None:
+            stress = measure(validation, self.ids, self.expected, lambda x: net(torch.from_numpy(x)).numpy())
+            before = self.gates
+            self.gates, self.hits = self.fit(scores, stress)
+            if not self.gates or not before.keys() >= self.gates.keys():
+                raise ValueError("No safe supplemental calibration after stability checks")
+            self.stability = {
+                "excluded": sorted(before.keys() - self.gates.keys()),
+                "tightened": sorted(k for k in self.gates if self.gates[k] > before[k]),
+                "named_conflicts": sorted(k for i, k in enumerate(self.ids)
+                                          if k in before and stress[0, i] >= .99),
+            }
         top, confidence = predictions(scores)
         levels = np.array([self.gates.get(k, 2.) for k in self.ids], dtype=np.float32)
         self.accepted = self.available & (confidence >= levels[top])

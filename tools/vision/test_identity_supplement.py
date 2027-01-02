@@ -66,6 +66,69 @@ class SupplementTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fit()
 
+    def test_jittered_positions_can_only_remove_or_tighten_a_gate(self):
+        import numpy as np
+        from identity_supplement import calibrate
+        ids = ["?", "1", "2"]
+        scores = np.tile([0., 0., 12.], (4, 1))
+        expected = np.array(["2"] * 4)
+        recordings = np.array(["a", "b", "a", "b"])
+        zones = np.array(list("ffbb"))
+        stress = np.zeros((2, len(ids)), dtype=np.float32)
+
+        def fit():
+            return calibrate(scores, ids, expected, np.ones(4, bool), {"2"}, .95,
+                             recordings, zones, stress)
+
+        self.assertEqual(fit(), ({"2": .99}, 4))
+        stress[1, 2] = .996
+        self.assertEqual(fit(), ({"2": .998}, 4))
+        stress[0, 2] = .991
+        self.assertEqual(fit(), ({}, 0))
+        stress[0, 2] = 0
+        stress[1, 2] = .99999
+        self.assertEqual(fit(), ({}, 0))
+        stress[1, 2] = 0
+        recordings[3] = "a"
+        self.assertEqual(fit(), ({}, 0))
+        for bad in (np.nan, -1., 1.5):
+            stress[0, 1] = bad
+            with self.assertRaisesRegex(ValueError, "stability"):
+                fit()
+
+    def test_stability_uses_distinct_positions_and_rechecks_export(self):
+        import numpy as np
+        import torch
+        from identity_stability import check_export, conflicts, measure, transform
+        ids = ["?", "1", "2"]
+        expected = np.array(["1", "2", "?"])
+        batch = np.zeros((3, 3, 48, 40), np.float32)
+        batch[:, 0, 20, 20] = 1.
+        shifted = transform(torch.from_numpy(batch), (1, 0, 1., 1.))
+        self.assertAlmostEqual(shifted[0, 0, 20, 19].item(), 1., places=4)
+        self.assertEqual(batch[0, 0, 20, 20], 1.)
+
+        def predict(x):
+            return np.eye(3)[[2 if x[0, 0, 20, 19] > .9 else 1, 2, 1]] * 12.
+
+        risk = measure(batch, ids, expected, predict)
+        self.assertGreater(risk[0, 2], .99)
+        self.assertGreater(risk[1, 1], .99)
+        self.assertEqual(risk[0, 1], 0.)
+        self.assertEqual(risk[1, 2], 0.)
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            check_export(batch, ids, expected, predict, {"2": .995}, .95)
+        # Primary output and rejected crops do not qualify as extra hits.
+        def primary(x):
+            return np.eye(3)[[1, 1, 0]] * 12.
+        self.assertEqual(check_export(batch, ids, expected, primary, {"2": .99}, .95), 12)
+        with self.assertRaisesRegex(ValueError, "stability"):
+            measure(batch[:1], ids, expected, predict)
+        with self.assertRaisesRegex(ValueError, "stability"):
+            conflicts(np.zeros((2, 3)), ids, expected)
+        with self.assertRaises(ValueError):
+            conflicts(np.full((3, 3), np.nan), ids, expected)
+
     def test_primary_name_always_wins_and_disabled_classes_stay_unknown(self):
         import torch
         from identity_supplement import SupplementalClassifier
