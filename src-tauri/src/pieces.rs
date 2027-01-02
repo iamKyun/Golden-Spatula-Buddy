@@ -698,7 +698,13 @@ fn pc_overlapping_bench_bars_keep_one_unreadable_slot_until_the_drag_clears() {
 
 #[test]
 fn pc_recovery_rejects_short_player_bars_but_keeps_clipped_units() {
-    for (width, height) in [(1280, 720), (1920, 1080), (2560, 1440)] {
+    for (width, height) in [
+        (1280, 720),
+        (1366, 768),
+        (1920, 1080),
+        (2560, 1440),
+        (3840, 2160),
+    ] {
         let u = |n| width * n / 2560;
         let v = |n| height * n / 1440;
         for ny in [444, 624] {
@@ -764,7 +770,12 @@ fn pc_recovery_rejects_short_player_bars_but_keeps_clipped_units() {
             assert_eq!(probe(&data).len(), 1);
             // A shorter dark strip followed by a bright arena is not enough.
             paint(&mut data, x + u(55)..x + u(82), bar.clone(), dark);
-            paint(&mut data, x + u(90)..x + u(115), bar.clone(), [124, 134, 90]);
+            paint(
+                &mut data,
+                x + u(90)..x + u(115),
+                bar.clone(),
+                [124, 134, 90],
+            );
             assert_eq!(probe(&data).len(), 1);
 
             // A box around the right half starts ~65 reference pixels
