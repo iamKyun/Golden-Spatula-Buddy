@@ -242,6 +242,8 @@
       q('#uiSounds').click();q('#cueSounds').click();q('#corgiVoice').click();
       if(!q('#autoAppUpdate').checked)throw Error('首次运行应开启自动检查');
       q('#autoAppUpdate').click();
+      if(!q('#appDownloadSources [value=auto]').checked)throw Error('默认应自动选择下载源');
+      q('#appDownloadSources [value=gh-proxy]').click();
       // An existing file wins on reload, even over a damaged legacy key.
       await RosterFile.save(db.set-1,[],['mine-reload']);
       localStorage.setItem(rosterKey,'{');
@@ -299,7 +301,8 @@
         check.typePreference&&=loaded?.status==='loaded';
       }
     }
-    check.updatePrefRestored=!q('#autoAppUpdate').checked&&localStorage.getItem('autoAppUpdate')==='no';
+    check.updatePrefRestored=!q('#autoAppUpdate').checked&&localStorage.getItem('autoAppUpdate')==='no'&&
+      q('#appDownloadSources [value=gh-proxy]').checked&&localStorage.getItem('appDownloadSource')==='gh-proxy';
     check.rosterReload=!RosterFile.problem&&RosterFile.season(db.set-1).imported[0]==='mine-reload'&&
       localStorage.getItem(rosterKey)==='{'&&Roster.count===0;
     check.singleGlass=glassStyle()&&localStorage.getItem('yikeTheme')==='jade';
@@ -566,11 +569,14 @@
     const active=id=>visible(id)&&!q('#'+id).disabled;
     const exerciseAppUpdate=async narrow=>{
       const calls=[],row=q('#appUpdateRow'),bar=q('#appUpdateProgress'),notes=q('#appUpdateNotes');
+      const sources=all('#appDownloadSources input'),route=q('#appDownloadRoute');
+      const selected=()=>sources.find(el=>el.checked)?.value;
+      const choose=value=>sources.find(el=>el.value===value).click();
       const status=()=>q('#appUpdateStatus').textContent;
       const click=id=>q('#'+id).click();
-      const sent=type=>{
+      const sent=(type,source)=>{
         const batch=calls.splice(0);
-        return batch.length===1&&batch[0].type===type&&Object.keys(batch[0]).length===1;
+        return batch.length===1&&batch[0].type===type&&batch[0].source===source&&Object.keys(batch[0]).length===(source?2:1);
       };
       const current=check.appVersion.replace(/^v/,'');
       const patchAfter=version=>version.replace(/\d+$/,patch=>String(Number(patch)+1));
@@ -584,7 +590,8 @@
       const release={version:next,name:packageName(next)+'-Setup.exe',size:2048,notes:markdown,checkedAt:Date.now()};
       const body=q('.settingsBody');
       let rejectRequest;
-      AppUpdates.init((type,data,onError)=>{calls.push({type,...data});rejectRequest=onError;});
+      const mock=(type,data,onError)=>{calls.push({type,...data});rejectRequest=onError;};
+      AppUpdates.init(mock);
       try{
         pane('data');
         if(calls.length||!visible('sync')||!visible('visionRow')||visible('appUpdateRow'))throw Error('数据和应用更新应独立');
@@ -609,9 +616,9 @@
         const reminded=()=>!q('#updateBadge').hidden&&q('#settingsButton').classList.contains('hasUpdate')&&
           q('.settingsSide [data-pane=about]').classList.contains('hasUpdate');
         if(narrow){
-          const fits=()=>[body,row,q('#appUpdateStatus'),rendered].every(el=>el.scrollWidth<=el.clientWidth+1);
+          const fits=()=>[body,row,q('#appUpdateStatus'),q('#appDownloadSources'),rendered].every(el=>el.scrollWidth<=el.clientWidth+1);
           const reachable=id=>{
-            const el=q('#'+id);
+            const el=typeof id==='string'?q('#'+id):id;
             el.scrollIntoView({block:'nearest',behavior:'instant'});
             const r=el.getBoundingClientRect(),box=body.getBoundingClientRect();
             return r.width>0&&r.left>=box.left&&r.right<=box.right+1&&r.top>=box.top-1&&r.bottom<=box.bottom+1&&
@@ -626,6 +633,7 @@
           click('installAppUpdate');
           check.appUpdateFits=visible('appUpdateConfirm')&&fits()&&
             ['openAppRelease','checkAppUpdate','showAppUpdate','installAppUpdate','cancelAppUpdate','confirmAppUpdate'].every(reachable);
+          check.appSourceFits=sources.every(el=>!el.disabled&&reachable(el)&&el.parentElement.scrollWidth<=el.parentElement.clientWidth+1);
           body.scrollTop=body.scrollHeight;
           check.appUpdateScroll=Math.abs(body.scrollTop+body.clientHeight-body.scrollHeight)<=1&&
             reachable('autoAppUpdate')&&reachable('checkAppUpdate')&&fits();
@@ -636,6 +644,9 @@
           return batch.length===1&&batch[0].type==='autoAppUpdate'&&batch[0].enabled===enabled&&Object.keys(batch[0]).length===2;
         };
         update('idle');
+        localStorage.setItem('appDownloadSource','obsolete');
+        AppUpdates.init(mock);
+        check.appSource=selected()==='auto'&&!calls.length;
         AppUpdates.sync();
         check.autoCheck=autoRequest(false)&&!auto.checked;
         auto.click();
@@ -646,6 +657,15 @@
         check.updateLimit=!active('checkAppUpdate')&&active('openAppRelease')&&status().includes('后可重试')&&!calls.length;
         update('available',{...release,retryAt:until});
         check.updateLimit&&=active('downloadAppUpdate')&&!active('checkAppUpdate')&&status().includes('后可重试');
+        update('available',{...release,retryAt:until,fromIndex:true});
+        check.appUpdateIndex=active('downloadAppUpdate')&&!active('checkAppUpdate')&&
+          status().includes('发现新版本')&&status().includes('已从项目清单核对');
+        update('latest',{retryAt:until,fromIndex:true});
+        check.appUpdateIndex&&=!active('checkAppUpdate')&&status().includes('备用清单未列出更新版本')&&status().includes('后可重试')&&!calls.length;
+        update('latest',{checkNotice:'备用清单较旧，沿用上次检查结果'});
+        check.appUpdateIndex&&=status().includes('沿用上次')&&!status().includes('已是最新版');
+        update('available',{...release,checkNotice:'本次检查未完成，沿用上次检查结果'});
+        check.appUpdateIndex&&=active('downloadAppUpdate')&&status().includes('沿用上次')&&!status().includes('切换下载源');
         update('error',{retryAt:Date.now()-10});
         check.updateLimit&&=active('checkAppUpdate')&&status().includes('现在可以')&&!calls.length;
         update('idle',{automaticChecking:true});
@@ -660,6 +680,9 @@
         const lateError=rejectRequest;
         update('checking');
         click('checkAppUpdate');
+        choose('github');
+        check.appSource&&=selected()==='github'&&!calls.length;
+        choose('auto');
         check.appUpdateCheck&&=row.dataset.phase==='checking'&&!active('checkAppUpdate')&&status().includes('正在检查')&&!calls.length;
         update('latest',{version:current});
         lateError('上次检查超时');
@@ -702,14 +725,44 @@
         notes.open=true;
         const heading=rendered.querySelector('h2');
         click('downloadAppUpdate');
-        check.appUpdateDownload=sent('downloadAppUpdate')&&!active('downloadAppUpdate');
-        update('downloading',{...release,received:512,bytesPerSecond:230});
+        check.appUpdateDownload=sent('downloadAppUpdate','auto')&&!active('downloadAppUpdate');
+        update('downloading',{...release,downloadSource:'github',received:512,bytesPerSecond:230});
+        choose('gh-proxy');
+        check.appSource&&=sources.every(el=>el.disabled)&&selected()==='auto'&&!route.hidden&&route.textContent.includes('GitHub');
         check.appUpdateDownload&&=status().includes('25% · 512\u00a0B / 2\u00a0KB · 230\u00a0B/s');
         check.markdown&&=notes.open&&heading.isConnected&&heading===rendered.querySelector('h2');
         check.appUpdateDownload&&=visible('appUpdateProgress')&&bar.value===25&&bar.max===100&&
           !active('checkAppUpdate')&&!active('downloadAppUpdate')&&!visible('installAppUpdate');
-        update('downloading',{...release,size:0,received:512});
+        update('downloading',{...release,size:0,received:512,switchedSource:true,downloadSource:'gh-proxy'});
+        check.appSource&&=route.textContent.includes('切换至 GH-Proxy')&&selected()==='auto'&&!calls.length;
         check.appUpdateDownload&&=visible('appUpdateProgress')&&!bar.hasAttribute('value')&&!status().includes('/s');
+        check.appCancelDownload=active('cancelAppDownload')&&hasCaption('#cancelAppDownload','取消下载');
+        click('cancelAppDownload');click('cancelAppDownload');
+        check.appCancelDownload&&=sent('cancelAppUpdate')&&!active('cancelAppDownload');
+        update('downloading',{...release,cancelling:true});
+        check.appCancelDownload&&=status().includes('正在取消下载')&&!active('cancelAppDownload')&&sources.every(el=>el.disabled);
+        update('available',release);
+        check.appCancelDownload&&=!visible('cancelAppDownload')&&active('downloadAppUpdate')&&
+          sources.every(el=>!el.disabled)&&hasCaption('#downloadAppUpdate','下载安装包')&&!calls.length;
+        choose('gh-proxy');
+        click('downloadAppUpdate');
+        check.appCancelDownload&&=sent('downloadAppUpdate','gh-proxy');
+        update('available',{...release,message:'写入更新包失败，请检查可用空间'});
+        check.appSource&&=hasCaption('#downloadAppUpdate','重新下载')&&status().includes('可用空间')&&!status().includes('切换下载源');
+        update('available',{...release,downloadSource:'gh-proxy',message:'下载中断'});
+        check.appSource&&=status().includes('切换下载源');
+        check.appSource&&=status().includes('下载中断')&&hasCaption('#downloadAppUpdate','重新下载')&&
+          route.textContent.includes('上次下载源 · GH-Proxy')&&sources.every(el=>!el.disabled);
+        for(const input of sources.filter(el=>el.value!=='auto')){
+          input.focus();
+          input.click();
+          check.appSource&&=document.activeElement===input&&!calls.length&&localStorage.getItem('appDownloadSource')===input.value;
+          click('downloadAppUpdate');
+          check.appSource&&=sent('downloadAppUpdate',input.value)&&route.hidden;
+          rejectRequest('请求失败');
+          check.appSource&&=status().includes('请求失败')&&active('downloadAppUpdate')&&sources.every(el=>!el.disabled);
+        }
+        choose('auto');
         const portable={...release,installed:false,name:packageName(next)+'.zip'};
         update('available',portable);
         check.appUpdatePortable=q('#appUpdateVersion').textContent.includes('便携版')&&
@@ -743,6 +796,7 @@
         check.appUpdateInstall&&=active('installAppUpdate')&&!visible('appUpdateConfirm');
         click('installAppUpdate');click('confirmAppUpdate');click('confirmAppUpdate');
         check.appUpdateInstall&&=sent('installAppUpdate')&&row.dataset.phase==='installing'&&!active('checkAppUpdate');
+        check.appSource&&=sources.every(el=>el.disabled);
         check.restartUpdate&&=status().includes('自动重新打开');
         update('error',{message:literal});
         check.appUpdateEscaped&&=status().includes(literal)&&!row.querySelector('[data-update-test]');
@@ -754,7 +808,7 @@
         update('idle');
         check.appUpdateIdle=row.dataset.phase==='idle'&&active('checkAppUpdate')&&!status().includes(literal)&&
           q('#appUpdateVersion').textContent==='当前 v'+current+' · 安装版'&&
-          ['downloadAppUpdate','installAppUpdate','showAppUpdate','appUpdateNotes','appUpdateConfirm','appUpdateProgress'].every(id=>!visible(id));
+          ['downloadAppUpdate','cancelAppDownload','installAppUpdate','showAppUpdate','appUpdateNotes','appUpdateConfirm','appUpdateProgress'].every(id=>!visible(id));
         audit();
       }finally{
         update('idle',{installed:undefined});

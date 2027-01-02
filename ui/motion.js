@@ -283,7 +283,7 @@ const Motion=(()=>{
     start.addEventListener('click',()=>{
       intent={next:start.dataset.glyph==='play',until:performance.now()+3000};
     });
-    for(const group of document.querySelectorAll('#gameGoals,#appearanceModes,#goals'))segmentMotion(group);
+    for(const group of document.querySelectorAll('#gameGoals,.glassChoices,#goals'))segmentMotion(group);
     document.getElementById('railTitle').prepend(rail.querySelector('.coachMascot').cloneNode(true));
     const dream=document.createElement('span');
     dream.className='coachDream';

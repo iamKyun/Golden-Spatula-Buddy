@@ -1,4 +1,4 @@
-//! Background checks, manual downloads and installation. The WebView supplies a verb, never a URL,
+//! The WebView supplies an action and an optional source enum, never a URL,
 //! package name, destination, version, checksum or command line.
 mod auto;
 mod backoff;
@@ -6,7 +6,7 @@ mod release;
 use crate::{post, StateRef};
 use anyhow::{ensure, Context, Result};
 pub(crate) use auto::set_automatic;
-use release::Release;
+use release::{Release, Source};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -18,7 +18,10 @@ use std::{
     },
     path::{Path, PathBuf},
     process::Command,
-    sync::{atomic::Ordering, Condvar, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Condvar, Mutex,
+    },
     thread,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -237,7 +240,11 @@ struct State {
     remote: Option<Release>,
     ready: Option<Ready>,
     transfer: crate::download::Progress,
+    source: Option<Source>,
+    switched: bool,
+    cancel: Arc<AtomicBool>,
     message: String,
+    check_notice: &'static str,
     checked_at: u64,
     automatic: auto::Schedule,
 }
@@ -260,16 +267,48 @@ impl State {
         json!({"retryAt":retry_at,"phase":self.phase,"current":CURRENT,"installed":self.installed,
             "version":r.map_or("",|r|r.version.as_str()),"notes":r.map_or("",|r|r.notes.as_str()),
             "name":asset.map_or("",|a|a.name.as_str()),"size":asset.map_or(0,|a|a.size),
+            "fromIndex":r.is_some_and(|r| r.from_index), "checkNotice":self.check_notice,
+            "downloadSource":self.source, "switchedSource":self.switched,
+            "cancelling":self.phase == Phase::Downloading && self.cancel.load(Ordering::Acquire),
             "checkedAt":self.checked_at,"automaticChecking":self.automatic.checking(),
             "received":self.transfer.received,"bytesPerSecond":self.transfer.bytes_per_second,"message":self.message,"playing":playing})
     }
-    fn checked(&mut self, release: Release) {
-        self.checked_at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        self.automatic.success();
+    fn checked(&mut self, mut release: Release) {
+        self.check_notice = "";
+        if release.from_index {
+            self.automatic.index_success(release.retry_after);
+            // The public fallback may still be cached at the preceding tag.
+            // Keep a newer API result (and its verified download) if available.
+            if let Some(old) = &self.remote {
+                let prior = release::version_number(&old.version).ok();
+                let next = release::version_number(&release.version).ok();
+                if prior > next {
+                    release = old.clone();
+                    self.check_notice = "备用清单较旧，沿用上次检查结果";
+                } else if prior == next && !old.from_index {
+                    if let Some(asset) = &old.asset {
+                        if !release
+                            .asset
+                            .as_ref()
+                            .is_some_and(|other| asset.completed_by(other))
+                        {
+                            release = old.clone();
+                        }
+                    }
+                }
+            }
+        } else {
+            self.automatic.success();
+        }
+        if self.check_notice.is_empty() {
+            self.checked_at = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+        }
         self.ready = None;
+        self.source = None;
+        self.switched = false;
         self.message.clear();
         self.transfer = Default::default();
         self.phase = if release.newer {
@@ -282,16 +321,48 @@ impl State {
         }
         self.remote = Some(release);
     }
+    fn cancel_download(&self) -> Result<()> {
+        ensure!(self.phase == Phase::Downloading, "当前没有正在下载的更新");
+        self.cancel.store(true, Ordering::Release);
+        Ok(())
+    }
     fn failed(&mut self, error: anyhow::Error) {
+        if self.phase == Phase::Downloading {
+            // Keep the checked release so switching routes needs no new API call.
+            self.phase = Phase::Available;
+            self.transfer = Default::default();
+            self.switched = false;
+            if self.cancel.load(Ordering::Acquire) {
+                self.source = None;
+                self.message.clear();
+            } else {
+                if error.is::<release::LocalFailure>() {
+                    self.source = None;
+                }
+                self.message = error.to_string();
+            }
+            return;
+        }
         if self.phase == Phase::Checking {
             self.automatic.retry(&error);
-            // A temporary limit says nothing about a package we already
-            // verified. Installation still rechecks the file and game state.
-            if self.automatic.blocked().is_some() && self.ready.is_some() && self.remote.is_some() {
-                self.phase = Phase::Ready;
+            // Connectivity cannot invalidate a known package. The install
+            // path still checks the bytes, registration and current match.
+            if (error.is::<backoff::Limited>() || error.is::<release::Unavailable>())
+                && self
+                    .remote
+                    .as_ref()
+                    .is_some_and(|r| r.newer && r.asset.is_some())
+            {
+                self.phase = if self.ready.is_some() {
+                    Phase::Ready
+                } else {
+                    Phase::Available
+                };
+                self.check_notice = "本次检查未完成，沿用上次检查结果";
                 return;
             }
             self.remote = None;
+            self.check_notice = "";
         }
         self.phase = Phase::Error;
         self.message = error.to_string();
@@ -306,8 +377,8 @@ impl State {
                     "GitHub 暂时限制检查更新，请稍后重试"
                 );
                 self.phase = Phase::Checking;
+                self.check_notice = "";
                 if self.ready.is_none() {
-                    self.remote = None;
                     self.transfer = Default::default();
                 }
                 if self.automatic.adopt() {
@@ -325,6 +396,9 @@ impl State {
                     .context("没有适用的更新包")?;
                 self.phase = Phase::Downloading;
                 self.transfer = Default::default();
+                self.source = None;
+                self.switched = false;
+                self.cancel = Arc::default();
                 Job::Download(r.clone())
             }
             "installAppUpdate" => {
@@ -390,16 +464,21 @@ pub fn notify(app: &AppHandle) {
     });
 }
 
-fn run(app: &AppHandle, job: Job) -> Result<()> {
+fn run(app: &AppHandle, job: Job, source: Source) -> Result<()> {
     match job {
         Job::Adopt => return Ok(()),
         Job::Check(setup, previous) => {
             let release = release::check(CURRENT, setup)?;
-            let reusable =
-                previous.filter(|ready| ready.matches(&release) && ready.verify().is_ok());
+            let reusable = previous.filter(|ready| ready.verify().is_ok());
             change(app, |s| {
+                let prior_route = (s.source, s.switched);
                 s.checked(release);
-                if let Some(ready) = reusable {
+                if let Some(ready) = reusable.filter(|ready| {
+                    s.remote
+                        .as_ref()
+                        .is_some_and(|release| ready.matches(release))
+                }) {
+                    (s.source, s.switched) = prior_route;
                     s.transfer = crate::download::Progress::verified(ready.size);
                     s.ready = Some(ready);
                     s.phase = Phase::Ready;
@@ -418,17 +497,33 @@ fn run(app: &AppHandle, job: Job) -> Result<()> {
                 .tempdir_in(&group)
                 .context("无法创建下载文件夹")?;
             let file = folder.path().join(&asset.name);
-            let hash = release::download(&release, &file, |progress| {
-                change(app, |s| s.transfer = progress);
-            })?;
-            let _ = folder.keep();
-            let ready = Ready {
-                file,
-                size: asset.size,
-                hash,
-            };
+            let cancel = app.state::<Updates>().state.lock().unwrap().cancel.clone();
+            let hash = release::download(
+                &release,
+                &file,
+                source,
+                &|| cancel.load(Ordering::Acquire),
+                |route, switched, progress| {
+                    change(app, |s| {
+                        s.source = Some(route);
+                        s.switched = switched;
+                        s.transfer = progress;
+                    });
+                },
+            )?;
             change(app, |s| {
-                s.ready = Some(ready);
+                // Commit the verified file only if cancellation did not win
+                // the race with the final read. Dropping the tempdir rolls back.
+                if cancel.load(Ordering::Acquire) {
+                    s.failed(anyhow::anyhow!("已取消下载"));
+                    return;
+                }
+                let _ = folder.keep();
+                s.ready = Some(Ready {
+                    file,
+                    size: asset.size,
+                    hash,
+                });
                 s.phase = Phase::Ready
             });
         }
@@ -455,7 +550,7 @@ fn run(app: &AppHandle, job: Job) -> Result<()> {
     Ok(())
 }
 
-pub fn dispatch(app: &AppHandle, kind: &str) -> Result<()> {
+pub fn dispatch(app: &AppHandle, kind: &str, choice: Option<&Value>) -> Result<()> {
     if kind == "appUpdateState" {
         notify(app);
         return Ok(());
@@ -489,6 +584,16 @@ pub fn dispatch(app: &AppHandle, kind: &str) -> Result<()> {
             .context("无法打开下载文件夹")?;
         return Ok(());
     }
+    if kind == "cancelAppUpdate" {
+        state.cancel_download()?;
+        updates.publish(app, &state);
+        return Ok(());
+    }
+    let source = if kind == "downloadAppUpdate" {
+        Source::parse(choice)?
+    } else {
+        Source::Auto
+    };
     let job = state.start(kind, playing(app))?;
     updates.publish(app, &state);
     drop(state);
@@ -501,7 +606,7 @@ pub fn dispatch(app: &AppHandle, kind: &str) -> Result<()> {
         .name("app-update".into())
         .spawn(move || {
             crate::low_priority();
-            if let Err(e) = run(&client, job) {
+            if let Err(e) = run(&client, job, source) {
                 failed(&client, e);
             }
         })
@@ -630,6 +735,8 @@ mod tests {
             version: "9.9.9".into(),
             notes: "已发布，等待上传".into(),
             asset: None,
+            from_index: false,
+            retry_after: None,
             newer: true,
         });
         let result = state.snapshot(false);
@@ -643,9 +750,110 @@ mod tests {
             version: "1.0.0".into(),
             notes: String::new(),
             asset: None,
+            from_index: false,
+            retry_after: None,
             newer: false,
         });
         assert_eq!(state.snapshot(false)["phase"], "latest");
+        Ok(())
+    }
+
+    #[test]
+    fn switching_after_failure_or_cancel_does_not_repeat_the_metadata_request() -> Result<()> {
+        let mut state = State::default();
+        state.checked(release::fixture()?);
+        let name = state.snapshot(false)["name"].clone();
+        assert!(state.cancel_download().is_err());
+        for cancel in [true, false] {
+            let old = state.cancel.clone();
+            assert!(matches!(
+                state.start("downloadAppUpdate", false)?,
+                Job::Download(_)
+            ));
+            assert!(!Arc::ptr_eq(&state.cancel, &old));
+            assert!(!state.cancel.load(Ordering::Acquire));
+            state.source = Some(Source::GhProxy);
+            state.switched = true;
+            state.transfer = crate::download::Progress::verified(10);
+            if cancel {
+                state.cancel_download()?;
+                state.cancel_download()?;
+            }
+            let view = state.snapshot(false);
+            assert_eq!(view["cancelling"], cancel);
+            assert_eq!(view["downloadSource"], "gh-proxy");
+            assert_eq!(view["switchedSource"], true);
+            assert!(state.start("downloadAppUpdate", false).is_err());
+            state.failed(anyhow::anyhow!("连接失败"));
+            let view = state.snapshot(false);
+            assert_eq!(view["phase"], "available");
+            assert_eq!(view["name"], name);
+            assert_eq!(view["received"], 0);
+            assert_eq!(view["message"], if cancel { "" } else { "连接失败" });
+            assert_eq!(view["downloadSource"].is_null(), cancel);
+            assert!(state.ready.is_none());
+            assert!(state.cancel_download().is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_stale_index_keeps_the_newer_api_result_and_rate_limit() -> Result<()> {
+        for version in ["1.9.9", "1.10.0"] {
+            let mut state = State::default();
+            state.checked(release::fixture()?);
+            let name = state.snapshot(false)["name"].clone();
+            let Job::Check(_, _) = state.start("checkAppUpdate", false)? else {
+                panic!()
+            };
+            state.checked(Release {
+                from_index: true,
+                version: version.into(),
+                notes: "stale".into(),
+                newer: false,
+                retry_after: Some(std::time::Duration::from_secs(30)),
+                asset: None,
+            });
+            let view = state.snapshot(false);
+            assert_eq!(view["version"], "1.10.0");
+            assert_eq!(view["name"], name);
+            assert_eq!(view["fromIndex"], false);
+            assert_ne!(view["notes"], "stale");
+            assert!(state.start("checkAppUpdate", false).is_err());
+            assert!(state.start("downloadAppUpdate", false).is_ok());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_temporary_check_failure_never_hides_a_download_or_permits_install_during_play(
+    ) -> Result<()> {
+        for ready in [false, true] {
+            let mut s = State::default();
+            s.checked(release::fixture()?);
+            if ready {
+                s.phase = Phase::Ready;
+                s.ready = Some(package(PathBuf::from("stored.zip")));
+            }
+            let checked = s.checked_at;
+            s.start("checkAppUpdate", false)?;
+            s.failed(release::Unavailable("离线".into()).into());
+            assert_eq!(s.checked_at, checked);
+            assert_eq!(
+                s.phase,
+                if ready {
+                    Phase::Ready
+                } else {
+                    Phase::Available
+                }
+            );
+            assert!(s.check_notice.contains("沿用"));
+            assert!(s.start("installAppUpdate", true).is_err());
+            s.start("checkAppUpdate", false)?;
+            s.failed(anyhow::anyhow!("版本标签无效"));
+            assert!(s.remote.is_none() && s.ready.is_none());
+            assert_eq!(s.phase, Phase::Error);
+        }
         Ok(())
     }
 

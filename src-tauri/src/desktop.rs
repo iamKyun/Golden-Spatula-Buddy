@@ -271,7 +271,9 @@ fn route(app: AppHandle, msg: Value) -> Result<()> {
             msg["enabled"].as_bool().context("缺少自动检查开关")?,
         ),
         "appUpdateState" | "checkAppUpdate" | "downloadAppUpdate" | "showAppUpdate"
-        | "installAppUpdate" | "openAppRelease" => crate::app_update::dispatch(&app, kind)?,
+        | "cancelAppUpdate" | "installAppUpdate" | "openAppRelease" => {
+            crate::app_update::dispatch(&app, kind, msg.get("source"))?
+        }
         "ready" => {
             crate::coach::reset_poster_session();
             post(&app, "appVersion", env!("BUDDY_APP_VERSION"));

@@ -63,15 +63,23 @@ impl Schedule {
         self.due = Some(Instant::now() + INTERVAL);
     }
 
+    // The fallback can lag a release. Retry the primary API on its failure
+    // schedule without letting a manual check bypass an explicit rate limit.
+    pub(super) fn index_success(&mut self, wait: Option<Duration>) {
+        self.defer(wait);
+    }
+
     pub(super) fn retry(&mut self, err: &anyhow::Error) {
+        self.defer(err.downcast_ref::<super::backoff::Limited>().map(|e| e.0));
+    }
+
+    fn defer(&mut self, wait: Option<Duration>) {
         let now = Instant::now();
-        self.limited = err
-            .downcast_ref::<super::backoff::Limited>()
-            .map(|e| now + e.0);
-        self.due = Some(
-            self.limited
-                .map_or(now + RETRY, |limit| limit.max(now + RETRY)),
-        );
+        self.limited = self
+            .limited
+            .filter(|until| *until > now)
+            .max(wait.and_then(|delay| now.checked_add(delay)));
+        self.due = Some(self.limited.unwrap_or(now).max(now + RETRY));
     }
 
     pub(super) fn blocked(&self) -> Option<Duration> {
@@ -100,21 +108,33 @@ impl State {
 
     // No second scheduled GET can begin before this one returns. If the
     // owner was cleared, a later enable cannot make the stale result valid.
+    fn wants_check(&self, playing: bool) -> bool {
+        match self.automatic.owner {
+            Owner::Automatic => self.can_check(playing),
+            Owner::Manual => self.phase == Phase::Checking,
+            Owner::None => false,
+        }
+    }
+
     fn finish(&mut self, result: Result<Release>, playing: bool) -> bool {
-        match std::mem::take(&mut self.automatic.owner) {
-            Owner::Automatic => {
-                if self.can_check(playing) {
-                    match result {
-                        Ok(release) => self.checked(release),
-                        Err(e) => self.automatic.retry(&e),
-                    }
-                }
+        let wanted = self.wants_check(playing);
+        let owner = std::mem::take(&mut self.automatic.owner);
+        if !wanted {
+            // A discarded response may still carry a valid API retry deadline.
+            let wait = match &result {
+                Ok(release) => release.retry_after,
+                Err(e) => e.downcast_ref::<super::backoff::Limited>().map(|e| e.0),
+            };
+            if let Some(delay) = wait.filter(|d| !d.is_zero()) {
+                self.automatic.defer(Some(delay));
+                return true;
             }
-            Owner::Manual if self.phase == Phase::Checking => match result {
-                Ok(release) => self.checked(release),
-                Err(e) => self.failed(e),
-            },
-            _ => return false,
+            return false;
+        }
+        match result {
+            Ok(release) => self.checked(release),
+            Err(e) if owner == Owner::Manual => self.failed(e),
+            Err(e) => self.automatic.retry(&e),
         }
         true
     }
@@ -136,7 +156,9 @@ fn worker(app: AppHandle) {
                 let installed = state.installed;
                 updates.publish(&app, &state);
                 drop(state);
-                let result = release::check(CURRENT, installed);
+                let result = release::check_if(CURRENT, installed, || {
+                    updates.state.lock().unwrap().wants_check(playing(&app))
+                });
                 state = updates.state.lock().unwrap();
                 if state.finish(result, playing(&app)) {
                     updates.publish(&app, &state);
@@ -184,6 +206,27 @@ mod tests {
             notes: "更新说明".into(),
             asset: None,
             newer: true,
+            from_index: false,
+            retry_after: None,
+        }
+    }
+
+    #[test]
+    fn fallback_rechecks_the_api_soon_but_respects_its_rate_limit() {
+        for wait in [None, Some(Duration::from_secs(60)), Some(RETRY * 3)] {
+            let mut timer = Schedule::default();
+            let before = Instant::now();
+            timer.index_success(wait);
+            let due = timer.due.unwrap();
+            let delay = RETRY.max(wait.unwrap_or_default());
+            assert!(due >= before + delay && due <= Instant::now() + delay);
+            assert_eq!(timer.blocked().is_some(), wait.is_some());
+            let limit = timer.limited;
+            timer.index_success(None);
+            assert_eq!(timer.limited, limit);
+            timer.success();
+            assert!(timer.blocked().is_none());
+            assert!(timer.due.unwrap() >= before + INTERVAL);
         }
     }
 
@@ -343,6 +386,35 @@ mod tests {
         let mut changed_during_response = applying();
         changed_during_response.finish(Ok(release("8.0.0")), true);
         assert_eq!(changed_during_response.phase, Phase::Idle);
+    }
+
+    #[test]
+    fn cancelled_check_discards_release_but_not_the_api_deadline() -> Result<()> {
+        use super::super::backoff::Limited;
+        let delay = Duration::from_secs(2050);
+        for fallback in [true, false] {
+            let mut state = applying();
+            assert!(state.wants_check(false));
+            assert!(!state.wants_check(true));
+            state.automatic.cancel();
+            assert!(!state.wants_check(false));
+            let mut info = release::fixture()?;
+            info.retry_after = Some(delay);
+            info.from_index = true;
+            let result = if fallback {
+                Ok(info)
+            } else {
+                Err(Limited(delay).into())
+            };
+            assert!(state.finish(result, false));
+            assert!(state.remote.is_none() && state.automatic.blocked().is_some());
+            assert!(state.start("checkAppUpdate", false).is_err());
+            assert!(state.wait(false, Instant::now()).unwrap() >= RETRY);
+        }
+        let mut manual = applying();
+        assert!(matches!(manual.start("checkAppUpdate", false)?, Job::Adopt));
+        assert!(manual.wants_check(true));
+        Ok(())
     }
 
     #[test]

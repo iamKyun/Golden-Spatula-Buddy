@@ -84,8 +84,8 @@ for(const key of ['gameFirst','deskControls','deskUnlock','shelfIsolated','detai
 for(const field of ['unified','prefRestored','draft','discarded','syncPending','iconResume','visionReady','visionClassifiers','visionCoverage','restoreLibrary','tooltip','smallTooltip','staySettings','saveUI','focusTip','confirmReset','liveIcon']){
   assert.equal(smoke[field],true,field);
 }
-for(const field of ['appUpdateLocal','appUpdateCheck','appUpdateLatest','appUpdateMissing','appUpdateAvailable',
-  'appUpdateEscaped','appUpdateDownload','appUpdatePortable','appUpdateKeepsData','appUpdateInstall','appUpdateBlocked','appUpdateRetry','restartUpdate',
+for(const field of ['appUpdateLocal','appUpdateCheck','appUpdateLatest','appUpdateMissing','appUpdateAvailable','appSource','appSourceFits',
+  'appUpdateEscaped','appUpdateDownload','appCancelDownload','appUpdateIndex','appUpdatePortable','appUpdateKeepsData','appUpdateInstall','appUpdateBlocked','appUpdateRetry','restartUpdate',
   'appUpdateIdle','appUpdateFits','appUpdateScroll','updatePrefRestored','autoCheck','updateLimit','markdown','notifyUpdate','skipUpdate']){
   assert.equal(smoke[field],true,field);
 }

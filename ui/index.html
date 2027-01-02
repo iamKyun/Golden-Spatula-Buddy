@@ -386,7 +386,7 @@
       <div class="prefBlock">
         <div class="prefRow appearanceRow">
           <span>外观<small>跟随系统时，随 Windows 自动切换</small></span>
-          <div id="appearanceModes" role="radiogroup" aria-label="界面模式">
+          <div id="appearanceModes" class="glassChoices" role="radiogroup" aria-label="界面模式">
             <label><input type="radio" name="appearance" value="dark"><i data-icon="moon"></i><span>深色</span></label>
             <label><input type="radio" name="appearance" value="light"><i data-icon="sun"></i><span>浅色</span></label>
             <label><input type="radio" name="appearance" value="system" checked><i data-icon="display"></i><span>跟随系统</span></label>
@@ -616,7 +616,7 @@
         <h3>设置与隐私</h3>
         <p><i data-icon="settings"></i> 调整识别间隔和局内提示。<i data-icon="spark"></i> 配置教练，<i data-icon="refresh"></i> 获取模型，<i data-icon="plug"></i> 测试连接，<i data-icon="save"></i> 保存。实时游戏画面保留在本机。仅在「AI 识图」里确认后，才会发送本次攻略图或选区。测试、实时分析和 AI 识图可能产生接口费用。</p>
         <p><i data-icon="book"></i> 查阅知识库，<i data-icon="refresh"></i> 更新资料。阵容、站位和赛季图鉴来自 DataTFT。点击资料来源可核对原文。</p>
-        <p>在「数据」里同步阵容，展开查看本季可补认的弈子。识别模型随应用更新，无需单独下载。点左下角版本号或打开「关于」，可检查 GitHub 新版本、查看更新说明或关闭自动检查。安装版在对局结束后点「重启并更新」，确认后会自动更新并重新打开搭子。便携版点「打开目录」找到压缩包。</p>
+        <p>在「数据」里同步阵容，展开查看本季可补认的弈子。识别模型随应用更新，无需单独下载。点左下角版本号或打开「关于」，可检查 GitHub 新版本、查看更新说明、切换下载源或关闭自动检查。安装版在对局结束后点「重启并更新」，确认后会自动更新并重新打开搭子。便携版点「打开目录」找到压缩包。</p>
         <p class="prefNote">悬停或用 Tab 聚焦图标即可查看名称。</p>
       </div>
     </section>
@@ -631,6 +631,7 @@
         <div class="prefRow updateCheck">
           <span>应用更新
             <small id="appUpdateStatus" role="status" tabindex="-1">从 GitHub 检查正式版</small>
+            <small id="appDownloadRoute" role="status" hidden></small>
             <small id="appUpdateCheckedAt" hidden></small>
             <progress id="appUpdateProgress" max="100" aria-label="应用更新下载进度" hidden></progress>
           </span>
@@ -638,6 +639,7 @@
           <div class="updateActions" id="appUpdateActions" hidden>
             <button id="skipAppUpdate" class="text" data-glyph="close" data-caption="跳过此版" aria-label="跳过此版本的更新提醒" hidden></button>
             <button id="downloadAppUpdate" class="primary" data-glyph="importCode" data-caption aria-label="下载应用更新" hidden disabled></button>
+            <button id="cancelAppDownload" class="outline" data-glyph="close" data-caption="取消下载" aria-label="取消下载" hidden disabled></button>
             <button id="showAppUpdate" class="outline" data-glyph="folder" data-caption="打开目录" aria-label="打开更新文件所在目录" hidden disabled></button>
             <button id="installAppUpdate" class="primary" data-glyph="refresh" data-caption="重启并更新" aria-label="重启并更新金铲铲搭子" aria-controls="appUpdateConfirm" aria-expanded="false" hidden disabled></button>
           </div>
@@ -647,6 +649,15 @@
           <div class="updateActions">
             <button id="cancelAppUpdate" class="outline" data-glyph="close" data-caption="取消" aria-label="取消安装"></button>
             <button id="confirmAppUpdate" class="primary" data-glyph="check" data-caption="确认更新" aria-label="确认重启搭子并更新" aria-describedby="appUpdateWarning" disabled></button>
+          </div>
+        </div>
+        <div class="prefRow">
+          <span>下载源<small id="appSourceHint">自动先连 GitHub，失败或起步过慢时改用第三方加速。所有线路均核对官方校验值。</small></span>
+          <div id="appDownloadSources" class="glassChoices" role="radiogroup" aria-label="下载源" aria-describedby="appSourceHint">
+            <label><input type="radio" name="appDownloadSource" value="auto" checked>自动</label>
+            <label><input type="radio" name="appDownloadSource" value="github">GitHub</label>
+            <label><input type="radio" name="appDownloadSource" value="gh-proxy">GH-Proxy</label>
+            <label><input type="radio" name="appDownloadSource" value="ghproxy-net">GHProxy.net</label>
           </div>
         </div>
         <details id="appUpdateNotes" hidden>

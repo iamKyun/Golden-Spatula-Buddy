@@ -1,6 +1,6 @@
 /* A single coach workspace. Only the decision pane shares the game tab. */
-#gameBar,.liveTitle,.targetText,.targetActions,.gameSwitch,#gameGoals,#appearanceModes,
-#gameGoals label,#appearanceModes label {display:flex;align-items:center}
+#gameBar,.liveTitle,.targetText,.targetActions,.gameSwitch,#gameGoals,.glassChoices,
+#gameGoals label,.glassChoices label {display:flex;align-items:center}
 #gameBar {
   padding:22px clamp(14px,3cqw,26px) 13px;gap:12px;flex:none;justify-content:space-between;
 }
@@ -44,16 +44,16 @@ img.targetIcon {border-radius:0;background:none;filter:drop-shadow(0 3px 4px #16
 .gamePrefs small {display:block;color:var(--muted);margin:5px 0 0}
 .gamePrefs :is(#gameVoiceState,#gameMarkState) {margin:0}
 .gamePrefs :is(#gameVoiceState,#gameMarkState):empty {display:none}
-#gameGoals,#appearanceModes {padding:4px;gap:3px;border:1px solid transparent}
+#gameGoals,.glassChoices {padding:4px;gap:3px;border:1px solid transparent}
 #gameGoals {margin-top:12px}
-#gameGoals label,#appearanceModes label {
+:is(#gameGoals,.glassChoices) label {
   cursor:pointer;position:relative;font-size:13px;font-weight:500;justify-content:center;gap:7px;
   min-height:36px;flex:1;white-space:nowrap;padding:1px 6px;color:var(--muted)
 }
-#gameGoals label:is(:hover,:focus-within),#appearanceModes label:is(:hover,:focus-within) {color:var(--light);background:var(--hover)}
-#gameGoals label:has(:checked),#appearanceModes label:has(:checked) {color:var(--buy);font-weight:600}
-#gameGoals label:has(:focus-visible),#appearanceModes label:has(:focus-visible) {outline:2px solid var(--swatch);outline-offset:1px}
-#gameGoals input,#appearanceModes input {position:absolute;inset:0;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+:is(#gameGoals,.glassChoices) label:is(:hover,:focus-within) {color:var(--light);background:var(--hover)}
+:is(#gameGoals,.glassChoices) label:has(:checked) {color:var(--buy);font-weight:600}
+:is(#gameGoals,.glassChoices) label:has(:focus-visible) {outline:2px solid var(--swatch);outline-offset:1px}
+:is(#gameGoals,.glassChoices) input {position:absolute;inset:0;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
 #appearanceModes {flex:none}
 #appearanceModes label {padding-inline:12px}
 .appearanceRow {flex-wrap:wrap;gap:10px}
@@ -240,15 +240,15 @@ img.targetIcon {border-radius:0;background:none;filter:drop-shadow(0 3px 4px #16
   color:var(--buy);background:var(--focus-pane);box-shadow:var(--lip);border-color:var(--rim)
 }
 .deskTools #scanTarget[aria-pressed=true] {border-color:var(--brass);box-shadow:var(--lift),inset 0 0 0 1px var(--brass)}
-#gameGoals,#appearanceModes,#goals {
+:is(#gameGoals,.glassChoices,#goals) {
   border-radius:24px;background:var(--inlay);border-color:transparent;
   box-shadow:inset 0 1px 3px var(--under),0 1px 1px var(--gleam)
 }
-#gameGoals label,#appearanceModes label,#goals label {border-radius:21px;isolation:isolate}
-#gameGoals label:has(:checked),#appearanceModes label:has(:checked),#goals label:has(:checked) {
+:is(#gameGoals,.glassChoices,#goals) label {border-radius:21px;isolation:isolate}
+:is(#gameGoals,.glassChoices,#goals) label:has(:checked) {
   background:none;box-shadow:none
 }
-:is(#gameGoals,#appearanceModes,#goals) label:has(:checked)::before {
+:is(#gameGoals,.glassChoices,#goals) label:has(:checked)::before {
   content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;
   background:var(--focus-pane);box-shadow:var(--lip),inset 0 0 0 1px var(--rim)
 }

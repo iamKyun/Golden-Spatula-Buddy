@@ -376,7 +376,21 @@ const DownloadStatus=(()=>{
 // The native updater owns release selection, verification and file paths.
 // Reading its state never starts a network request or needs a season library.
 const AppUpdates=(()=>{
-  let dispatch,state={phase:'idle'},skipped='',renderedNotes='',limitTimer;
+  let dispatch,state={phase:'idle'},skipped='',renderedNotes='',limitTimer,sources=[];
+  function downloadRoute({phase,downloadSource,switchedSource},retry){
+    const locked=phase==='downloading'||phase==='installing';
+    for(const input of sources)if(input.disabled!==locked)input.disabled=locked;
+    const label=sources.find(el=>el.value===downloadSource&&el.value!=='auto')?.parentElement.textContent.trim();
+    const route=$('#appDownloadRoute');
+    let text='';
+    if(label){
+      if(phase==='downloading')text=(switchedSource?'已自动切换至 ':'当前下载源 · ')+label;
+      else if(retry)text='上次下载源 · '+label;
+      else if(phase==='ready')text='已通过 '+label+' 下载';
+    }
+    route.hidden=!text;
+    if(route.textContent!==text)route.textContent=text;
+  }
   function confirm(show){
     $('#appUpdateConfirm').hidden=!show;
     $('#installAppUpdate').setAttribute('aria-expanded',String(show));
@@ -410,8 +424,11 @@ const AppUpdates=(()=>{
     state=data;
     const busy=['checking','downloading','installing'].includes(phase);
     const file=!!(name&&data.version),ready=phase==='ready'&&file;
+    const retry=phase==='available'&&file&&!!message;
     const check=$('#checkAppUpdate'),install=$('#installAppUpdate'),download=$('#downloadAppUpdate');
     $('#appUpdateRow').dataset.phase=phase;
+    $('#appUpdateRow').classList.toggle('downloadFailed',retry);
+    downloadRoute(data,retry);
     version();
     clearTimeout(limitTimer);
     const remaining=Number.isSafeInteger(data.retryAt)?data.retryAt-Date.now():0;
@@ -425,8 +442,11 @@ const AppUpdates=(()=>{
     check.setAttribute('aria-busy',String(phase==='checking'||!!data.automaticChecking));
     Actions.set(check,'refresh',phase==='error'?'重试检查应用更新':'检查应用更新',phase==='error'?'重试检查':'检查更新');
     download.hidden=download.disabled=phase!=='available'||!file;
-    Actions.set(download,'importCode',installed?'下载安装包':'下载便携包');
-    $('#appUpdateActions').hidden=!ready&&download.hidden&&$('#skipAppUpdate').hidden;
+    Actions.set(download,'importCode',retry?'重新下载':installed?'下载安装包':'下载便携包');
+    const cancel=$('#cancelAppDownload');
+    cancel.hidden=phase!=='downloading';
+    cancel.disabled=cancel.hidden||!!data.cancelling;
+    $('#appUpdateActions').hidden=!ready&&download.hidden&&cancel.hidden&&$('#skipAppUpdate').hidden;
     $('#showAppUpdate').hidden=$('#showAppUpdate').disabled=!ready;
     install.hidden=!ready||!installed;
     install.disabled=install.hidden||!!playing;
@@ -444,9 +464,10 @@ const AppUpdates=(()=>{
     if(phase==='idle'&&playing&&$('#autoAppUpdate').checked)status='对局结束后自动检查';
     if(phase==='checking')status='正在检查 GitHub 发布的新版本…';
     if(phase==='installing')status=message||'正在重新校验更新包，更新完成后搭子会自动重新打开…';
-    if(phase==='latest')status='已是最新版';
+    if(phase==='latest')status=data.fromIndex?'备用清单未列出更新版本':'已是最新版';
     if(phase==='available'||phase==='ready'){
       if(!file)status=message||'没有可校验的更新包，请查看 GitHub 发布页';
+      else if(retry)status=message+(data.downloadSource?' · 可切换下载源后重试':'');
       else if(!ready)status='发现新版本，可下载'+(installed?'安装包':'便携包')+(size?' · '+DownloadStatus.bytes(size):'');
       else if(!installed)status='便携包已校验。退出后将全部文件解压到原目录，覆盖程序和内置模型，保留 profile、webview、data 和 models 中的个人文件。';
       else status=playing?'更新包已校验，对局结束后可重启搭子更新。':message||'更新包已校验。重启搭子即可更新，无需操作安装向导。';
@@ -454,17 +475,20 @@ const AppUpdates=(()=>{
     if(phase==='downloading'){
       if(size)bar.value=Math.min(100,Math.floor(received/size*100));
       else bar.removeAttribute('value');
-      status=size&&received>=size?'校验通过，正在准备更新包…':'正在下载 · '+DownloadStatus.describe(data,size?bar.value:null);
+      status=data.cancelling?'正在取消下载，等待当前连接结束…':size&&received>=size?'正在校验更新包…':'正在下载 · '+DownloadStatus.describe(data,size?bar.value:null);
     }
     if(phase==='error')status=(message||'应用更新失败')+' · 可重试';
     if(data.automaticChecking&&phase==='idle')status='正在后台检查 GitHub 新版本…';
+    if(data.checkNotice&&phase==='latest')status=data.checkNotice;
+    else if(data.checkNotice&&(phase==='available'||ready))status+=' · '+data.checkNotice;
+    else if(phase==='available'&&data.fromIndex)status+=' · 已从项目清单核对';
     if(phase==='available'&&skipped===data.version)status+=' · 已跳过此版提醒';
     if(limited){
       const until=new Date(data.retryAt);
       const day=until.toDateString()===new Date().toDateString()?'':'明天 ';
       const time=until.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
       const hint='GitHub 暂时限制检查更新，'+day+time+' 后可重试。';
-      if(['idle','latest','error'].includes(phase))status=hint;
+      if(['idle','error'].includes(phase)||(phase==='latest'&&!data.fromIndex&&!data.checkNotice))status=hint;
       else if(!busy)status+=' '+hint;
     }else if(phase==='error'&&data.retryAt)status='现在可以重新检查更新。';
     $('#appUpdateStatus').textContent=status;
@@ -485,14 +509,23 @@ const AppUpdates=(()=>{
     }
   }
   function request(type,phase){
-    const pending={...state,phase,message:'',received:0,bytesPerSecond:null};
+    const transfer=type==='downloadAppUpdate';
+    const params=transfer?{source:sources.find(el=>el.checked)?.value||'auto'}:{};
+    const pending={...state,phase,message:'',received:0,bytesPerSecond:null,downloadSource:'',switchedSource:false,cancelling:false};
     receive(pending);
-    dispatch(type,{},error=>{
-      if(state===pending)receive({...pending,phase:'error',message:String(error)});
+    dispatch(type,params,error=>{
+      if(state===pending)receive({...pending,phase:transfer?'available':'error',message:String(error)});
     });
   }
   function init(post=send){
     dispatch=post;
+    sources=$$('#appDownloadSources input');
+    const saved=Settings.read('appDownloadSource');
+    const selected=sources.find(el=>el.value===saved)||sources[0];
+    for(const input of sources){
+      input.checked=input===selected;
+      input.onchange=()=>Settings.save('appDownloadSource',input.value);
+    }
     const automatic=$('#autoAppUpdate');
     automatic.checked=Settings.read('autoAppUpdate')!=='no';
     skipped=Settings.read('skipAppVersion')||'';
@@ -511,6 +544,16 @@ const AppUpdates=(()=>{
     $('#openAppRelease').onclick=()=>dispatch('openAppRelease');
     $('#checkAppUpdate').onclick=()=>request('checkAppUpdate','checking');
     $('#downloadAppUpdate').onclick=()=>request('downloadAppUpdate','downloading');
+    $('#cancelAppDownload').onclick=()=>{
+      if(state.phase!=='downloading'||state.cancelling)return;
+      const pending={...state,cancelling:true};
+      receive(pending);
+      dispatch('cancelAppUpdate',{},error=>{
+        if(state!==pending)return;
+        receive({...pending,cancelling:false});
+        toast('取消下载失败 · '+String(error));
+      });
+    };
     $('#showAppUpdate').onclick=()=>dispatch('showAppUpdate');
     $('#installAppUpdate').onclick=()=>{confirm(true);$('#cancelAppUpdate').focus();};
     $('#cancelAppUpdate').onclick=()=>{confirm(false);$('#installAppUpdate').focus();};

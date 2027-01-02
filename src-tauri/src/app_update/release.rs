@@ -1,4 +1,11 @@
 //! Public stable releases only. The caller chooses the distribution, never a URL.
+mod index;
+mod routes;
+pub(super) use index::Unavailable;
+use routes::active;
+pub(super) use routes::LocalFailure;
+pub(super) use routes::Source;
+
 use crate::download::{Meter, Progress};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use reqwest::{
@@ -33,6 +40,8 @@ pub(super) struct Release {
     pub(super) notes: String,
     pub(super) newer: bool,
     pub(super) asset: Option<Asset>,
+    pub(super) from_index: bool,
+    pub(super) retry_after: Option<Duration>,
 }
 
 #[derive(Clone, Debug)]
@@ -44,6 +53,23 @@ pub(super) struct Asset {
     checksum_digest: Option<String>,
 }
 
+impl Asset {
+    fn can_relay(&self) -> bool {
+        self.digest.is_some() && self.checksum_digest.is_some()
+    }
+
+    // A cached index can add absent digests but never change an API pin.
+    pub(super) fn completed_by(&self, other: &Asset) -> bool {
+        !self.can_relay()
+            && other.can_relay()
+            && self.name == other.name
+            && self.size == other.size
+            && self.checksum_size == other.checksum_size
+            && (self.digest.is_none() || self.digest == other.digest)
+            && (self.checksum_digest.is_none() || self.checksum_digest == other.checksum_digest)
+    }
+}
+
 #[derive(Deserialize)]
 struct Metadata {
     draft: bool,
@@ -52,9 +78,11 @@ struct Metadata {
     html_url: String,
     body: Option<String>,
     assets: Option<Vec<Value>>,
+    #[serde(flatten)]
+    extra: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
 }
 
-fn version_number(s: &str) -> Result<[u32; 3]> {
+pub(super) fn version_number(s: &str) -> Result<[u32; 3]> {
     let mut parts = s.split('.');
     let mut numbers = [0; 3];
     for number in &mut numbers {
@@ -130,6 +158,15 @@ fn attachment(
 }
 
 fn select(bytes: &[u8], current: &str, installed: bool) -> Result<Release> {
+    parse_release(bytes, current, installed, false)
+}
+
+fn parse_release(
+    bytes: &[u8],
+    current: &str,
+    installed: bool,
+    from_index: bool,
+) -> Result<Release> {
     ensure!(bytes.len() as u64 <= MAX_METADATA, "版本信息过大");
     let data: Metadata = serde_json::from_slice(bytes).context("无法读取 GitHub 版本信息")?;
     let version = data.tag_name.strip_prefix('v').context("版本标签无效")?;
@@ -140,6 +177,9 @@ fn select(bytes: &[u8], current: &str, installed: bool) -> Result<Release> {
     // Only the local build may carry a preview suffix. Its matching stable
     // release is an upgrade, but a release with a lower number never is.
     let published = version_number(version)?;
+    if from_index {
+        index::validate(&data, version)?;
+    }
     let newer = match current.split_once('-') {
         Some((base, "alpha" | "beta")) => published >= version_number(base)?,
         _ => published > version_number(current)?,
@@ -177,6 +217,8 @@ fn select(bytes: &[u8], current: &str, installed: bool) -> Result<Release> {
         notes,
         newer,
         asset,
+        from_index,
+        retry_after: None,
     })
 }
 
@@ -215,23 +257,44 @@ fn ok(response: Response) -> Result<Response> {
     }
 }
 
-fn bounded(response: Response, limit: u64) -> Result<Vec<u8>> {
+fn read_capped(response: Response, limit: u64) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     response
         .take(limit + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| anyhow!("读取 GitHub 响应失败"))?;
-    ensure!(bytes.len() as u64 <= limit, "GitHub 响应过大");
+        .map_err(|_| anyhow!("读取下载响应失败"))?;
+    Ok(bytes)
+}
+
+fn bounded(response: Response, limit: u64) -> Result<Vec<u8>> {
+    let bytes = read_capped(response, limit)?;
+    ensure!(bytes.len() as u64 <= limit, "下载响应过大");
     Ok(bytes)
 }
 
 pub(super) fn check(current: &str, installed: bool) -> Result<Release> {
-    let request = client()?
+    check_if(current, installed, || true)
+}
+
+pub(super) fn check_if(
+    current: &str,
+    installed: bool,
+    still_wanted: impl FnOnce() -> bool,
+) -> Result<Release> {
+    let client = client()?;
+    let request = client
         .get(LATEST)
         .timeout(SHORT_TIMEOUT)
         .header(ACCEPT, "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2026-03-10");
-    let response = send(request)?;
+    let primary = send(request).and_then(read_api);
+    index::resolve(primary, current, installed, || {
+        ensure!(still_wanted(), "本次检查已取消");
+        index::fetch(&client)
+    })
+}
+
+fn read_api(response: Response) -> Result<Vec<u8>> {
     if matches!(
         response.status(),
         StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
@@ -242,7 +305,9 @@ pub(super) fn check(current: &str, installed: bool) -> Result<Release> {
             return Err(wait.into());
         }
     }
-    select(&bounded(ok(response)?, MAX_METADATA)?, current, installed)
+    // Keep an oversized 200 response distinct from transport failures. The
+    // extra byte goes to parse_release, where it fails without a fallback.
+    read_capped(ok(response)?, MAX_METADATA)
 }
 
 fn signed_url(raw: &str) -> Result<Url> {
@@ -270,7 +335,36 @@ fn signed_url(raw: &str) -> Result<Url> {
     Ok(target)
 }
 
-fn fetch(client: &Client, url: String, size: u64, package: bool) -> Result<Response> {
+fn fetch_from(
+    client: &Client,
+    source: Source,
+    url: &str,
+    size: u64,
+    package: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Response> {
+    active(cancelled)?;
+    // Never forward signed links, API URLs, headers or credentials to relays.
+    if source != Source::GitHub {
+        let request = client.get(source.address(url));
+        let response = (if package {
+            request
+        } else {
+            request.timeout(SHORT_TIMEOUT)
+        })
+        .send()
+        .map_err(|_| anyhow!("无法连接加速站或连接超时"))?;
+        ensure!(
+            response.status() == StatusCode::OK,
+            "加速站暂不可用（HTTP {}）",
+            response.status().as_u16()
+        );
+        ensure!(
+            response.content_length().is_none_or(|n| n == size),
+            "加速站返回的附件长度不符"
+        );
+        return Ok(response);
+    }
     // The first URL is reconstructed from the checked tag and distribution. GitHub
     // normally returns one 302 to its CDN. Neither hop may follow further redirects.
     // A RequestBuilder deadline also covers the entire response body. For a
@@ -290,6 +384,7 @@ fn fetch(client: &Client, url: String, size: u64, package: bool) -> Result<Respo
             .get(LOCATION)
             .and_then(|v| v.to_str().ok())
             .context("缺少 GitHub 附件跳转地址")?;
+        active(cancelled)?;
         response = request(client.get(signed_url(location)?))?;
     }
     let response = ok(response)?;
@@ -333,6 +428,20 @@ fn transfer_limit(size: u64) -> Duration {
     Duration::from_secs((60 + size.div_ceil(100 * 1024)).clamp(240, 1200))
 }
 
+fn check_speed(elapsed: Duration, bytes: u64, size: u64, can_switch: bool) -> Result<()> {
+    // Only move a barely started automatic download that would already miss
+    // its deadline. Manual sources and nearly complete files get the full budget.
+    if can_switch && elapsed >= Duration::from_secs(15) && bytes < size / 20 {
+        ensure!(
+            u128::from(bytes) * transfer_limit(size).as_millis()
+                >= u128::from(size) * elapsed.as_millis(),
+            "当前下载源过慢"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 fn save(
     input: impl Read,
     destination: &Path,
@@ -341,9 +450,15 @@ fn save(
     progress: impl FnMut(Progress),
 ) -> Result<()> {
     let started = Instant::now();
-    save_timed(input, destination, size, expected, progress, || {
-        started.elapsed()
-    })
+    save_timed(
+        input,
+        destination,
+        size,
+        expected,
+        progress,
+        |_| Ok(started.elapsed()),
+        &|| false,
+    )
 }
 
 fn save_timed(
@@ -352,22 +467,31 @@ fn save_timed(
     size: u64,
     expected: &str,
     mut progress: impl FnMut(Progress),
-    mut elapsed: impl FnMut() -> Duration,
+    mut elapsed: impl FnMut(u64) -> Result<Duration>,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<()> {
+    active(cancelled)?;
     let limit = transfer_limit(size);
     // Only expose the requested filename after verification. Never replace a
     // destination that appeared while the download was in flight.
-    let mut file = tempfile::NamedTempFile::new_in(destination.parent().context("更新目录无效")?)
-        .map_err(|_| anyhow!("无法创建更新文件，请检查目录写入权限"))?;
+    let mut file = tempfile::NamedTempFile::new_in(
+        destination.parent().context(LocalFailure("更新目录无效"))?,
+    )
+    .map_err(|_| LocalFailure("无法创建更新文件，请检查目录写入权限"))?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; 128 * 1024];
     let mut count = 0;
     let mut meter = Meter::new(size);
     loop {
+        active(cancelled)?;
         let n = input
             .read(&mut buffer)
             .map_err(|_| anyhow!("下载中断，请重试"))?;
-        ensure!(elapsed() <= limit, "下载超时，请检查网络后重试");
+        active(cancelled)?;
+        ensure!(
+            elapsed(count + n as u64)? <= limit,
+            "下载超时，请检查网络后重试"
+        );
         if n == 0 {
             break;
         }
@@ -377,7 +501,7 @@ fn save_timed(
             "更新包超过发布记录中的大小"
         );
         file.write_all(&buffer[..n])
-            .map_err(|_| anyhow!("写入更新包失败，请检查可用空间"))?;
+            .map_err(|_| LocalFailure("写入更新包失败，请检查可用空间"))?;
         hasher.update(&buffer[..n]);
         if let Some(update) = meter.received(count) {
             progress(update);
@@ -389,9 +513,10 @@ fn save_timed(
     );
     file.as_file()
         .sync_all()
-        .map_err(|_| anyhow!("保存更新包失败"))?;
+        .map_err(|_| LocalFailure("保存更新包失败"))?;
+    active(cancelled)?;
     file.persist_noclobber(destination)
-        .map_err(|_| anyhow!("更新文件已存在或无法保存"))?;
+        .map_err(|_| LocalFailure("更新文件已存在或无法保存"))?;
     progress(Progress::verified(count));
     Ok(())
 }
@@ -399,7 +524,9 @@ fn save_timed(
 pub(super) fn download(
     release: &Release,
     destination: &Path,
-    progress: impl FnMut(Progress),
+    source: Source,
+    cancelled: &dyn Fn() -> bool,
+    mut progress: impl FnMut(Source, bool, Progress),
 ) -> Result<String> {
     let asset = release.asset.as_ref().context("当前没有可下载的更新")?;
     let version = &release.version;
@@ -413,16 +540,47 @@ pub(super) fn download(
     );
     let client = client()?;
     let package = url(version, &asset.name);
-    let sidecar = fetch(
-        &client,
-        format!("{package}.sha256"),
-        asset.checksum_size,
-        false,
-    )?;
-    let digest = checksum(&bounded(sidecar, asset.checksum_size)?, asset)?;
-    let response = fetch(&client, package, asset.size, true)?;
-    save(response, destination, asset.size, &digest, progress)?;
-    Ok(digest)
+    let started = Instant::now();
+    let limit = transfer_limit(asset.size);
+    let remaining = || -> Result<()> {
+        ensure!(
+            started.elapsed() < limit,
+            LocalFailure("下载超时，请检查网络后重试")
+        );
+        Ok(())
+    };
+    routes::try_routes(source, release, cancelled, |route, switched| {
+        remaining()?;
+        let mut report = |p| progress(route, switched, p);
+        report(Progress::start(asset.size));
+        let sidecar = fetch_from(
+            &client,
+            route,
+            &format!("{package}.sha256"),
+            asset.checksum_size,
+            false,
+            cancelled,
+        )?;
+        active(cancelled)?;
+        let digest = checksum(&bounded(sidecar, asset.checksum_size)?, asset)?;
+        remaining()?;
+        let response = fetch_from(&client, route, &package, asset.size, true, cancelled)?;
+        let received_at = Instant::now();
+        let can_switch = source == Source::Auto && asset.can_relay() && route != Source::GhProxyNet;
+        save_timed(
+            response,
+            destination,
+            asset.size,
+            &digest,
+            report,
+            |count| {
+                check_speed(received_at.elapsed(), count, asset.size, can_switch)?;
+                Ok(started.elapsed())
+            },
+            cancelled,
+        )?;
+        Ok(digest)
+    })
 }
 
 #[cfg(test)]
@@ -745,9 +903,21 @@ mod tests {
             .no_proxy()
             .timeout(Duration::from_millis(800))
             .build()?;
-        let body = fetch(&client, url, 5, true)?;
+        let body = fetch_from(&client, Source::GitHub, &url, 5, true, &|| false)?;
         assert_eq!(bounded(body, 5)?, b"abcde");
         server.join().unwrap()?;
+        Ok(())
+    }
+
+    #[test]
+    fn only_an_early_slow_automatic_route_switches() -> Result<()> {
+        let size = 80 * 1024 * 1024;
+        let elapsed = Duration::from_secs(15);
+        check_speed(Duration::from_secs(14), 10, size, true)?;
+        check_speed(elapsed, 10, size, false)?;
+        check_speed(elapsed, 15 * 128 * 1024, size, true)?;
+        check_speed(Duration::from_secs(230), size / 20, size, true)?;
+        assert!(check_speed(elapsed, 15 * 10 * 1024, size, true).is_err());
         Ok(())
     }
 
@@ -769,7 +939,8 @@ mod tests {
             size,
             "",
             |p| seen.push(p.received),
-            || times.next().unwrap(),
+            |_| Ok(times.next().unwrap()),
+            &|| false,
         )
         .unwrap_err();
         assert!(err.to_string().contains("下载超时"));
@@ -801,18 +972,102 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "downloads the public portable package into a temporary directory, never runs it"]
-    fn github_portable_download() -> Result<()> {
+    fn cancelled_transfer_removes_partial_bytes_before_a_retry() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("package");
+        let body = vec![47; 320 * 1024];
+        let hash = hex(&Sha256::digest(&body));
+        let cancelled = std::cell::Cell::new(false);
+        let result = save_timed(
+            body.as_slice(),
+            &file,
+            body.len() as u64,
+            &hash,
+            |p| {
+                assert!(p.received > 0 && p.received < body.len() as u64);
+                cancelled.set(true);
+            },
+            |_| Ok(Duration::ZERO),
+            &|| cancelled.get(),
+        );
+        assert!(result.unwrap_err().is::<LocalFailure>());
+        assert!(dir.path().read_dir()?.next().is_none());
+        save(body.as_slice(), &file, body.len() as u64, &hash, |_| {})?;
+        assert_eq!(std::fs::read(file)?, body);
+        Ok(())
+    }
+
+    #[test]
+    fn an_index_may_complete_a_digest_but_never_replace_a_known_one() -> Result<()> {
+        let full = fixture()?.asset.unwrap();
+        let mut partial = full.clone();
+        partial.checksum_digest = None;
+        assert!(partial.completed_by(&full));
+        assert!(!full.completed_by(&partial));
+        assert!(!full.completed_by(&full));
+        partial.digest = Some("7".repeat(64));
+        assert!(!partial.completed_by(&full));
+        partial.digest = None;
+        partial.size += 1;
+        assert!(!partial.completed_by(&full));
+        Ok(())
+    }
+
+    #[test]
+    fn retry_discards_a_corrupt_checksum_and_package_before_success() -> Result<()> {
+        let release = fixture()?;
+        let asset = release.asset.as_ref().unwrap();
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join(&asset.name);
+        let mut verified = Vec::new();
+        let route = routes::try_routes(Source::Auto, &release, &|| false, |source, _| {
+            assert!(dir.path().read_dir()?.next().is_none());
+            let mut line =
+                format!("{}  {}\r\n", hex(&Sha256::digest(PAYLOAD)), asset.name).into_bytes();
+            if source == Source::GitHub {
+                line[0] ^= 1;
+            }
+            let digest = checksum(&line, asset)?;
+            let mut data = PAYLOAD.to_vec();
+            if source == Source::GhProxy {
+                data[0] ^= 1;
+            }
+            save(&data[..], &file, asset.size, &digest, |p| {
+                if p.received == asset.size {
+                    verified.push(source);
+                }
+            })?;
+            Ok(source)
+        })?;
+        assert_eq!(route, Source::GhProxyNet);
+        assert_eq!(verified, [route]);
+        assert_eq!(std::fs::read(file)?, PAYLOAD);
+        Ok(())
+    }
+
+    fn verify_download(release: &Release, source: Source, prefix: &[u8]) -> Result<()> {
         use std::io::Seek;
-        let release = check("0.0.0", false)?;
-        let asset = release.asset.as_ref().context("缺少便携包或校验文件")?;
+        let asset = release.asset.as_ref().context("缺少更新包或校验文件")?;
         let dir = tempfile::tempdir()?;
         let file = dir.path().join(&asset.name);
         let mut received = 0;
-        let hash = download(&release, &file, |n| {
-            assert!(n.received > received && n.received <= asset.size);
-            received = n.received;
+        let mut attempts = 0;
+        let hash = download(release, &file, source, &|| false, |actual, switched, p| {
+            if source != Source::Auto {
+                assert_eq!(actual, source);
+                assert!(!switched);
+            }
+            if p.received == 0 {
+                assert_eq!(switched, attempts > 0);
+                attempts += 1;
+                received = 0;
+                println!("{actual:?} · {}", asset.name);
+                return;
+            }
+            assert!(p.received > received && p.received <= asset.size);
+            received = p.received;
         })?;
+        assert!((1..=3).contains(&attempts));
         assert_eq!(received, asset.size);
         let ready = super::super::Ready {
             file,
@@ -821,10 +1076,33 @@ mod tests {
         };
         let mut verified = ready.verify()?;
         verified.rewind()?;
-        let mut prefix = [0; 4];
-        verified.read_exact(&mut prefix)?;
-        assert_eq!(&prefix, b"PK\x03\x04");
+        let mut header = vec![0; prefix.len()];
+        verified.read_exact(&mut header)?;
+        assert_eq!(header, prefix);
         println!("{} · {} bytes · {}", asset.name, received, ready.hash);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "downloads the public portable package into a temporary directory, never runs it"]
+    fn github_portable_download() -> Result<()> {
+        verify_download(&check("0.0.0", false)?, Source::GitHub, b"PK\x03\x04")
+    }
+
+    #[test]
+    #[ignore = "read the public fallback index and verify both packages in a temp dir without executing them"]
+    fn public_update_source_pair() -> Result<()> {
+        let value = std::env::var("BUDDY_TEST_UPDATE_SOURCE").unwrap_or_else(|_| "github".into());
+        let source = Source::parse(Some(&Value::String(value)))?;
+        let bytes = index::fetch(&client()?)?;
+        for installed in [true, false] {
+            let release = parse_release(&bytes, "0.0.0", installed, true)?;
+            verify_download(
+                &release,
+                source,
+                if installed { b"MZ" } else { b"PK\x03\x04" },
+            )?;
+        }
         Ok(())
     }
 
@@ -838,11 +1116,13 @@ mod tests {
                 continue;
             }
             let asset = release.asset.context("缺少安装版或便携版及其校验文件")?;
-            let sidecar = fetch(
+            let sidecar = fetch_from(
                 &client()?,
-                format!("{}.sha256", url(&release.version, &asset.name)),
+                Source::GitHub,
+                &format!("{}.sha256", url(&release.version, &asset.name)),
                 asset.checksum_size,
                 false,
+                &|| false,
             )?;
             checksum(&bounded(sidecar, asset.checksum_size)?, &asset)?;
             println!(

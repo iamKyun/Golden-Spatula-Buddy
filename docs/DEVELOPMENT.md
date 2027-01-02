@@ -80,6 +80,19 @@ rustc --version
 
 需要验证下载全程时，单独运行 `cargo test --release --locked --manifest-path src-tauri/Cargo.toml app_update::release::tests::github_portable_download -- --ignored --exact --nocapture`。此测试通过应用更新代码下载完整的正式版 ZIP 到临时目录，检查进度、大小、SHA-256、下载后的复验和 ZIP 文件头。测试结束后删除临时文件，不安装或运行下载内容。
 
+**下载源与备用清单**
+
+「设置 → 关于」里的下载源只控制更新包和同名校验文件。自动模式优先 GitHub，失败后依次尝试 GH-Proxy 和 GHProxy.net。手选只走该条线路。取消或本机写入失败时停止，网络中断或校验失败时清理临时文件，自动模式才会换源。自动模式下，若开始接收文件 15 秒后进度不足 5%，且均速不足以在时限内完成，会提前改试下一条线路。每条线路重新从头下载，不拼接不同来源的内容，换源不重置总时限。
+
+版本信息先查本仓库的 GitHub 最新正式版。遇到网络或 HTTP 错误时，最多再请求一次本仓库的 [备用清单](../updates/latest.json)。有效响应中的格式、版本或附件异常直接报错。备用清单必须提供两种包及校验文件的完整 SHA-256，不能覆盖已查到的更新版本。清单可能略有延迟，后台会在 15 分钟后或 GitHub 限流结束后重查，取两者中较晚的时间。
+
+两家第三方加速站只能接收已核定的公开附件地址，不能提供版本、文件名或校验依据。缺少任一 GitHub 摘要时只允许直连。可用以下命令测试一条线路。它读取公开备用清单，把安装包和便携包分别下载到临时目录，检查进度、大小、SHA-256、文件头与落盘后的复验，随后清理，不执行安装。可将线路改为 `github`、`ghproxy-net` 或 `auto`。
+
+```powershell
+$env:BUDDY_TEST_UPDATE_SOURCE = 'gh-proxy'
+cargo test --release --locked --manifest-path src-tauri/Cargo.toml app_update::release::tests::public_update_source_pair -- --ignored --exact --nocapture
+```
+
 ### 内置模型测试
 
 运行 `./tests/fixtures.ps1` 检查复制清单与损坏模型拒绝路径。`node tests/vision-status.cjs` 检查设置页状态、名单和停用项。构建后可用 `node tools/verify-vision.cjs <主程序路径>` 比对 EXE 内的清单、五个模型、运行库和随附文件，打包时会自动执行。用以下命令单独检查内置模型，常规测试无需访问 GitHub。
@@ -218,7 +231,7 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml reader::reado
 2. 先在干净工作树执行 `./tools/build-rust.ps1 -Test -Installer`。在干净 Windows 测试账户运行 `./tests/installer.ps1` 对比 beta 安装器和便携包中的文件。
 3. 解压 beta 便携包到空目录，确认首次联网能加载阵容与英雄、离线能使用缓存。再运行 `./tools/build-rust.ps1 -Test -Installer -Channel release`。脚本校验版本、原生图标、内嵌音效与语音、模型摘要和 ZIP 每项内容。替换录音后可用 `node tools/verify-sounds.cjs <主程序路径>` 单独核对。核对两份 `.sha256`、Git 状态与更新记录。正式包只用于发布，不在维护者日常使用的安装目录试装。
 4. 对已验证的 main 提交创建 `vX.Y.Z` 标签。创建 GitHub Release 草稿，标题只写「金铲铲搭子 X.Y.Z」，功能摘要写在正文。上传 `dist/` 中的 `GoldenSpatulaBuddy-vX.Y.Z-Windows-x64-Setup.exe`、`GoldenSpatulaBuddy-vX.Y.Z-Windows-x64.zip` 和两个同名的 `.sha256` 校验文件。四件齐全后再发布正式版。下载后用 `Get-FileHash -Algorithm SHA256` 复核。核对 `releases/latest` 和 README 下载链接。
-5. 下载和校验通过后，从本项目 GitHub Release 的公开 API 取得刚发布版本的 JSON，保存到本机 `.work/release.json`。在主分支执行 `node tools/release-index.cjs --write .work/release.json dist`，核对并提交 [备用版本清单](../updates/latest.json)。这里只记录正式版、更新说明、四个附件的永久地址、长度和 SHA-256。不要改动已经发布的标签。推送后核对[公开清单](https://raw.githubusercontent.com/iamKyun/Golden-Spatula-Buddy/main/updates/latest.json)与正式版一致。
+5. 下载和校验通过后，从本项目 GitHub Release 的公开 API 取得刚发布版本的 JSON，保存到本机 `.work/release.json`。在主分支执行 `node tools/release-index.cjs --write .work/release.json dist`，核对并提交 [备用版本清单](../updates/latest.json) 和 [备用下载页](../updates/README.md)。用 `node tools/release-index.cjs --check` 确认链接和摘要一致。这里只记录正式版、更新说明、四个附件的永久地址、长度和 SHA-256。不要改动已经发布的标签。推送后核对[公开清单](https://raw.githubusercontent.com/iamKyun/Golden-Spatula-Buddy/main/updates/latest.json)与正式版一致。
 6. 按实际发布标签复查 Issue 并处理已修复项。
 
 模型随应用一起发布。如需更新权重，先完成[内置模型验证](VISION.md#更新内置模型)，保留历史附件、校验文件和标签。
