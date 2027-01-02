@@ -48,20 +48,25 @@ const LibrarySync=(()=>{
     clearTimeout(wake);
     issue='';retryAt=0;
   }
+  function checkRetry(){
+    clearTimeout(wake);
+    // Timers use elapsed time, but DataTFT's deadline uses the system clock.
+    // A clock correction may leave time to wait even after the timer fires.
+    const left=retryAt-Date.now();
+    if(left>0&&left<=86400000)wake=setTimeout(checkRetry,left+50);
+    else if(retryAt){retryAt=0;issue='现在可以重新同步。';}
+    refresh();
+  }
   function failed(data){
     clear();
     if(!data?.silent)phase='';
     issue=data?.message||'无法同步赛季资料，请检查网络后重试。';
     if(Number.isSafeInteger(data?.retryAt)){
       const delay=data.retryAt*1000-Date.now();
-      if(delay>0&&delay<=86400000){
-        retryAt=data.retryAt*1000;
-        // The timer only enables local controls. A retry always needs a click.
-        wake=setTimeout(refresh,delay+50);
-      }
+      if(delay>0&&delay<=86400000)retryAt=data.retryAt*1000;
     }
     if(db&&!data?.silent)toast((data?.scope==='diagram'?'未能加载站位':'未能更新，继续使用本地阵容')+' · '+notice());
-    refresh();
+    checkRetry();
   }
   function progress(text){
     phase=text;
@@ -96,7 +101,7 @@ const LibrarySync=(()=>{
   function init(){
     controls(true);
     refresh();
-    window.addEventListener('focus',()=>{if(retryAt)refresh();});
+    window.addEventListener('focus',()=>{if(retryAt)checkRetry();});
   }
   function ready(){
     clear();

@@ -4,13 +4,13 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 let now=10000000;
-let onFocus,wake;
+let onFocus,wake,wakeDelay;
 const nodes={},calls=[],notes=[];
 const $=key=>nodes[key]??={textContent:'',setAttribute(k,v){this[k]=v;}};
 const context={$, $$:key=>[$(key+'-coach'),$(key+'-library')], db:null, started:false,
   Date:class extends Date{static now(){return now;}},
   send:(type,msg,reject)=>calls.push({type,msg,reject}),toast:value=>notes.push(value),
-  setTimeout:fn=>(wake=fn),clearTimeout:()=>{wake=null;},
+  setTimeout:(fn,delay)=>{wakeDelay=delay;return wake=fn;},clearTimeout:()=>{wake=null;},
   window:{addEventListener:(name,fn)=>{if(name==='focus')onFocus=fn;}}};
 const sync=vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../ui/library-sync.js'),'utf8')+'\nLibrarySync',context);
 const retry=$('[data-retry]-coach'),list=$('[data-retry]-library'),settings=$('#sync');
@@ -40,7 +40,17 @@ sync.progress('');
 assert.match($('#syncIssue').textContent,/后可重新同步/);
 assert.ok(retry.disabled&&list.disabled&&settings.disabled);
 sync.retry();
-now+=121000;
+// A wall-clock correction can put the server deadline after the timer's first
+// wake-up. A window that keeps focus must still recover without another click.
+now+=117000;
+const early=wake;
+wake=null;
+early();
+assert.ok(retry.disabled&&list.disabled&&settings.disabled);
+assert.equal(typeof wake,'function');
+assert.ok(wakeDelay>=3000&&wakeDelay<4000);
+assert.equal(calls.length,2);
+now+=4000;
 wake();
 assert.ok(!retry.disabled&&!list.disabled&&!settings.disabled);
 assert.equal(calls.length,2);
@@ -59,6 +69,7 @@ assert.ok(settings.disabled);
 now+=16000;
 onFocus();
 assert.ok(!settings.disabled);
+assert.equal(wake,null);
 assert.equal($('#emptyTitle').textContent,'等待己方棋盘');
 sync.ready();
 assert.equal($('#syncIssue').textContent,'');
