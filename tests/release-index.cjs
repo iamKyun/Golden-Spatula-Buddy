@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {createHash}=require('node:crypto');
-const {buildIndex,checkIndex,preventDowngrade}=require('../tools/release-index.cjs');
+const {buildIndex,checkIndex,preventDowngrade,downloadPage,verifyDownloads}=require('../tools/release-index.cjs');
 
 // All negative tests use memory fixtures. No network, real bundle or output file is needed.
 const tag='v1.10.2';
@@ -85,5 +85,16 @@ for(const suffix of ['-Setup.exe','.zip']){
     assert.throws(()=>buildIndex(data,null,null,n=>n===side.name?bytes:read(n)),/包名或摘要/);
   }
 }
-checkIndex(require('../updates/latest.json'));
+const page=downloadPage(index);
+assert(!page.includes(index.body)&&!page.includes('example.invalid'));
+for(const asset of [index.assets[0],index.assets[2]]){
+  for(const prefix of ['','https://gh-proxy.com/','https://ghproxy.net/']){
+    assert(page.includes(']('+prefix+asset.browser_download_url+')'));
+  }
+  assert(page.includes(asset.digest.slice(7)));
+}
+verifyDownloads(index,page.replace(/\n/g,'\r\n'));
+assert.throws(()=>verifyDownloads(index,page.replace('ghproxy.net','example.invalid')),/不一致/);
+assert.throws(()=>verifyDownloads(index,page.replace(index.assets[2].digest.slice(7),'ab')),/不一致/);
+verifyDownloads(checkIndex(require('../updates/latest.json')));
 console.log('更新清单格式、发行附件和版本顺序检查通过');

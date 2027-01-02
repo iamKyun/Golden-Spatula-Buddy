@@ -6,6 +6,7 @@ const {createHash}=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');
 const root=path.resolve(__dirname,'..');
 const indexFile=path.join(root,'updates','latest.json');
+const downloadsFile=path.join(root,'updates','README.md');
 const repo='iamKyun/Golden-Spatula-Buddy';
 const releases='https://github.com/'+repo+'/releases';
 const api='https://api.github.com/repos/'+repo+'/releases/';
@@ -97,10 +98,42 @@ function readJson(file){
     throw Error('发布信息应为有效的 UTF-8 JSON 文件');
   }
 }
+// Keep the first-install links and independent hashes on the project page.
+// Never copy release Markdown or arbitrary release response fields into it.
+function downloadPage(data){
+  const {tag_name,html_url,assets}=checkIndex(data);
+  const packages=[assets[0],assets[2]];
+  const [setup,zip]=packages.map(a=>a.browser_download_url);
+  const rows=[['GitHub 直连',''],['GH-Proxy','https://gh-proxy.com/'],['GHProxy.net','https://ghproxy.net/']]
+    .map(([title,prefix])=>'| '+title+' | [下载安装包]('+prefix+setup+') | [下载便携包]('+prefix+zip+') |');
+  return [
+    '# 金铲铲搭子 '+tag_name+' · Windows x64','',
+    '首次使用推荐安装版。想放在自己的文件夹里，就下载便携版并完整解压。','',
+    '| 下载源 | 安装版 · '+(assets[0].size/1048576).toFixed(1)+' MiB | 便携版 · '+(assets[2].size/1048576).toFixed(1)+' MiB |',
+    '| --- | --- | --- |',...rows,'',
+    '优先使用 GitHub 直连。另两条线路由第三方提供，速度和可用性取决于网络。通过加速站下载后，请先核对文件，再打开安装包或解压。','',
+    '## 核对文件','',
+    '在下载目录打开 PowerShell，运行所下载文件对应的命令。对照下表检查 SHA-256，字母大小写不影响结果。摘要不同请删除文件，换条线路重新下载。','',
+    '~~~powershell',...packages.map(a=>"Get-FileHash -Algorithm SHA256 -LiteralPath './"+a.name+"' | Select-Object -ExpandProperty Hash"),'~~~','',
+    '| 文件 | SHA-256 |','| --- | --- |',
+    ...packages.map((a,i)=>'| '+(i?'便携包':'安装包')+' | `'+a.digest.slice(7)+'` |'),'',
+    '[查看本版更新说明]('+html_url+') · [查看最新正式版]('+releases+'/latest) · [返回使用说明](../README.md#快速上手)',''
+  ].join('\n');
+}
+function verifyDownloads(data,text=fs.readFileSync(downloadsFile,'utf8')){
+  requireValid(text.replace(/\r\n/g,'\n')===downloadPage(data),'下载链接或摘要与备用清单不一致');
+}
+function writeAtomic(file,text){
+  const tmp=file+'.'+process.pid+'.tmp';
+  fs.writeFileSync(tmp,text,{flag:'wx'});
+  try{fs.renameSync(tmp,file);}
+  finally{fs.rmSync(tmp,{force:true});}
+}
 function main(args){
   if(args.length===1&&args[0]==='--check'){
     const index=checkIndex(readJson(indexFile));
-    console.log('更新清单校验通过 '+index.tag_name);
+    verifyDownloads(index);
+    console.log('更新清单和下载页校验通过 '+index.tag_name);
     return;
   }
   requireValid(args[0]==='--write'&&(args.length===2||args.length===3)&&args.slice(1).every(s=>s&&!s.startsWith('--')),
@@ -109,14 +142,13 @@ function main(args){
   const index=buildIndex(readJson(args[1]),args[2]||path.join(root,'dist'),previous);
   const text=JSON.stringify(index,null,2)+'\n';
   fs.mkdirSync(path.dirname(indexFile),{recursive:true});
-  const tmp=indexFile+'.'+process.pid+'.tmp';
-  fs.writeFileSync(tmp,text,{flag:'wx'});
-  try{fs.renameSync(tmp,indexFile);}
-  finally{fs.rmSync(tmp,{force:true});}
-  console.log('已核对四份发布附件并生成 updates/latest.json '+index.tag_name);
+  const page=downloadPage(index);
+  writeAtomic(downloadsFile,page);
+  writeAtomic(indexFile,text);
+  console.log('已核对四份发布附件并生成更新清单和下载页 '+index.tag_name);
 }
 if(require.main===module){
   try{main(process.argv.slice(2));}
   catch(error){console.error(error.code?'无法读写发布文件，请检查文件和目录':error.message);process.exitCode=1;}
 }
-module.exports={buildIndex,checkIndex,preventDowngrade};
+module.exports={buildIndex,checkIndex,preventDowngrade,downloadPage,verifyDownloads};
