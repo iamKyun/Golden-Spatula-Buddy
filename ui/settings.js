@@ -377,6 +377,12 @@ const DownloadStatus=(()=>{
 // Reading its state never starts a network request or needs a season library.
 const AppUpdates=(()=>{
   let dispatch,state={phase:'idle'},skipped='',renderedNotes='',limitTimer,sources=[];
+  function describeSource(input){
+    $('#appSourceHint').textContent=input.value==='auto'
+      ?'优先直连 GitHub，失败或过慢时切换到第三方加速。'
+      :input.value==='github'?'只从 GitHub 下载，不经过第三方加速站。'
+      :'仅通过 '+input.parentElement.textContent.trim()+' 加速下载，按 GitHub 摘要校验。';
+  }
   function downloadRoute({phase,downloadSource,switchedSource},retry){
     const locked=phase==='downloading'||phase==='installing';
     for(const input of sources)if(input.disabled!==locked)input.disabled=locked;
@@ -524,7 +530,12 @@ const AppUpdates=(()=>{
     const selected=sources.find(el=>el.value===saved)||sources[0];
     for(const input of sources){
       input.checked=input===selected;
-      input.onchange=()=>Settings.save('appDownloadSource',input.value);
+      if(input.checked)describeSource(input);
+      input.onchange=()=>{
+        if(!input.checked)return;
+        Settings.save('appDownloadSource',input.value);
+        describeSource(input);
+      };
     }
     const automatic=$('#autoAppUpdate');
     automatic.checked=Settings.read('autoAppUpdate')!=='no';

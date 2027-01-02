@@ -646,7 +646,7 @@
         update('idle');
         localStorage.setItem('appDownloadSource','obsolete');
         AppUpdates.init(mock);
-        check.appSource=selected()==='auto'&&!calls.length;
+        check.appSource=selected()==='auto'&&!calls.length&&q('#appSourceHint').textContent.includes('优先直连');
         AppUpdates.sync();
         check.autoCheck=autoRequest(false)&&!auto.checked;
         auto.click();
@@ -681,7 +681,7 @@
         update('checking');
         click('checkAppUpdate');
         choose('github');
-        check.appSource&&=selected()==='github'&&!calls.length;
+        check.appSource&&=selected()==='github'&&!calls.length&&q('#appSourceHint').textContent.includes('不经过第三方');
         choose('auto');
         check.appUpdateCheck&&=row.dataset.phase==='checking'&&!active('checkAppUpdate')&&status().includes('正在检查')&&!calls.length;
         update('latest',{version:current});
@@ -746,7 +746,7 @@
           sources.every(el=>!el.disabled)&&hasCaption('#downloadAppUpdate','下载安装包')&&!calls.length;
         choose('gh-proxy');
         click('downloadAppUpdate');
-        check.appCancelDownload&&=sent('downloadAppUpdate','gh-proxy');
+        check.appCancelDownload&&=sent('downloadAppUpdate','gh-proxy')&&q('#appSourceHint').textContent.includes('仅通过 GH-Proxy');
         update('available',{...release,message:'写入更新包失败，请检查可用空间'});
         check.appSource&&=hasCaption('#downloadAppUpdate','重新下载')&&status().includes('可用空间')&&!status().includes('切换下载源');
         update('available',{...release,downloadSource:'gh-proxy',message:'下载中断'});
