@@ -190,7 +190,7 @@ fn gate_path(dir: &Path) -> PathBuf {
 }
 
 fn backoff(dir: &Path, until: i64) -> Result<()> {
-    let left = until - Utc::now().timestamp();
+    let left = until.saturating_sub(Utc::now().timestamp());
     if left > 0 && left <= 86400 {
         let _ = atomic(&gate_path(dir), until.to_string().as_bytes());
         bail!(
@@ -201,18 +201,26 @@ fn backoff(dir: &Path, until: i64) -> Result<()> {
     Ok(())
 }
 
+// Both the network guard and the retry button use the same deadline.
+// Expired, malformed and implausibly distant timestamps never block a retry.
+pub fn retry_at(dir: &Path) -> Option<i64> {
+    let time = fs::read_to_string(gate_path(dir))
+        .ok()?
+        .trim()
+        .parse::<i64>()
+        .ok()?;
+    (1..=86400)
+        .contains(&time.saturating_sub(Utc::now().timestamp()))
+        .then_some(time)
+}
+
 fn guard(dir: &Path) -> Result<()> {
-    if let Some(time) = fs::read_to_string(gate_path(dir))
-        .ok()
-        .and_then(|s| s.parse::<i64>().ok())
-    {
+    if let Some(time) = retry_at(dir) {
         let left = time - Utc::now().timestamp();
-        if (1..=86400).contains(&left) {
-            bail!(
-                "DataTFT 暂时限制访问，约 {} 分钟后可再同步",
-                (left + 59) / 60
-            );
-        }
+        bail!(
+            "DataTFT 暂时限制访问，约 {} 分钟后可再同步",
+            (left.max(1) + 59) / 60
+        );
     }
     Ok(())
 }
@@ -374,10 +382,20 @@ mod tests {
     fn cooldown_is_persistent_and_isolated() {
         let dir = tempfile::tempdir().unwrap();
         assert!(guard(dir.path()).is_ok());
-        assert!(backoff(dir.path(), Utc::now().timestamp() + 400).is_err());
+        let until = Utc::now().timestamp() + 400;
+        assert!(backoff(dir.path(), until).is_err());
         assert!(guard(dir.path()).is_err());
-        fs::write(gate_path(dir.path()), "0").unwrap();
-        assert!(guard(dir.path()).is_ok());
+        assert_eq!(retry_at(dir.path()), Some(until));
+        for bad in [
+            "0",
+            "not a timestamp",
+            "-9223372036854775808",
+            "9223372036854775807",
+        ] {
+            fs::write(gate_path(dir.path()), bad).unwrap();
+            assert!(retry_at(dir.path()).is_none());
+            assert!(guard(dir.path()).is_ok());
+        }
     }
     #[test]
     #[ignore = "requires a local DataTFT catalog and guide snapshot"]

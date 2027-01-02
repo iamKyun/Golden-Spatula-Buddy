@@ -55,6 +55,7 @@
 <script src="studio.js" defer></script>
 <script src="coach.js" defer></script>
 <script src="release-notes.js" defer></script>
+<script src="library-sync.js" defer></script>
 <script src="settings.js" defer></script>
 <script src="match.js" defer></script>
 <script src="guide.js" defer></script>
@@ -62,7 +63,7 @@
 </head>
 <body>
 <header data-tauri-drag-region="deep">
-  <div class="brand"><img src="mark.png" width="36" height="36" draggable="false" alt=""><b>金铲铲搭子</b><span class="tag" id="version">S19</span></div>
+  <div class="brand"><img src="mark.png" width="36" height="36" draggable="false" alt=""><b>金铲铲搭子</b><span class="tag" id="version" hidden></span></div>
   <nav aria-label="功能导航">
     <button class="on" data-do="tab" data-id="live" aria-current="page" data-glyph="swords" data-caption="对局" aria-label="对局 · 本局教练与推荐"></button>
     <button data-do="tab" data-id="library" data-glyph="library" data-caption aria-label="阵容库"></button>
@@ -301,6 +302,7 @@
           <span class="droplet"></span><span class="droplet"></span><span class="droplet"></span>
         </span>
         <div role="status"><strong id="emptyTitle">等待对局</strong><p id="emptyHint">读盘后自动分析</p></div>
+        <button type="button" class="outline" data-do="sync" data-retry data-glyph="refresh" data-caption="重新同步" aria-label="重新同步赛季资料" hidden></button>
       </div>
     </div>
     <div id="railLog" role="log" aria-live="polite" aria-label="本局教练消息" tabindex="0" hidden></div>
@@ -353,7 +355,12 @@
         <button id="newRoster" class="primary" type="button" data-do="newRoster" data-glyph="rosterAdd" data-caption="新建阵容" aria-label="新建自定义阵容"></button>
       </div>
     </div>
-    <div id="list"></div>
+    <div id="list">
+      <div class="blank" id="libraryPending">
+        <h2></h2><p role="status"></p>
+        <button type="button" class="outline" data-do="sync" data-retry data-glyph="refresh" data-caption="重新同步" aria-label="重新同步赛季资料" hidden></button>
+      </div>
+    </div>
     </section>
     <section id="guide" aria-labelledby="guideName" hidden>
       <div id="guideBar"></div>
@@ -562,7 +569,7 @@
       <h2 id="dataTitle">数据</h2>
       <div class="prefBlock">
         <div class="prefRow">
-          <span>阵容数据<small id="dataStatus"></small></span>
+          <span>阵容数据<small id="dataStatus"></small><small id="syncIssue" role="status" hidden></small></span>
           <button id="sync" class="outline" data-do="sync" data-glyph="refresh" data-caption="同步数据" aria-label="更新阵容数据和知识库"></button>
         </div>
         <div class="prefRow" id="visionRow">

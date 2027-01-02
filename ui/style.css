@@ -233,7 +233,9 @@ header:has(.windowButtons[hidden]){padding-right:16px}
 .card .traits span{white-space:nowrap}
 .card .stats .stat+.stat{position:relative}
 .card .stats .stat+.stat::before{content:"";position:absolute;top:5px;bottom:4px;width:1px;left:-10px;background:var(--line)}
-#sync:disabled svg{animation:refresh 1.5s linear infinite}
+#sync[aria-busy=true] svg{animation:refresh 1.5s linear infinite}
+#libraryPending p{margin:8px auto 16px;line-height:1.65;max-width:36em;overflow-wrap:anywhere}
+#syncIssue{overflow-wrap:anywhere}
 @keyframes refresh{to{transform:rotate(360deg)}}
 .subTitle{display:flex;align-items:center;gap:8px;font-size:15px}
 .origin,.routeLabel{display:inline-flex;align-items:center;gap:4px;font-weight:500;line-height:18px;font-size:11px;letter-spacing:.15px;padding:1px 7px;border-radius:5px;color:var(--mint);background:var(--mint-bg)}
@@ -308,4 +310,4 @@ body:has(dialog[open]) header .tools,body:has(dialog[open]) header nav{opacity:.
 
   .tools .outline{padding:0 7px}
 }
-@media(prefers-reduced-motion:reduce){#sync:disabled svg{animation:none}}
+@media(prefers-reduced-motion:reduce){#sync[aria-busy=true] svg{animation:none}}

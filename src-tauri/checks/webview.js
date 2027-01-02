@@ -591,7 +591,19 @@
         pane('data');
         if(calls.length||!visible('sync')||!visible('syncVision')||visible('appUpdateRow'))throw Error('数据和应用更新应独立');
         check.settingCaptions&&=hasCaption('#sync','同步数据')&&hasCaption('#syncVision','检查更新');
-        if(!narrow)await snap('dataSettings');
+        if(!narrow){
+          await snap('dataSettings');
+          const prior=q('#source').textContent,team=q('#matchTarget').innerHTML;
+          receive({type:'progress',data:'同步赛季资料'});
+          receive({type:'syncIssue',data:{message:'稍后再试',retryAt:Math.floor(Date.now()/1000)+300}});
+          receive({type:'progress',data:''});
+          Settings.refreshData();
+          const blocked=visible('syncIssue')&&!active('sync')&&q('#syncIssue').textContent.includes('后可重新同步');
+          LibrarySync.ready();
+          check.syncRecovery=blocked&&active('sync')&&!visible('syncIssue')&&q('#source').textContent===prior&&
+            q('#matchTarget').innerHTML===team&&!calls.length;
+          q('#toast').hidden=true;
+        }
         click('aboutShortcut');
         if(!sent('appUpdateState')||!visible('appUpdateRow')||visible('syncVision'))throw Error('版本号未直达关于');
         check.settingCaptions&&=hasCaption('#checkAppUpdate','检查更新')&&hasCaption('#openAppRelease','GitHub 发布页');
@@ -892,7 +904,8 @@
       blinking(keeper)||['march','hop','cheer'].includes(keeper.dataset.action));
     check.corgi=check.logo>=256&&q('.brand img').src===q('.appIdentity img').src&&q('.brand img').src.endsWith('/mark.png')&&
       keeper.querySelector('.coachBody').src.endsWith('/corgi.png')&&all('#railEmpty .coachMascot img').every(img=>img.naturalWidth>=img.clientWidth*2)&&
-      !!q('#matchTarget img.targetIcon')?.naturalWidth&&!q('#railEmpty :is(button,[tabindex],[role=button])')&&
+      !!q('#matchTarget img.targetIcon')?.naturalWidth&&all('#railEmpty :is(button,[tabindex],[role=button])').every(el=>
+        el.matches('button[data-retry][data-do=sync][hidden]')&&!el.closest('.coachMascot')&&!el.getClientRects().length)&&
       !q('#railTitle .coachMascot').clientWidth&&getComputedStyle(keeper).pointerEvents==='none';
     check.pinIdle=!!q('.coachGlass').clientHeight&&!!keeper.clientWidth&&
       q('#emptyHint').textContent.includes('已置顶')&&q('.coachGlass').scrollWidth<=q('.coachGlass').clientWidth+1;

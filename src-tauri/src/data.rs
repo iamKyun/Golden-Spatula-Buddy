@@ -13,7 +13,7 @@ mod diagrams;
 mod forms;
 mod lineup;
 pub use artwork::icons;
-pub use datatft::{allowed_url, comp_url, detail, sync, DATABASE_URL, PROVIDER};
+pub use datatft::{allowed_url, comp_url, detail, retry_at, sync, DATABASE_URL, PROVIDER};
 
 pub fn valid_comp_id(id: &str) -> bool {
     lineup::strategy_id(id) || lineup::group_id(id)

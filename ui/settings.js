@@ -700,7 +700,7 @@ const Settings=(()=>{
         :'共 '+db.comps.length+' 套';
       status.append(scope);
     }
-    $('#sync').disabled=progress;
+    LibrarySync.refresh();
   }
   function open(section='general'){
     if(dialog.open)return;

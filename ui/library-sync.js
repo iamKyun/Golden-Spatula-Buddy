@@ -1,0 +1,80 @@
+// Only the first sync owns the empty coach and library. A background refresh
+// must leave the active board, selected team and conversation untouched.
+const LibrarySync=(()=>{
+  let busy=false,issue='',retryAt=0,wake;
+  const blocked=()=>retryAt>Date.now();
+  function notice(){
+    if(!retryAt)return issue;
+    if(!blocked())return '现在可以重新同步。';
+    const until=new Date(retryAt);
+    const day=until.toDateString()===new Date().toDateString()?'':'明天 ';
+    const time=until.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+    return 'DataTFT 暂时限制访问，'+day+time+' 后可重新同步。';
+  }
+  function refresh(){
+    const message=notice(),waiting=blocked();
+    $('#sync').disabled=busy||waiting;
+    $('#sync').setAttribute('aria-busy',String(busy));
+    $('#syncIssue').hidden=!message;
+    $('#syncIssue').textContent=message;
+    if(db)return;
+    const title=message?'赛季资料尚未就绪':busy?'同步赛季资料':'正在加载阵容';
+    const hint=message||$('#progress').textContent||'正在读取本地资料…';
+    $('#emptyTitle').textContent=title;
+    $('#emptyHint').textContent=hint;
+    $('#railState').textContent=message?'等待同步':'加载中';
+    $('#libraryPending h2').textContent=title;
+    $('#libraryPending p').textContent=hint;
+    for(const button of $$('[data-retry]')){
+      button.hidden=!message;
+      button.disabled=busy||waiting;
+    }
+  }
+  function clear(){
+    clearTimeout(wake);
+    issue='';retryAt=0;
+  }
+  function failed(data){
+    clear();
+    issue=data?.message||'无法同步赛季资料，请检查网络后重试。';
+    if(Number.isSafeInteger(data?.retryAt)){
+      const delay=data.retryAt*1000-Date.now();
+      if(delay>0&&delay<=86400000){
+        retryAt=data.retryAt*1000;
+        // The timer only enables local controls. A retry always needs a click.
+        wake=setTimeout(refresh,delay+50);
+      }
+    }
+    if(db)toast('未能更新，继续使用本地阵容 · '+notice());
+    refresh();
+  }
+  function progress(text){
+    busy=!!text;
+    $('#progress').textContent=text;
+    refresh();
+  }
+  function retry(){
+    if(busy||blocked())return;
+    clear();
+    progress('准备同步赛季资料…');
+    send('sync',{},()=>{
+      progress('');
+      failed({message:'无法启动同步，请重新打开搭子。'});
+    });
+  }
+  function controls(disabled){
+    for(const button of $$('.deskTools button,#boardToggle,#search,#sort,#libraryFilter'))button.disabled=disabled;
+  }
+  function init(){
+    controls(true);
+    refresh();
+    window.addEventListener('focus',()=>{if(retryAt)refresh();});
+  }
+  function ready(){
+    clear();
+    for(const button of $$('[data-retry]'))button.hidden=true;
+    if(!started)controls(false);
+    refresh();
+  }
+  return {init,progress,failed,ready,retry,refresh};
+})();

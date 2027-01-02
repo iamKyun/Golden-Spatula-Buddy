@@ -113,7 +113,11 @@ fn sync(app: AppHandle) {
             }
             Err(e) => {
                 let _ = state.model_checks.try_send(());
-                post(&app, "toast", format!("同步失败，保留本地数据 · {e}"));
+                post(
+                    &app,
+                    "syncIssue",
+                    json!({"message":e.to_string(), "retryAt":data::retry_at(&state.dir)}),
+                );
             }
         }
         state.busy.store(false, Ordering::SeqCst);

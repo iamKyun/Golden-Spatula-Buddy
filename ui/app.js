@@ -52,7 +52,7 @@ $('.dataCredits').addEventListener('click',event=>{
 });
 const empty=()=>({units:[],shop:[],traits:{}});
 let db, mismatch=0, heroes={},traitMap={},items={},live=false,tab='live',source='',signal='',res='',interval=2,manual=empty(),auto=empty(),state=null;
-let excluded=empty(),timer,picker='',cost=0,progress=false,artRev=0;
+let excluded=empty(),timer,picker='',cost=0,artRev=0;
 let result=[],hovered=false,started=false;
 const alias={'阿卡丽·K/DA':'K/DA阿卡丽','阿卡丽·真实伤害':'真伤阿卡丽',烈娜塔戈拉斯克:'烈娜塔',努努和威朗普:'努努',莫德凯撒:'莫德凯撒',蒙多医生:'蒙多',弗拉基米尔:'吸血鬼',厄运小姐:'女枪'};
 const short=n=>alias[n]||n;
@@ -524,7 +524,8 @@ document.addEventListener('click',e=>{
     case 'stage':case 'plan':Guide.choose(action,Number(id));break;
     case 'copy':Lineup.copy(id);break;
     case 'strategyDetail':send(action,{id,set:db.set,version:db.version});break;
-    case 'sync':case 'syncVision':case 'source':case 'heroSource':send(action,{id});break;
+    case 'sync':LibrarySync.retry();break;
+    case 'syncVision':case 'source':case 'heroSource':send(action,{id});break;
   }
 });
 document.addEventListener('change',e=>{
@@ -661,6 +662,7 @@ function receive(msg){
       if(dialog.open)closeModal(true);
       Lineup.refresh(data);
       db=data;
+      LibrarySync.ready();
       Settings.vision({set:db.set,phase:'idle',detail:'自动匹配赛季模型'});
       Journal.library(db);
       heroes=Object.fromEntries(db.heroes.map(h=>[h.id,h]));
@@ -671,6 +673,7 @@ function receive(msg){
       Notebook.load();
       Studio.library();
       $('#version').textContent='S'+db.set+'  ·  '+db.version;
+      $('#version').hidden=false;
       $('#source').textContent=num(db.battles)+' 局  ·  '+new Date(db.updated).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+' 同步';
       render(true);Settings.refreshData();
       if(!started){
@@ -700,7 +703,8 @@ function receive(msg){
     case 'matchLogStatus':
       $('#matchLogHint').textContent=data;break;
     case 'visionUpdate':Settings.vision(data);break;
-    case 'progress':progress=!!data;$('#progress').textContent=data;$('#sync').disabled=progress;break;
+    case 'progress':LibrarySync.progress(data);break;
+    case 'syncIssue':LibrarySync.failed(data);break;
     case 'error':
       if(live&&data==='等待金铲铲 PC 版启动'&&(mismatch||Coach.hasSession()||Journal.active())){
         Journal.finish();clearBoard();source='live';
@@ -735,7 +739,7 @@ function receive(msg){
     case 'toast':toast(data);break;
   }
 }
-$('#list').innerHTML='<div class="blank"><h2>正在加载阵容</h2>可在「设置 → 数据」点击「同步数据」重试。</div>';
+LibrarySync.init();
 setStatus();
 if(native){
   native.event.listen('buddy-message',ev=>receive(ev.payload)).then(async()=>{

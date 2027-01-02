@@ -18,7 +18,7 @@ let write,blocked=false;
 const context=vm.createContext({
   document:{documentElement:{dataset:{}},querySelector:s=>element(s.slice(1)),querySelectorAll:()=>[],getElementById:element,
     addEventListener(name,fn){if(name==='click')clicks.add(fn);}},
-  window:{chrome:{webview:{addEventListener:noop,postMessage(msg){
+  window:{addEventListener:noop,chrome:{webview:{addEventListener:noop,postMessage(msg){
     assert.notEqual(msg.type,'voice');
     if(msg.type==='voiceCatalog')catalogRequests.push({...msg});
     if(msg.type==='sound')messages.push(msg.cue);
@@ -39,7 +39,7 @@ const context=vm.createContext({
 });
 const run=code=>vm.runInContext(code,context);
 element('settingsPage').hidden=true;
-for(const name of ['sounds','lineup','roster','mains','lock-offer','team-choice','coach','settings','app']){
+for(const name of ['sounds','lineup','roster','mains','lock-offer','team-choice','coach','library-sync','settings','app']){
   run(fs.readFileSync(require.resolve('../ui/'+name+'.js'),'utf8'));
 }
 run(`
