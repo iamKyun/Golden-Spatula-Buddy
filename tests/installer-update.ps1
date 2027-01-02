@@ -3,7 +3,8 @@
 # Never install a release build, touch the real uninstall entry or launch the game helper.
 param(
   [ValidatePattern('^[a-z0-9-]+$')][string]$Sandbox='installer-update',
-  [switch]$TestTimeout
+  [switch]$TestTimeout,
+  [switch]$LongPath
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -19,6 +20,10 @@ $reg="Software\GoldenSpatulaBuddy-UpdateTest-$guid"
 $entry="HKCU:\$reg"
 if (Test-Path -LiteralPath $entry) {throw 'Test registry collision'}
 $install=Join-Path $case '安装 目录'
+if ($LongPath) {
+  if ($install.Length -gt 215) {throw 'Use a shorter workspace path for the 215-character install fixture'}
+  $install=$install.PadRight(215,'测')
+}
 $exe=Join-Path $install 'GoldenSpatulaBuddy.exe'
 $flags='/S /BUDDYUPDATE'
 $oldTemp=$env:TEMP,$env:TMP,$env:TMPDIR
@@ -263,6 +268,33 @@ try {
     }
     if ($app.HasExited -or (Test-Path -LiteralPath "$install/signalled-$($app.Id)")) {throw 'Invalid update shut down the old application'}
   } finally { Stop-UpdateProbe $app }
+  # A file in place of a model directory must not lead to a partially written app.
+  foreach ($relative in 'models','models/builtin') {
+    $folder=(Resolve-Path -LiteralPath (Join-Path $install $relative)).ProviderPath
+    $saved=[IO.Path]::GetFullPath((Join-Path $case 'saved-models'))
+    if ($folder -cne [IO.Path]::GetFullPath((Join-Path $install $relative)) -or
+        [IO.Path]::GetDirectoryName($saved) -cne $case -or
+        ((Get-Item -LiteralPath $folder).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw 'Unexpected test model directory'
+    }
+    [IO.Directory]::Move($folder,$saved)
+    try {
+      Set-Content -LiteralPath $folder -Value 'occupied' -NoNewline
+      Invoke-UpdateFixture $new '/S' 5
+      $app=Start-UpdateProbe $exe
+      try {
+        Invoke-UpdateFixture $new $flags 5 $app.Id
+        if ($app.HasExited -or (Test-Path -LiteralPath "$install/signalled-$($app.Id)")) {
+          throw 'Model directory conflict shut down the running application'
+        }
+      } finally { Stop-UpdateProbe $app }
+      if ([IO.File]::ReadAllText($folder) -cne 'occupied') {throw 'Overwritten model directory placeholder'}
+    } finally {
+      if (Test-Path -LiteralPath $folder -PathType Leaf) {Remove-Item -LiteralPath $folder}
+      [IO.Directory]::Move($saved,$folder)
+    }
+    Assert-InstalledVersion $oldVersion
+  }
   # Sharing for read/write still denies the delete access needed by MoveFileEx.
   foreach ($target in "$install/models/mobilenet.onnx","$install/models/builtin/onnxruntime.dll",$exe,"$install/LICENSE") {
     $app=Start-UpdateProbe $exe
@@ -314,6 +346,8 @@ try {
     Invoke-UpdateFixture $old $flags 9 $app.Id
     if ($app.HasExited -or (Test-Path -LiteralPath "$install/signalled-$($app.Id)")) {throw 'Downgrade shut down a newer app'}
   } finally { Stop-UpdateProbe $app }
+  # A same-version repair must restore a missing model even after a successful upgrade.
+  Remove-Item -LiteralPath "$install/models/builtin/identity.onnx"
   Invoke-UpdateFixture $new '/S' 0
   Start-Sleep -Milliseconds 500
   Assert-InstalledVersion '1.3.4'
@@ -371,6 +405,7 @@ try {
   Assert-InstalledVersion '1.3.5'
   if ([IO.File]::ReadAllText($legacyGuide) -cne 'legacy personal copy') {throw 'Reinstall changed the retired guide'}
   Write-Output 'PASS • alpha and beta to stable, channel order, same-version repair, strict registry and EXE checks, preserved legacy guide'
+  if ($LongPath) {Write-Output 'PASS • 215-character installation path, staged upgrade and uninstall'}
   $done=$true
 } finally {
   $env:TEMP,$env:TMP,$env:TMPDIR=$oldTemp

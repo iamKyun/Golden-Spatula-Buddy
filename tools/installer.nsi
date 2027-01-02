@@ -17,6 +17,7 @@ SetDatablockOptimize on
 !define PRODUCT "Golden Spatula Buddy"
 !define EXE "GoldenSpatulaBuddy.exe"
 !define REMOVE "Uninstall-GoldenSpatulaBuddy.exe"
+!define STAGED_REMOVE "remove.exe"
 !define STAMP ".GoldenSpatulaBuddy.ini"
 !define ID "cc.yike.jcchelper"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoldenSpatulaBuddy"
@@ -165,14 +166,24 @@ FunctionEnd
 
 ; Only these paths belong to the application. Do not follow junctions or file
 ; links into another tree, including during an upgrade or an uninstall.
-!macro CheckPath path
+!macro CheckNode path expected
   System::Call 'kernel32::GetFileAttributesW(w "${path}") i.r8'
   ${If} $8 != -1
-    IntOp $8 $8 & 0x400
-    ${If} $8 != 0
-      !insertmacro StopSetup 5 "安装目录或程序文件使用了链接。请改用独立的本地文件夹。"
+    ; Reject both links and a file occupying a directory (or the reverse)
+    ; before any regular install overwrites the EXE or an update signals it.
+    IntOp $8 $8 & 0x410
+    ${If} $8 != ${expected}
+      !insertmacro StopSetup 5 "安装路径含链接或同名文件冲突。请核对 ${path} 后重试。"
     ${EndIf}
   ${EndIf}
+!macroend
+
+!macro CheckPath path
+  !insertmacro CheckNode "${path}" 0
+!macroend
+
+!macro CheckDirectory path
+  !insertmacro CheckNode "${path}" 16
 !macroend
 
 !include "${PAYLOAD}\builtin.nsh"
@@ -193,9 +204,9 @@ FunctionEnd
 !macroend
 
 !macro CheckTree
-  !insertmacro CheckPath "$INSTDIR"
-  !insertmacro CheckPath "$INSTDIR\models"
-  !insertmacro CheckPath "$INSTDIR\models\builtin"
+  !insertmacro CheckDirectory "$INSTDIR"
+  !insertmacro CheckDirectory "$INSTDIR\models"
+  !insertmacro CheckDirectory "$INSTDIR\models\builtin"
   !insertmacro CheckPath "$INSTDIR\${STAMP}"
   !insertmacro CheckPath "$INSTDIR\${REMOVE}"
   !insertmacro CheckPayload CheckPath
@@ -520,7 +531,7 @@ Function CleanStage
   ${EndIf}
   !insertmacro SupportFiles RemoveFile "$UpdateStage\"
   Delete "$UpdateStage\${EXE}"
-  Delete "$UpdateStage\${REMOVE}"
+  Delete "$UpdateStage\${STAGED_REMOVE}"
   RMDir "$UpdateStage\models\builtin"
   RMDir "$UpdateStage\models"
   RMDir "$UpdateStage"
@@ -566,11 +577,11 @@ FunctionEnd
 !macroend
 
 Function CheckStage
-  !insertmacro CheckPath "$UpdateStage"
-  !insertmacro CheckPath "$UpdateStage\models"
-  !insertmacro CheckPath "$UpdateStage\models\builtin"
+  !insertmacro CheckDirectory "$UpdateStage"
+  !insertmacro CheckDirectory "$UpdateStage\models"
+  !insertmacro CheckDirectory "$UpdateStage\models\builtin"
   !insertmacro SupportFiles CheckStaged ""
-  !insertmacro CheckStaged "${REMOVE}"
+  !insertmacro CheckStaged "${STAGED_REMOVE}"
   !insertmacro CheckStaged "${EXE}"
   StrCpy $9 $UpdateStage
   Call ReadProduct
@@ -583,11 +594,15 @@ Function CheckStage
     !insertmacro StopSetup 7 "更新临时文件与安装包不符。请重新下载更新。"
 FunctionEnd
 
-!macro PromoteFile relative
-  System::Call 'kernel32::MoveFileExW(w "$UpdateStage\${relative}", w "$INSTDIR\${relative}", i 9) i.r0'
+!macro PromoteAs staged relative
+  System::Call 'kernel32::MoveFileExW(w "$UpdateStage\${staged}", w "$INSTDIR\${relative}", i 9) i.r0'
   ${If} $0 == 0
     !insertmacro StopSetup 7 "无法替换 ${relative}。请关闭相关程序，重新运行已下载的安装包。"
   ${EndIf}
+!macroend
+
+!macro PromoteFile relative
+  !insertmacro PromoteAs "${relative}" "${relative}"
 !macroend
 
 !macro InstallBuiltin relative
@@ -628,8 +643,11 @@ Section "安装${APP}"
   !insertmacro SetDestination "$OutputRoot\models\builtin"
   !insertmacro BuiltinFiles InstallBuiltin ""
   !insertmacro SetDestination "$OutputRoot"
-  WriteUninstaller "$OutputRoot\${REMOVE}"
-  ${If} $UpdateRoot == ""
+  ; Keep the temporary uninstall path under MAX_PATH for 215-character installs.
+  ${If} $UpdateRoot != ""
+    WriteUninstaller "$OutputRoot\${STAGED_REMOVE}"
+  ${Else}
+    WriteUninstaller "$OutputRoot\${REMOVE}"
     WriteINIStr "$INSTDIR\${STAMP}" "${ID}" "State" "installed"
   ${EndIf}
   ${If} ${Errors}
@@ -645,7 +663,7 @@ Section "安装${APP}"
     !insertmacro SetDestination "$INSTDIR\models\builtin"
     !insertmacro SetDestination "$INSTDIR"
     !insertmacro SupportFiles PromoteFile ""
-    !insertmacro PromoteFile "${REMOVE}"
+    !insertmacro PromoteAs "${STAGED_REMOVE}" "${REMOVE}"
     !insertmacro PromoteFile "${EXE}"
     Call CleanStage
   ${EndIf}
