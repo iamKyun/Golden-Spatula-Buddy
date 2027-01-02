@@ -99,6 +99,19 @@ def markdown(report):
             fields.extend(cells(row[split]))
         fields.append(str(row.get("synthetic", 0)))
         lines.append("| " + " | ".join(fields) + " |")
+    if "links" in report:
+        links = report["links"]
+        lines.extend(["", "## 重播核对", "",
+                      f"有时间戳的录像 {links['timed_recordings']} 段，缺时间戳的真实裁片 {links['missing_time']} 张。"
+                      f"发现 {len(links['leads'])} 对疑似重播，其中 {links['unlinked']} 对还没有关联。",
+                      "下列序号从记录文件的第 1 条开始。请核对两处画面和时间线，未发现相似片段也不能证明对局独立。"])
+        split_name = {"train": "训练", "valid": "验证", "test": "测试"}
+        for pair in links["leads"]:
+            first, last = pair["examples"]
+            state = "已关联" if pair["linked"] else "待核对"
+            where = " / ".join(split_name[k] for k in pair["splits"])
+            lines.append(f"- {state} · {where} · "
+                         f"第 {first[0]}、{first[1]} 条与第 {last[0]}、{last[1]} 条")
     return "\n".join(lines) + "\n"
 
 
@@ -112,15 +125,18 @@ def main():
     library = read(args.library)
     ids = checked_spec(args.model, library)["ids"] if args.model else None
     # Use the trainer's checks for crop size and source, game and duplicate isolation.
-    rows, _, _ = dataset(args.records, ["?"] + [str(h["id"]) for h in library["heroes"]])
+    from identity_links import scan
+    rows, images, _ = dataset(args.records, ["?"] + [str(h["id"]) for h in library["heroes"]])
     report = coverage(library, rows, ids)
+    report["links"] = scan(rows, images)
     args.out.mkdir(parents=True, exist_ok=True)
     target = args.out / "coverage.json"
     if target.resolve() in (args.library.resolve(), args.records.resolve()):
         parser.error("Use a separate report directory")
     write(target, report)
     (args.out / "coverage.md").write_text(markdown(report), encoding="utf-8")
-    print(json.dumps({k: v for k, v in report.items() if k not in ("unlabeled", "rows")}))
+    summary = {k: v for k, v in report.items() if k not in ("unlabeled", "rows", "links")}
+    print(json.dumps(dict(summary, unlinked=report["links"]["unlinked"])))
 
 
 if __name__ == "__main__":
