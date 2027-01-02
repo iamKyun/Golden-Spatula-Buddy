@@ -143,7 +143,7 @@ pub(super) fn square_pc_title(rect: Rect) -> bool {
         && rect.w.abs_diff(rect.h) <= 2
 }
 
-fn single_title(net: &mut Session, b: &Pixels, rect: Rect, r: &Roster) -> Option<String> {
+fn confirmed_title(net: &mut Session, b: &Pixels, rect: Rect, r: &Roster) -> Option<String> {
     let (green, gold) = backdrop(b, rect);
     let id = name(net, b, rect, r, false).ok()?;
     // The second pass resamples the green channel before thresholding. The
@@ -249,9 +249,17 @@ fn backdrop(b: &Pixels, rect: Rect) -> (u8, bool) {
     )
 }
 
-fn read_title(net: &mut Session, b: &Pixels, rect: Rect, r: &Roster) -> Option<String> {
-    if square_pc_title(rect) {
-        return single_title(net, b, rect, r);
+fn read_title(
+    net: &mut Session,
+    b: &Pixels,
+    rect: Rect,
+    r: &Roster,
+    confirm: bool,
+) -> Option<String> {
+    // On a small panel a rolling title can already touch the crop while
+    // the top stroke has not arrived. Require two different masks to agree.
+    if square_pc_title(rect) || confirm {
+        return confirmed_title(net, b, rect, r);
     }
     if let Ok(id) = name(net, b, rect, r, false) {
         return Some(id);
@@ -304,17 +312,19 @@ impl super::Local {
                 evidence != Some(false)
             }
         };
-        let found = read_title(net, b, rect, roster).filter(accept);
+        // The top of a freshly dealt card enters the slot before the
+        // name settles. The lower edge is normally flush on small screens.
+        let (_, top, _, _) = shop::name_region(strip.pc, strip.rail, slot, band).bounds(b);
+        let at_top = rect.y <= top;
+        let confirm = strip.rail.is_some() && at_top;
+        let found = read_title(net, b, rect, roster, confirm).filter(accept);
         #[cfg(test)]
         let found = found.or_else(|| {
-            let second = self.name_trial.as_mut()?;
-            // During a drag or shop reveal the title can slide into the
-            // crop from above. Never supplement a cut-off top stroke.
-            let (_, top, _, _) = shop::name_region(strip.pc, strip.rail, slot, band).bounds(b);
-            if rect.y <= top {
+            if at_top {
                 return None;
             }
-            read_title(second, b, rect, roster).filter(accept)
+            let second = self.name_trial.as_mut()?;
+            read_title(second, b, rect, roster, false).filter(accept)
         });
         if let Some(id) = found {
             strip.ids[slot] = Some(id);

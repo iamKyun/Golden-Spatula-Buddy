@@ -178,6 +178,12 @@ fn forced_game_reads_keep_replay_isolation_but_imports_start_fresh() {
     assert!(!refresh.carries_replay(&cache, false));
 }
 impl Cache {
+    // A few pixels distinguish 84 from 64. A coarse cache key for the
+    // whole HUD can miss that change, so read the small counter every frame.
+    fn refresh_pc_gold(&mut self, src: &Pixels, rail: Option<shop::rail::Rail>) {
+        let band = crate::viewport::Viewport::from((src.width, src.height)).shop_pixels(src);
+        self.data.economy.gold = readouts::strip_gold(&band, true, rail);
+    }
     fn changed(&mut self, index: usize, region: Region, b: &Pixels, force: bool) -> bool {
         let key = region.key(b);
         if !force {
@@ -1193,7 +1199,7 @@ impl Reader {
                 readouts::compact_wallet(&src, &mut self.cache.pc_wallet);
             }
             if let Some(r) = rail {
-                readouts::desktop_wallet(&src, r, &mut self.cache.pc_wallet);
+                readouts::desktop_level_xp(&src, r, &mut self.cache.pc_wallet);
             }
             let a = &self.cache.classic_wallet;
             let p = &self.cache.pc_wallet;
@@ -1210,6 +1216,11 @@ impl Reader {
             self.cache.data.economy.hp = hp;
         }
         let pc = self.cache.data.pc;
+        // The wide scan can still identify the layout. Without a measured
+        // rail, only the centred, plain numeric label can authorize spending.
+        if pc && (rail.is_some() || (matches!(mode, ScanMode::Game { .. }) && !replay)) {
+            self.cache.refresh_pc_gold(&src, rail);
+        }
         if self
             .cache
             .changed(5, Region(853, 81, 995, 823), &src, force || layout_changed)
@@ -1375,8 +1386,8 @@ impl Reader {
                 self.find_heroes(boosted, &mut shop, true);
             }
             if shop.len() < 5 && strip.ids.iter().any(Option::is_none) {
-                let (area, res) = if rail.is_some() {
-                    (Region(246, 958, 886, 999), 4850)
+                let (area, res) = if let Some(r) = rail {
+                    (r.retry_region(false), 4850)
                 } else {
                     (SHOP, 3600)
                 };

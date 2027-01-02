@@ -6,8 +6,15 @@ use crate::capture::Pixels;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Rail {
     pub top: i32,
-    pub edge: u16,           // normalized for the full and cropped readers
+    pub edge: u16, // normalized for the full and cropped readers
+    pub clipped: Option<Clipped>,
     pub centers: [usize; 5], // thousandths of the actual client width
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Clipped {
+    full_height: usize,
+    card_height: u16,
 }
 
 impl Rail {
@@ -26,24 +33,64 @@ impl Rail {
     }
 
     pub(super) fn name_band(self, band: bool) -> (u16, u16) {
-        let card = 1000 - self.edge as i32;
+        let card = self.card_height();
         (
             self.line(card * 747 / 1000, band),
             self.line(card * 890 / 1000, band),
         )
     }
 
+    pub(super) fn card_height(self) -> i32 {
+        i32::from(self.clipped.map_or(1000 - self.edge, |c| c.card_height))
+    }
+
+    // The compact wallet already includes a small inset. Move the reading
+    // window by the remaining measured horizontal displacement only.
+    pub(in crate::reader) fn wallet_shift(self) -> u16 {
+        if self.clipped.is_some() {
+            (self.centers[2] as u16).saturating_sub(574)
+        } else {
+            0
+        }
+    }
+
+    pub(in crate::reader) fn retry_region(self, band: bool) -> super::Region {
+        let (a, z) = if self.clipped.is_some() {
+            self.name_band(band)
+        } else if band {
+            (844, 998)
+        } else {
+            (958, 999)
+        };
+        super::Region(246, a, 886, z)
+    }
+
     // Only the PC empty-card placeholder has both this dark surround and a
     // faint helmet with two cut-outs. A covered name or a solid panel fails.
     pub(super) fn vacant(self, b: &Pixels, slot: usize, band: bool) -> bool {
         let center = self.centers[slot];
-        let top = b.height * self.line(0, band) as usize / 1000;
-        if b.width < 640 || b.height - top < 58 || !(60..=940).contains(&center) {
+        let (top, height) = if let Some(c) = self.clipped {
+            let offset = if band { c.full_height * 730 / 1000 } else { 0 };
+            if b.height != c.full_height - offset || self.top < offset as i32 {
+                return false;
+            }
+            (
+                self.top as usize - offset,
+                c.full_height * usize::from(c.card_height) / 1000,
+            )
+        } else {
+            let top = b.height * self.line(0, band) as usize / 1000;
+            (top, b.height - top)
+        };
+        if b.width < 640 || b.height.saturating_sub(top) < 58 || !(60..=940).contains(&center) {
+            return false;
+        }
+        if top + height * 83 / 100 >= b.height {
             return false;
         }
         let point = |dx: i32, percent| {
             let x = b.width * (center as i32 + dx) as usize / 1000;
-            let y = top + (b.height - top) * percent / 100;
+            let y = top + height * percent / 100;
             (x, y)
         };
         for dx in [-39, -25, 25, 39] {
@@ -82,8 +129,12 @@ fn ink(b: &Pixels, x: usize, y: usize) -> bool {
 
 // A bought-out card can merge both gutters into one dark rectangle after
 // resampling. Only accept an actual edge of a full, card-width run.
-fn empty_edge(w: usize, expected: usize, dark: impl Fn(usize) -> bool) -> Option<usize> {
-    let radius = w * 28 / 1000;
+fn empty_edge(
+    w: usize,
+    expected: usize,
+    radius: usize,
+    dark: impl Fn(usize) -> bool,
+) -> Option<usize> {
     let a = expected - radius;
     let z = expected + radius;
     let (left, right, near) = match (dark(a), dark(z)) {
@@ -105,7 +156,24 @@ fn empty_edge(w: usize, expected: usize, dark: impl Fn(usize) -> bool) -> Option
 }
 
 pub(crate) fn locate(b: &Pixels) -> Option<Rail> {
-    locate_ink(b).or_else(|| compressed(b))
+    let (w, h) = (b.width, b.height);
+    if w < 640 || h < 360 {
+        return None;
+    }
+    let top = edge_row(b, 81, 89, 27, |x, y| ink(b, x, y));
+    let normal = w * 28 / 1000;
+    if let Some(rail) = top.and_then(|t| locate_ink(b, t, normal)) {
+        return Some(rail);
+    }
+    let grey = compressed_top(b);
+    if let Some(rail) = grey.and_then(|t| compressed(b, t, normal)) {
+        return Some(rail);
+    }
+    // A shifted, slightly enlarged HUD can move the outermost separator
+    // just beyond the normal search. Never infer it from the other three.
+    let wider = w * 32 / 1000;
+    top.and_then(|t| locate_ink(b, t, wider))
+        .or_else(|| grey.and_then(|t| compressed(b, t, wider)))
 }
 
 // A thin bright decoration can cross the strip above all five cards.
@@ -141,20 +209,14 @@ fn edge_row(
     None
 }
 
-fn locate_ink(b: &Pixels) -> Option<Rail> {
+fn locate_ink(b: &Pixels, top: usize, radius: usize) -> Option<Rail> {
     let (w, h) = (b.width, b.height);
-    if w < 640 || h < 360 {
-        return None;
-    }
-    // Look for a continuous strip of empty background ending at the card frames.
-    let top = edge_row(b, 81, 89, 27, |x, y| ink(b, x, y))?;
     // Validate all four separators. Reject panels and incomplete rows instead
     // of estimating a pitch from one or two cards.
     let mut gaps = [0i32; 4];
     let hits = |u| (1..=12).filter(|j| ink(b, u, top + j * h / 123)).count();
     for (slot, x) in gaps.iter_mut().enumerate() {
         let expected = w * (396 + 106 * slot) / 1000;
-        let radius = w * 28 / 1000;
         let gutter = |threshold| {
             let mut start = None;
             let mut best = (0, 0);
@@ -172,7 +234,7 @@ fn locate_ink(b: &Pixels) -> Option<Rail> {
         // At 720p and 1080p a narrow gutter can mix with a bright card
         // border. All four separators still need the same pitch.
         *x = gutter(9)
-            .or_else(|| empty_edge(w, expected, |u| hits(u) >= 9))
+            .or_else(|| empty_edge(w, expected, radius, |u| hits(u) >= 9))
             .or_else(|| if h <= 1080 { gutter(8) } else { None })? as i32;
     }
     from_gaps(w, h, top, gaps)
@@ -181,17 +243,20 @@ fn locate_ink(b: &Pixels) -> Option<Rail> {
 // Compression can tint the thin PC gutters the colour of the next card.
 // Require a real dark trough with brighter borders on *both* sides of all
 // four gaps, not just the expected column. Limit this fallback to small PCs.
-fn compressed(b: &Pixels) -> Option<Rail> {
+fn compressed_top(b: &Pixels) -> Option<usize> {
     let (w, h) = (b.width, b.height);
     if !(720..=1080).contains(&h) || !(1280..=1920).contains(&w) {
         return None;
     }
-    let top = edge_row(b, 83, 88, 24, |x, y| {
+    edge_row(b, 83, 88, 24, |x, y| {
         let [r, g, blue] = rgb(b, x, y);
         let gray = b.gray(x, y);
         (6..=37).contains(&gray) && r.max(g).max(blue) - r.min(g).min(blue) <= 34
-    })?;
-    let radius = w * 28 / 1000;
+    })
+}
+
+fn compressed(b: &Pixels, top: usize, radius: usize) -> Option<Rail> {
+    let (w, h) = (b.width, b.height);
     let pad = (w + 320) / 640;
     let mut gaps = [0i32; 4];
     for (slot, gap) in gaps.iter_mut().enumerate() {
@@ -226,7 +291,13 @@ fn compressed(b: &Pixels) -> Option<Rail> {
             }
             (dark >= 10 && contrast >= 9).then_some((strength + 13 * contrast + 5 * dark, x))
         };
-        *gap = (mid - radius..=mid + radius).filter_map(score).max()?.1 as i32;
+        let x = (mid - radius..=mid + radius).filter_map(score).max()?.1;
+        // An edge cut by the search boundary can move the estimated centre
+        // of the opposite card. Give the wider search the complete trough.
+        if x.abs_diff(mid) == radius {
+            return None;
+        }
+        *gap = x as i32;
     }
     from_gaps(w, h, top, gaps)
 }
@@ -244,9 +315,24 @@ fn from_gaps(w: usize, h: usize, top: usize, gaps: [i32; 4]) -> Option<Rail> {
     let centers = std::array::from_fn(|i| {
         ((mid + (i as f32 - 2.) * pitch) * 1000. / w as f32).round() as usize
     });
+    let edge = ((top * 1000 + h / 2) / h) as u16;
+    let visible = 1000 - edge;
+    // For an enlarged widescreen rail the frame can cut off the bottom
+    // padding. Derive the card height from the measured spacing, not from
+    // the truncated remainder. Never extrapolate a missing nameplate.
+    let measured = (pitch * 780. / h as f32).round() as u16;
+    let clipped = (crate::viewport::wide(w, h)
+        && centers[2] >= 578
+        && (14..=18).contains(&measured.saturating_sub(visible))
+        && measured * 88 / 100 <= visible)
+        .then_some(Clipped {
+            full_height: h,
+            card_height: measured,
+        });
     Some(Rail {
         top: top as i32,
-        edge: ((top * 1000 + h / 2) / h) as u16,
+        edge,
+        clipped,
         centers,
     })
 }
@@ -258,16 +344,84 @@ mod tests {
     #[test]
     fn empty_card_requires_two_visible_edges_one_pitch_apart() {
         assert_eq!(
-            empty_edge(1280, 642, |x| (524..661).contains(&x)),
+            empty_edge(1280, 642, 35, |x| (524..661).contains(&x)),
             Some(661)
         );
         assert_eq!(
-            empty_edge(1280, 506, |x| (524..661).contains(&x)),
+            empty_edge(1280, 506, 35, |x| (524..661).contains(&x)),
             Some(524)
         );
         for range in [524..540, 524..728, 480..580, 480..760] {
-            assert_eq!(empty_edge(1280, 506, |x| range.contains(&x)), None);
+            assert_eq!(empty_edge(1280, 506, 35, |x| range.contains(&x)), None);
         }
+    }
+
+    #[test]
+    fn clipped_card_uses_the_same_title_in_full_and_fast_reads() {
+        let r = from_gaps(1920, 1080, 935, [802, 1011, 1219, 1427]).unwrap();
+        assert_eq!(r.edge, 866);
+        assert_eq!(r.card_height(), 150);
+        assert_eq!(r.wallet_shift(), 7);
+        assert_eq!(r.name_band(false), (978, 999));
+        assert_eq!(r.name_band(true), (918, 996));
+        for band in [true, false] {
+            let area = r.retry_region(band);
+            assert_eq!((area.1, area.3), r.name_band(band));
+        }
+        let standard = from_gaps(1920, 1080, 917, [789, 994, 1199, 1404]).unwrap();
+        assert!(standard.clipped.is_none());
+        let native = from_gaps(2301, 1435, 1245, [922, 1166, 1410, 1654]).unwrap();
+        assert!(native.clipped.is_none());
+    }
+
+    #[test]
+    fn compact_or_shifted_alone_does_not_imply_a_clipped_nameplate() {
+        for top in 1240..=1248 {
+            let rail = from_gaps(2560, 1440, top, [1014, 1285, 1556, 1827]).unwrap();
+            assert!(rail.clipped.is_none());
+            assert_eq!(rail.wallet_shift(), 0);
+        }
+        let high = from_gaps(1920, 1080, 918, [802, 1010, 1218, 1426]).unwrap();
+        assert!(high.clipped.is_none());
+        let cut = from_gaps(1920, 1080, 955, [802, 1010, 1218, 1426]).unwrap();
+        assert!(cut.clipped.is_none());
+    }
+
+    #[test]
+    fn clipped_empty_slot_is_sampled_at_the_same_pixels_in_both_readers() {
+        let (width, height) = (1920, 1080);
+        let stride = width * 4 + 12;
+        let rail = from_gaps(width, height, 936, [802, 1011, 1219, 1427]).unwrap();
+        let mut data = vec![0; stride * height];
+        let mut point = |dx, percent: usize, gray: u8| {
+            let x = width * (rail.centers[1] as i32 + dx) as usize / 1000;
+            let y = 936 + 162 * percent / 100;
+            let start = y * stride + x * 4;
+            data[start..start + 3].copy_from_slice(&[gray - 2, gray, gray + 3]);
+        };
+        for dx in [-39, -25, 25, 39] {
+            for percent in [12, 29, 48, 65, 83] {
+                point(dx, percent, 24);
+            }
+        }
+        for (x, y) in [(-6, 47), (6, 47), (0, 78)] {
+            point(x, y, 24);
+        }
+        for (x, y) in [(-7, 35), (0, 35), (7, 35), (-11, 55), (11, 55)] {
+            point(x, y, 39);
+        }
+        let full = Pixels {
+            data: &data,
+            width,
+            height,
+            stride,
+            bgra: false,
+        };
+        let band = crate::viewport::Viewport::from((width, height)).shop_pixels(&full);
+        assert!(rail.vacant(&full, 1, false));
+        assert!(rail.vacant(&band, 1, true));
+        assert!(!rail.vacant(&band, 0, true));
+        assert!(!rail.vacant(&band, 1, false));
     }
 
     #[test]
@@ -282,6 +436,7 @@ mod tests {
             (2560, 1440, 1237, 277, 1053, false),
             (1694, 953, 824, 180, 673, true),
             (1920, 1080, 929, 205, 766, false),
+            (1920, 1080, 935, 208, 802, true),
             (3840, 2160, 1833, 410, 1579, true),
         ] {
             let stride = w * 4 + 32;
@@ -315,6 +470,7 @@ mod tests {
             }
             let rail = detect(&bytes).unwrap();
             assert_eq!(rail.top, edge as i32);
+            assert_eq!(rail.clipped.is_some(), offset == 802);
             for (i, u) in rail.centers.into_iter().enumerate() {
                 assert!((u * w / 1000).abs_diff(offset + i * pitch - pitch / 2) <= 2);
             }
@@ -333,6 +489,7 @@ mod tests {
         for (w, h, top, start, pitch, bgra) in [
             (1280, 720, 614, 524, 137, false),
             (1920, 1080, 917, 789, 205, true),
+            (1920, 1080, 936, 802, 208, false),
         ] {
             let stride = w * 4 + 16;
             let mut data = vec![160u8; h * stride];
@@ -344,7 +501,7 @@ mod tests {
                     stride,
                     bgra,
                 };
-                assert_eq!(locate_ink(&b), None); // lost chroma
+                assert_eq!(edge_row(&b, 81, 89, 27, |x, y| ink(&b, x, y)), None); // lost chroma
                 locate(&b)
             };
             let line = |bytes: &mut [u8], y: usize, first: usize, end: usize, grey| {

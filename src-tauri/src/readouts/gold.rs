@@ -1,14 +1,63 @@
 //! PC gold counter. Never infer a missing column from the previous wallet.
 use super::{glyph, parse, rgb, run_digits, white, Pixels, Rail, Region};
 
-pub(super) fn desktop_gold(b: &Pixels, rail: Rail, band: bool) -> Option<u16> {
+// The older PC layout has a standalone, centred number. A missing shop
+// rail on the newer layout exposes the coin, streak and panel headings in
+// this same search area. Check the *whole* ink box before segmenting digits.
+pub(super) fn plain_wallet(b: &Pixels) -> Option<u16> {
+    let (r, min, max) = (Region(508, 222, 570, 430), 50, 85);
+    let (x, y, w, h) = r.bounds(b);
+    let (mut left, mut top, mut right, mut end) = (w, h, 0, 0);
+    for v in 0..h {
+        for u in 0..w {
+            if white(b, x + u, y + v, 143) {
+                left = left.min(u);
+                top = top.min(v);
+                right = right.max(u + 1);
+                end = end.max(v + 1);
+            }
+        }
+    }
+    if right <= left {
+        return None;
+    }
+    let height = end.checked_sub(top)? * 1000;
+    let centre = (2 * x + left + right) * 500 / b.width;
+    if !(min * b.height..=max * b.height).contains(&height)
+        || !(531..=542).contains(&centre)
+        || cursor_on_counter(b, r)
+    {
+        return None;
+    }
+    let a = run_digits(b, r, min, max, 143);
+    let n = parse(&a, 999)?;
+    // Reject fragments on either side that were silently skipped by OCR.
+    let ink = (right - left) * 1000;
+    if a[0].0 != left
+        || (right - a.last()?.0) * 1000 > height
+        || ink < a.len() * height / 3
+        || ink > a.len() * height
+        || parse(&run_digits(b, r, min, max, 184), 999) != Some(n)
+    {
+        return None;
+    }
+    Some(n)
+}
+
+pub(super) fn desktop_gold(b: &Pixels, rail: Rail) -> Option<u16> {
     // Keep the bright glint above the wallet and the lower rim out of the
     // digit components. A joined glint can otherwise hide the units column.
-    let r = Region(541, rail.line(-34, band), 564, rail.line(-15, band));
+    let dx = rail.wallet_shift();
+    let r = Region(
+        541 + dx,
+        rail.line(-34, true),
+        564 + dx,
+        rail.line(-15, true),
+    );
     if cursor_on_counter(b, r) {
         return None;
     }
-    let (min, max) = if band { (31, 65) } else { (8, 18) };
+    let (min, max) = (31, 65);
     let cuts = if b.width < 1920 {
         [132, 142, 125, 145, 155]
     } else {
@@ -178,6 +227,45 @@ fn pc_gold_needs_centred_digits_at_wallet_spacing() {
 
 #[cfg(test)]
 #[test]
+fn plain_gold_needs_isolated_digits_at_the_legacy_position() {
+    let (width, height) = (1600, 900);
+    let stride = width * 4 + 16;
+    let digits = include_bytes!("../digits.bin");
+    let render = |left: usize, extra: bool, brightness: u8| {
+        let mut data = vec![0u8; height * stride];
+        for (i, digit) in [5, 2].into_iter().enumerate() {
+            for (j, &value) in digits[193 * digit + 1..].iter().take(192).enumerate() {
+                let x = left + i * 14 + j % 12;
+                let y = 728 + j / 12;
+                let a = y * stride + x * 4;
+                data[a..a + 3].fill(if value >= 143 { brightness } else { 0 });
+            }
+        }
+        if extra {
+            let p = 737 * stride + 821 * 4;
+            data[p..p + 3].fill(224);
+        }
+        let full = Pixels {
+            data: &data,
+            width,
+            height,
+            stride,
+            bgra: false,
+        };
+        let band = crate::viewport::Viewport::from((width, height)).shop_pixels(&full);
+        let mut cache = crate::reader::Cache::default();
+        cache.refresh_pc_gold(&full, None);
+        let n = cache.data.economy.gold;
+        assert_eq!(n, super::strip_gold(&band, true, None));
+        n
+    };
+    assert_eq!(render(845, false, 224), Some(52));
+    assert_eq!(render(867, false, 224), None);
+    assert_eq!(render(845, true, 224), None);
+    assert_eq!(render(845, false, 152), None);
+}
+
+#[test]
 fn small_pc_wallet_reads_touching_pair_and_rejects_broken_stem() {
     // At 720p the two anti-aliased columns can share a continuous run.
     // Exercise both the cropped and the full-height coordinate transforms.
@@ -186,6 +274,7 @@ fn small_pc_wallet_reads_touching_pair_and_rejects_broken_stem() {
     let rail = Rail {
         top: 614,
         edge: 853,
+        clipped: None,
         centers: [0; 5],
     };
     let mut data = vec![0u8; stride * height];
@@ -211,21 +300,45 @@ fn small_pc_wallet_reads_touching_pair_and_rejects_broken_stem() {
         }
     }
     let wallet = |pixels: &[u8], band: bool| {
-        let top = if band { height * 730 / 1000 } else { 0 };
-        desktop_gold(
-            &Pixels {
-                data: &pixels[top * stride..],
-                width,
-                height: height - top,
-                stride,
-                bgra: band,
-            },
-            rail,
-            band,
-        )
+        let full = Pixels {
+            data: pixels,
+            width,
+            height,
+            stride,
+            bgra: band,
+        };
+        if band {
+            let strip = crate::viewport::Viewport::from((width, height)).shop_pixels(&full);
+            super::strip_gold(&strip, true, Some(rail))
+        } else {
+            let mut cache = crate::reader::Cache::default();
+            cache.refresh_pc_gold(&full, Some(rail));
+            cache.data.economy.gold
+        }
     };
-    for band in [false, true] {
-        assert_eq!(wallet(&data, band), Some(84));
+    // A four-pixel change hides between the samples of the broad HUD key.
+    let mut cache = crate::reader::Cache::default();
+    let mut changed = data.clone();
+    for row in [1, 2] {
+        for x in [8, 9] {
+            write(&mut changed, x, row, false);
+        }
+    }
+    for (bytes, expected) in [(&data, 84), (&changed, 64)] {
+        let full = Pixels {
+            data: bytes,
+            width,
+            height,
+            stride,
+            bgra: false,
+        };
+        assert_eq!(
+            cache.changed(4, Region(136, 746, 572, 869), &full, false),
+            expected == 84
+        );
+        cache.refresh_pc_gold(&full, Some(rail));
+        assert_eq!(cache.data.economy.gold, Some(expected));
+        assert_eq!(wallet(bytes, true), Some(expected));
     }
     for row in 0..7 {
         let start = (592 + row) * stride + (width * 541 / 1000 + 13) * 4;

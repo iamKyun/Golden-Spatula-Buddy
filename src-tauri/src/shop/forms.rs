@@ -17,7 +17,7 @@ pub(crate) struct Evidence {
 fn traits(rail: Rail, slot: usize) -> Region {
     let (start, pitch) = rail.grid();
     let left = start + pitch * slot;
-    let card = 1000 - i32::from(rail.edge);
+    let card = rail.card_height();
     Region(
         (left + pitch * 16 / 100) as u16,
         rail.line(card / 10, true),
@@ -217,6 +217,7 @@ mod tests {
         let rail = Rail {
             top: 850,
             edge: 850,
+            clipped: None,
             centers: [340, 447, 554, 661, 768],
         };
         let (w, h) = (1280, 720);
@@ -272,6 +273,7 @@ mod tests {
         let rail = Rail {
             top: 614,
             edge: 853,
+            clipped: None,
             centers: [350, 457, 564, 671, 778],
         };
         let mut bytes = vec![0u8; 1280 * 720 * 4];

@@ -36,9 +36,12 @@ impl Row {
         if let Some(row) = Self::names(b, strip, true) {
             rows.push(row);
         }
+        let fallback = strip
+            .rail
+            .map_or(Region(246, 844, 886, 998), |r| r.retry_region(true));
         for (area, scale, boost) in [
             (Region(235, 804, 899, 1000), 3750, true),
-            (Region(246, 844, 886, 998), 4850, false),
+            (fallback, 4850, false),
         ] {
             if strip.rail.is_some() && boost {
                 continue;
@@ -272,6 +275,7 @@ mod tests {
         let rail = super::super::Rail {
             top: 849,
             edge: 849,
+            clipped: None,
             centers: [343, 449, 555, 661, 767],
         };
         let mut strip = Strip {

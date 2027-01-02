@@ -2576,6 +2576,7 @@ mod tests {
             let rail = crate::reader::shop::rail::Rail {
                 top: h * 864 / 1000,
                 edge: 864,
+                clipped: None,
                 centers: [343, 449, 555, 661, 767],
             };
             let mut strip = Strip {

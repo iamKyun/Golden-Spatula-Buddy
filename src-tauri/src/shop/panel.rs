@@ -98,6 +98,7 @@ mod tests {
         let rail = Rail {
             top: 614,
             edge: 853,
+            clipped: None,
             centers: [350, 457, 564, 671, 778],
         };
         let (width, height) = (1280, 195);

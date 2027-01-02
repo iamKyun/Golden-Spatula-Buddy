@@ -595,6 +595,7 @@ fn returning_a_dragged_card_cannot_confirm_a_purchase() -> Result<()> {
         rail: Some(rail::Rail {
             top: 612,
             edge: 850,
+            clipped: None,
             centers: [351, 458, 565, 672, 779],
         }),
         gold: Some(20),

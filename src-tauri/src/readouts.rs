@@ -340,10 +340,10 @@ pub fn pc_timer(b: &Pixels) -> Option<u16> {
 // in run_digits are expressed in thousandths of the *current* buffer height.
 pub(super) fn strip_gold(b: &Pixels, pc: bool, rail: Option<Rail>) -> Option<u16> {
     if let Some(rail) = rail {
-        return desktop_gold(b, rail, true);
+        return desktop_gold(b, rail);
     }
     if pc {
-        digit(b, Region(508, 222, 570, 430), 36, 120, 999)
+        gold::plain_wallet(b)
     } else {
         digit(b, Region(487, 81, 524, 193), 40, 83, 999)
     }
@@ -670,10 +670,11 @@ fn pc_xp_label() {
     let rail = Rail {
         top: 1222,
         edge: 849,
+        clipped: None,
         centers: [0; 5],
     };
     let mut wallet = Economy::default();
-    desktop_wallet(&b, rail, &mut wallet);
+    desktop_level_xp(&b, rail, &mut wallet);
     assert_eq!((wallet.level, wallet.xp), (Some(6), Some([20, 36])));
     assert!(!checked_xp(&b, rail, [2, 36], false));
 }
@@ -732,8 +733,7 @@ pub(super) fn desktop_health(b: &Pixels) -> Option<u16> {
     found
 }
 
-pub(super) fn desktop_wallet(b: &Pixels, rail: Rail, e: &mut Economy) {
-    e.gold = desktop_gold(b, rail, false);
+pub(super) fn desktop_level_xp(b: &Pixels, rail: Rail, e: &mut Economy) {
     e.xp = desktop_xp(b, rail);
     let level = |x, z| Region(x, rail.line(-41, false), z, rail.line(-14, false));
     let shift = if rail.edge > 858 { 2 } else { 0 };

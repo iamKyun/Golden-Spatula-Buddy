@@ -552,6 +552,7 @@ mod tests {
         f.strip.rail = Some(shop::rail::Rail {
             top: 1222,
             edge: 849,
+            clipped: None,
             centers: [343, 449, 555, 661, 767],
         });
         f.strip.ids = ["1558", "2550", id, "3566", id].map(|s| Some(s.into()));

@@ -1263,6 +1263,7 @@ mod tests {
             rail: Some(crate::reader::shop::rail::Rail {
                 top: 1222,
                 edge: 849,
+                clipped: None,
                 centers: [357, 464, 571, 678, 785],
             }),
             ..Strip::default()
