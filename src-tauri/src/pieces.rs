@@ -184,7 +184,10 @@ fn scaled_player_plate(b: &Pixels, x: usize, y: usize, recovery: bool) -> bool {
     let u = |n| b.width * n / 2560;
     let v = |n| b.height * n / 1440;
     let mut left = x;
-    while x - left < u(40) {
+    // Recovery can enter the right half of a long bar. Follow only
+    // continuous green back to the plate. Direct scans start at its edge.
+    let reach = u(if recovery { 80 } else { 40 });
+    while x - left < reach {
         let [r, g, z] = rgb(b, left - 1, y);
         if g < 160 || g.saturating_sub(r.max(z)) < 22 {
             break;
@@ -712,7 +715,7 @@ fn pc_recovery_rejects_short_player_bars_but_keeps_clipped_units() {
                     }
                 }
             };
-            let probe = |data: &[u8]| {
+            let probe_at = |data: &[u8], cx| {
                 let b = Pixels {
                     data,
                     width,
@@ -722,7 +725,7 @@ fn pc_recovery_rejects_short_player_bars_but_keeps_clipped_units() {
                 };
                 let mut pieces = Vec::new();
                 let d = super::vision::Detection {
-                    cx: 0.5,
+                    cx,
                     cy: ny as f32 / 1000. + 0.065,
                     w: 0.055,
                     h: 0.13,
@@ -731,6 +734,7 @@ fn pc_recovery_rejects_short_player_bars_but_keeps_clipped_units() {
                 recover(&b, &mut pieces, &[d]);
                 pieces
             };
+            let probe = |data: &[u8]| probe_at(data, 0.5);
             let bar = y..y + v(8);
             let green = [121, 231, 99];
             let dark = [34, 48, 67];
@@ -760,8 +764,16 @@ fn pc_recovery_rejects_short_player_bars_but_keeps_clipped_units() {
             assert_eq!(probe(&data).len(), 1);
             // A shorter dark strip followed by a bright arena is not enough.
             paint(&mut data, x + u(55)..x + u(82), bar.clone(), dark);
-            paint(&mut data, x + u(90)..x + u(115), bar, [124, 134, 90]);
+            paint(&mut data, x + u(90)..x + u(115), bar.clone(), [124, 134, 90]);
             assert_eq!(probe(&data).len(), 1);
+
+            // A box around the right half starts ~65 reference pixels
+            // into the bar. Recover must find the actual plate to its left.
+            paint(&mut data, x..x + u(116), bar.clone(), green);
+            assert!(probe_at(&data, 0.54).is_empty(), "{width} at {ny}");
+            // A real break stops the search, even with a digit behind it.
+            paint(&mut data, x + u(25)..x + u(28), bar, dark);
+            assert_eq!(probe_at(&data, 0.54).len(), 1);
         }
     }
 }
