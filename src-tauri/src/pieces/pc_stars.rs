@@ -86,9 +86,9 @@ impl Crest<'_> {
             && self.light(3, 10) < 96
     }
 
-    // The thin blue stripe can lose its saturated pixels during scaling.
-    // Look for a blue rim around a dark diamond on both sides instead.
-    fn faint_silver(self) -> bool {
+    // Look for a blue rim around the dark diamond. If the strip lost
+    // saturation, require stronger evidence on the rim itself.
+    fn diamond(self, strong_strip: bool) -> bool {
         let rim = &[
             (21, 3),
             (21, 5),
@@ -101,6 +101,16 @@ impl Crest<'_> {
         ];
         let bright = self.intensity(rim);
         let center = self.intensity(&[(16, 3), (16, 4), (16, 5), (17, 4), (15, 4)]);
+        if strong_strip {
+            // Scaling can blend the green bar into a bronze arrow. Even
+            // a strong blue strip still needs a hollow, cool-coloured rim.
+            return center < 48
+                && bright > 92
+                && bright - center > 54
+                && self.tint(rim) < 0
+                && self.light(21, 4) > 60
+                && self.light(10, 4) > 60;
+        }
         bright > 103
             && self.tint(rim) < -10
             && center < 49
@@ -162,7 +172,7 @@ pub(super) fn verified(b: &Pixels, x: usize, y: usize, votes: [usize; 3], strip:
                 && dy.abs() <= 1
                 && brightness > 92
                 && tint < -7
-                && at.faint_silver()
+                && at.diamond(false)
             {
                 matched = true;
             }
@@ -182,9 +192,30 @@ pub(super) fn verified(b: &Pixels, x: usize, y: usize, votes: [usize; 3], strip:
         }
     }
     if matched {
-        expected
-    } else {
-        strip.filter(|&star| star < 3).unwrap_or(0)
+        return expected;
+    }
+    // Even a strong blue strip needs the hollow diamond. The leading
+    // green column can be inset by two pixels on either axis.
+    match strip {
+        Some(1) => 1,
+        Some(2) => {
+            let confirmed = (-2..=2).any(|dy| {
+                (-2..=2).any(|dx| {
+                    Crest {
+                        pixels: b,
+                        x: x as i32 + dx,
+                        y: y as i32 + dy,
+                    }
+                    .diamond(true)
+                })
+            });
+            if confirmed {
+                2
+            } else {
+                0
+            }
+        }
+        _ => 0,
     }
 }
 
@@ -287,6 +318,19 @@ mod tests {
         for width in [1600, 2560, 3840] {
             assert_eq!(check(width, 4, [0, 1, 0], None, 0), 0);
         }
+    }
+
+    #[test]
+    fn green_bar_bleed_cannot_promote_a_bronze_arrow() {
+        for width in [1280, 1920] {
+            let from_bar = |shape| check(width, shape, [0, 4, 0], Some(2), 0);
+            for shape in [0, 1, 5, 6, 8] {
+                assert_eq!(from_bar(shape), 0);
+            }
+            assert_eq!(from_bar(4), 2);
+            assert_eq!(check(width, 4, [0, 4, 0], Some(2), 9), 0);
+        }
+        assert_eq!(check(2560, 0, [0, 6, 0], Some(2), 0), 2);
     }
 
     #[test]
