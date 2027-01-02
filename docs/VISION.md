@@ -214,6 +214,24 @@ python -B tools/vision/test_identity_coverage.py
 
 场上与备战席都要有独立正负例。分别检查认对数、把一名弈子错报成另一名的次数、给负例报出名字的次数。按两区和各视角逐项核对，任何一项退步都不通过。对比报告的 `paired` 按原标注行逐个配对，列出新增命中、丢失的正确名字、新增错名和新增未核实名字。即使合计分数上升，出现新的误判或丢失原有命中也不会通过。至少一项改善，才进入整盘回放验证。还要检查关键牌是否有样本、实际买入和合星确认、错误切盘以及提示时机。这里的命令不会安装、打包或登记模型。
 
+### 查看每个弈子的补名结果
+
+新的补名试验通过导出核验后，`metrics.json` 中的 `supplement.screening` 会列出整个赛季名单。`counts` 统计各项原因，`by_id` 按弈子 ID 记录首个未通过的条件。下面以 `pair01` 为例，按实际试验名称和弈子 ID 查询。
+
+```powershell
+$report = Get-Content .work/ml/identity-trials/pair01/metrics.json -Raw -Encoding utf8 | ConvertFrom-Json
+$report.supplement.screening.counts
+$report.supplement.screening.by_id.'1550'
+```
+
+- `primary` 表示沿用原模型。`accepted` 表示候选通过本轮筛选，仍须独立验收。
+- `no_real_training`、`training_groups`、`training_frames` 分别表示没有有效实拍训练样本、独立录像不足两组、去重后不足八帧。模拟图不计数。
+- `validation_positions`、`validation_groups` 表示验证正例不足四个位置，或场上、备战席有一侧不足两组。`primary_reserved` 表示原模型保留部分位置后，剩余位置不足。对照 `validation_groups` 和 `available_groups` 可看出缺哪一侧。
+- `prediction_positions`、`prediction_groups` 表示最高分选对名字的位置或分区组数不足。`below_threshold`、`threshold_groups` 表示达到起始阈值的正确结果不足。`validation_conflicts` 表示提高阈值仍无法兼顾零错报和两区覆盖。`missing_output` 表示分类器缺少该类别的输出。
+- `stress_named`、`stress_unknown` 表示扰动后出现高分错名，或给未核实位置报出名字导致阈值无法通过。可对照 `gate_before_stress` 与 `gate` 检查压力测试是否抬高了入选门槛。
+
+筛选统计只用训练集与验证集，不包含录像名、文件路径或留出集结果。
+
 ### 本机验证和回退
 
 先把审核过的 `identity.json` 和 `identity.onnx` 放到 `.work/models/identity/`，保留匹配的 `.work/models/vision/`。按[开发与测试](DEVELOPMENT.md)准备回放，再运行下列命令，分别检查原生 2K 完整流程与十个位置的推理耗时。计时包括小图解码和预处理，不含抓屏、OCR 和画面渲染。

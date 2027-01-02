@@ -1,5 +1,5 @@
 """Offline identity trials that can add names only after the reviewed model abstains."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 import io
 
 import numpy as np
@@ -10,22 +10,31 @@ from eval_identity import recording_groups, withheld_labels
 from identity_stability import measure, predictions
 
 
-def eligible_ids(rows, existing):
+MIN_FRAMES, MIN_TRAIN_GROUPS = 8, 2
+MIN_POSITIONS, MIN_ZONE_GROUPS = 4, 2
+LEVELS = (.99, .995, .998, .999, .9995, .9999)
+
+
+def eligible_ids(rows, existing, *, evidence=None):
     # Repeated renderings of one sprite cannot stand in for another recording.
     train = [r for r in rows if r["split"] == "train" and not r.get("synthetic")]
     groups = recording_groups(train)
     frames = defaultdict(set)
     for row in train:
         key = row["label"]
-        if key == "?" or key in existing or row.get("view") == "opponent":
+        if key == "?" or row.get("view") == "opponent":
             continue
         source = row["source"].strip().casefold()
         frame = (source, row.get("time", row["path"]))
         if "cluster" in row:
             frame = ("cluster", row["cluster"].strip().casefold())
         frames[key].add((groups[source], frame))
-    return {key for key, samples in frames.items()
-            if len(samples) >= 8 and len({source for source, _ in samples}) >= 2}
+    counts = {key: (len(samples), len({source for source, _ in samples}))
+              for key, samples in frames.items()}
+    if evidence is not None:
+        evidence.update(counts)
+    return {key for key, (n, groups) in counts.items()
+            if key not in existing and n >= MIN_FRAMES and groups >= MIN_TRAIN_GROUPS}
 
 
 def zone_evidence(selected, recordings, zones):
@@ -50,15 +59,15 @@ def calibrate(logits, ids, expected, available, eligible, floor, recordings, zon
             continue
         # A confident conflict with a known hero vetoes the entire new class.
         # Unknown positions can only raise a gate, never certify a name.
-        if stress is not None and stress[0, i] >= .99:
+        if stress is not None and stress[0, i] >= LEVELS[0]:
             continue
         selected = available & (top == i)
-        for level in (.99, .995, .998, .999, .9995, .9999):
+        for level in LEVELS:
             if stress is not None and stress[1, i] >= max(level, floor):
                 continue
             accepted = selected & (scores >= max(level, floor))
             n = int(accepted.sum())
-            if n < 4 or min(zone_evidence(accepted, recordings, zones).values()) < 2:
+            if n < MIN_POSITIONS or min(zone_evidence(accepted, recordings, zones).values()) < MIN_ZONE_GROUPS:
                 break
             if (expected[accepted] == key).all():
                 gates[key] = max(level, floor)
@@ -266,7 +275,8 @@ class SupplementPlan:
             keep = [key for key in self.original if key not in self.withdrawn]
             self.base = PrimaryProjection(self.base, self.original, keep, self.roster).eval()
             self.original = keep
-        self.eligible = eligible_ids(rows, set(self.original))
+        self.training = {}
+        self.eligible = eligible_ids(rows, set(self.original), evidence=self.training)
         checked_rows = [r for r in rows if r["split"] == "valid"]
         groups = recording_groups(checked_rows)
         self.expected = np.array([r["label"] for r in checked_rows])
@@ -291,21 +301,91 @@ class SupplementPlan:
         gates, hits = self.fit(scores)
         return (hits, len(gates)) if hits else None
 
+    def screening_report(self, top, confidence, before, stress):
+        """Explain the frozen gates. Never use these summaries for model selection."""
+        by_id = {}
+        floor = max(LEVELS[0], self.threshold)
+        indices = {key: i for i, key in enumerate(self.ids)}
+        for key in self.roster:
+            frames, groups = self.training.get(key, (0, 0))
+            target = self.expected == key
+            available = self.available & target
+            total_groups = zone_evidence(target, self.recordings, self.zones)
+            zones = zone_evidence(available, self.recordings, self.zones)
+            item = {"train_frames": frames, "train_groups": groups,
+                    "validation_positions": int(target.sum()), "available_positions": int(available.sum()),
+                    "validation_groups": total_groups, "available_groups": zones}
+            if key in self.original:
+                reason = "primary"
+            elif not frames:
+                reason = "no_real_training"
+            elif groups < MIN_TRAIN_GROUPS:
+                reason = "training_groups"
+            elif frames < MIN_FRAMES:
+                reason = "training_frames"
+            elif key not in indices:
+                reason = "missing_output"
+            else:
+                i = indices[key]
+                picked = self.available & (top == i)
+                selected = picked & (confidence >= floor)
+                matched = selected & target
+                top_groups = zone_evidence(picked & target, self.recordings, self.zones)
+                matched_groups = zone_evidence(matched, self.recordings, self.zones)
+                item.update(correct_top=int((picked & target).sum()), groups_top=top_groups,
+                            correct_at_floor=int(matched.sum()),
+                            groups_at_floor=matched_groups, conflicts_at_floor=int((selected & ~target).sum()))
+                if key in before:
+                    item["gate_before_stress"] = before[key]
+                    if stress is not None:
+                        item.update(stress_named=float(stress[0, i]), stress_unknown=float(stress[1, i]))
+                    if key in self.gates:
+                        reason = "accepted"
+                        item["gate"] = self.gates[key]
+                    elif stress[0, i] >= LEVELS[0]:
+                        reason = "stress_named"
+                    else:
+                        reason = "stress_unknown"
+                elif item["validation_positions"] < MIN_POSITIONS:
+                    reason = "validation_positions"
+                elif min(total_groups.values()) < MIN_ZONE_GROUPS:
+                    reason = "validation_groups"
+                elif min(zones.values()) < MIN_ZONE_GROUPS:
+                    reason = "primary_reserved"
+                elif item["correct_top"] < MIN_POSITIONS:
+                    reason = "prediction_positions"
+                elif min(top_groups.values()) < MIN_ZONE_GROUPS:
+                    reason = "prediction_groups"
+                elif item["correct_at_floor"] < MIN_POSITIONS:
+                    reason = "below_threshold"
+                elif min(matched_groups.values()) < MIN_ZONE_GROUPS:
+                    reason = "threshold_groups"
+                else:
+                    # Enough correct positions at the floor, but no tried gate
+                    # could eliminate all conflicts while retaining both zones.
+                    reason = "validation_conflicts"
+            by_id[key] = dict(item, reason=reason)
+        return {"floor": floor, "counts": dict(Counter(r["reason"] for r in by_id.values())), "by_id": by_id}
+
     def freeze(self, net, scores, validation=None):
         self.gates, self.hits = self.fit(scores)
+        before, stress = self.gates, None
         if validation is not None:
             stress = measure(validation, self.ids, self.expected, lambda x: net(torch.from_numpy(x)).numpy())
-            before = self.gates
             self.gates, self.hits = self.fit(scores, stress)
-            if not self.gates or not before.keys() >= self.gates.keys():
+            if not before.keys() >= self.gates.keys():
                 raise ValueError("No safe supplemental calibration after stability checks")
             self.stability = {
                 "excluded": sorted(before.keys() - self.gates.keys()),
                 "tightened": sorted(k for k in self.gates if self.gates[k] > before[k]),
                 "named_conflicts": sorted(k for i, k in enumerate(self.ids)
-                                          if k in before and stress[0, i] >= .99),
+                                          if k in before and stress[0, i] >= LEVELS[0]),
             }
         top, confidence = predictions(scores)
+        self.screening = self.screening_report(top, confidence, before, stress)
+        if stress is not None and not self.gates:
+            rejected = {key: self.screening["by_id"][key]["reason"] for key in before}
+            raise ValueError(f"No safe supplemental calibration after stability checks: {rejected}")
         levels = np.array([self.gates.get(k, 2.) for k in self.ids], dtype=np.float32)
         self.accepted = self.available & (confidence >= levels[top])
         return SupplementalClassifier(self.base, net, self.original, self.ids,
@@ -323,10 +403,10 @@ class SupplementPlan:
             raise ValueError("Export changed supplemental validation results")
         counts = {key: len(set(self.recordings[added & (now == key)])) for key in self.gates}
         by_zone = {key: zone_evidence(added & (now == key), self.recordings, self.zones) for key in self.gates}
-        if any(min(group.values()) < 2 for group in by_zone.values()):
+        if any(min(group.values()) < MIN_ZONE_GROUPS for group in by_zone.values()):
             raise ValueError("Insufficient independent field or bench validation recordings")
         return {"primary_sha256": self.digest, "class_thresholds": self.gates,
-                "withdrawn_primary_labels": sorted(self.withdrawn),
+                "withdrawn_primary_labels": sorted(self.withdrawn), "screening": self.screening,
                 "validation_recordings_by_id": counts,
                 "validation_recordings_by_zone": by_zone,
                 "validation_added": self.hits, "primary_names": int((self.old != "?").sum())}

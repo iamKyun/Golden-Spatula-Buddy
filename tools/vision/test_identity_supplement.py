@@ -31,6 +31,85 @@ class SupplementTests(unittest.TestCase):
         rows[0]["cluster"] = rows[1]["cluster"] = "duplicates"
         self.assertFalse(eligible_ids(rows, set()))
 
+    def test_training_evidence_cannot_be_inflated_by_heldout_or_synthetic_samples(self):
+        from identity_supplement import eligible_ids
+        rows = [dict(split="train", label="1", path=f"{i}.png", source=f"group-{i % 2}") for i in range(8)]
+        evidence = {}
+        other = [dict(rows[0], label="2", **change) for change in (
+            {"split": "valid"}, {"split": "test"}, {"synthetic": True}, {"view": "opponent"})]
+        self.assertEqual(eligible_ids(rows + rows + other, set(), evidence=evidence), {"1"})
+        self.assertEqual(evidence, {"1": (8, 2)})
+        rows[0]["session"] = rows[1]["session"] = "private"
+        self.assertFalse(eligible_ids(rows + other, set(), evidence=evidence))
+        self.assertEqual(evidence, {"1": (8, 1)})
+
+    def test_screening_follows_frozen_gates_and_reports_the_full_roster(self):
+        import json
+        from unittest.mock import patch
+        import numpy as np
+        import torch
+        from identity_supplement import SupplementPlan
+        plan = SupplementPlan.__new__(SupplementPlan)
+        plan.original, plan.withdrawn = ["?", "1"], {"4"}
+        plan.ids = ["?", "2", "3", "4", "5", "6", "7", "8"]
+        plan.roster = list("123456789")
+        plan.base, plan.digest, plan.threshold = torch.nn.Identity(), "base", .95
+        plan.eligible = set("23456")
+        plan.training = {**{k: (8, 2) for k in plan.eligible}, "7": (8, 1), "8": (7, 2)}
+        plan.expected = np.array(list("22223333444455556666?"))
+        plan.zones = np.array(list("ffbb" * 5 + "f"))
+        plan.recordings = np.array(["private1", "private2"] * 10 + ["private3"])
+        plan.available = np.ones(len(plan.expected), bool)
+        plan.old = np.full(len(plan.expected), "?")
+        scores = np.eye(len(plan.ids))[[plan.ids.index(k) for k in plan.expected]] * 15.
+        scores[-1] = scores[-2]  # A strong prediction on an unverified position vetoes 6.
+        risk = np.zeros((2, len(plan.ids)), np.float32)
+        risk[0, 2], risk[1, 3], risk[1, 4] = .995, .99999, .996
+        with patch("identity_supplement.measure", return_value=risk):
+            net = plan.freeze(torch.nn.Identity(), scores, validation=True)
+        self.assertEqual(plan.gates, {"2": .99, "5": .998})
+        emitted = [net.ids.index(k) if k in plan.gates else 0 for k in plan.expected]
+        report = plan.audit(np.eye(len(net.ids))[emitted] * 15., net.ids)["screening"]
+        self.assertNotIn("private", json.dumps(report, allow_nan=False))
+        by_id = report["by_id"]
+        self.assertEqual([by_id[k]["reason"] for k in plan.roster], [
+            "primary", "accepted", "stress_named", "stress_unknown", "accepted",
+            "validation_conflicts", "training_groups", "training_frames", "no_real_training"])
+        self.assertEqual(by_id["5"]["gate_before_stress"], .99)
+        self.assertEqual(by_id["5"]["gate"], .998)
+        self.assertEqual(by_id["6"]["conflicts_at_floor"], 1)
+        self.assertEqual(report["counts"]["accepted"], 2)
+        self.assertEqual(sum(report["counts"].values()), len(plan.roster))
+        # A completely vetoed candidate must still explain why it cannot be exported.
+        risk[0, 1], risk[1, 4] = .995, .99999
+        with patch("identity_supplement.measure", return_value=risk):
+            with self.assertRaisesRegex(ValueError, "No safe supplemental.*stress_named.*stress_unknown"):
+                plan.freeze(torch.nn.Identity(), scores, validation=True)
+
+    def test_screening_separates_lack_of_positions_from_low_confidence(self):
+        import numpy as np
+        from identity_supplement import SupplementPlan
+        plan = SupplementPlan.__new__(SupplementPlan)
+        plan.ids, plan.roster, plan.original = ["?", "2"], ["2"], ["?"]
+        plan.threshold, plan.training, plan.gates = .95, {"2": (8, 2)}, {}
+        plan.expected = np.array(["2"] * 5)
+        plan.zones = np.array(list("fffbb"))
+        plan.recordings = np.array([1, 2, 3, 1, 2])
+        plan.available = np.ones(5, bool)
+        def check(reason, top="11111", score="11111"):
+            output = plan.screening_report(np.array(list(top), int), np.array(list(score), float), {}, None)
+            self.assertEqual(output["by_id"]["2"]["reason"], reason)
+        check("prediction_positions", "11100")
+        check("prediction_groups", "11110")
+        check("below_threshold", score="11100")
+        check("threshold_groups", score="11110")
+        plan.available[-1] = False
+        check("primary_reserved")
+        plan.recordings[-1] = 1
+        check("validation_groups")
+        plan.expected[2:4] = "?"
+        check("validation_positions")
+
     def test_calibration_rejects_singletons_and_ambiguous_names(self):
         import numpy as np
         from identity_supplement import calibrate
@@ -330,7 +409,7 @@ class SupplementTests(unittest.TestCase):
         from identity_supplement import SupplementPlan
         import numpy as np
         plan = SupplementPlan.__new__(SupplementPlan)
-        plan.withdrawn = set()
+        plan.withdrawn, plan.screening = set(), {}
         plan.threshold, plan.digest = .95, "frozen"
         plan.old = np.array(["1", "?", "?", "?", "?", "?", "?"])
         plan.expected = np.array(["1", "2", "?", "2", "2", "2", "2"])
