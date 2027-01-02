@@ -15,6 +15,8 @@ param(
   [string]$IdentityViews,
   [string]$IdentityBase,
   [switch]$IdentityStability,
+  [ValidateCount(2,2)]
+  [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$')][string[]]$IdentityAgreement,
   [string]$IdentityOutput,
   [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$')][string]$IdentityTrial,
   [ValidateRange(1,50)][int]$IdentitySyntheticPercent = 30,
@@ -62,6 +64,15 @@ if ($CheckVision -and ($PackageVision -or $Deploy -or $InstallDependencies -or $
 if (($IdentityRecipe -ne 'classic' -or $PSBoundParameters.ContainsKey('IdentitySeed') -or
      $PSBoundParameters.ContainsKey('IdentitySyntheticPercent')) -and !$IdentityTrial) {
   throw 'Use -IdentityRecipe, -IdentitySeed or -IdentitySyntheticPercent only for a named validation trial.'
+}
+if ($PSBoundParameters.ContainsKey('IdentityAgreement')) {
+  $allowed = @('Python','Work','Library','IdentityTrial','IdentityBase','IdentityStability','IdentityRecords',
+               'IdentityAgreement','Verbose','Debug','ErrorAction')
+  if (!$IdentityTrial -or !$IdentityBase -or !$IdentityRecords -or
+      $IdentityAgreement[0] -eq $IdentityAgreement[1] -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
+    throw 'Use -IdentityAgreement with two different named trials, their shared records and a new supplemental trial.'
+  }
+  $IdentityStability = $true
 }
 if ($IdentityStability -and !$IdentityBase) {
   throw 'Use -IdentityStability only with -IdentityBase in a named identity trial.'
@@ -227,6 +238,12 @@ try {
         }
         $options+=@('--base',$primary)
         if ($IdentityStability) { $options+='--stability' }
+        if ($IdentityAgreement) {
+          $options+='--agreement'
+          foreach ($trial in $IdentityAgreement) {
+            $options+=(Get-Item -LiteralPath "$workDir/identity-trials/$trial").FullName
+          }
+        }
       }
       $fraction=($IdentitySyntheticPercent / 100).ToString([Globalization.CultureInfo]::InvariantCulture)
       $options+=@('--validation-only','--seed',$IdentitySeed,'--recipe',$IdentityRecipe.ToLowerInvariant(),'--synthetic-fraction',$fraction)

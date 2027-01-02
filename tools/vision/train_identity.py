@@ -238,6 +238,56 @@ def training_weights(labels, zones, balanced, wide, synthetic, fraction):
     return weights
 
 
+def fit(args, classes, samples, labels, weights, validation, expected, supplement):
+    rng = np.random.default_rng(args.seed)
+    out = args.out
+    dev = args.device
+    if dev == "auto":
+        dev = "cuda" if torch.cuda.is_available() else "cpu"
+    if dev == "cuda":
+        torch.cuda.set_per_process_memory_fraction(.18)
+    wide = args.recipe == "wide-ema"
+    net = build(classes, wide=wide).to(dev)
+    candidate = copy.deepcopy(net).eval().requires_grad_(False) if wide else net
+    xt = torch.tensor(samples, device=dev)
+    yt = torch.tensor(labels, device=dev)
+    xv = torch.tensor(validation, device=dev)
+    opt = torch.optim.AdamW(net.parameters(), lr=.0025, weight_decay=.015)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(opt, args.epochs)
+    print("train", len(samples), "validation", len(xv), "classes", classes-1, "device", dev)
+    best, best_epoch = None, 0
+    for ep in range(args.epochs):
+        net.train()
+        for _ in range(max(24, len(samples)//64)):
+            ix = torch.tensor(rng.choice(len(samples), 64, p=weights), device=dev)
+            loss = F.cross_entropy(net(augment(xt[ix])), yt[ix])
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            opt.step()
+            if wide:
+                update_average(candidate, net, ep)
+            if args.pause:
+                if dev == "cuda":
+                    torch.cuda.synchronize()
+                time.sleep(args.pause)
+        scheduler.step()
+        net.eval()
+        with torch.inference_mode():
+            logits = torch.cat([candidate(u) for u in xv.split(64)]).cpu().numpy()
+        merit = supplement.rank(logits) if supplement else valid_checkpoint(logits, expected)
+        if merit is not None and (best is None or merit > best):
+            best, best_epoch = merit, ep + 1
+            torch.save(candidate.state_dict(), out/"identity.pt")
+        if ep % 5 == 0:
+            m = metrics(logits, expected, np.ones(len(expected), bool), .95)
+            print(ep+1, m, "calibrated", merit[0] if merit else "rejected", flush=True)
+    if best is None:
+        raise ValueError("No checkpoint retained correct names without validation errors")
+    net = net.cpu().eval()
+    net.load_state_dict(torch.load(out/"identity.pt", map_location="cpu", weights_only=True))
+    return net, best_epoch
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--records", type=Path, required=True)
@@ -253,7 +303,11 @@ def main():
     ap.add_argument("--validation-only", action="store_true", help="Export a candidate without predicting on test crops")
     ap.add_argument("--device", choices=["cpu", "cuda", "auto"], default="cpu")
     ap.add_argument("--stability", action="store_true", help="Audit small variations of supplemental validation crops")
+    ap.add_argument("--agreement", nargs=2, type=Path, metavar=("LEFT", "RIGHT"),
+                    help="Combine two named supplemental trials after checking the same records")
     args = ap.parse_args()
+    if args.agreement and not (args.base and args.stability and args.validation_only):
+        ap.error("Agreement needs a validation-only supplemental trial with stability checks")
     if args.stability and not args.base:
         ap.error("Stability checks require a supplemental identity trial")
     if args.base and (not args.validation_only or args.out.exists()):
@@ -265,7 +319,6 @@ def main():
     torch.set_num_threads(2)
     cv2.setNumThreads(1)
     torch.manual_seed(args.seed)
-    rng = np.random.default_rng(args.seed)
     lib, out = read(args.library), args.out
     out.mkdir(exist_ok=True, parents=True)
     roster = sorted([[str(h["id"]), h["name"]] for h in lib["heroes"]])
@@ -289,61 +342,25 @@ def main():
         raise ValueError("Independent validation needs positives and negatives")
     if not np.any(splits == "test"):
         raise ValueError("Missing held-out recording")
-    dev = args.device
-    if dev == "auto":
-        dev = "cuda" if torch.cuda.is_available() else "cpu"
-    if dev == "cuda":
-        torch.cuda.set_per_process_memory_fraction(.18)
-    wide = args.recipe == "wide-ema"
-    net = build(len(ids), wide=wide).to(dev)
-    candidate = copy.deepcopy(net).eval().requires_grad_(False) if wide else net
-    xt = torch.tensor(x[tr], device=dev)
-    yt = torch.tensor(y[tr], device=dev)
-    x = downsample_filter(x)
-    xv = torch.tensor(x[valid], device=dev)
+    validation = downsample_filter(x[valid])
     supplement = None
     if args.base:
         from identity_supplement import SupplementPlan
-        supplement = SupplementPlan(args.base, lib, rows, ids, x[valid])
-    weights = training_weights(y[tr], zone[tr], args.balance_zones, wide, synthetic, args.synthetic_fraction)
-    opt = torch.optim.AdamW(net.parameters(), lr=.0025, weight_decay=.015)
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(opt, args.epochs)
-    print("train", len(tr), "validation", len(xv), "classes", len(ids)-1, "device", dev)
-    best, best_epoch = None, 0
-    for ep in range(args.epochs):
-        net.train()
-        for _ in range(max(24, len(tr)//64)):
-            ix = torch.tensor(rng.choice(len(tr), 64, p=weights), device=dev)
-            loss = F.cross_entropy(net(augment(xt[ix])), yt[ix])
-            opt.zero_grad(set_to_none=True)
-            loss.backward()
-            opt.step()
-            if wide:
-                update_average(candidate, net, ep)
-            if args.pause:
-                if dev == "cuda":
-                    torch.cuda.synchronize()
-                time.sleep(args.pause)
-        scheduler.step()
-        net.eval()
-        with torch.inference_mode():
-            logits = torch.cat([candidate(u) for u in xv.split(64)]).cpu().numpy()
-        merit = supplement.rank(logits) if supplement else valid_checkpoint(logits, y[valid])
-        if merit is not None and (best is None or merit > best):
-            best, best_epoch = merit, ep + 1
-            torch.save(candidate.state_dict(), out/"identity.pt")
-        if ep % 5 == 0:
-            m = metrics(logits, y[valid], np.ones(valid.sum(), bool), .95)
-            print(ep+1, m, "calibrated", merit[0] if merit else "rejected", flush=True)
-    if best is None:
-        raise ValueError("No checkpoint retained correct names without validation errors")
-    net = net.cpu().eval()
-    net.load_state_dict(torch.load(out/"identity.pt", map_location="cpu", weights_only=True))
+        supplement = SupplementPlan(args.base, lib, rows, ids, validation)
+    records_digest = hashlib.sha256(args.records.read_bytes()).hexdigest()
+    if args.agreement:
+        from identity_supplement import load_agreement
+        net, parents = load_agreement(args.agreement, lib, records_digest, supplement)
+    else:
+        weights = training_weights(y[tr], zone[tr], args.balance_zones, args.recipe == "wide-ema",
+                                   synthetic, args.synthetic_fraction)
+        net, best_epoch = fit(args, len(ids), x[tr], y[tr], weights, validation, y[valid], supplement)
+    xv = torch.from_numpy(validation)
     if supplement:
         # Recompute gates on CPU, then audit the actual combined ONNX output.
         with torch.inference_mode():
-            scores = torch.cat([net(batch.cpu()) for batch in xv.split(64)]).numpy()
-        net = supplement.freeze(net, scores, x[valid] if args.stability else None)
+            scores = torch.cat([net(batch) for batch in xv.split(64)]).numpy()
+        net = supplement.freeze(net, scores, validation if args.stability else None)
         ids = net.ids
         mapping = {key: i for i, key in enumerate(ids)}
         y = np.array([mapping.get(row["label"], len(ids)) for row in rows], dtype=np.int64)
@@ -359,23 +376,25 @@ def main():
                                for i in range(0, len(batch), 32)])
 
     # Select both checkpoint and confidence on validation before running the test set.
-    logits = predict(x[valid])
+    logits = predict(validation)
     with torch.inference_mode():
-        np.testing.assert_allclose(logits[:16], net(xv[:16].cpu()).numpy(), atol=1e-4, rtol=1e-4)
+        np.testing.assert_allclose(logits[:16], net(xv[:16]).numpy(), atol=1e-4, rtol=1e-4)
     threshold = supplement.threshold if supplement else validation_threshold(logits, y[valid])
-    report = {"by_id": dict(counts), "epochs": args.epochs, "seed": args.seed,
-              "balance_zones": args.balance_zones, "best_epoch": best_epoch,
-              "records_sha256": hashlib.sha256(args.records.read_bytes()).hexdigest(),
+    report = {"by_id": dict(counts), "records_sha256": records_digest,
               "threshold": threshold, "splits": split_summary(rows),
               "model_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
     if supplement:
         report["supplement"] = supplement.audit(logits, ids)
         if args.stability:
             from identity_stability import check_export
-            probes = check_export(x[valid], ids, supplement.expected, predict, supplement.gates, threshold)
+            probes = check_export(validation, ids, supplement.expected, predict, supplement.gates, threshold)
             report["supplement"]["stability"] = dict(supplement.stability, probes=probes)
-    report["recipe"] = args.recipe
-    report["synthetic_fraction"] = args.synthetic_fraction if synthetic.any() else 0
+    if args.agreement:
+        report.update(recipe="agreement", parents=parents)
+    else:
+        report.update(recipe=args.recipe, epochs=args.epochs, seed=args.seed, best_epoch=best_epoch,
+                      balance_zones=args.balance_zones,
+                      synthetic_fraction=args.synthetic_fraction if synthetic.any() else 0)
     report["recorded_by_id"] = dict(Counter(rows[i]["label"] for i in tr if not rows[i].get("synthetic")))
     report["synthetic_by_id"] = dict(Counter(rows[i]["label"] for i in tr if rows[i].get("synthetic")))
     report["validation_only"] = args.validation_only
@@ -383,10 +402,10 @@ def main():
     for split in (("valid",) if args.validation_only else ("valid", "test")):
         subset = splits == split
         if split == "test":
-            logits = predict(x[subset])
+            logits = predict(downsample_filter(x[subset]))
         for side in ("f", "b"):
             report[split + "_" + side] = metrics(logits, y[subset], zone[subset] == side, threshold)
-    timing_batch = x[tr[:10]]
+    timing_batch = downsample_filter(x[tr[:10]])
     times = []
     for _ in range(120):
         t = time.perf_counter()

@@ -66,6 +66,92 @@ class SupplementTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fit()
 
+    def test_agreement_requires_both_votes_at_the_selected_gate(self):
+        import torch
+        from identity_supplement import Agreement, SupplementalClassifier
+
+        class Slice(torch.nn.Module):
+            def __init__(self, start):
+                super().__init__()
+                self.start = start
+
+            def forward(self, x):
+                return x[:, self.start:self.start+3]
+
+        pair = Agreement(Slice(3), Slice(6))
+        net = SupplementalClassifier(Slice(0), pair, ["?", "2", "4"], ["?", "1", "3"],
+                                     .95, {"1": .99, "3": .99})
+        x = torch.tensor([[0., 0, 12, 0, 12, 0, 0, 12, 0],
+                          [12., 0, 0, 0, 12, 0, 0, 0, 12],
+                          [12., 0, 0, 0, 12, 0, 0, 4, 0],
+                          [12., 0, 0, 0, 4, 0, 0, 12, 0],
+                          [0., 0, 0, 0, 0, 8, 0, 0, 12],
+                          [0., 0, 0, 0, 12, 0, 0, 8, 0]])
+        confidence, y = torch.softmax(net(x), 1).max(1)
+        self.assertEqual([net.ids[i] if p >= .95 else "?" for i, p in zip(y, confidence)],
+                         ["4", "?", "?", "?", "3", "1"])
+        torch.testing.assert_close(confidence[-2:], torch.softmax(x[-2:, 3:6], 1)[0, 2].expand(2))
+
+    @unittest.skipUnless(importlib.util.find_spec("safetensors") and importlib.util.find_spec("onnx"),
+                         "Optional classifier export dependencies not installed")
+    def test_agreement_binds_each_parent_to_the_same_records_and_rebuilds_the_graph(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        import torch
+        from classifiers import editable_model, export, sha
+        from identity_supplement import Agreement, SupplementalClassifier, load_agreement
+        from train_identity import build, read, write
+        from safetensors.torch import save
+
+        torch.set_num_threads(1)
+        roster = ["1", "2", "3", "4", "5"]
+        ids, old = ["?"] + roster, ["?", "2", "4"]
+        plan = SimpleNamespace(roster=roster, ids=ids, digest="primary", threshold=.95)
+        spec = {"format": 1, "set": 7, "roster": [[k, "hero " + k] for k in roster],
+                "threshold": .95, "ids": ["1", "2", "4"]}
+        library = {"set": 7, "heroes": [dict(id=k, name=n) for k, n in spec["roster"]]}
+
+        def candidate(extra):
+            return SupplementalClassifier(build(3), extra, old, ids, .95, {"1": .99}, roster).eval()
+
+        def record(path, model):
+            graph = export("identity", model)
+            weights = save(model.state_dict())
+            (path / "identity.onnx").write_bytes(graph)
+            (path / "identity.safetensors").write_bytes(weights)
+            write(path / "identity.json", dict(spec, sha256=sha(graph)))
+            write(path / "metrics.json", dict(validation_only=True, records_sha256="same",
+                  supplement={"primary_sha256": plan.digest}, model_sha256=sha(graph),
+                  editable_sha256=sha(weights), recipe="classic", seed=1, epochs=2, best_epoch=1,
+                  balance_zones=False, synthetic_fraction=0))
+
+        with TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a", Path(tmp) / "b"
+            a.mkdir()
+            b.mkdir()
+            left = candidate(build(6))
+            record(a, left)
+            record(b, candidate(build(6, True)))
+            pair, parents = load_agreement([a, b], library, "same", plan)
+            self.assertIsInstance(pair, Agreement)
+            self.assertEqual(len(parents), 2)
+            combined = candidate(pair)
+            editable_model("identity", combined.state_dict(), spec, export("identity", combined))
+            for paths, digest in (([a, a], "same"), ([a, b], "other")):
+                with self.assertRaises(ValueError):
+                    load_agreement(paths, library, digest, plan)
+            meta = read(b / "metrics.json")
+            write(b / "metrics.json", dict(meta, validation_only=False))
+            with self.assertRaises(ValueError):
+                load_agreement([a, b], library, "same", plan)
+            record(b, combined)
+            with self.assertRaisesRegex(ValueError, "single supplemental"):
+                load_agreement([a, b], library, "same", plan)
+            record(b, candidate(left.extra))
+            with self.assertRaisesRegex(ValueError, "Duplicate"):
+                load_agreement([a, b], library, "same", plan)
+
     def test_jittered_positions_can_only_remove_or_tighten_a_gate(self):
         import numpy as np
         from identity_supplement import calibrate

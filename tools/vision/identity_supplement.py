@@ -153,6 +153,29 @@ class SupplementalClassifier(nn.Module):
         return torch.where(use[:, None], torch.cat([unknown, kept], 1), primary)
 
 
+class Agreement(nn.Module):
+    """Return the weaker vote. A disagreement is a uniform, rejected prediction."""
+    def __init__(self, first, second):
+        super().__init__()
+        self.first = first
+        self.second = second
+
+    def forward(self, x):
+        a, b = self.first(x), self.second(x)
+        pa, ia = torch.softmax(a, 1).max(1, keepdim=True)
+        pb, ib = torch.softmax(b, 1).max(1, keepdim=True)
+        return torch.where(ia == ib, torch.where(pa < pb, a, b), torch.zeros_like(a))
+
+
+def restore_extra(state, n, build):
+    def branch(prefix):
+        return build(n, state[prefix + "0.weight"].size(0) == 24)
+
+    if "extra.first.0.weight" in state:
+        return Agreement(branch("extra.first."), branch("extra.second."))
+    return branch("extra.")
+
+
 def restore_supplement(state, spec):
     """Recreate a fixed pair of CNNs and independently rebuild their output routing."""
     from classifiers import check_labels
@@ -172,15 +195,48 @@ def restore_supplement(state, spec):
     gates = {key: value for key, value in zip(extra_ids, scores.tolist()) if value != 2.}
     if len(base_ids) < 3 or any(not .99 <= level < 1 for level in gates.values()):
         raise ValueError("Invalid supplemental identity thresholds")
-    wide = state["extra.0.weight"].size(0) == 24
     base = restore_primary(state, roster, base_ids, build)
-    net = SupplementalClassifier(base, build(len(extra_ids), wide),
+    net = SupplementalClassifier(base, restore_extra(state, len(extra_ids), build),
                                  base_ids, extra_ids, spec["threshold"], gates, roster)
     if net.ids[1:] != ids or any(name not in state or state[name].dtype != value.dtype
                                  or not torch.equal(state[name], value)
                                  for name, value in net.named_buffers(recurse=False)):
         raise ValueError("Supplemental identity routing changed")
     return net
+
+
+def load_agreement(paths, library, records_digest, plan):
+    """Use only independently trained supplemental weights from the same split."""
+    from classifiers import export, restore, sha
+    from eval_identity import checked_spec
+    from train_identity import read
+
+    if len(paths) != 2 or paths[0].resolve() == paths[1].resolve():
+        raise ValueError("Two different supplemental trials are required")
+    branches, parents = [], []
+    for path in paths:
+        spec = checked_spec(path, library)
+        report = read(path / "metrics.json")
+        weights = (path / "identity.safetensors").read_bytes()
+        if (report.get("validation_only") is not True or report.get("records_sha256") != records_digest
+                or report.get("supplement", {}).get("primary_sha256") != plan.digest
+                or report.get("model_sha256") != spec["sha256"]
+                or report.get("editable_sha256") != sha(weights)
+                or spec["threshold"] != plan.threshold):
+            raise ValueError("Agreement trials must use the same verified base, records and weights")
+        model = restore("identity", weights, spec)
+        if not isinstance(model, SupplementalClassifier) or not isinstance(model.extra, nn.Sequential):
+            raise ValueError("Expected a single supplemental CNN per trial")
+        if ([plan.roster[i] for i in model.roster_ix.tolist()] != plan.ids[1:]
+                or sha(export("identity", model)) != spec["sha256"]):
+            raise ValueError("Agreement labels or runtime weights differ")
+        branches.append(model.extra)
+        parents.append({k: report[k] for k in ("model_sha256", "editable_sha256", "recipe",
+                                               "seed", "epochs", "best_epoch", "balance_zones",
+                                               "synthetic_fraction")})
+    if all(torch.equal(a, b) for a, b in zip(branches[0].parameters(), branches[1].parameters())):
+        raise ValueError("Duplicate agreement weights")
+    return Agreement(*branches).eval(), parents
 
 
 class SupplementPlan:
