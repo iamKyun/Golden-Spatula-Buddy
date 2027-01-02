@@ -212,13 +212,24 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml reader::reado
 
 ## 发布
 
-将版本变化写入 [更新记录](../CHANGELOG.md) 和 GitHub Release。README 只在通用功能、安装或使用方式变化时更新，保留指向更新记录的链接。
+每次发布先做[发布与 Issue 核对](#发布与-issue-核对)。将版本变化写入 [更新记录](../CHANGELOG.md) 和 GitHub Release。README 只在通用功能、安装或使用方式变化时更新，保留指向更新记录的链接。
 
 1. 同步修改 [Cargo.toml](../src-tauri/Cargo.toml)、[tauri.conf.json](../src-tauri/tauri.conf.json) 和 [更新记录](../CHANGELOG.md)。执行 `cargo check --manifest-path src-tauri/Cargo.toml`，检查并提交 Cargo.lock。
 2. 先在干净工作树执行 `./tools/build-rust.ps1 -Test -Installer`。在干净 Windows 测试账户运行 `./tests/installer.ps1` 对比 beta 安装器和便携包中的文件。
 3. 解压 beta 便携包到空目录，确认首次联网能加载阵容与英雄、离线能使用缓存。再运行 `./tools/build-rust.ps1 -Test -Installer -Channel release`。脚本校验版本、原生图标、内嵌音效与语音、模型摘要和 ZIP 每项内容。替换录音后可用 `node tools/verify-sounds.cjs <主程序路径>` 单独核对。核对两份 `.sha256`、Git 状态与更新记录。正式包只用于发布，不在维护者日常使用的安装目录试装。
 4. 对已验证的 main 提交创建 `vX.Y.Z` 标签。创建 GitHub Release 草稿，标题只写「金铲铲搭子 X.Y.Z」，功能摘要写在正文。上传 `dist/` 中的 `GoldenSpatulaBuddy-vX.Y.Z-Windows-x64-Setup.exe`、`GoldenSpatulaBuddy-vX.Y.Z-Windows-x64.zip` 和两个同名的 `.sha256` 校验文件。四件齐全后再发布正式版。下载后用 `Get-FileHash -Algorithm SHA256` 复核。核对 `releases/latest` 和 README 下载链接。
+5. 下载和校验通过后，按实际发布标签复查 Issue 并处理已修复项。
 
 模型随应用一起发布。如需更新权重，先完成[内置模型验证](VISION.md#更新内置模型)，保留历史附件、校验文件和标签。
+
+### 发布与 Issue 核对
+
+修复已登记的问题时，在提交正文每行写一个 `Refs #编号`，标题照常描述功能变化。避免使用会在默认分支合入时自动关闭 Issue 的关键字。不同会话都从 Git 历史读取，不另存版本清单。
+
+1. 用 GitHub 插件查看已发布的正式版，确定上次正式标签，排除草稿与预发布。使用有完整历史和标签的工作树。打包前执行 `node tools/release-issues.cjs <上次正式标签> <已验证提交的 SHA>`。检查范围不含起点，包含终点。工具会合并标题与正文里的多次引用，也识别旧写法「关联 #编号」和 `ref#编号`。
+2. 用 GitHub 插件逐条读取 Issue 和评论。核对提交差异、后续撤销、用户的复现步骤和对应测试，检查有无遗漏编号的修复。单纯提及、部分修复、已回退或还不能验证的条目保持开放。发布说明中链接确认修复的条目。
+3. 发布并验证四个附件后，执行 `node tools/release-issues.cjs <上次正式标签> <本次正式标签>`。比对提交 SHA，避免把打包后合入的修复算进本版。再用 GitHub 插件检查最新回复与状态，给已解决且仍开放的 Issue 回复简短的改动、版本和发布链接，按 `completed` 关闭并回读。已有相同版本的回复时跳过留言。重试只处理未完成的步骤。
+
+命令只读取本机历史，可用 `HEAD` 代替提交 SHA 预览。运行 `node tests/release-issues.cjs` 检查编号提取和合并。
 
 [返回首页](../README.md) · [维护指南](MAINTENANCE.md)
