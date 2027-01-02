@@ -147,7 +147,8 @@ fn scenes() -> anyhow::Result<()> {
                 let strip = r.shop_frame(&px(&small), true)?;
                 assert_eq!(strip.ids, cards.ids, "shop at {width}");
             }
-            let root = Path::new("../.work/vision-test");
+            let sandbox = tempfile::tempdir()?;
+            let root = sandbox.path();
             let testdir = root.join("data");
             std::fs::create_dir_all(root.join("models"))?;
             std::fs::create_dir_all(&testdir)?;
@@ -204,17 +205,44 @@ fn scenes() -> anyhow::Result<()> {
                 (probe.ids[1].clone(), probe.gold, probe.names().len()),
                 (None, Some(48), 4)
             );
-            let bought = r.scan(px(&after), false)?;
+            // A debit plus one occupied slot is ambiguous without direct
+            // identities. A same-star swap could have displaced a unit.
+            let unknown = r.scan(px(&after), false)?;
+            assert_eq!(unknown.shop.len(), 4);
+            assert_eq!(unknown.economy.gold, Some(48));
+            assert!(unknown.events.is_empty() && unknown.inferred == 0);
+            assert!(unknown
+                .pieces
+                .iter()
+                .any(|p| p.slot == Some(1) && p.name.is_none()));
+
+            // Read the same pair with a known starting board in an isolated
+            // profile. The newly purchased appearance is absent.
+            assert_eq!(frame.pieces.len(), 3);
+            for (piece, id) in frame.pieces.iter().zip(["4569", "2557", "2550"]) {
+                let msg = serde_json::json!({
+                    "id":id, "set":db["set"], "preview":piece.preview, "feature":piece.feature
+                });
+                crate::appearance::learn(&testdir, &db, Some(&msg))?;
+            }
+            let mut known = Reader::new(&db, &testdir.join("img"))?;
+            let start = known.scan(px(&img), true)?;
+            assert!(start
+                .pieces
+                .iter()
+                .all(|p| p.name.is_some() && p.confidence >= 82));
+            assert_eq!(start.learned, 3);
+            let bought = known.scan(px(&after), false)?;
             assert_eq!(bought.shop.len(), 4);
             assert_eq!(serde_json::to_value(&bought.events)?[0]["kind"], "buy");
-            assert!(r.scan(px(&after), false)?.events.is_empty());
+            assert!(known.scan(px(&after), false)?.events.is_empty());
             assert_eq!(bought.economy.gold, Some(48));
             assert!(bought
                 .pieces
                 .iter()
                 .any(|p| p.slot == Some(1) && p.name.as_deref() == Some("4558")));
             assert!(bought.units.iter().any(|id| id == "4558"));
-            assert_eq!((bought.learned, bought.inferred), (0, 1));
+            assert_eq!((bought.learned, bought.inferred), (3, 1));
             let cards = image::open("../.work/full-cards.png")?.to_rgba8();
             let choice = r.scan(px(&cards), false)?;
             assert_eq!(choice.choices, ["2021", "3093", "20834"]);
