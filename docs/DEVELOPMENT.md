@@ -98,8 +98,11 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml app_update::r
 运行 `./tests/fixtures.ps1` 检查复制清单与损坏模型拒绝路径。`node tests/vision-status.cjs` 检查设置页状态、名单和停用项。构建后可用 `node tools/verify-vision.cjs <主程序路径>` 比对 EXE 内的清单、五个模型、运行库和随附文件，打包时会自动执行。用以下命令单独检查内置模型，常规测试无需访问 GitHub。
 
 ```powershell
+python -X utf8 -B -S tools/vision/test_package.py -v
 cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml reader::vision::builtin
 ```
+
+第一条只需 Python 标准库，Windows CI 会核对训练代码、权重、名单和发布摘要。模型换版时，在[本地视觉环境](VISION.md#复现训练)用 `$env:BUDDY_TEST_SHOP_WEIGHTS = '1'` 后执行 `& $python -B tools/vision/test_package.py -v`，额外复验卡名网络的 CPU 导出和推理。常规玩家安装无需 Python。
 
 另备好 `.work/datatft-test/library.json`、`.work/pc-reference-1.png` 和 `.work/pc_replay/s27.png`，运行 `cargo test --release --locked --offline --manifest-path src-tauri/Cargo.toml installed_models_recognize_local_pc_frames -- --ignored --nocapture`。默认检查仓库内置模型，设置 `BUDDY_VISION_TEST_HOME` 可改为已安装或解压的应用根目录。`BUDDY_VISION_TEST_WORK` 和 `BUDDY_VISION_TEST_LIBRARY` 分别指定样本目录和含有 `library.json` 的资料目录。
 

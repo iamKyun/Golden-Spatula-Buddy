@@ -18,7 +18,7 @@ SOURCE_V1 = frozenset(("train_board.py", "train_names.py", "eval_board.py", "ins
 SOURCE_V2 = SOURCE_V1 | {"train_identity.py", "train_augments.py", "official_catalog.py",
                          "register.py", "classifiers.py", "eval_identity.py", "identity_coverage.py",
                          "identity_views.py", "identity_supplement.py", "identity_stability.py",
-                         "identity_links.py", "season-rules.json"}
+                         "identity_links.py", "season-rules.json", "train_shop_names.py", "shop_weights.py"}
 BASE = {
     "board.onnx", "names.onnx", "names.json", "rec.onnx", "onnxruntime.dll",
     "ORT-LICENSE.txt", "ORT-ThirdPartyNotices.txt", "ORT-Privacy.md",
@@ -26,7 +26,7 @@ BASE = {
     "source/board.safetensors", "source/" + UPSTREAM,
 }
 V1 = BASE | {"source/tools/vision/" + name for name in SOURCE_V1}
-V2 = BASE | EXTRAS | {"source/tools/vision/" + name for name in SOURCE_V2}
+V2 = BASE | EXTRAS | {"source/names.safetensors"} | {"source/tools/vision/" + name for name in SOURCE_V2}
 MAX_ZIP = 80 * 1024**2
 PINNED = {
     "onnxruntime.dll": ORT_SHA,
@@ -42,6 +42,12 @@ PINNED = {
     "ORT-Privacy.md": "bfb7712b075f3f07e3ebee5dc2a296d1de32dbf71ad28663f73d1538cb6c3b08",
     "ORT-ThirdPartyNotices.txt": "e00f828e0a33de591a355ae6606d2625f5758da7d2c844db7821c9dd3e3647b6",
     "Ultralytics-AGPL-3.0.txt": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
+}
+# The original Vision v1 and v2 files share the old shop graph in PINNED.
+# Only built-in candidates replace it and require the matching editable weights.
+BUILTIN_SHOP = {
+    "names.onnx": "9b7e52eb3249bb7595be1f6b8be496e16a6cabd3e3300ea972271f09064e6a25",
+    "source/names.safetensors": "d72f629ba90a43641de1b825d8dca04befe7c2f18dd5eabb8314970074992341",
 }
 PRIVATE = re.compile(rb"(?i)[a-z]:[\\/](users|workspace|documents and settings)[\\/]|"
                      rb"[\\/]\.work[\\/]ml[\\/]|sk-[a-zA-Z0-9]{24,}|github_pat_[a-zA-Z0-9_]{20,}")
@@ -96,9 +102,10 @@ def validate_archive(archive, season, version, *, historic=False):
             raise ValueError("Manifest too large")
         raw = z.read(ROOT + "manifest.json")
         hashes = decode(raw)
+        pins = PINNED if historic or fmt == 1 else {**PINNED, **BUILTIN_SHOP}
         if (set(hashes) != tree - {"manifest.json"} or
                 json.dumps(hashes, sort_keys=True, indent=2).encode() != raw or
-                any(hashes[name] != expected for name, expected in PINNED.items())):
+                any(hashes[name] != expected for name, expected in pins.items())):
             raise ValueError("Unexpected runtime, OCR or manifest")
         files = {}
         for name, checksum in hashes.items():
@@ -106,7 +113,8 @@ def validate_archive(archive, season, version, *, historic=False):
             if sha(data) != checksum or PRIVATE.search(data):
                 raise ValueError(f"Unverified or private file: {name}")
             if name in EXTRAS:
-                checked(name, data)
+                # Select a single pin set for the entire archive, including editable weights.
+                checked(name, data, builtin=not historic)
                 files[name] = data
             if name == "names.json":
                 labels = decode(data)
@@ -119,9 +127,10 @@ def validate_archive(archive, season, version, *, historic=False):
                 expected = source_path(name.rsplit("/", 1)[1]).read_bytes().replace(b"\r\n", b"\n")
                 if data != expected:
                     raise ValueError(f"Source differs from the release checkout: {name}")
-        guide_hash = sha(package_guide(version)) if fmt == 2 else hashes["source/tools/vision/PACK.md"]
-        if not historic and hashes["README.md"] != guide_hash:
-            raise ValueError("Inconsistent package documentation")
+        if not historic:
+            guide_hash = sha(package_guide(version)) if fmt == 2 else hashes["source/tools/vision/PACK.md"]
+            if hashes["README.md"] != guide_hash:
+                raise ValueError("Inconsistent package documentation")
         if (set(labels) != {"set", "labels"} or type(labels["set"]) is not int
                 or labels["set"] != season or not isinstance(labels["labels"], list)
                 or len(labels["labels"]) <= 30):

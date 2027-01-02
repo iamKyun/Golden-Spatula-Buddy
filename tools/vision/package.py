@@ -9,8 +9,10 @@ import urllib.request
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from classifiers import sha, verified_model
-from register import MAX_ZIP, PINNED, ROOT as ZIP_ROOT, SOURCE_V2, UPSTREAM, V2, package_guide, source_path, validate_archive
+from classifiers import decode, sha, verified_model
+from register import (BUILTIN_SHOP, MAX_ZIP, PINNED, ROOT as ZIP_ROOT, SOURCE_V2, UPSTREAM, V2,
+                      package_guide, source_path, validate_archive)
+from shop_weights import verify_shop_bytes
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -21,7 +23,8 @@ URL = ("https://files.pythonhosted.org/packages/b1/ca/806615b34a8a190306c627d82e
 REVIEWED = {
     "board.onnx": "e32bf493e6f23a27ddb14f064ee1cff8f24f0e50173373b6f5e675395639f4bb",
     "best.pt": "b1c93681c021f3053a6f1e2d352e80e6d1150fd8d376c794156d5e1caee84a88",
-    "names.onnx": PINNED["names.onnx"],
+    **BUILTIN_SHOP,
+    "trial/names.json": "c348ba2126190393aca1fbc4a72af41575c56bf46a89a717d9307d5ebb095a7a",
     "names.json": PINNED["names.json"],
     "onnxruntime.dll": PINNED["onnxruntime.dll"],
     "ch_PP-OCRv4_rec_infer.onnx": PINNED["rec.onnx"],
@@ -39,6 +42,23 @@ def reviewed(path, key=None):
     if sha(data) != REVIEWED[key or path.name]:
         raise ValueError(f"Unreviewed input: {path.name}")
     return data
+
+
+def shop_files(folder):
+    """Review the training export but keep the application's exact, minimal roster."""
+    for name in ("names.json", "names.onnx", "names.safetensors"):
+        path = folder / name
+        limit = 64 * 1024 if name.endswith(".json") else 32 * 1024**2
+        if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size < limit:
+            raise ValueError(f"Missing or invalid shop model input: {name}")
+    roster = reviewed(ROOT / "models/builtin/names.json")
+    trial = decode(reviewed(folder / "names.json", "trial/names.json"))
+    graph = reviewed(folder / "names.onnx")
+    weights = reviewed(folder / "names.safetensors", "source/names.safetensors")
+    if type(trial.get("set")) is not int or trial != {**decode(roster), "sha256": sha(graph)}:
+        raise ValueError("Shop training labels or ONNX digest differ from the reviewed roster")
+    return {"names.json": roster, "names.onnx": graph,
+            "source/names.safetensors": verify_shop_bytes(graph, weights, len(trial["labels"]))}
 
 
 def clean_board(path):
@@ -87,18 +107,18 @@ def training_source(work, offline):
     return files
 
 
-def build(work, identity=None, augments=None, check_only=False):
+def build(work, identity=None, augments=None, check_only=False, names=None):
     identity = identity or work / "identity"
     augments = augments or work / "augments"
-    for path in (work, identity, augments):
+    names = names or work / "name-trials/hud-lowres01"
+    for path in (work, identity, augments, names):
         if not path.resolve().is_relative_to((ROOT / ".work").resolve()):
             raise ValueError("Vision packaging inputs must be inside .work")
     pkgs = work / "packages"
     ort = pkgs / "onnxruntime"
     files = {
         "board.onnx": clean_board(work / "board.onnx"),
-        "names.onnx": reviewed(work / "names.onnx"),
-        "names.json": reviewed(work / "names.json"),
+        **shop_files(names),
         "rec.onnx": reviewed(pkgs / "rapidocr_onnxruntime/models/ch_PP-OCRv4_rec_infer.onnx"),
         "onnxruntime.dll": reviewed(ort / "capi/onnxruntime.dll"),
         "ORT-LICENSE.txt": reviewed(ort / "LICENSE"),
@@ -127,6 +147,9 @@ def builtin_files(files, version):
     aliases = {"ORT-ThirdPartyNotices.txt": "ORT-Notices.txt",
                "Ultralytics-AGPL-3.0.txt": "AGPL-3.0.txt"}
     payload = {aliases.get(k, k): v for k, v in files.items() if not k.startswith("source/")}
+    # The built-in directory is shared across application patch releases.
+    # Keep the verified, season-specific guide without an outdated app version.
+    payload["README.md"] = files["source/tools/vision/PACK.md"]
     sources = sorted(k for k in files if k.startswith("source/"))
     if sum(len(files[k]) for k in sources) > MAX_ZIP:
         raise ValueError("Built-in model sources exceed the reader limit")
@@ -200,6 +223,7 @@ if __name__ == "__main__":
     parser.add_argument("--work", type=Path, default=ROOT / ".work/ml")
     parser.add_argument("--identity", type=Path, help="Reviewed identity .pt, .json and .onnx directory")
     parser.add_argument("--augments", type=Path, help="Reviewed augments .pt, .json and .onnx directory")
+    parser.add_argument("--names", type=Path, help="Reviewed shop-name .safetensors, .json and .onnx directory")
     parser.add_argument("--check-only", action="store_true", help="Verify cached inputs and archive in memory")
     args = parser.parse_args()
-    build(args.work.resolve(), args.identity, args.augments, args.check_only)
+    build(args.work.resolve(), args.identity, args.augments, args.check_only, names=args.names)

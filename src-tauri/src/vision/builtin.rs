@@ -154,6 +154,12 @@ mod tests {
         {
             assert_eq!(active.len(), 21);
             assert_eq!(withdrawn, &[json!("1550")]);
+        } else if identity["sha256"]
+            == "1625672f30330c3fe2443fe2cc9423f265f4e85c72f78b9191a67b6435c9805b"
+        {
+            assert_eq!(active.len(), 60);
+            assert!(withdrawn.is_empty());
+            assert!(active.contains(&json!("1550")));
         }
         let pack = candidate(&models, &db).context("缺少内置模型")?;
         vision::check_models(&pack.dir, &db)?;
@@ -324,7 +330,15 @@ mod tests {
             assert!(found.contains(&format!("source/{key}.safetensors")));
             assert!(found.contains(&format!("source/tools/vision/train_{key}.py")));
         }
-        assert!(found.contains("source/tools/vision/restore_board.py"));
+        assert!(found.contains("source/names.safetensors"));
+        for script in [
+            "restore_board.py",
+            "train_shop_names.py",
+            "shop_weights.py",
+            "identity_supplement.py",
+        ] {
+            assert!(found.contains(&format!("source/tools/vision/{script}")));
+        }
         assert!(found
             .iter()
             .any(|name| name.starts_with("source/ultralytics-") && name.ends_with(".tar.gz")));

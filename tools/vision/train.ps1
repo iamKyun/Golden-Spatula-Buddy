@@ -39,9 +39,13 @@ param(
   [switch]$CheckVision,
   [string]$IdentityModel,
   [string]$AugmentModel,
+  [ValidateNotNullOrEmpty()][string]$NameModel,
   [switch]$Deploy
 )
 $ErrorActionPreference = 'Stop'
+if ($NameModel -and !($CheckVision -or $PackageVision)) {
+  throw 'Use -NameModel only with -CheckVision or -PackageVision.'
+}
 if ($NameTrial -or $PSBoundParameters.ContainsKey('NameDevice')) {
   $allowed = @('Python','Work','Library','NameTrial','NameDevice','Verbose','Debug','ErrorAction')
   if (!$NameTrial -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
@@ -58,7 +62,7 @@ if ($Step -or $SceneRecords -or $BadgeRecords -or $Experiment) {
   }
 }
 if ($CheckVision -or $PackageVision) {
-  $allowed=@('Python','Work','CheckVision','PackageVision','IdentityModel','AugmentModel','VerifyOnly',
+  $allowed=@('Python','Work','CheckVision','PackageVision','IdentityModel','AugmentModel','NameModel','VerifyOnly',
              'Verbose','Debug','ErrorAction')
   if (($CheckVision -and $PackageVision) -or ($PSBoundParameters.Keys | Where-Object { $_ -notin $allowed })) {
     throw 'Use -CheckVision or -PackageVision separately, with only the reviewed local models.'
@@ -171,6 +175,7 @@ try {
   $releaseArgs=@('--work',$workDir)
   if ($IdentityModel) { $releaseArgs+=@('--identity',[IO.Path]::GetFullPath($IdentityModel,$root)) }
   if ($AugmentModel) { $releaseArgs+=@('--augments',[IO.Path]::GetFullPath($AugmentModel,$root)) }
+  if ($NameModel) { $releaseArgs+=@('--names',[IO.Path]::GetFullPath($NameModel,$root)) }
   if ($CheckVision -or $PackageVision) {
     # Candidate preparation never retrains an existing model or touches the running app.
     if ($CheckVision) { $releaseArgs+='--check-only' }

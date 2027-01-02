@@ -19,9 +19,9 @@ def check_identity_size(path, limit=IDENTITY_MODEL_BYTES):
         raise ValueError(f"{path.name} exceeds the desktop limit or is empty (1..{limit} bytes)")
 
 
-# The private .pt files are inputs only. Never copy a checkpoint or a training
-# directory to a release. Review all four hashes together for each new run.
-REVIEWED = {
+# Keep the original single-CNN training baseline and frozen Vision attachments
+# reproducible. The private .pt files are inputs only, never release artifacts.
+FROZEN = {
     "identity.pt": "80618f91cd4096fa02ed6cb48a164ddcdaac96d891781036581e51c1f2394d57",
     "identity.json": "480fca4f72f3a01996e2d21cb26c3f51d1fcde69774827848a0a9dd86662a91c",
     "identity.onnx": "7ca5198c246767b1d9e19f8d5f5fbfa33c60ea29a7b58b31f964d2fe93ba2841",
@@ -31,6 +31,16 @@ REVIEWED = {
     "augments.onnx": "bd429968bc647360e5a7cc160f76a59c4320afa853b77be4f2f1f052637ad0f6",
     "source/augments.safetensors": "28d62e75677291019ece44d799bc52aed7cce7386f0eaa42209237185d9cb2bf",
 }
+
+# The built-in classifier preserves the reviewed primary predictions and uses
+# agreement between two supplemental networks. Review all four hashes together.
+REVIEWED = {
+    **FROZEN,
+    "identity.pt": "5c7c9d93f86c100409e7e5122b3573885cd933abeb6a38ecb98a9d95da81dce6",
+    "identity.json": "70a7df03e7179ae4fe8767c627d389ae1b75c81ebbcaf60bd08d60fe82261e7c",
+    "identity.onnx": "1625672f30330c3fe2443fe2cc9423f265f4e85c72f78b9191a67b6435c9805b",
+    "source/identity.safetensors": "286b602bfa7787d6ed1446be91467832b37cb2a66e02efc162f591921ee76bca",
+}
 EXTRAS = frozenset(name for name in REVIEWED if not name.endswith(".pt"))
 
 
@@ -38,8 +48,10 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def checked(name, data):
-    if sha(data) != REVIEWED[name]:
+def checked(name, data, *, builtin=False):
+    """Training uses the frozen primary. A built-in release must opt into its own exact pins."""
+    expected = REVIEWED if builtin else FROZEN
+    if sha(data) != expected[name]:
         raise ValueError(f"Unreviewed classifier input: {name}")
     return data
 
@@ -161,7 +173,7 @@ def verified_model(kind, folder):
         path = folder / name
         if not path.is_file() or path.stat().st_size > (IDENTITY_SPEC_BYTES if ext == ".json" else IDENTITY_MODEL_BYTES):
             raise ValueError(f"Missing or oversized classifier input: {name}")
-        return checked(name, path.read_bytes())
+        return checked(name, path.read_bytes(), builtin=True)
 
     raw, graph = read(".json"), read(".onnx")
     spec = decode(raw)
@@ -169,7 +181,7 @@ def verified_model(kind, folder):
     state = torch.load(io.BytesIO(read(".pt")), map_location="cpu", weights_only=True)
     editable, restored = editable_model(kind, state, spec, graph)
     filename = f"source/{kind}.safetensors"
-    checked(filename, editable)
+    checked(filename, editable, builtin=True)
     model = onnx.load_model_from_string(graph)
     onnx.checker.check_model(model)
     if (model.metadata_props or model.doc_string or model.graph.doc_string
