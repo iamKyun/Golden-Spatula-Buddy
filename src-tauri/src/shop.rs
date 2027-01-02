@@ -16,6 +16,9 @@ mod forms;
 #[path = "shop/rail.rs"]
 pub(crate) mod rail;
 use rail::Rail;
+#[cfg(test)]
+#[path = "shop/replay.rs"]
+mod replay;
 #[path = "shop/supplement.rs"]
 mod supplement;
 pub(crate) use supplement::Supplements;

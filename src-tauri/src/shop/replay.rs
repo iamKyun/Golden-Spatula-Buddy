@@ -1,0 +1,325 @@
+//! Offline, chronological PC shop probes. No Windows OCR supplements, screen
+//! capture or paint. Timestamps are from the input, not a live latency claim.
+use super::{rail, Pixels, Reader, Strip, Supplements};
+use crate::reader::vision;
+use anyhow::{ensure, Context, Result};
+use serde::Deserialize;
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
+use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
+
+type Slots = [String; 5];
+
+#[derive(Deserialize)]
+struct Sequence {
+    set: u64,
+    width: usize,
+    height: usize,
+    frames: Vec<Sample>,
+}
+
+#[derive(Deserialize)]
+struct Sample {
+    file: String,
+    ms: u64,
+    // None: hidden by a sale or panel. "": confirmed vacancy. "?": obscured.
+    slots: Option<Slots>,
+    gold: Option<u16>,
+}
+
+#[derive(Default, Debug)]
+struct Score {
+    visible: usize,
+    labelled_slots: usize,
+    card_runs: usize,
+    card_first: [Option<u64>; 5],
+    found: usize,
+    first_frame: usize,
+    within_130: usize,
+    gold_unverified: usize,
+    exact: usize,
+    missing: [usize; 5],
+    wrong: [usize; 5],
+    unverified: usize,
+    covered: usize,
+    residual: usize,
+    gold_labels: usize,
+    gold_missing: usize,
+    gold_wrong: usize,
+    runs: usize,
+    // Source time to first exact set of five, one sample per distinct visible
+    // run. Runs with no exact observation are counted but not timed.
+    first: Vec<u64>,
+    start: u64,
+    settled: bool,
+}
+
+impl Score {
+    fn record(&mut self, row: &Sample, previous: Option<&Slots>, result: &Strip) {
+        let Some(slots) = &row.slots else {
+            self.covered += 1;
+            self.residual +=
+                usize::from(result.ids.iter().any(Option::is_some) || result.empty.contains(&true));
+            return;
+        };
+
+        if let Some(expected) = row.gold {
+            self.gold_labels += 1;
+            self.gold_missing += usize::from(result.gold.is_none());
+            self.gold_wrong += usize::from(result.gold.is_some_and(|g| g != expected));
+        } else if result.gold.is_some() {
+            self.gold_unverified += 1;
+        }
+        let mut exact = true;
+        for (i, label) in slots.iter().enumerate() {
+            let got = result.ids[i].as_deref();
+            let empty = result.empty[i];
+            let unknown = got.is_none() && !empty;
+            if label != "?" {
+                self.labelled_slots += 1;
+            }
+            if !label.is_empty() && label != "?" {
+                if previous.is_none_or(|s| s[i] != *label) {
+                    self.card_runs += 1;
+                    self.card_first[i] = Some(row.ms);
+                }
+                if !empty && got == Some(label.as_str()) {
+                    if let Some(start) = self.card_first[i].take() {
+                        self.found += 1;
+                        self.first_frame += usize::from(start == row.ms);
+                        self.within_130 += usize::from(row.ms - start <= 130);
+                    }
+                }
+            }
+            if label == "?" {
+                self.unverified += usize::from(!unknown);
+                exact = false;
+            } else if (label.is_empty() && empty && got.is_none())
+                || (!empty && got == Some(label.as_str()))
+            {
+                continue;
+            } else {
+                exact = false;
+                if unknown {
+                    self.missing[i] += 1;
+                } else {
+                    self.wrong[i] += 1;
+                }
+            }
+        }
+        // Exclude drag transitions from both the streak and time denominator.
+        if slots.iter().any(|label| label == "?") {
+            return;
+        }
+        self.visible += 1;
+        if previous != Some(slots) {
+            self.runs += 1;
+            self.start = row.ms;
+            self.settled = false;
+        }
+        self.exact += usize::from(exact);
+        if exact && !self.settled {
+            self.first.push(row.ms - self.start);
+            self.settled = true;
+        }
+    }
+}
+
+fn pixels(image: &image::RgbaImage) -> Pixels<'_> {
+    Pixels {
+        data: image.as_raw(),
+        width: image.width() as usize,
+        height: image.height() as usize,
+        stride: image.width() as usize * 4,
+        bgra: false,
+    }
+}
+
+fn warm(reader: &mut Reader, first: &Pixels, height: usize) -> Result<()> {
+    let mut full = image::RgbaImage::new(first.width as u32, height as u32);
+    full.as_mut()[first.stride * (height - first.height)..].copy_from_slice(first.data);
+    let src = pixels(&full);
+    let rail = rail::locate(&src).context("first frame needs a visible PC shop")?;
+    reader.cache.data.width = src.width;
+    reader.cache.data.height = src.height;
+    reader.cache.data.strip.rail = Some(rail);
+    // Warm up the same way as a full scan, then throw away every read. No
+    // labels, inferred names or wallet from warm-up go into the rapid cache.
+    let mut tmp = Strip {
+        pc: true,
+        rail: Some(rail),
+        ..Default::default()
+    };
+    reader
+        .local
+        .fill_shop(&src, &mut tmp, &reader.hero_keys, false);
+    let mut status = String::new();
+    reader.local.status(&mut status);
+    ensure!(status.contains("卡名 CNN"), "missing season name model");
+    reader.reset_fast_cache();
+    Ok(())
+}
+
+#[test]
+#[ignore = "local masked PC shop sequence, season library and vision pack"]
+fn pc_shop_sequence() -> Result<()> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let work = Path::new("../.work");
+    ensure!(!work.join("profile").try_exists()?);
+    let root = vision::named_experiment(
+        &work.join("ml/shop-replay"),
+        &std::env::var("BUDDY_SHOP_REPLAY")?,
+    )?;
+    let read = |file: &str| -> Result<_> {
+        let path = root.join(file).canonicalize()?;
+        ensure!(path.parent() == Some(&root) && path.is_file());
+        Ok(path)
+    };
+    let batch: Sequence = serde_json::from_slice(&fs::read(read("labels.json")?)?)?;
+    ensure!(
+        !batch.frames.is_empty()
+            && (1280..=4096).contains(&batch.width)
+            && batch.frames[0].slots.is_some()
+            && crate::viewport::wide(batch.width, batch.height)
+    );
+    let dir = work.join("datatft-test");
+    let db = crate::data::load(&dir).context("missing season data")?;
+    ensure!(db["set"] == batch.set);
+    let labels: BTreeSet<_> = crate::data::list(&db["heroes"])
+        .iter()
+        .filter_map(|h| h["id"].as_str())
+        .collect();
+    let mut reader = Reader::new(&db, &dir.join("img"))?;
+    let mut seen = BTreeSet::new();
+    let mut score = Score::default();
+    let mut cpu = Vec::<Duration>::new();
+    let mut last = None;
+    let queue = Supplements::disabled();
+    let trace = std::env::var("BUDDY_SHOP_TRACE").as_deref() == Ok("1");
+    for (i, row) in batch.frames.iter().enumerate() {
+        ensure!(
+            row.file.ends_with(".png")
+                && row
+                    .file
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+                && seen.insert(&row.file)
+        );
+        ensure!(i == 0 || batch.frames[i - 1].ms < row.ms);
+        ensure!(row
+            .slots
+            .iter()
+            .flatten()
+            .all(|s| s == "?" || s.is_empty() || labels.contains(s.as_str())));
+        let img = image::open(read(&row.file)?)?.to_rgba8();
+        let band = pixels(&img);
+        ensure!(
+            band.width == batch.width && band.height == batch.height - batch.height * 730 / 1000
+        );
+        if i == 0 {
+            warm(&mut reader, &band, batch.height)?;
+            reader.local.select_replay_names(work)?;
+        }
+        let now = Instant::now();
+        let result = reader.quick_probe(&band, true, &queue).strip;
+        cpu.push(now.elapsed());
+        let previous = i
+            .checked_sub(1)
+            .and_then(|n| batch.frames[n].slots.as_ref());
+        score.record(row, previous, &result);
+        if trace && (last.as_ref() != Some(&result) || previous != row.slots.as_ref()) {
+            println!(
+                "probe {i} {} {:?} {:?} {:?}",
+                row.ms, result.ids, result.empty, result.gold
+            );
+        }
+        last = Some(result);
+    }
+    cpu.sort_unstable();
+    println!(
+        "sequence {} frames cpu_p95_us {} {score:?}",
+        cpu.len(),
+        cpu[(cpu.len() * 95).div_ceil(100) - 1].as_micros()
+    );
+    ensure!(score.runs > 0 && score.exact > 0, "no verified shop run");
+    ensure!(
+        score.wrong == [0; 5] && score.residual == 0 && score.gold_wrong == 0,
+        "review shop disagreements"
+    );
+    Ok(())
+}
+
+#[test]
+fn timeline_keeps_missed_cards_holes_and_covered_shops_separate() {
+    fn sample(ms: u64, labels: Option<[&str; 5]>, gold: Option<u16>) -> Sample {
+        Sample {
+            file: String::new(),
+            ms,
+            slots: labels.map(|s| s.map(str::to_owned)),
+            gold,
+        }
+    }
+    let slots = ["a", "a", "", "b", "c"];
+    let rows = [
+        sample(0, Some(slots), Some(9)),
+        sample(65, Some(slots), Some(9)),
+        sample(130, Some(["a", "?", "", "b", "c"]), None),
+        sample(195, None, None),
+        sample(260, Some(slots), Some(7)),
+        sample(425, Some(slots), Some(7)),
+    ];
+    let full = Strip {
+        ids: [Some("a"), Some("a"), None, Some("b"), Some("c")].map(|v| v.map(str::to_owned)),
+        empty: [false, false, true, false, false],
+        gold: Some(9),
+        ..Default::default()
+    };
+    let mut bad = full.clone();
+    bad.ids[0] = Some("b".into());
+    bad.empty[2] = false;
+    bad.gold = Some(7);
+    let mut score = Score::default();
+    let next = Strip {
+        gold: Some(7),
+        ..full.clone()
+    };
+    let mut prev = None;
+    for (row, read) in rows.iter().zip([
+        Strip::default(),
+        full.clone(),
+        full.clone(),
+        full,
+        bad,
+        next,
+    ]) {
+        score.record(row, prev, &read);
+        prev = row.slots.as_ref();
+    }
+    assert_eq!(
+        (
+            score.card_runs,
+            score.found,
+            score.first_frame,
+            score.within_130
+        ),
+        (8, 8, 3, 7)
+    );
+    assert_eq!((score.runs, score.visible, score.exact), (2, 4, 2));
+    assert_eq!(score.first, [65, 165]);
+    assert_eq!((score.covered, score.residual, score.unverified), (1, 1, 1));
+    assert_eq!(score.missing, [1, 1, 2, 1, 1]);
+    assert_eq!(score.wrong, [1, 0, 0, 0, 0]);
+    assert_eq!(
+        (
+            score.gold_labels,
+            score.gold_missing,
+            score.gold_wrong,
+            score.gold_unverified
+        ),
+        (4, 1, 0, 1)
+    );
+}

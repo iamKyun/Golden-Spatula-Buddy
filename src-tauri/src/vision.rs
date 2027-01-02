@@ -274,6 +274,7 @@ struct Rect {
     y: usize,
     w: usize,
     h: usize,
+    pc_width: Option<usize>,
 }
 
 fn title_key(b: &Pixels, r: Rect) -> Vec<u8> {
@@ -323,6 +324,7 @@ fn title(
         y: y + t,
         w: r - l + 1,
         h: d - t + 1,
+        pc_width: rail.map(|_| b.width),
     })
 }
 fn name(net: &mut Session, b: &Pixels, rect: Rect, r: &Roster, gold_retry: bool) -> Result<String> {
@@ -401,6 +403,71 @@ fn resampled_name(
     classify_name(net, rect, r, a)
 }
 
+// A shimmer can erase the top row of a tiny gold title. Its aspect ratio
+// alone can then turn a three-character name into a four-character one.
+// Check the client-relative advance only on measured small PC cards with
+// full-width names. Mixed scripts and other layouts retain the aspect test.
+fn fits_title(rect: Rect, label: &str) -> bool {
+    let count = label.chars().count();
+    if count < 2 || (rect.w as f32 / rect.h as f32 - count as f32).abs() >= 0.8 {
+        return false;
+    }
+    let Some(width @ 1280..=1920) = rect.pc_width else {
+        return true;
+    };
+    if !label.chars().all(|c| ('一'..='鿿').contains(&c)) {
+        return true;
+    }
+    (width * count * 69..=width * count * 94).contains(&(rect.w * 10000))
+}
+
+#[cfg(test)]
+#[test]
+fn short_pc_names_need_their_actual_width_when_strokes_are_clipped() {
+    let tiny = Rect {
+        x: 0,
+        y: 0,
+        w: 30,
+        h: 9,
+        pc_width: Some(1280),
+    };
+    assert!(fits_title(tiny, "甲乙丙"));
+    assert!(!fits_title(tiny, "甲乙丙丁"));
+    assert!(fits_title(
+        Rect {
+            pc_width: None,
+            ..tiny
+        },
+        "甲乙丙丁"
+    ));
+    assert!(fits_title(
+        Rect {
+            w: 41,
+            h: 10,
+            ..tiny
+        },
+        "甲乙丙丁"
+    ));
+    assert!(fits_title(
+        Rect {
+            w: 115,
+            h: 16,
+            pc_width: Some(1920),
+            ..tiny
+        },
+        "甲乙丙丁戊己庚"
+    ));
+    assert!(fits_title(tiny, "甲X甲Y"));
+    assert!(!fits_title(
+        Rect {
+            w: 10,
+            h: 10,
+            ..tiny
+        },
+        "甲"
+    ));
+}
+
 fn classify_name(net: &mut Session, rect: Rect, r: &Roster, a: Vec<f32>) -> Result<String> {
     let out = net.run(ort::inputs![Tensor::from_array(([1, 1, 32, 128], a))?])?;
     let (_, logits) = out[0].try_extract_tensor::<f32>()?;
@@ -412,8 +479,7 @@ fn classify_name(net: &mut Session, rect: Rect, r: &Roster, a: Vec<f32>) -> Resu
         .context("分类")?;
     let (id, label) = r.labels.get(index).context("未知")?;
     let p = 1. / logits.iter().map(|x| (x - top).exp()).sum::<f32>();
-    let count = normalize(label).chars().count();
-    ensure!(p >= 0.995 && count >= 2 && (rect.w as f32 / rect.h as f32 - count as f32).abs() < 0.8);
+    ensure!(p >= 0.995 && fits_title(rect, &normalize(label)));
     Ok(id.clone())
 }
 
@@ -597,6 +663,7 @@ impl Local {
                 y: rect.y - pad,
                 w: rect.w + 2 * pad,
                 h: rect.h + 2 * pad,
+                ..rect
             };
             if let Ok(s) = ocr.read(b, padded) {
                 let mut hits = keys
@@ -736,14 +803,14 @@ pub(crate) fn check_installed_classifiers(icons: &Path, db: &Value, fixtures: &P
 }
 
 #[cfg(test)]
-fn named_experiment(root: &Path, name: &str) -> Result<PathBuf> {
+pub(super) fn named_experiment(root: &Path, name: &str) -> Result<PathBuf> {
     ensure!(
         (1..=48).contains(&name.len())
             && name.as_bytes()[0].is_ascii_alphanumeric()
             && name
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')),
-        "invalid identity trial name"
+        "invalid local experiment name"
     );
     let root = root.canonicalize()?;
     let dir = root.join(name).canonicalize()?;
@@ -752,9 +819,9 @@ fn named_experiment(root: &Path, name: &str) -> Result<PathBuf> {
 }
 
 #[cfg(test)]
-fn trial_directory(root: &Path, name: &str) -> Result<PathBuf> {
+fn trial_directory(root: &Path, name: &str, model: &str) -> Result<PathBuf> {
     let dir = named_experiment(root, name)?;
-    for file in ["identity.json", "identity.onnx"] {
+    for file in [format!("{model}.json"), format!("{model}.onnx")] {
         let path = dir.join(file).canonicalize()?;
         ensure!(path.parent() == Some(dir.as_path()) && path.is_file());
     }
@@ -770,6 +837,7 @@ impl Local {
         let dir = trial_directory(
             Path::new("../.work/ml/identity-trials"),
             name.to_str().context("invalid identity trial name")?,
+            "identity",
         )?;
         let labels = self
             .roster
@@ -783,6 +851,55 @@ impl Local {
             dir.file_name().unwrap().to_string_lossy()
         );
         self.identity = Some(candidate);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+impl Local {
+    // Only the offline, masked PC sequence test opts into this candidate.
+    // Reuse the warmed pack's runtime. Neither install a DLL nor trust an
+    // unverified pack or a trial with a different label ordering.
+    pub(super) fn select_replay_names(&mut self, work: &Path) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Trial {
+            #[serde(flatten)]
+            roster: Roster,
+            sha256: String,
+        }
+        let Some(name) = std::env::var_os("BUDDY_NAME_TRIAL") else {
+            return Ok(());
+        };
+        let dir = trial_directory(
+            &work.join("ml/name-trials"),
+            name.to_str().context("invalid shop name trial")?,
+            "names",
+        )?;
+        let (pack, spec) = Pack::classifier::<Trial>(
+            &dir,
+            None,
+            "names.json",
+            "names.onnx",
+            (128 * 1024, 8 * 1024 * 1024),
+            |trial| &trial.sha256,
+        )?;
+        let roster = self.roster.as_ref().context("no checked name roster")?;
+        ensure!(
+            spec.roster.set == roster.set && spec.roster.labels == roster.labels,
+            "shop name trial roster mismatch"
+        );
+        let mut candidate = pack.load("names.onnx")?;
+        let input = Tensor::from_array(([1, 1, 32, 128], vec![0.0f32; 32 * 128]))?;
+        {
+            let out = candidate.run(ort::inputs![input])?;
+            let (shape, scores) = out[0].try_extract_tensor::<f32>()?;
+            ensure!(
+                **shape == [1, roster.labels.len() as i64 + 1]
+                    && scores.iter().all(|s| s.is_finite())
+            );
+        }
+        *self.names.get_mut().context("missing warm shop model")? = Some(candidate);
+        println!("verified shop name trial {}", name.to_string_lossy());
         Ok(())
     }
 }
@@ -813,13 +930,13 @@ mod tests {
         for bad in [
             "", ".", "..", "-other", "../other", "x/y", r"x\y", "x:y", "a.",
         ] {
-            assert!(trial_directory(&root, bad).is_err());
+            assert!(trial_directory(&root, bad, "identity").is_err());
         }
         fs::write(trial.join("identity.json"), b"{}").unwrap();
-        assert!(trial_directory(&root, "s19-study_01").is_err());
+        assert!(trial_directory(&root, "s19-study_01", "identity").is_err());
         fs::write(trial.join("identity.onnx"), b"model").unwrap();
         assert_eq!(
-            trial_directory(&root, "s19-study_01").unwrap(),
+            trial_directory(&root, "s19-study_01", "identity").unwrap(),
             trial.canonicalize().unwrap()
         );
         for key in ["identity.onnx", "identity.json"] {
