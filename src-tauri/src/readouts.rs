@@ -1,4 +1,7 @@
+#[path = "readouts/gold.rs"]
+mod gold;
 use super::{shop::rail::Rail, Pixels, Region};
+use gold::desktop_gold;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::Path;
@@ -26,6 +29,11 @@ pub fn rgb(b: &Pixels, x: usize, y: usize) -> [u8; 3] {
 
 const DESKTOP_TIMER: Region = Region(592, 38, 613, 66);
 
+fn white(b: &Pixels, x: usize, y: usize, cut: u8) -> bool {
+    let [r, g, z] = rgb(b, x, y);
+    r.min(g) > cut && z > cut.saturating_sub(54) && z.abs_diff(r) < 85
+}
+
 // Segment the light foreground and compare just the occupied glyph rectangle.
 // This avoids launching WinRT OCR for every tick of the stage timer.
 fn run_digits(b: &Pixels, r: Region, min_h: usize, max_h: usize, cut: u8) -> Vec<(usize, u16)> {
@@ -40,8 +48,7 @@ fn run_digits(b: &Pixels, r: Region, min_h: usize, max_h: usize, cut: u8) -> Vec
             let [r, g, z] = rgb(b, x + u, y + v);
             return r.min(g) > cut && z > cut.saturating_sub(67);
         }
-        let [r, g, z] = rgb(b, x + u, y + v);
-        r.min(g) > cut && z > cut.saturating_sub(54) && z.abs_diff(r) < 85
+        white(b, x + u, y + v, cut)
     };
 
     segment(
@@ -341,26 +348,6 @@ pub(super) fn strip_gold(b: &Pixels, pc: bool, rail: Option<Rail>) -> Option<u16
         digit(b, Region(487, 81, 524, 193), 40, 83, 999)
     }
 }
-fn desktop_gold(b: &Pixels, rail: Rail, band: bool) -> Option<u16> {
-    let r = Region(541, rail.line(-39, band), 564, rail.line(-11, band));
-    let (min, max) = if band { (31, 95) } else { (8, 26) };
-    // The full and cropped probes share the width. At small sizes the
-    // anti-aliased strokes can disappear before their neighbours do.
-    if b.width < 1920 {
-        let cuts = [132, 142, 125, 145, 155];
-        let mut seen = [None; 5];
-        for (i, cut) in cuts.into_iter().enumerate() {
-            let n = parse(&run_digits(b, r, min, max, cut), 999);
-            if n.is_some() && seen[..i].contains(&n) {
-                return n;
-            }
-            seen[i] = n;
-        }
-        return None;
-    }
-    digit(b, r, min, max, 999)
-}
-
 // Adjacent to the PC wallet. An orange flame is a win streak, a blue
 // flame a loss streak. A missing or grey flame never implies a victory.
 pub(crate) fn streak(b: &Pixels, rail: Rail) -> Option<i16> {
