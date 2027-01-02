@@ -1,4 +1,5 @@
 //! Versioned model installs live beside the portable executable. Never replace a loaded DLL.
+use crate::download::{Meter, Progress};
 use crate::{data, post, reader::vision, worker::Task, StateRef};
 use anyhow::{ensure, Context, Result};
 use reqwest::blocking::Client;
@@ -316,12 +317,12 @@ fn download(
     out: &mut (impl Write + Seek),
     pack: &Release,
     idle: &impl Fn() -> bool,
-    progress: impl Fn(u8),
+    progress: impl Fn(Progress),
 ) -> Result<()> {
     let mut buffer = vec![0; 128 * 1024];
     let mut hasher = Sha256::new();
     let mut count = 0;
-    let mut last = 0;
+    let mut meter = Meter::new(pack.size);
     loop {
         ensure!(idle(), "推迟下载");
         let n = input.read(&mut buffer)?;
@@ -332,10 +333,8 @@ fn download(
         ensure!(count <= pack.size && count <= MAX_ZIP);
         hasher.update(&buffer[..n]);
         out.write_all(&buffer[..n])?;
-        let percent = (count * 100 / pack.size) as u8;
-        if percent >= last + 2 || percent == 100 {
-            last = percent;
-            progress(percent);
+        if let Some(update) = meter.received(count) {
+            progress(update);
         }
     }
     ensure!(
@@ -343,6 +342,7 @@ fn download(
         "增强包校验失败"
     );
     out.rewind()?;
+    progress(Progress::verified(count));
     Ok(())
 }
 
@@ -472,7 +472,7 @@ fn update(
     state: &StateRef,
     db: &Arc<Value>,
     get: impl Fn(&str) -> Result<Box<dyn Read>>,
-    show: impl Fn(&str, &str, Option<u8>, Option<Verified<'_>>),
+    show: impl Fn(&str, &str, Option<Progress>, Option<Verified<'_>>),
 ) -> Result<Duration> {
     update_with_seed(state, db, SEED.as_bytes(), get, show)
 }
@@ -482,7 +482,7 @@ fn update_with_seed(
     db: &Arc<Value>,
     seed: &[u8],
     get: impl Fn(&str) -> Result<Box<dyn Read>>,
-    show: impl Fn(&str, &str, Option<u8>, Option<Verified<'_>>),
+    show: impl Fn(&str, &str, Option<Progress>, Option<Verified<'_>>),
 ) -> Result<Duration> {
     let key = key(db)?;
     let models = state.dir.parent().context("安装路径")?.join("models");
@@ -566,7 +566,12 @@ fn update_with_seed(
             return Ok(ready(&ids));
         }
     }
-    show("downloading", "下载增强包", Some(0), None);
+    show(
+        "downloading",
+        "下载增强包",
+        Some(Progress::start(pack.size)),
+        None,
+    );
     fs::create_dir_all(&root).context("无法创建模型目录")?;
     let mut zip = tempfile::tempfile_in(&root).context("无法写入模型目录")?;
     let response = get(&pack.url())?;
@@ -600,10 +605,16 @@ fn progress(
     set: u64,
     phase: &str,
     detail: &str,
-    percent: Option<u8>,
+    transfer: Option<Progress>,
     verified: Option<Verified<'_>>,
 ) -> Value {
-    let mut event = json!({"set":set,"phase":phase,"detail":detail,"percent":percent});
+    let mut event = json!({"set":set,"phase":phase,"detail":detail,"percent":null});
+    if let Some(update) = transfer.filter(|_| phase == "downloading") {
+        event["percent"] = json!(update.percent());
+        event["size"] = json!(update.size);
+        event["received"] = json!(update.received);
+        event["bytesPerSecond"] = json!(update.bytes_per_second);
+    }
     // These are the capabilities of the checked package only. A sidecar may
     // work independently and is reported by the reader after successful use.
     if let Some((pack, ids)) = verified.filter(|(p, _)| phase == "ready" && p.set == set) {
@@ -780,6 +791,24 @@ mod tests {
     }
 
     #[test]
+    fn only_active_download_exposes_its_measured_rate() {
+        let update = Some(Progress {
+            size: 1 << 20,
+            received: 1 << 18,
+            bytes_per_second: Some(9000),
+        });
+        let event = progress(19, "downloading", "", update, None);
+        assert_eq!(event["received"], 1 << 18);
+        assert_eq!(event["size"], 1 << 20);
+        assert_eq!(event["percent"], 25);
+        assert_eq!(event["bytesPerSecond"], 9000);
+        for phase in ["deferred", "error", "ready"] {
+            let event = progress(19, phase, "", update, None);
+            assert!(event.get("bytesPerSecond").is_none() && event["percent"].is_null());
+        }
+    }
+
+    #[test]
     fn stream_checks_size_digest_and_game_state() -> Result<()> {
         let raw = vec![47u8; 300000];
         let good = Release {
@@ -790,7 +819,7 @@ mod tests {
         let mut out = Cursor::new(Vec::new());
         let pct = RefCell::new(Vec::new());
         download(&raw[..], &mut out, &good, &|| true, |p| {
-            pct.borrow_mut().push(p)
+            pct.borrow_mut().push(p.percent())
         })?;
         assert_eq!(out.position(), 0);
         assert_eq!(pct.borrow().last(), Some(&100));
@@ -815,7 +844,7 @@ mod tests {
                 ..good
             },
             &|| true,
-            |_| {}
+            |p| assert!(p.percent() < 100)
         )
         .is_err());
         Ok(())
@@ -907,8 +936,8 @@ mod tests {
             calls.borrow_mut().push(url.to_owned());
             fetch(&http, url)
         };
-        let trace = |phase: &str, detail: &str, pct: Option<u8>, _: Option<Verified<'_>>| {
-            if pct.is_none_or(|n| n % 20 == 0) {
+        let trace = |phase: &str, detail: &str, pct: Option<Progress>, _: Option<Verified<'_>>| {
+            if pct.is_none_or(|n| n.percent().is_multiple_of(20)) {
                 println!("{phase} {detail} {pct:?}");
             }
         };

@@ -535,8 +535,14 @@
     model('downloading','下载增强包',42);
     model('ready','过期赛季',null,db.set+1);
     check.visionDownload=q('#syncVision').disabled&&!q('#visionProgress').hidden&&q('#visionProgress').value===42&&q('#visionStatus').textContent.includes('42%');
+    const statusVision=()=>q('#visionStatus').textContent;
+    const downloadVision=(received,bytesPerSecond)=>receive({type:'visionUpdate',data:{set:db.set,phase:'downloading',detail:'下载增强包',size:33554432,percent:0,received,bytesPerSecond}});
+    downloadVision(512,null);
+    check.visionDownload&&=statusVision().includes('512\u00a0B')&&!statusVision().includes('/s');
+    downloadVision(8192,4096);
+    check.visionDownload&&=statusVision().includes('0% · 8\u00a0KB / 32.0\u00a0MB · 4\u00a0KB/s')&&q('#visionProgress').value===0;
     model('deferred','对局结束后自动更新');
-    check.visionDeferred=q('#visionProgress').hidden&&q('#syncVision').disabled;
+    check.visionDeferred=!statusVision().includes('/s')&&q('#visionProgress').hidden&&q('#syncVision').disabled;
     model('error','更新未完成 · 保留本地识别，稍后重试');
     check.visionRetry=!q('#syncVision').disabled&&name(q('#syncVision')).includes('重试');
     model('ready','第 1 版 · 已安装');
@@ -711,12 +717,13 @@
         const heading=rendered.querySelector('h2');
         click('downloadAppUpdate');
         check.appUpdateDownload=sent('downloadAppUpdate')&&!active('downloadAppUpdate');
-        update('downloading',{...release,received:512});
+        update('downloading',{...release,received:512,bytesPerSecond:230});
+        check.appUpdateDownload&&=status().includes('25% · 512\u00a0B / 2\u00a0KB · 230\u00a0B/s');
         check.markdown&&=notes.open&&heading.isConnected&&heading===rendered.querySelector('h2');
         check.appUpdateDownload&&=visible('appUpdateProgress')&&bar.value===25&&bar.max===100&&
           !active('checkAppUpdate')&&!active('downloadAppUpdate')&&!visible('installAppUpdate');
         update('downloading',{...release,size:0,received:512});
-        check.appUpdateDownload&&=visible('appUpdateProgress')&&!bar.hasAttribute('value');
+        check.appUpdateDownload&&=visible('appUpdateProgress')&&!bar.hasAttribute('value')&&!status().includes('/s');
         const portable={...release,installed:false,name:packageName(next)+'.zip'};
         update('available',portable);
         check.appUpdatePortable=q('#appUpdateVersion').textContent.includes('便携版')&&

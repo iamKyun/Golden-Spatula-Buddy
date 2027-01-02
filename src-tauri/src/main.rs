@@ -9,6 +9,7 @@ mod coach;
 mod data;
 mod desktop;
 mod diagnostics;
+mod download;
 mod knowledge;
 mod merge;
 mod overlay;

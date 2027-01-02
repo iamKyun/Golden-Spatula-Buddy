@@ -1,4 +1,5 @@
 //! Public stable releases only. The caller chooses the distribution, never a URL.
+use crate::download::{Meter, Progress};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use reqwest::{
     blocking::{Client, RequestBuilder, Response},
@@ -322,7 +323,7 @@ fn save(
     destination: &Path,
     size: u64,
     expected: &str,
-    mut progress: impl FnMut(u64),
+    mut progress: impl FnMut(Progress),
 ) -> Result<()> {
     // Only expose the requested filename after verification. Never replace a
     // destination that appeared while the download was in flight.
@@ -331,7 +332,7 @@ fn save(
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; 128 * 1024];
     let mut count = 0;
-    let mut emitted = 0;
+    let mut meter = Meter::new(size);
     loop {
         let n = input
             .read(&mut buffer)
@@ -347,9 +348,8 @@ fn save(
         file.write_all(&buffer[..n])
             .map_err(|_| anyhow!("写入更新包失败，请检查可用空间"))?;
         hasher.update(&buffer[..n]);
-        if count < size && count - emitted >= (size / 100).max(1) {
-            emitted = count;
-            progress(count);
+        if let Some(update) = meter.received(count) {
+            progress(update);
         }
     }
     ensure!(
@@ -361,14 +361,14 @@ fn save(
         .map_err(|_| anyhow!("保存更新包失败"))?;
     file.persist_noclobber(destination)
         .map_err(|_| anyhow!("更新文件已存在或无法保存"))?;
-    progress(count);
+    progress(Progress::verified(count));
     Ok(())
 }
 
 pub(super) fn download(
     release: &Release,
     destination: &Path,
-    progress: impl FnMut(u64),
+    progress: impl FnMut(Progress),
 ) -> Result<String> {
     let asset = release.asset.as_ref().context("当前没有可下载的更新")?;
     let version = &release.version;
@@ -679,11 +679,11 @@ mod tests {
             (size + 1, &digest),
             (size, &"0".repeat(64)),
         ] {
-            assert!(save(PAYLOAD, &path, size, want, |n| assert!(n < size)).is_err());
+            assert!(save(PAYLOAD, &path, size, want, |n| assert!(n.received < size)).is_err());
             assert_eq!(std::fs::read_dir(dir.path())?.count(), 0);
         }
         let mut progress = Vec::new();
-        save(PAYLOAD, &path, size, &digest, |n| progress.push(n))?;
+        save(PAYLOAD, &path, size, &digest, |n| progress.push(n.received))?;
         assert_eq!(progress, [size]);
         assert_eq!(std::fs::read(&path)?, PAYLOAD);
         std::fs::write(&path, "unrelated")?;
@@ -709,7 +709,7 @@ mod tests {
         bytes.truncate(bytes.len() / 2);
         let mut seen = Vec::new();
         let transfer = bytes.as_slice().chain(Interrupted);
-        assert!(save(transfer, &target, size, &digest, |n| seen.push(n)).is_err());
+        assert!(save(transfer, &target, size, &digest, |n| seen.push(n.received)).is_err());
         assert_eq!(seen, [size / 2]);
         assert_eq!(std::fs::read_dir(dir.path())?.count(), 0);
         Ok(())
@@ -725,8 +725,8 @@ mod tests {
         let file = dir.path().join(&asset.name);
         let mut received = 0;
         let hash = download(&release, &file, |n| {
-            assert!(n > received && n <= asset.size);
-            received = n;
+            assert!(n.received > received && n.received <= asset.size);
+            received = n.received;
         })?;
         assert_eq!(received, asset.size);
         let ready = super::super::Ready {

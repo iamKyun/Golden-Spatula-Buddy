@@ -20,7 +20,7 @@ use std::{
     process::Command,
     sync::{atomic::Ordering, Condvar, Mutex},
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Manager};
 use windows::{
@@ -236,7 +236,7 @@ struct State {
     installed: bool,
     remote: Option<Release>,
     ready: Option<Ready>,
-    received: u64,
+    transfer: crate::download::Progress,
     message: String,
     checked_at: u64,
     automatic: auto::Schedule,
@@ -261,7 +261,7 @@ impl State {
             "version":r.map_or("",|r|r.version.as_str()),"notes":r.map_or("",|r|r.notes.as_str()),
             "name":asset.map_or("",|a|a.name.as_str()),"size":asset.map_or(0,|a|a.size),
             "checkedAt":self.checked_at,"automaticChecking":self.automatic.checking(),
-            "received":self.received,"message":self.message,"playing":playing})
+            "received":self.transfer.received,"bytesPerSecond":self.transfer.bytes_per_second,"message":self.message,"playing":playing})
     }
     fn checked(&mut self, release: Release) {
         self.checked_at = SystemTime::now()
@@ -271,7 +271,7 @@ impl State {
         self.automatic.success();
         self.ready = None;
         self.message.clear();
-        self.received = 0;
+        self.transfer = Default::default();
         self.phase = if release.newer {
             Phase::Available
         } else {
@@ -308,7 +308,7 @@ impl State {
                 self.phase = Phase::Checking;
                 if self.ready.is_none() {
                     self.remote = None;
-                    self.received = 0;
+                    self.transfer = Default::default();
                 }
                 if self.automatic.adopt() {
                     Job::Adopt
@@ -324,7 +324,7 @@ impl State {
                     .filter(|r| r.newer && r.asset.is_some())
                     .context("没有适用的更新包")?;
                 self.phase = Phase::Downloading;
-                self.received = 0;
+                self.transfer = Default::default();
                 Job::Download(r.clone())
             }
             "installAppUpdate" => {
@@ -400,7 +400,7 @@ fn run(app: &AppHandle, job: Job) -> Result<()> {
             change(app, |s| {
                 s.checked(release);
                 if let Some(ready) = reusable {
-                    s.received = ready.size;
+                    s.transfer = crate::download::Progress::verified(ready.size);
                     s.ready = Some(ready);
                     s.phase = Phase::Ready;
                 }
@@ -418,16 +418,8 @@ fn run(app: &AppHandle, job: Job) -> Result<()> {
                 .tempdir_in(&group)
                 .context("无法创建下载文件夹")?;
             let file = folder.path().join(&asset.name);
-            // Progress events carry the complete release notes. Keep the
-            // first and final updates but cap intermediate UI traffic.
-            let mut last = None;
-            let hash = release::download(&release, &file, |n| {
-                if n == asset.size
-                    || last.is_none_or(|at: Instant| at.elapsed() >= Duration::from_millis(200))
-                {
-                    last = Some(Instant::now());
-                    change(app, |s| s.received = n);
-                }
+            let hash = release::download(&release, &file, |progress| {
+                change(app, |s| s.transfer = progress);
             })?;
             let _ = folder.keep();
             let ready = Ready {

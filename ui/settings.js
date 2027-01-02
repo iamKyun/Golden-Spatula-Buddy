@@ -359,11 +359,24 @@ const AIProfiles=(()=>{
   return {init,enter,close,load,reply,models,handle};
 })();
 
+const DownloadStatus=(()=>{
+  const bytes=n=>n>=1048576?(n/1048576).toFixed(1)+'\u00a0MB':n>=1024?Math.round(n/1024)+'\u00a0KB':n+'\u00a0B';
+  function describe({received,size,bytesPerSecond},percent){
+    const values=[];
+    if(Number.isFinite(percent))values.push(percent+'%');
+    if(Number.isSafeInteger(received)&&received>=0){
+      values.push(bytes(received)+(Number.isSafeInteger(size)&&size>0?' / '+bytes(size):''));
+      if(received>0&&Number.isSafeInteger(bytesPerSecond)&&bytesPerSecond>0)values.push(bytes(bytesPerSecond)+'/s');
+    }
+    return values.join(' · ');
+  }
+  return {bytes,describe};
+})();
+
 // The native updater owns release selection, verification and file paths.
 // Reading its state never starts a network request or needs a season library.
 const AppUpdates=(()=>{
   let dispatch,state={phase:'idle'},skipped='',renderedNotes='',limitTimer;
-  const bytes=n=>n>=1048576?(n/1048576).toFixed(1)+'\u00a0MB':n>=1024?Math.round(n/1024)+'\u00a0KB':n+'\u00a0B';
   function confirm(show){
     $('#appUpdateConfirm').hidden=!show;
     $('#installAppUpdate').setAttribute('aria-expanded',String(show));
@@ -434,14 +447,14 @@ const AppUpdates=(()=>{
     if(phase==='latest')status='已是最新版';
     if(phase==='available'||phase==='ready'){
       if(!file)status=message||'没有可校验的更新包，请查看 GitHub 发布页';
-      else if(!ready)status='发现新版本，可下载'+(installed?'安装包':'便携包')+(size?' · '+bytes(size):'');
+      else if(!ready)status='发现新版本，可下载'+(installed?'安装包':'便携包')+(size?' · '+DownloadStatus.bytes(size):'');
       else if(!installed)status='便携包已校验。退出后解压合并到原目录，保留 profile、webview、data 和 models 中的个人资料及增强模型。';
       else status=playing?'更新包已校验，对局结束后可重启搭子更新。':message||'更新包已校验。重启搭子即可更新，无需操作安装向导。';
     }
     if(phase==='downloading'){
       if(size)bar.value=Math.min(100,Math.floor(received/size*100));
       else bar.removeAttribute('value');
-      status=size&&received>=size?'下载完成，正在校验…':'正在下载 · '+bytes(received)+(size?' / '+bytes(size)+' · '+bar.value+'%':'');
+      status=size&&received>=size?'校验通过，正在准备更新包…':'正在下载 · '+DownloadStatus.describe(data,size?bar.value:null);
     }
     if(phase==='error')status=(message||'应用更新失败')+' · 可重试';
     if(data.automaticChecking&&phase==='idle')status='正在后台检查 GitHub 新版本…';
@@ -472,7 +485,7 @@ const AppUpdates=(()=>{
     }
   }
   function request(type,phase){
-    const pending={...state,phase,message:'',received:0};
+    const pending={...state,phase,message:'',received:0,bytesPerSecond:null};
     receive(pending);
     dispatch(type,{},error=>{
       if(state===pending)receive({...pending,phase:'error',message:String(error)});
@@ -696,14 +709,15 @@ const Settings=(()=>{
     panel.hidden=false;
     return true;
   }
-  function vision({set,phase,detail,percent,format,identity,identityIds,withdrawnIds,augments}){
+  function vision(data){
+    const {set,phase,detail,percent,format,identity,identityIds,withdrawnIds,augments}=data;
     if(!db||db.set!==set)return;
     const row=$('#visionRow'),bar=$('#visionProgress'),button=$('#syncVision');
     const downloading=phase==='downloading'&&Number.isFinite(percent);
     row.dataset.phase=phase;
     bar.hidden=!downloading;
     if(downloading)bar.value=percent;
-    $('#visionStatus').textContent='S'+set+' · '+detail+(downloading?' '+bar.value+'%':'');
+    $('#visionStatus').textContent='S'+set+' · '+detail+(downloading?' '+DownloadStatus.describe(data,bar.value):'');
     const features=$('#visionFeatures');
     const verified=phase==='ready'&&(format===1||format===2);
     features.hidden=!verified;

@@ -68,7 +68,7 @@ label.prefRow {cursor:pointer}
 #skipAppUpdate {color:var(--muted);font-size:12px}
 #appUpdateRow[data-phase=error] #appUpdateStatus,#appUpdateWarning {color:var(--warning)}
 #appUpdateRow:is([data-phase=available],[data-phase=ready]) #appUpdateStatus {color:var(--buy)}
-#appUpdateVersion,#appUpdateStatus,#appUpdateCheckedAt {font-variant-numeric:tabular-nums}
+#visionStatus,#appUpdateVersion,#appUpdateStatus,#appUpdateCheckedAt {font-variant-numeric:tabular-nums}
 #appUpdateCheckedAt {color:var(--dim);font-size:12px}
 :is(#appUpdateNotes,#visionCoverage) {padding:13px 0;border-top:1px solid var(--line);font-size:13px}
 :is(#appUpdateNotes,#visionCoverage) summary {cursor:pointer;width:fit-content;color:var(--light);font-weight:500}
