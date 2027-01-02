@@ -130,6 +130,7 @@ fn empty_piece() -> Piece {
         name: None,
         confidence: 0,
         recovered: false,
+        contour_only: false,
     }
 }
 

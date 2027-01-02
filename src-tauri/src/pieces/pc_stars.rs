@@ -76,6 +76,39 @@ impl Crest<'_> {
             && self.light(11, 3) > 83
     }
 
+    // At 720p the divider can be just one blended pixel wide. Read the
+    // entire arrow, the central notch and both dark sides independently.
+    fn small_arrow(self) -> bool {
+        let tip = &[(12, 4), (12, 3), (11, 5), (10, 2), (10, 6)];
+        let metal = &[(5, 2), (5, 4), (5, 6)];
+        let notch = self.intensity(&[(7, 3), (7, 5)]);
+        let edge = self.intensity(&[(16, 3), (16, 5), (13, 0), (13, 7)]);
+        let ink = self.intensity(tip);
+        notch < 73
+            && edge < 74
+            && ink >= 95
+            && ink - notch > 36
+            && ink - edge > 42
+            && self.tint(tip) > 25
+            && self.intensity(metal) > 72.max(notch + 19)
+            && self.tint(metal) > 9
+            && self.intensity(&[(6, -3), (8, -3), (6, 11), (8, 11)]) < 65
+    }
+
+    // A weak double chevron is enough to veto bronze, never to grant gold.
+    fn possible_double(self) -> bool {
+        let outer = &[(18, -3), (20, -1), (22, 1), (24, 3), (24, 4)];
+        let inner = &[(10, -3), (12, -1), (14, 1), (16, 3), (16, 4)];
+        let left = self.intensity(outer);
+        let right = self.intensity(inner);
+        left.min(right) > 85
+            && self.tint(outer) > 25
+            && self.tint(inner) > 24
+            && left - self.intensity(&[(22, -3), (24, -1), (26, 1), (28, 3), (28, 4)]) > 20
+            && left.min(right) - self.intensity(&[(14, -3), (16, -1), (18, 1), (20, 3), (20, 4)])
+                > 17
+    }
+
     fn silver(self) -> bool {
         let diamond = &[(22, 4), (10, 4), (16, -2), (16, 10), (20, 1), (13, 1)];
         let core = &[(17, 4), (16, 4), (15, 4), (16, 3), (16, 5)];
@@ -147,6 +180,22 @@ fn agreed(votes: [usize; 3]) -> Option<u8> {
         return None;
     }
     votes.iter().position(|&n| n == total).map(|i| i as u8 + 1)
+}
+
+// Only after normal verification abstained and the complete bar passed
+// the tighter no-strip checks. Never reinterpret conflicting strip votes.
+pub(super) fn faint_bronze(b: &Pixels, x: usize, y: usize, votes: [usize; 3]) -> bool {
+    if !matches!((b.width, b.height), (1280, 720) | (1920, 1080)) || votes[1] + votes[2] != 0 {
+        return false;
+    }
+    let at = |dx: i32, dy: i32| Crest {
+        pixels: b,
+        x: x as i32 + dx,
+        y: y as i32 + dy,
+    };
+    !at(0, 0).obscured_bronze()
+        && (-2..=2).any(|dy| (-1..=1).any(|dx| at(dx, dy).small_arrow()))
+        && !(-2..=2).any(|dy| (-2..=2).any(|dx| at(dx, dy).possible_double()))
 }
 
 // Called only after the desktop bar passes the width, fill and border checks.
@@ -316,6 +365,25 @@ mod tests {
                 );
                 paint(&[(5, 5), (7, 6), (9, 6), (12, 6)], [224, 120, 63]);
             }
+            10..=14 => {
+                let bronze = [172, 142, 110];
+                let tip = &[(12, 4), (12, 3), (11, 5), (10, 2), (10, 6)];
+                paint(tip, if shape == 11 { [135; 3] } else { bronze });
+                if shape != 12 {
+                    paint(&metal, bronze);
+                }
+                if shape == 13 {
+                    paint(&[(7, 3), (7, 5)], bronze);
+                }
+                if shape == 14 {
+                    for x in [18, 10] {
+                        paint(
+                            &[(x, -3), (x + 2, -1), (x + 4, 1), (x + 6, 3), (x + 6, 4)],
+                            [210, 170, 84],
+                        );
+                    }
+                }
+            }
             _ => paint(&metal, [238, 185, 70]),
         }
         let src = Pixels {
@@ -325,7 +393,27 @@ mod tests {
             stride: 4 * width,
             bgra: false,
         };
+        if shape >= 10 {
+            return u8::from(faint_bronze(&src, 120, 16, votes));
+        }
         verified(&src, 120, 16, votes, strip)
+    }
+
+    #[test]
+    fn faint_bronze_needs_a_warm_notched_arrow_without_a_second_chevron() {
+        for width in [1280, 1920] {
+            assert_eq!(check(width, 10, [0; 3], None, 0), 1);
+            assert_eq!(check(width, 10, [1, 0, 0], None, 1), 1);
+            assert_eq!(check(width, 10, [0, 1, 0], None, 0), 0);
+            assert_eq!(check(width, 10, [1, 0, 1], None, 0), 0);
+            assert_eq!(check(width, 10, [0; 3], None, 7), 0);
+            for shape in 11..=14 {
+                assert_eq!(check(width, shape, [0; 3], None, 0), 0, "{width} {shape}");
+            }
+        }
+        for width in [1600, 2560, 3840] {
+            assert_eq!(check(width, 10, [0; 3], None, 0), 0);
+        }
     }
 
     #[test]

@@ -70,6 +70,7 @@ pub(super) fn board_fixture(source: &Value, r: &Value) -> (Frame, Value) {
             preview: String::new(),
             feature: Vec::new(),
             recovered: false,
+            contour_only: false,
         });
     }
     (f, db)

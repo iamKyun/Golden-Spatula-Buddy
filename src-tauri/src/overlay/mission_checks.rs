@@ -35,6 +35,7 @@ fn scene(stage: usize) -> (Frame, Value) {
             name: Some(id.to_string()),
             confidence: 99,
             recovered: false,
+            contour_only: false,
         });
     }
     let mut v = json!({"season":19,"title":"任务核对","heading":"史密奇 · 拼九羁绊","round":"5-2","missionId":"7552",

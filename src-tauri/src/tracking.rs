@@ -459,6 +459,7 @@ mod tests {
             preview: String::new(),
             confidence: 97,
             recovered: false,
+            contour_only: false,
             name: Some(id.into()),
         }
     }

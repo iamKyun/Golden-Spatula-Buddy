@@ -2688,6 +2688,7 @@ mod tests {
                 name: None,
                 confidence: 97,
                 recovered: false,
+                contour_only: false,
             }],
             ..Default::default()
         };
@@ -3060,6 +3061,7 @@ mod tests {
             preview: String::new(),
             feature: vec![],
             recovered: false,
+            contour_only: false,
         };
         let mut f = crate::reader::Frame {
             matched: true,
@@ -3163,6 +3165,7 @@ mod tests {
             preview: String::new(),
             feature: vec![],
             recovered: false,
+            contour_only: false,
         };
         let mut f = crate::reader::Frame {
             matched: true,

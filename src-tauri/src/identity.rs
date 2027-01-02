@@ -9,6 +9,20 @@ use std::{collections::VecDeque, path::Path, sync::OnceLock};
 const PIXELS: usize = 40 * 48;
 const MODEL: &str = "identity.onnx";
 
+#[derive(Clone, Debug, PartialEq)]
+struct Prediction {
+    id: String,
+    score: f32,
+}
+
+impl Prediction {
+    fn applicable(&self, contour_only: bool) -> bool {
+        // A faint crest admits many more blurred and overlapping bodies.
+        // Keep the original model gate and require stronger evidence here.
+        !contour_only || self.score >= 0.99995
+    }
+}
+
 #[derive(Deserialize)]
 struct Spec {
     format: u8,
@@ -31,21 +45,24 @@ impl Spec {
                 .iter()
                 .all(|id| r.labels.iter().any(|(n, _)| n == id))
     }
-    fn decode(&self, row: &[f32]) -> Option<String> {
+    fn decode(&self, row: &[f32]) -> Option<Prediction> {
         if row.len() != self.ids.len() + 1 || !row.iter().all(|x| x.is_finite()) {
             return None;
         }
         let (i, top) = row.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))?;
         let id = self.ids.get(i.checked_sub(1)?)?;
         let p = 1. / row.iter().map(|v| (v - top).exp()).sum::<f32>();
-        (p >= self.threshold).then(|| id.clone())
+        (p >= self.threshold).then(|| Prediction {
+            id: id.clone(),
+            score: p,
+        })
     }
 }
 
 struct CachedCrop {
     pixels: String,
     aligned: bool,
-    label: Option<String>,
+    label: Option<Prediction>,
 }
 
 impl CachedCrop {
@@ -113,7 +130,7 @@ impl Classifier {
         Ok(())
     }
 
-    fn predict(&mut self, input: Vec<f32>, n: usize) -> Result<Vec<Option<String>>> {
+    fn predict(&mut self, input: Vec<f32>, n: usize) -> Result<Vec<Option<Prediction>>> {
         self.net.get_or_init(|| self.pack.load(MODEL).ok());
         let Some(Some(net)) = self.net.get_mut() else {
             anyhow::bail!("未加载弈子模型")
@@ -226,9 +243,11 @@ fn align_field(input: &mut [f32]) {
     }
 }
 
-fn accept(p: &mut Piece, id: &Option<String>) {
-    if let Some(id) = id {
-        p.name = Some(id.clone());
+fn accept(p: &mut Piece, label: &Option<Prediction>) {
+    // Apply the gate even on a cache hit. The crop starts below the bar,
+    // so the exact same RGB data can accompany a different crest.
+    if let Some(prediction) = label.as_ref().filter(|v| v.applicable(p.contour_only)) {
+        p.name = Some(prediction.id.clone());
         // Below the tracking and bench-sale thresholds. This isn't an observed name.
         p.confidence = 86;
     }
@@ -320,7 +339,18 @@ mod tests {
     }
     #[test]
     fn exact_cache_distinguishes_field_alignment_including_unknown_predictions() {
-        for label in [Some("1".to_string()), None] {
+        let name = Prediction {
+            id: "1".into(),
+            score: 0.999,
+        };
+        assert!(name.applicable(false));
+        assert!(!name.applicable(true));
+        assert!(Prediction {
+            score: 0.99999,
+            ..name.clone()
+        }
+        .applicable(true));
+        for label in [Some(name), None] {
             let item = CachedCrop {
                 pixels: "same".to_string(),
                 aligned: true,
@@ -366,7 +396,7 @@ mod tests {
             sha256: String::new(),
         };
         assert!(s.valid(&r));
-        assert_eq!(s.decode(&[-3., -2., 10.]).as_deref(), Some("2"));
+        assert_eq!(s.decode(&[-3., -2., 10.]).unwrap().id, "2");
         for row in [[12., 0., 0.], [0., 10., 10.], [0., f32::NAN, 10.]] {
             assert_eq!(s.decode(&row), None);
         }

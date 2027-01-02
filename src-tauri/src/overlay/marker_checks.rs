@@ -14,6 +14,7 @@ fn pieces() -> Frame {
         preview: String::new(),
         feature: vec![],
         recovered: false,
+        contour_only: false,
     };
     let mut frame = Frame {
         matched: true,

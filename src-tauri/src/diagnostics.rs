@@ -663,6 +663,7 @@ mod tests {
                 feature: vec![7; 1500],
                 confidence: 97,
                 recovered: false,
+                contour_only: false,
             })
             .collect();
         f

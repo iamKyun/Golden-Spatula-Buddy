@@ -18,6 +18,10 @@ pub struct Piece {
     pub confidence: u8,
     #[serde(skip)]
     pub recovered: bool,
+    // Preserve the difference between a verified metal strip and a
+    // reduced-size crest. Used only to tighten the local naming threshold.
+    #[serde(skip)]
+    pub contour_only: bool,
 }
 fn green([r, g, b]: [u8; 3]) -> bool {
     g > 175 && g.saturating_sub(r) > 40 && g.saturating_sub(b) > 50
@@ -262,7 +266,7 @@ pub(super) fn detect(b: &Pixels, style: BarStyle) -> Vec<Piece> {
     let dx = (w / 1250).max(1);
     let dy = (h / 650).max(1);
     let (left, right) = (w * 20 / 100, w * 80 / 100);
-    let mut bars: Vec<(usize, usize, u8)> = vec![];
+    let mut bars: Vec<(usize, usize, u8, bool)> = vec![];
     for y in (h * 114 / 1000..h * 70 / 100).step_by(dy) {
         let mut x = left;
         while x < right {
@@ -287,7 +291,7 @@ pub(super) fn detect(b: &Pixels, style: BarStyle) -> Vec<Piece> {
             let cx = (start + end) / 2;
             if bars
                 .iter()
-                .any(|&(a, b, _)| a.abs_diff(cx) < w / 50 && b.abs_diff(y) < h / 54)
+                .any(|&(a, b, ..)| a.abs_diff(cx) < w / 50 && b.abs_diff(y) < h / 54)
             {
                 continue;
             }
@@ -336,7 +340,11 @@ pub(super) fn detect(b: &Pixels, style: BarStyle) -> Vec<Piece> {
             } else {
                 mark.unwrap_or(0)
             };
-            bars.push((cx, y, star));
+            let contour_only = desktop
+                && star == 0
+                && mark.is_none()
+                && pc_stars::faint_bronze(b, start, y, votes);
+            bars.push((cx, y, star, contour_only));
             if bars.len() >= 24 {
                 return vec![];
             }
@@ -344,7 +352,7 @@ pub(super) fn detect(b: &Pixels, style: BarStyle) -> Vec<Piece> {
     }
     let mut pieces = Vec::new();
     let mut used = [false; 9];
-    for (x, y, star) in bars {
+    for (x, y, star, contour_only) in bars {
         let slot = if y >= h * 605 / 1000 {
             let j = ((x as f32 / w as f32 - 0.261) / 0.0588).round();
             if !(0.0..=8.0).contains(&j) || used[j as usize] {
@@ -360,12 +368,13 @@ pub(super) fn detect(b: &Pixels, style: BarStyle) -> Vec<Piece> {
             x: (x * 1000 / w) as u16,
             y: (y * 1000 / h) as u16,
             slot,
-            star,
+            star: if contour_only { 1 } else { star },
             preview,
             feature,
             name: None,
             confidence: 0,
             recovered: false,
+            contour_only,
         });
     }
     pieces.sort_by_key(|p| (p.slot.map(|i| i + 1).unwrap_or(0), p.x));
@@ -576,6 +585,7 @@ pub(super) fn recover(b: &Pixels, pieces: &mut Vec<Piece>, boxes: &[super::visio
             name: None,
             confidence: 0,
             recovered: true,
+            contour_only: false,
         });
     }
     pieces.sort_by_key(|p| (p.slot.map(|i| i + 1).unwrap_or(0), p.x));
