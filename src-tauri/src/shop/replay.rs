@@ -194,11 +194,25 @@ struct SnapshotScore {
     unverified: usize,
     covered: usize,
     covered_read: usize,
+    gold_labels: usize,
+    gold_missing: usize,
+    gold_wrong: usize,
+    gold_unverified: usize,
     complete: usize,
     exact: usize,
 }
 
 impl SnapshotScore {
+    fn record_gold(&mut self, expected: Option<u16>, got: Option<u16>) {
+        if let Some(amount) = expected {
+            self.gold_labels += 1;
+            self.gold_missing += usize::from(got.is_none());
+            self.gold_wrong += usize::from(got.is_some_and(|value| value != amount));
+        } else {
+            self.gold_unverified += usize::from(got.is_some());
+        }
+    }
+
     fn record(&mut self, expected: Option<&Slots>, got: &Slots, located: bool) {
         self.frames += 1;
         self.no_rail += usize::from(!located);
@@ -338,11 +352,13 @@ fn replay(snapshots: bool) -> Result<()> {
             });
             let located = strip.rail.is_some();
             independent.record(row.slots.as_ref(), &got, located);
+            independent.record_gold(row.gold, strip.gold);
             println!(
                 "snapshot {}",
                 serde_json::json!({
                     "group":group, "model":model, "frame":i+1, "file":row.file,
-                    "rail":located, "expected":row.slots, "got":got
+                    "rail":located, "expected":row.slots, "got":got,
+                    "expectedGold":row.gold, "gold":strip.gold
                 })
             );
             continue;
@@ -423,6 +439,24 @@ fn snapshots_distinguish_missed_cards_from_vacancies_and_hidden_shops() {
     score.record(Some(&partial), &labels, true);
     score.record(None, &observed, true);
     score.record(None, &silent, false);
+    for (expected, got) in [
+        (Some(0), Some(0)),
+        (Some(27), None),
+        (Some(30), Some(3)),
+        (None, Some(7)),
+        (None, None),
+    ] {
+        score.record_gold(expected, got);
+    }
+    assert_eq!(
+        (
+            score.gold_labels,
+            score.gold_missing,
+            score.gold_wrong,
+            score.gold_unverified
+        ),
+        (3, 1, 1, 1)
+    );
     assert_eq!((score.frames, score.covered, score.covered_read), (5, 2, 1));
     assert_eq!((score.complete, score.exact), (2, 1));
     assert_eq!(

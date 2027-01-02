@@ -412,6 +412,7 @@ try {
 
 - 有牌格的正确、误读与漏读分别为 `correct`、`wrong`、`missing`。误认空槽的 `false_empty` 已计入 `wrong`。空槽单列在 `vacant` 及其子项。
 - `complete` 只统计五格都能核对的截图，`exact` 要求五格和空槽全部一致。`unknown` 和 `unverified` 分别统计未知格及其中有读数的格数。`covered` 和 `covered_read` 按整排遮挡帧及其中仍有读数的帧计。
+- 每张图的 `expectedGold` 和 `gold` 分别为人工核实的金币和实际读数。汇总用 `gold_labels`、`gold_missing`、`gold_wrong` 分开统计标注、漏读和误读。`gold_unverified` 表示没有金币标注却读出了数字，需单独核对。0 金是有效读数，遮挡或动画中无法核实的金币填 `null`。
 - `no_rail` 统计全部未定位帧，`no_rail_visible` 排除整排遮挡，`no_rail_correct` 统计未定位时仍正确认出的有牌格。离散对照即使有误读也输出完整报告，测试正常退出不代表通过发布验收。
 
 ## 本机 2K 回放对照
