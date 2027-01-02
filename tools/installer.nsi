@@ -44,7 +44,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "Golden Spatula Buddy contributors"
 !define MUI_UNICON "${APPICON}"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "安装${APP}  ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "只为当前 Windows 账户安装。安装后可在开始菜单打开 AI 教练。$\r$\n$\r$\n请先退出正在运行的搭子。同目录更新会保留个人阵容、接口配置、对局数据和增强模型。$\r$\n$\r$\n首次启动需要联网同步赛季资料。"
+!define MUI_WELCOMEPAGE_TEXT "只为当前 Windows 账户安装。安装后可在开始菜单打开 AI 教练。$\r$\n$\r$\n请先退出正在运行的搭子。同目录更新会保留个人阵容、接口配置、对局数据和手动安装的模型。$\r$\n$\r$\n识别模型已内置，首次启动需要联网同步赛季资料。"
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_DIRECTORYPAGE_TEXT_TOP "首次安装请选择可写的空文件夹。更新请保留原路径。要沿用便携版的本机资料，请选择原程序所在文件夹并确认转换。"
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE ValidateInstall
@@ -59,7 +59,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "Golden Spatula Buddy contributors"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION MakeDesktopLink
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
 !insertmacro MUI_PAGE_FINISH
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "请先退出${APP}。卸载将移除程序和安装器创建的快捷方式，个人阵容、接口配置、对局数据和增强模型会保留在原目录。"
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "请先退出${APP}。卸载将移除程序和安装器创建的快捷方式，个人阵容、接口配置、对局数据和手动安装的模型会保留在原目录。"
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
@@ -175,7 +175,10 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+!include "${PAYLOAD}\builtin.nsh"
+
 !macro SupportFiles action prefix
+  !insertmacro BuiltinFiles ${action} "${prefix}"
   !insertmacro ${action} "${prefix}LICENSE"
   !insertmacro ${action} "${prefix}THIRD-PARTY-NOTICES.txt"
   !insertmacro ${action} "${prefix}NSIS-LICENSE.txt"
@@ -192,6 +195,7 @@ FunctionEnd
 !macro CheckTree
   !insertmacro CheckPath "$INSTDIR"
   !insertmacro CheckPath "$INSTDIR\models"
+  !insertmacro CheckPath "$INSTDIR\models\builtin"
   !insertmacro CheckPath "$INSTDIR\${STAMP}"
   !insertmacro CheckPath "$INSTDIR\${REMOVE}"
   !insertmacro CheckPayload CheckPath
@@ -361,7 +365,7 @@ Function ValidateInstall
   StrCmp $1 "${MODEL_BYTES}" 0 occupied
   Call CheckVersion
   StrCmp $ConfirmedPortable $INSTDIR vacant
-  MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "检测到${APP}便携版 $6。要转换为安装版 ${VERSION} 吗？$\r$\n$\r$\n$INSTDIR$\r$\n$\r$\n将更新程序、基础模型和随附说明，保留个人阵容、接口配置、对局数据和增强模型。以后卸载会移除程序文件。$\r$\n$\r$\n选择“否”可返回并改选空文件夹。" /SD IDNO IDYES approved
+  MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "检测到${APP}便携版 $6。要转换为安装版 ${VERSION} 吗？$\r$\n$\r$\n$INSTDIR$\r$\n$\r$\n将更新程序、内置模型和随附说明，保留个人阵容、接口配置、对局数据和手动安装的模型。以后卸载会移除程序文件。$\r$\n$\r$\n选择“否”可返回并改选空文件夹。" /SD IDNO IDYES approved
     SetErrorLevel 8
     Abort
   approved:
@@ -509,9 +513,15 @@ Function CleanStage
     IntOp $8 $8 & 0x400
     StrCmp $8 0 0 done
   ${EndIf}
+  System::Call 'kernel32::GetFileAttributesW(w "$UpdateStage\models\builtin") i.r8'
+  ${If} $8 != -1
+    IntOp $8 $8 & 0x400
+    StrCmp $8 0 0 done
+  ${EndIf}
   !insertmacro SupportFiles RemoveFile "$UpdateStage\"
   Delete "$UpdateStage\${EXE}"
   Delete "$UpdateStage\${REMOVE}"
+  RMDir "$UpdateStage\models\builtin"
   RMDir "$UpdateStage\models"
   RMDir "$UpdateStage"
   StrCpy $UpdateStage ""
@@ -545,9 +555,20 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+!macro CheckSize relative bytes
+  ClearErrors
+  FileOpen $0 "$UpdateStage\${relative}" r
+  IfErrors invalid
+  FileSeek $0 0 END $1
+  FileClose $0
+  IfErrors invalid
+  StrCmp $1 "${bytes}" 0 invalid
+!macroend
+
 Function CheckStage
   !insertmacro CheckPath "$UpdateStage"
   !insertmacro CheckPath "$UpdateStage\models"
+  !insertmacro CheckPath "$UpdateStage\models\builtin"
   !insertmacro SupportFiles CheckStaged ""
   !insertmacro CheckStaged "${REMOVE}"
   !insertmacro CheckStaged "${EXE}"
@@ -555,13 +576,8 @@ Function CheckStage
   Call ReadProduct
   StrCmp $5 "${APP}" 0 invalid
   StrCmpS $6 "${VERSION}" 0 invalid
-  ClearErrors
-  FileOpen $0 "$UpdateStage\models\mobilenet.onnx" r
-  IfErrors invalid
-  FileSeek $0 0 END $1
-  FileClose $0
-  IfErrors invalid
-  StrCmp $1 "${MODEL_BYTES}" 0 invalid
+  !insertmacro CheckSize "models\mobilenet.onnx" ${MODEL_BYTES}
+  !insertmacro CheckBuiltinSizes
   Return
   invalid:
     !insertmacro StopSetup 7 "更新临时文件与安装包不符。请重新下载更新。"
@@ -572,6 +588,10 @@ FunctionEnd
   ${If} $0 == 0
     !insertmacro StopSetup 7 "无法替换 ${relative}。请关闭相关程序，重新运行已下载的安装包。"
   ${EndIf}
+!macroend
+
+!macro InstallBuiltin relative
+  File "${PAYLOAD}\${relative}"
 !macroend
 
 Section "安装${APP}"
@@ -605,6 +625,8 @@ Section "安装${APP}"
   File "${PAYLOAD}\models\mobilenet.onnx"
   File "${PAYLOAD}\models\说明.txt"
   File "${PAYLOAD}\models\LICENSE-Apache-2.0.txt"
+  !insertmacro SetDestination "$OutputRoot\models\builtin"
+  !insertmacro BuiltinFiles InstallBuiltin ""
   !insertmacro SetDestination "$OutputRoot"
   WriteUninstaller "$OutputRoot\${REMOVE}"
   ${If} $UpdateRoot == ""
@@ -620,7 +642,7 @@ Section "安装${APP}"
     Call CheckStage
     Call CheckInstallClosed
     ClearErrors
-    !insertmacro SetDestination "$INSTDIR\models"
+    !insertmacro SetDestination "$INSTDIR\models\builtin"
     !insertmacro SetDestination "$INSTDIR"
     !insertmacro SupportFiles PromoteFile ""
     !insertmacro PromoteFile "${REMOVE}"
@@ -715,6 +737,7 @@ Section "Uninstall"
   Delete "$INSTDIR\${STAMP}"
   DeleteRegKey HKCU "${ARP}"
   ; Never recursively remove user data, profiles, WebView storage or model packs.
+  RMDir "$INSTDIR\models\builtin"
   RMDir "$INSTDIR\models"
   RMDir "$INSTDIR"
   ${If} ${FileExists} "$INSTDIR\*.*"

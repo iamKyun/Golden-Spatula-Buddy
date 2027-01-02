@@ -53,10 +53,11 @@ internal static class UpdateProbe {
                 ready.Reset();
                 Thread.Sleep(50000);
             }
-            if (args[0] == "--short-stage") {
+            if (args[0] == "--short-stage" || args[0] == "--short-identity") {
                 string[] staging = Directory.GetDirectories(dir, "*.tmp");
                 if (staging.Length != 1) return 3;
-                File.WriteAllText(Path.Combine(staging[0], "models", "mobilenet.onnx"), "short");
+                var damaged = args[0] == "--short-stage" ? "mobilenet.onnx" : Path.Combine("builtin", "identity.onnx");
+                File.WriteAllText(Path.Combine(staging[0], "models", damaged), "short");
                 return 0;
             }
             if (args[0] == "--stay-open") Thread.Sleep(50000);
@@ -80,6 +81,12 @@ function New-UpdateFixture([string]$Version) {
   New-UpdateProbeBinary $application $Version
   $files=@{'GoldenSpatulaBuddy.exe'=$application}
   foreach ($name in 'LICENSE','THIRD-PARTY-NOTICES.txt','models/mobilenet.onnx','models/说明.txt','models/LICENSE-Apache-2.0.txt') {
+    $files[$name]=Join-Path $payload $name
+    Set-Content -LiteralPath $files[$name] -Value "$name $Version" -Encoding utf8
+  }
+  New-Item -ItemType Directory -Path "$payload/models/builtin" | Out-Null
+  foreach ($file in Get-BuddyBuiltinNames) {
+    $name="models/builtin/$file"
     $files[$name]=Join-Path $payload $name
     Set-Content -LiteralPath $files[$name] -Value "$name $Version" -Encoding utf8
   }
@@ -218,6 +225,11 @@ try {
   New-Item -ItemType Directory -Path "$install/profile" | Out-Null
   Set-Content -LiteralPath "$install/profile/rosters.json" -Value $personal -Encoding utf8 -NoNewline
   Assert-InstalledVersion $oldVersion
+  $legacyModels='models/vision-auto/active.json','models/identity/identity.json','models/vision/manifest.json'
+  foreach ($file in $legacyModels) {
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent "$install/$file") | Out-Null
+    Set-Content -LiteralPath "$install/$file" -Value 'personal' -NoNewline
+  }
   $starts=Join-Path $install 'starts.txt'
   $shortcut=Join-Path $case 'start/金铲铲搭子.lnk'
   if (!(Test-Path -LiteralPath $shortcut)) {throw 'Expected test shortcut missing'}
@@ -252,7 +264,7 @@ try {
     if ($app.HasExited -or (Test-Path -LiteralPath "$install/signalled-$($app.Id)")) {throw 'Invalid update shut down the old application'}
   } finally { Stop-UpdateProbe $app }
   # Sharing for read/write still denies the delete access needed by MoveFileEx.
-  foreach ($target in "$install/models/mobilenet.onnx",$exe,"$install/LICENSE") {
+  foreach ($target in "$install/models/mobilenet.onnx","$install/models/builtin/onnxruntime.dll",$exe,"$install/LICENSE") {
     $app=Start-UpdateProbe $exe
     try {
       $share=if ($target.EndsWith('LICENSE')) {'ReadWrite'} else {'Read'}
@@ -272,12 +284,14 @@ try {
     Assert-InstalledVersion $oldVersion
   } finally { Stop-UpdateProbe $app }
   # A staged file becoming incomplete during handoff must not cause a partial upgrade.
-  $app=Start-UpdateProbe $exe '--short-stage'
-  try {
-    Invoke-UpdateFixture $new $flags 7 $app.Id
-    if (!$app.WaitForExit(3000) -or $app.ExitCode -ne 0) {throw 'Failed to prepare the incomplete staged model'}
-    Assert-InstalledVersion $oldVersion
-  } finally { Stop-UpdateProbe $app }
+  foreach ($damage in '--short-stage','--short-identity') {
+    $app=Start-UpdateProbe $exe $damage
+    try {
+      Invoke-UpdateFixture $new $flags 7 $app.Id
+      if (!$app.WaitForExit(3000) -or $app.ExitCode -ne 0) {throw 'Failed to prepare the incomplete staged model'}
+      Assert-InstalledVersion $oldVersion
+    } finally { Stop-UpdateProbe $app }
+  }
   if ($TestTimeout) {
     $app=Start-UpdateProbe $exe '--stay-open'
     try {
@@ -289,6 +303,11 @@ try {
       Write-Output 'PASS • unresponsive process kept running, no files replaced after handshake timeout'
     } finally { Stop-UpdateProbe $app }
   }
+  # Earlier installations have no application-owned model directory.
+  foreach ($name in Get-BuddyBuiltinNames) {
+    Remove-Item -LiteralPath "$install/models/builtin/$name"
+  }
+  [IO.Directory]::Delete("$install/models/builtin",$false)
   Assert-InAppUpgrade $new '1.3.4'
   $app=Start-UpdateProbe $exe
   try {
@@ -344,6 +363,10 @@ try {
   if ((Test-Path -LiteralPath $entry) -or (Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $uninstall) -or
       [IO.File]::ReadAllText($legacyGuide) -cne 'legacy personal copy' -or
       [IO.File]::ReadAllText("$install/profile/rosters.json") -cne $personal) {throw 'Unexpected files after isolated uninstall'}
+  if (Test-Path -LiteralPath "$install/models/builtin") { throw 'Built-in models remain after uninstall' }
+  foreach ($file in $legacyModels) {
+    if ([IO.File]::ReadAllText("$install/$file") -cne 'personal') {throw "Manual model or legacy cache changed: $file"}
+  }
   Invoke-UpdateFixture $stable "/S /D=$install" 0
   Assert-InstalledVersion '1.3.5'
   if ([IO.File]::ReadAllText($legacyGuide) -cne 'legacy personal copy') {throw 'Reinstall changed the retired guide'}

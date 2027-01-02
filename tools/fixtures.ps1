@@ -23,6 +23,43 @@ function Copy-BuddyBaseModels {
   Copy-Item -LiteralPath "$Source/mobilenet.onnx","$Source/说明.txt","$Source/LICENSE-Apache-2.0.txt" -Destination $Destination -Force
 }
 
+# Fixed application files only. Personal models, caches and training runs are never enumerated.
+function Get-BuddyBuiltinNames {
+  'manifest.json','names.json','names.onnx','board.onnx','rec.onnx',
+  'identity.json','identity.onnx','augments.json','augments.onnx','onnxruntime.dll',
+  'Apache-2.0.txt','MIT.txt','Ultralytics-AGPL-3.0.txt','ORT-LICENSE.txt',
+  'ORT-Privacy.md','ORT-ThirdPartyNotices.txt','README.md','source.zip'
+}
+
+function Get-BuddyBuiltinFiles([string]$Source) {
+  $names=Get-BuddyBuiltinNames
+  $manifest=Get-Content -LiteralPath "$Source/manifest.json" -Raw | ConvertFrom-Json -AsHashtable
+  $inputs=$names | Where-Object { $_ -cne 'manifest.json' }
+  if ($manifest.Count -ne $inputs.Count -or (Compare-Object $inputs @($manifest.Keys) -CaseSensitive)) {
+    throw 'Unexpected built-in vision manifest'
+  }
+  $files=[ordered]@{}
+  foreach ($file in $names) {
+    $item=Get-Item -LiteralPath (Join-Path $Source $file)
+    if ($item.LinkType -or $item.PSIsContainer -or $item.Length -lt 1 -or $item.Length -gt 32MB) {
+      throw "Invalid built-in vision file: $file"
+    }
+    if ($file -cne 'manifest.json' -and (Get-FileHash -LiteralPath $item.FullName).Hash -ne $manifest[$file]) {
+      throw "Unexpected built-in vision digest: $file"
+    }
+    $files["models/builtin/$file"]=$item.FullName
+  }
+  return $files
+}
+
+function Copy-BuddyBuiltinModels([string]$Source,[string]$Destination) {
+  $files=Get-BuddyBuiltinFiles $Source
+  New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+  foreach ($file in $files.Values) {
+    Copy-Item -LiteralPath $file -Destination $Destination -Force
+  }
+}
+
 function New-BuddyTestDirectory {
   param([string]$Work)
   $path = Join-Path $Work ('temp/buddy-test-' + [guid]::NewGuid().ToString('N'))
@@ -62,6 +99,7 @@ function Initialize-BuddySmoke {
     Copy-Item -LiteralPath "$Work/lineup-2k.png" -Destination "$Directory/data"
   }
   Copy-BuddyBaseModels "$PSScriptRoot/../models" "$Directory/models"
+  Copy-BuddyBuiltinModels "$PSScriptRoot/../models/builtin" "$Directory/models/builtin"
   $packs = [ordered]@{
     vision = @('manifest.json','names.json','names.onnx','board.onnx','rec.onnx','onnxruntime.dll')
     identity = @('identity.json','identity.onnx')

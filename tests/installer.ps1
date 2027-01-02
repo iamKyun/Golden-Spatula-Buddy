@@ -111,7 +111,8 @@ try {
   }
   $sentinels=@{}
   foreach ($name in 'profile/coach.json','profile/rosters.json','profile/roster-import.json','profile/roster-imports.json',
-      'webview/sample.txt','data/library.json','models/augments/custom.txt','notes.txt') {
+      'webview/sample.txt','data/library.json','models/augments/custom.txt','models/vision-auto/active.json',
+      'models/vision/manifest.json','models/identity/identity.json','notes.txt') {
     $file=Join-Path $install $name
     if (Test-Path -LiteralPath $file) {throw "Unexpected bundled user data: $name"}
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
@@ -151,7 +152,7 @@ try {
   if (!(Test-Path -LiteralPath $exe) -or !(Test-Path -LiteralPath $uninstall)) {throw 'Upgrade failed'}
   Invoke-BuddySetup $uninstall "/S"
   Assert-BuddyRemoved
-  foreach ($removed in $entry,$start,$exe,$uninstall,"$install/models/mobilenet.onnx","$install/LICENSE") {
+  foreach ($removed in $entry,$start,$exe,$uninstall,"$install/models/mobilenet.onnx","$install/models/builtin","$install/LICENSE") {
     if (Test-Path -LiteralPath $removed) {throw "Leftover installed component: $removed"}
   }
   Assert-BuddyData 'uninstall'

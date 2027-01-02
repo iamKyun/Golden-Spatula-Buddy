@@ -57,7 +57,9 @@ const header = [
   'Bundled fonts and Rust dependencies for x86_64-pc-windows-msvc (including build tools).',
   'Each number refers to a license or notice reproduced below.',
   'Unmodified crate sources, including MPL-2.0 components, are available at the versioned links.',
-  'For the ONNX model see models/说明.txt and models/LICENSE-Apache-2.0.txt.',
+  'For the appearance model see models/说明.txt and models/LICENSE-Apache-2.0.txt.',
+  'The built-in vision models, ONNX Runtime, licenses, source code and editable',
+  'weights ship in models/builtin. See README.md and source.zip in that directory.',
   ''
 ];
 const sections=Array.from(texts,([text,n])=>'\n----- '+n+' -----\n\n'+text+'\n');

@@ -53,3 +53,12 @@ __pycache__/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Frozen, reviewed application payload. Never pick up local training outputs.
+!/models/builtin/board.onnx
+!/models/builtin/identity.onnx
+!/models/builtin/augments.onnx
+!/models/builtin/names.onnx
+!/models/builtin/rec.onnx
+!/models/builtin/onnxruntime.dll
+!/models/builtin/source.zip

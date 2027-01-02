@@ -32,6 +32,15 @@ try {
     'models/augments/augments.json','models/identity/identity.json','models/identity/identity.onnx') {
     Assert-BuddySample $bare $file $false
   }
+  $vision="$bare/models/builtin"
+  $bundle=Get-BuddyBuiltinFiles $vision
+  if ($bundle.Count -ne 18 -or $bundle.Count -ne (Get-ChildItem -LiteralPath $vision -File).Count) {
+    throw 'Desktop fixture is missing the application models'
+  }
+  Set-Content -LiteralPath "$vision/identity.onnx" -Value 'damaged'
+  $refused=$false
+  try { Get-BuddyBuiltinFiles $vision } catch { $refused=$_.Exception.Message -like '*digest*' }
+  if (!$refused) {throw 'A corrupted identity classifier was accepted'}
   $refused=$false
   try { Initialize-BuddySmoke $case $bare } catch { $refused=$_.Exception.Message -like '*empty directory*' }
   if (!$refused) {throw 'Reusing a desktop test directory should fail'}

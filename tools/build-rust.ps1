@@ -117,4 +117,5 @@ if ($SyncData -and !(Test-Path "$dest\data\library.json")) {
   Copy-BuddyLibrary "$work/datatft-test" "$dest/data"
 }
 Copy-BuddyBaseModels "$root/models" "$dest/models"
+Copy-BuddyBuiltinModels "$root/models/builtin" "$dest/models/builtin"
 Write-Output "$dest\GoldenSpatulaBuddy.exe"

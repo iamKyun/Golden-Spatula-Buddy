@@ -21,6 +21,7 @@ try {
   # Match the NSIS File directives exactly, including when called outside package.ps1.
   $required='GoldenSpatulaBuddy.exe','LICENSE','THIRD-PARTY-NOTICES.txt',
     'models/mobilenet.onnx','models/说明.txt','models/LICENSE-Apache-2.0.txt'
+  $required+=@(Get-BuddyBuiltinNames | ForEach-Object { "models/builtin/$_" })
   if ($Files.Count -ne $required.Count -or (Compare-Object $required @($Files.Keys) -CaseSensitive)) {
     throw 'Unexpected installer file list'
   }
@@ -38,13 +39,23 @@ try {
   if ((Get-FileHash -LiteralPath $archive).Hash -ne $sha) {throw "Unexpected NSIS compiler archive: $archive"}
   Expand-Archive -LiteralPath $archive -DestinationPath $dir
   $payload=Join-Path $dir 'payload'
-  New-Item -ItemType Directory -Path "$payload/models" | Out-Null
+  New-Item -ItemType Directory -Path "$payload/models/builtin" | Out-Null
   $size=0
   foreach ($entry in $Files.GetEnumerator()) {
     $file=Get-Item -LiteralPath $entry.Value
     $size+=$file.Length
     Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $payload $entry.Key)
   }
+  # Generate NSIS directives from the same literal allowlist as the portable ZIP.
+  # Only compile fixed internal names and numeric lengths, never paths from a manifest.
+  $macros=@('!macro BuiltinFiles action prefix')
+  $sizes=@('!macro CheckBuiltinSizes')
+  foreach ($name in Get-BuddyBuiltinNames) {
+    $bytes=(Get-Item -LiteralPath $Files["models/builtin/$name"]).Length
+    $macros+='  !insertmacro ${action} "${prefix}models\builtin\'+$name+'"'
+    $sizes+='  !insertmacro CheckSize "models\builtin\'+$name+'" '+$bytes
+  }
+  ($macros + '!macroend' + $sizes + '!macroend') | Set-Content -Encoding utf8 -LiteralPath "$payload/builtin.nsh"
   $name="GoldenSpatulaBuddy-v$Version-Windows-x64-Setup.exe"
   $output=Join-Path $dir $name
   $icon=Join-Path $root 'src-tauri/icons/icon.ico'

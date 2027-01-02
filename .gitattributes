@@ -16,3 +16,10 @@
 *.js text eol=lf
 *.cjs text eol=lf
 *.css text eol=lf
+
+# Keep upstream notices and the verified model bytes identical on Windows.
+models/builtin/** -text
+models/builtin/*.dll binary
+models/builtin/*.zip binary
+models/builtin/ORT-* -whitespace
+models/builtin/identity.json whitespace=cr-at-eol

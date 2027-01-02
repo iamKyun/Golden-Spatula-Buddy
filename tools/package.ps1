@@ -29,6 +29,8 @@ $files=[ordered]@{
   'models/说明.txt'="$root/models/说明.txt"
   'models/LICENSE-Apache-2.0.txt'="$root/models/LICENSE-Apache-2.0.txt"
 }
+. "$PSScriptRoot/fixtures.ps1"
+$files+=Get-BuddyBuiltinFiles "$root/models/builtin"
 $expected='6808afe3c911792569f84cd40e958ab2d2e4f2c87cbd0bbefd0315a410c2ea8e'
 if ((Get-FileHash -LiteralPath $files['models/mobilenet.onnx']).Hash -ne $expected) {throw 'Unexpected model digest'}
 $name="GoldenSpatulaBuddy-v$version-Windows-x64.zip"
