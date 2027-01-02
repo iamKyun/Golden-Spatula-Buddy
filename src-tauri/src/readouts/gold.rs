@@ -1,10 +1,13 @@
 //! PC gold counter. Never infer a missing column from the previous wallet.
-use super::{glyph, parse, run_digits, white, Pixels, Rail, Region};
+use super::{glyph, parse, rgb, run_digits, white, Pixels, Rail, Region};
 
 pub(super) fn desktop_gold(b: &Pixels, rail: Rail, band: bool) -> Option<u16> {
     // Keep the bright glint above the wallet and the lower rim out of the
     // digit components. A joined glint can otherwise hide the units column.
     let r = Region(541, rail.line(-34, band), 564, rail.line(-15, band));
+    if cursor_on_counter(b, r) {
+        return None;
+    }
     let (min, max) = if band { (31, 65) } else { (8, 18) };
     let cuts = if b.width < 1920 {
         [132, 142, 125, 145, 155]
@@ -24,18 +27,37 @@ pub(super) fn desktop_gold(b: &Pixels, rail: Rail, band: bool) -> Option<u16> {
         if b.width < 1600 && !intact_ones(b, r, cut, &digits) {
             continue;
         }
-        let n = wallet_number(&digits, b.width, rail.edge);
-        if n.is_some() && seen[..i].contains(&n) && b.width >= 1600 {
-            return n;
+        seen[i] = wallet_number(&digits, b.width, rail.edge);
+        if i == 3 && seen[0].is_some() && seen[..4].iter().all(|n| n == &seen[0]) {
+            return seen[0];
         }
-        seen[i] = n;
     }
-    // At low resolution avoid resolving a disagreement by read order.
+    // Avoid resolving a disagreement by read order, including at 1080p.
     // One stray result is tolerated only if all four other readings agree.
     let count = |n| seen.iter().filter(|&&c| c == Some(n)).count();
     seen.into_iter()
         .flatten()
         .find(|&n| count(n) >= 4 || (count(n) >= 2 && seen.iter().flatten().all(|&v| v == n)))
+}
+
+// The blue pointer can cut a loop in a white digit, e.g. turn 0 into 6.
+// Require several saturated pixels in the counter before abstaining.
+fn cursor_on_counter(b: &Pixels, r: Region) -> bool {
+    let (x, y, w, h) = r.bounds(b);
+    let threshold = (w * h / 60).max(5);
+    let mut count = 0;
+    for v in y..y + h {
+        for u in x..x + w {
+            let [red, green, blue] = rgb(b, u, v);
+            if blue >= 145 && blue.saturating_sub(red) >= 38 && green.saturating_sub(red) >= 18 {
+                count += 1;
+                if count >= threshold {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 fn intact_ones(b: &Pixels, r: Region, cut: u8, digits: &[(usize, u16)]) -> bool {
@@ -99,10 +121,22 @@ fn wallet_number(digits: &[(usize, u16)], width: usize, edge: u16) -> Option<u16
     // The compact PC layout is shifted right, and a leading 1 is narrower.
     let compact = if edge > 858 { 26 } else { 0 };
     let leading = if digits[0].1 == 1 { 8 } else { 0 };
-    // Tiny unscaled digits start about one pixel farther left at 720p.
-    // The units column of a two-digit price must not pass as a single.
-    let small_single = width <= 1366 && digits.len() == 1;
-    let expected = 85 + compact + leading - 27 * digits.len() - usize::from(small_single) * 6;
+    // The smaller HUD shifts centred digits slightly to the left even at
+    // 1080p. Keep the units column of a two-digit price outside this range.
+    let inset = match (width, digits.len(), edge) {
+        (..=1366, 1, _) => 6,
+        (_, 1, 852..=858) => 9,
+        _ => 0,
+    };
+    let expected = 85 + compact + leading - 27 * digits.len() - inset;
+    if digits.len() == 3 {
+        // A sparkle after the units place can also look like a 1. Check
+        // the overall advance before accepting all three components.
+        let span = (digits[2].0 - digits[0].0) * 10000 / width;
+        if !(88..=120).contains(&span) {
+            return None;
+        }
+    }
     let start = (digits[0].0 * 10000 + width / 2) / width;
     let spaced = digits.windows(2).all(|pair| {
         let advance = (pair[1].0 - pair[0].0) * 10000 / width;
@@ -135,6 +169,9 @@ fn pc_gold_needs_centred_digits_at_wallet_spacing() {
     assert_eq!(wallet_number(&[], 1920, 849), None);
     assert_eq!(wallet_number(&[(2, 8), (9, 6)], 1280, 853), Some(86));
     assert_eq!(wallet_number(&[(9, 6)], 1280, 853), None);
+    assert_eq!(wallet_number(&[(4, 1), (14, 0), (28, 1)], 1920, 853), None);
+    assert_eq!(wallet_number(&[(8, 5)], 1920, 854), Some(5));
+    assert_eq!(wallet_number(&[(10, 1)], 1920, 854), Some(1));
     assert_eq!(wallet_number(&[(6, 6)], 1280, 853), Some(6));
     assert_eq!(wallet_number(&[(7, 1)], 1280, 853), Some(1));
 }
@@ -190,6 +227,11 @@ fn small_pc_wallet_reads_touching_pair_and_rejects_broken_stem() {
     for band in [false, true] {
         assert_eq!(wallet(&data, band), Some(84));
     }
+    for row in 0..7 {
+        let start = (592 + row) * stride + (width * 541 / 1000 + 13) * 4;
+        data[start..start + 3].copy_from_slice(&[80, 150, 210]);
+    }
+    assert_eq!(wallet(&data, false), None);
     data.fill(0);
     for row in 0..8 {
         for x in 8..10 {
